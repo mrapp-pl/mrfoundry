@@ -1,6 +1,7 @@
 """Tests of the closed shells of a surface mesh: roles, material volume and overlaps."""
 
 import copy
+import dataclasses
 import functools
 import gc
 import itertools
@@ -588,43 +589,71 @@ def test_a_surface_without_thickness_is_reported_whatever_the_rounding_of_its_vo
 
 
 def _double_triangle(corners_m: list[list[float]]) -> Part:
-    return np.array(corners_m), np.array([[0, 1, 2], [0, 2, 1]])
+    # Corners in multiples of 1/32 m: the volume is exactly 0 on every platform.
+    return np.array(corners_m) / 32.0, np.array([[0, 1, 2], [0, 2, 1]])
 
 
 def test_flat_shells_are_to_be_deleted_not_turned() -> None:
     # Issue #3081: an STL file of a sound part held triangles back to back. The import said that
     # their normals point inwards, which no change of the normals can correct.
-    beside = _double_triangle([[0.2, 0.0, 0.0], [0.3, 0.0, 0.0], [0.2, 0.05, 0.02]])
+    beside = _double_triangle([[8, 0, 0], [12, 0, 0], [8, 2, 1]])
     (warning,) = check_surface_mesh(_mesh(_box_100mm(), beside), source_unit="m")
     assert warning.code is ImportWarningCode.INVERTED
     assert warning.message.startswith("1 of the 2 closed shells of the surface is flat")
-    assert "delete it in CAD" in warning.message
-    assert "normals" not in warning.message
+    assert warning.message.endswith("delete it in CAD")
 
-    turned = _box([0.4, 0.0, 0.0], [0.45, 0.05, 0.05], inward=True)
-    (both,) = check_surface_mesh(_mesh(_box_100mm(), beside, turned), source_unit="m")
-    assert "1 of the 3 closed shells of the surface is flat" in both.message
-    assert "1 of the 2 bodies (closed shells) of the surface has normals" in both.message
+    second = _double_triangle([[8, 0, 8], [12, 0, 8], [8, 2, 9]])
+    turned = _box([1.0, 0.0, 0.0], [1.05, 0.05, 0.05], inward=True)
+    (both,) = check_surface_mesh(_mesh(_box_100mm(), beside, second, turned), source_unit="m")
+    assert both.message.startswith("2 of the 4 closed shells of the surface are flat")
+    assert "delete them in CAD; 1 other body has normals pointing inwards" in both.message
 
 
-def test_flat_shells_that_cross_a_body_are_not_called_voids() -> None:
-    first = _double_triangle([[0.05, 0.05, 0.05], [0.15, 0.05, 0.05], [0.05, 0.08, 0.06]])
-    second = _double_triangle([[0.05, 0.02, 0.05], [0.15, 0.02, 0.05], [0.05, 0.04, 0.09]])
-    flat, overlap = check_surface_mesh(_mesh(_box_100mm(), first, second), source_unit="m")
-    assert flat.message.startswith("2 of the 3 closed shells of the surface are flat")
+def test_a_flat_shell_that_crosses_a_body_is_not_called_a_void() -> None:
+    crossing = _double_triangle([[1, 1, 1], [8, 1, 1], [1, 2, 2]])
+    mesh = _mesh(_box_100mm(), crossing)
+    overlap = check_surface_mesh(mesh, source_unit="m")[-1]
     assert overlap.code is ImportWarningCode.OVERLAPPING_SHELLS
-    assert "counts as a void" not in overlap.message
-    assert "count as voids" not in overlap.message
+    assert "1 of them is flat without any volume: delete it" in overlap.message
+    assert "void because" not in overlap.message
+    assert "first correct the bodies" not in overlap.message
 
 
-def test_a_thin_plate_is_not_a_flat_shell() -> None:
-    # 0.01 mm of foil next to a block of 100 mm is thin, but it is metal.
-    foil = _box([0.2, 0.0, 0.0], [0.3, 0.1, 1e-5])
-    assert check_surface_mesh(_mesh(_box_100mm(), foil), source_unit="m") == []
-    inverted = _box([0.2, 0.0, 0.0], [0.3, 0.1, 1e-5], inward=True)
-    (warning,) = check_surface_mesh(_mesh(_box_100mm(), inverted), source_unit="m")
-    assert "has normals" in warning.message
-    assert "flat" not in warning.message
+def test_flat_shells_change_no_warning_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Only the text depends on the flatness: a volume that was shown is not withheld.
+    beside = _double_triangle([[8, 0, 0], [12, 0, 0], [8, 2, 1]])
+    crossing = _double_triangle([[1, 1, 1], [8, 1, 1], [1, 2, 2]])
+    for part in (beside, crossing):
+        mesh = _mesh(_box_100mm(), part)
+        found = _codes(mesh)
+        with monkeypatch.context() as patch:
+            patch.setattr("mrfoundry.geometry.surface_mesh._is_flat", lambda mesh, shell: False)
+            assert _codes(mesh) == found
+    # A sheet whose rounded volume is above zero gives no warning, as before.
+    mesh = _mesh(_box_100mm(), beside)
+    one, sheet = find_shells(mesh).shells
+    rounded = ShellStructure(
+        (one, dataclasses.replace(sheet, volume_m3=1e-22)), find_shells(mesh).face_shell, True
+    )
+    monkeypatch.setattr("mrfoundry.geometry.shells.find_shells", lambda mesh: rounded)
+    assert _codes(mesh) == set()
+
+
+def test_a_body_whose_volumes_cancel_is_not_flat() -> None:
+    # Two wedges of a bow tie, one of them inside out: the volume is 0, but there is metal.
+    ring = np.array([[0, 0], [4, 4], [4, 0], [0, 4]]) / 32.0
+    corners_m = np.vstack([np.column_stack([ring + 8.0, np.full(4, z)]) for z in (0.0, 0.125)])
+    sides = [(i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i) for i in range(4)]
+    faces = [t for a, b, c, d in sides for t in ((a, b, c), (a, c, d))]
+    faces += [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7)]
+    messages = [
+        w.message
+        for w in check_surface_mesh(
+            _mesh(_box_100mm(), (corners_m, np.array(faces))), source_unit="m"
+        )
+    ]
+    assert messages
+    assert not any("flat" in message for message in messages)
 
 
 def test_void_is_not_an_inverted_body() -> None:
