@@ -33,6 +33,7 @@ from typing import Final, get_args
 
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -187,17 +188,24 @@ def volume_is_counted(record: ModulusRecord, warnings: Iterable[AnalysisWarning]
 
 
 def _interval(record: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> ModulusInterval | None:
-    if any(w.quantity == MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY for w in warnings):
-        return None  # That surface has no metal on either side: it is not missing from A.
-    missing_m2 = record.unattributed_area_m2
-    possible_m2 = record.cooling_area_m2 + missing_m2
-    if record.modulus_m is None or possible_m2 <= 0.0:
+    shares = {w.quantity: w.value for w in warnings}
+    # Surface with no metal on either side is not missing from A. The warning about lost surface
+    # leaves it out of its share, the stored area does not.
+    missing = shares.get(MODULUS_UNATTRIBUTED_SURFACE_QUANTITY)
+    if missing is None:
+        if MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY in shares:
+            return None
+        possible_m2 = record.cooling_area_m2 + record.unattributed_area_m2
+        if possible_m2 <= 0.0:
+            return None
+        missing = record.unattributed_area_m2 / possible_m2
+    if record.modulus_m is None:
         return None
-    low = _number(m_to_mm(record.modulus_m * (record.cooling_area_m2 / possible_m2)))
+    low = _number(m_to_mm(record.modulus_m * (1.0 - missing)))
     high = _number(m_to_mm(record.modulus_m))
     if low == high:
         return None
-    return ModulusInterval(low, high, format_significant(100.0 * missing_m2 / possible_m2, 2))
+    return ModulusInterval(low, high, format_significant(100.0 * missing, 2))
 
 
 def modulus_texts(
@@ -206,8 +214,8 @@ def modulus_texts(
     """Return the modulus, volume, cooling area and voxel volume deviation as texts.
 
     With ``counted`` false (:func:`volume_is_counted`) there is no deviation, but the interval of
-    the modulus where casting surface is missing from the cooling area. Nor is there an interval
-    when the ``warnings`` of the analysis say that this surface has no metal on either side.
+    the modulus where casting surface is missing from the cooling area. The ``warnings`` of the
+    analysis say how much is missing: surface that has no metal on either side is not.
 
     The deviation is shown on the right side of the modulus tolerance
     :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL`

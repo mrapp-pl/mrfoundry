@@ -799,8 +799,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Up to N % of the cooling surface of the solidification modulus has no voxel of the casting nearby
   and is not counted. Nearly all of it has no metal on either side, ..." A finer spacing does not
   change this. If a part of the model is turned inside out, the modulus is wrong there: repair the
-  part in CAD, see [Other import warnings](#other-import-warnings). Where a void
-  reaches out of its body, that surface does not cool the casting, and leaving it out is right.
+  part in CAD, see [Other import warnings](#other-import-warnings). Where voids overlap, or a void
+  reaches the outside of its body, that surface does not cool the casting, and leaving it out is right.
 - "N % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid
   joins. ..." The program cannot tell a real narrow gap from two bodies that touch along a curved
   face, such as a round neck in its hole, so it gives two moduli. If the gap is real, the modulus

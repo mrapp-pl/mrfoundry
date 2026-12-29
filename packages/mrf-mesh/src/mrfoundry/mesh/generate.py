@@ -906,6 +906,7 @@ class _FillSource:
             (sample_m, sample_m, sample_m),
             on_boundary=self.on_boundary,
             between_voids=self.between_voids,
+            has_material=self.has_material,
             for_warning=True,
         )
         return None if share.within_tolerance else share
@@ -947,6 +948,7 @@ def _denser_spacing(
             spacings,
             on_boundary=fill_source.on_boundary,
             between_voids=fill_source.between_voids,
+            has_material=fill_source.has_material,
         )
         if share.within_tolerance:
             return spacing, True

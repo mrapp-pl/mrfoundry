@@ -17,6 +17,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     attribute_surface,
 )
+from mrfoundry.core.units import format_significant
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.self_crossing import crossed_shells
@@ -295,6 +296,23 @@ def _block_with_a_void_that_reaches_out() -> SurfaceMesh:
     return _joined(block, _inverted(void))
 
 
+def _boxes(*boxes: t0.Box) -> list[SurfaceMesh]:
+    solids = [t0.boxes_union_mesh([box]) for box in boxes]
+    return [SurfaceMesh.from_arrays(solid.vertices, solid.faces) for solid in solids]
+
+
+def _block_and_riser_in_two_voids() -> SurfaceMesh:
+    """A block and a riser base that reaches into it, with two voids that overlap across the end of
+    the riser. That end has metal on neither side where both voids are."""
+    block, riser, *voids = _boxes(
+        ((-0.05, -0.05, -0.03), (0.05, 0.05, 0.03)),
+        ((-0.03, -0.03, 0.0), (0.03, 0.03, 0.08)),
+        ((-0.02, -0.02, -0.012), (0.02, 0.02, 0.012)),
+        ((-0.018, -0.022, -0.010), (0.022, 0.018, 0.014)),
+    )
+    return _joined(block, riser, *(_inverted(void) for void in voids))
+
+
 def _quantities(result: CastingModelAnalysis) -> set[str | None]:
     return {warning.quantity for warning in (*result.analysis.warnings, *result.modulus.warnings)}
 
@@ -304,6 +322,7 @@ def _quantities(result: CastingModelAnalysis) -> set[str | None]:
     [
         (_twisted_bar, True),
         (_block_with_a_void_that_reaches_out, True),
+        (_block_and_riser_in_two_voids, True),
         # The surface of one void inside another is internal surface, which no warning is about.
         (_block_with_crossing_voids, False),
     ],
@@ -366,6 +385,30 @@ def test_a_large_inside_out_part_does_not_hide_a_lost_wall_from_the_fill_check()
     fin = SurfaceMesh.from_arrays(solid.vertices, solid.faces)
     result = analyze_casting_model(_joined(long_bar, fin), 0.004)
     assert UNRESOLVED_SURFACE_QUANTITY in _quantities(result)
+
+
+def test_lost_surface_and_surface_without_metal_each_have_a_warning_with_their_share() -> None:
+    solid = t0.boxes_union_mesh(
+        [((-0.05, -0.05, -0.03), (0.05, 0.05, 0.03)), ((-0.03, 0.05, 0.0002), (0.0, 0.066, 0.0007))]
+    )
+    (void,) = _boxes(((-0.03, -0.01, -0.01), (0.09, 0.01, 0.01)))
+    mesh = _joined(SurfaceMesh.from_arrays(solid.vertices, solid.faces), _inverted(void))
+    modulus = analyze_casting_model(mesh, 0.004).modulus
+    warnings = {warning.quantity: warning for warning in modulus.warnings}
+    lost = warnings[MODULUS_UNATTRIBUTED_SURFACE_QUANTITY]
+    bare = warnings[MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY]
+    assert lost.value is not None
+    assert bare.value is not None
+    assert modulus.modulus_m is not None
+    # The fin, 30 mm wide and 16 mm long, without the 4 mm that lie within a voxel of the block, and
+    # the 40 mm of the void in the air.
+    fin_m2 = 2 * 0.03 * 0.012 + 0.0005 * (0.03 + 2 * 0.012)
+    void_m2 = 4 * 0.04 * 0.02 + 0.02**2
+    assert lost.value == pytest.approx(fin_m2 / (modulus.cooling_area_m2 + fin_m2), rel=0.1)
+    total_m2 = modulus.cooling_area_m2 + modulus.unattributed_area_m2
+    assert bare.value == pytest.approx(void_m2 / total_m2, rel=0.2)
+    low_mm = format_significant(1e3 * modulus.modulus_m * (1.0 - lost.value), 4)
+    assert f"V/(A+U) = {low_mm} mm" in lost.message
 
 
 def test_only_the_inside_out_part_has_no_metal_on_either_side() -> None:

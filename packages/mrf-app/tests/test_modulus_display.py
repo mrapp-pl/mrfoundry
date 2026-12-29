@@ -126,6 +126,16 @@ def test_an_exact_volume_has_an_interval_and_no_deviation() -> None:
     ):
         warning = AnalysisWarning(code="low_confidence", message="area", quantity=quantity)
         assert modulus_texts(lost, counted=False, warnings=[warning]).interval == expected
+    # With both, the interval has the share of the lost surface alone, as its warning says.
+    both = [
+        AnalysisWarning(code="low_confidence", message="area", quantity=quantity, value=share)
+        for quantity, share in (
+            (MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY, 0.1),
+            (MODULUS_UNATTRIBUTED_SURFACE_QUANTITY, 0.025),
+        )
+    ]
+    expected = ModulusInterval(low_mm="18.57", high_mm="19.05", missing_percent="2.5")
+    assert modulus_texts(lost, counted=False, warnings=both).interval == expected
 
 
 def test_the_volume_method_follows_from_the_record_and_its_warnings() -> None:

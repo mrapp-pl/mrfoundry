@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
@@ -16,6 +17,7 @@ from mrfoundry.mesh.fill_check import (
     VOLUME_DEVIATION_RTOL,
     check_fill,
     fill_check_warnings,
+    sections_thinner_than,
 )
 from mrfoundry.mesh.generate import (
     MAX_ESTIMATE_PASSES,
@@ -304,3 +306,56 @@ def test_check_fill_rejects_a_bad_mesh_volume(volume: float) -> None:
     grid = generate_voxel_grid(solid.mesh, 0.025).grid
     with pytest.raises(ValueError, match="mesh volume"):
         check_fill(grid, np.asarray(solid.mesh.triangles_m), volume)
+
+
+def _plate_and_large_cube() -> tuple[SurfaceMesh, int]:
+    """A plate of 2 mm and a cube apart from it with far more surface; the faces of the plate."""
+    plate, cube = (
+        t0.boxes_union_mesh([box])
+        for box in (((0.0, 0.0, 0.0), (0.02, 0.02, 0.002)), ((0.1, 0.0, 0.0), (0.4, 0.3, 0.3)))
+    )
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([plate.vertices, cube.vertices]),
+        np.concatenate([plate.faces, cube.faces + len(plate.vertices)]),
+    )
+    return mesh, len(plate.faces)
+
+
+def _inward_normals(mesh: SurfaceMesh) -> NDArray[np.float64]:
+    corners = mesh.triangles_m
+    normals = np.cross(corners[:, 2] - corners[:, 0], corners[:, 1] - corners[:, 0])
+    unit: NDArray[np.float64] = normals / np.linalg.norm(normals, axis=1)[:, None]
+    return unit
+
+
+def test_surface_without_metal_does_not_hide_a_thin_section() -> None:
+    mesh, plate_faces = _plate_and_large_cube()
+    shares = [
+        sections_thinner_than(
+            mesh.triangles_m,
+            _inward_normals(mesh),
+            0.004,
+            (0.004, 0.004, 0.004),
+            has_material=has_material,
+        ).fraction
+        for has_material in (None, lambda _, faces: faces < plate_faces)
+    ]
+    assert shares[0] < UNRESOLVED_SURFACE_TOLERANCE
+    assert shares[1] > 0.5
+
+
+def test_a_grid_of_surface_without_metal_has_no_lost_surface_and_no_closed_gap() -> None:
+    mesh, _ = _plate_and_large_cube()
+    grid = generate_voxel_grid(mesh, 0.01).grid
+    normals = _inward_normals(mesh)
+    lost = check_fill(grid, mesh.triangles_m, 1.0, inward_normals=normals)
+    assert lost.unresolved_surface_fraction > 0.0
+    bare = check_fill(
+        grid,
+        mesh.triangles_m,
+        1.0,
+        inward_normals=normals,
+        has_material=lambda points, _: np.zeros(len(points), dtype=bool),
+    )
+    assert bare.unresolved_surface_fraction == 0.0
+    assert bare.unresolved_gap_fraction == 0.0

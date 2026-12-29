@@ -551,6 +551,7 @@ def _thin_sections(
     thin_section_m: float,
     stride: int,
     max_queries: int = _MAX_THIN_SECTION_QUERIES,
+    material: _Boundary | None = None,
 ) -> _ThinSections:
     """The thin-section measure of the module docstring.
 
@@ -597,6 +598,8 @@ def _thin_sections(
     if len(thickness):
         on = used[boundary.of(used)]
         queried = queried[boundary.in_total(queried)]
+        if material is not None:
+            queried = queried[material.of(queried)]
         on_boundary = boundary.of(queried)
         asked_thin, thickness = _section_thicknesses(
             points, inward, normal_error_rad, on, queried[on_boundary], thin_section_m
@@ -826,6 +829,7 @@ def check_fill(
             boundary,
             thin_section_m,
             samples.stride,
+            material=material,
         )
     return FillCheck(
         voxel_volume_m3=grid.volume_m3 if voxel_volume_m3 is None else voxel_volume_m3,
@@ -1020,6 +1024,7 @@ def locate_fill_check(
             boundary,
             thin_section_m,
             samples.stride,
+            material=material,
         )
         queried = _per_triangle(index[thin.queried], triangles)
         hits = _per_triangle(index[thin.queried[thin.thin]], triangles)
@@ -1074,6 +1079,7 @@ def sections_thinner_than(
     *,
     on_boundary: BoundaryTest | None = None,
     between_voids: BoundaryTest | None = None,
+    has_material: BoundaryTest | None = None,
     for_warning: bool = False,
 ) -> SectionShare:
     """The thin-section measure with any threshold, sampled as on a grid of ``spacing_m``.
@@ -1092,6 +1098,8 @@ def sections_thinner_than(
         on_boundary: Which surface points lie on the boundary of the material; ``None``
             when every point does.
         between_voids: As in :func:`check_fill`.
+        has_material: Which surface points have material on at least one side; the others are left
+            out. ``None`` when every point has.
         for_warning: Whether the share only decides a warning. It then takes at least
             :data:`_WARNING_SAMPLES` points, and the order in which the triangles and their
             corners are listed does not matter (issue #2618). Without it the points are
@@ -1112,6 +1120,7 @@ def sections_thinner_than(
         thickness_m,
         samples.stride,
         _WARNING_SAMPLES if for_warning else _MAX_THIN_SECTION_QUERIES,
+        material=_Boundary(samples.points, samples.index, has_material),
     )
     return SectionShare(thickness_m=thickness_m, fraction=thin.share, section_m=thin.target_m)
 

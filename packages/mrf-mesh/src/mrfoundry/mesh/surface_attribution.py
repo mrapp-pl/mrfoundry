@@ -298,8 +298,8 @@ class SurfaceAttribution:
         unattributed_area_m2: Casting surface area with no labeled voxel among the 27
             voxels around it.
         unattributed_without_metal_m2: The part of it with no metal on either side: the faces of
-            a part that is turned inside out and of a void outside its body. No voxel grid, however
-            fine, has metal there.
+            a part that is turned inside out, of a void that reaches the outside of its body, and of
+            a second body in two voids that overlap. No voxel grid, however fine, has metal there.
         total_area_m2: Area of the surface mesh (the sum of all the above and the
             internal area).
         internal_area_m2: Area of the surface mesh that is not on the boundary of the

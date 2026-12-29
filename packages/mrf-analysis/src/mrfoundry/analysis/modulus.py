@@ -115,10 +115,13 @@ Warnings (rule 11)
   bodies overlap, whatever its spacing. ``V`` then misses metal as well, so the modulus can be
   too large or too small; the warning says so and asks to repair the orientation, not for a
   finer spacing (:data:`MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY`, issue #2571).
-  Where a part is turned inside out, one void lies in another or a void reaches out of its body,
-  there is no metal on either side of the surface. When the rest of ``U`` alone is within the
-  tolerance for the region, the warning says that instead of asking for a finer spacing
-  (:data:`MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY`, issue #2751).
+  Where a part is turned inside out, a second body has a face in two voids that overlap, or a void
+  reaches the outside of its body, there is no metal on either side of the surface. When the rest of
+  ``U`` alone is within the tolerance for the region, the warning says that instead of asking for a
+  finer spacing
+  (:data:`MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY`, issue #2751). Otherwise ``U`` in the
+  interval and in the warning is that rest, which a finer grid can bring back, and a second warning
+  gives the surface without metal when it is above the tolerance too.
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
@@ -344,8 +347,10 @@ tells which one holds without its text."""
 
 MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: Final = "modulus_unattributed_surface_without_metal"
 """Quantity of the same warning, with the same value, when the missing surface has no metal on
-either side (a part that is turned inside out, or a void that reaches out of its body),
-apart from a share within the tolerance. A finer grid does not change it."""
+either side (a part that is turned inside out, a face of a second body in two voids that overlap,
+or a void that reaches the outside of its body), apart from a share within
+the tolerance. A finer grid does not change it. It is also given beside the first warning, then with
+the share of the surface without metal alone."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
@@ -726,11 +731,11 @@ def _region_result(
             warnings.append(warning)
     if volumes.fallback is not None:
         warnings.append(_counted_volume_warning(volumes.fallback))
-    surface_warning = _unattributed_surface_warning(
-        region, modulus, cooling, attribution, volumes, finer_possible
+    warnings.extend(
+        _unattributed_surface_warnings(
+            region, modulus, cooling, attribution, volumes, finer_possible
+        )
     )
-    if surface_warning is not None:
-        warnings.append(surface_warning)
     return RegionModulus(
         region=region,
         modulus_m=modulus,
@@ -765,22 +770,22 @@ def _counted_volume_warning(reason: VolumeFallback) -> RuleWarning:
     )
 
 
-def _unattributed_surface_warning(
+def _unattributed_surface_warnings(
     region: int,
     modulus_m: float | None,
     cooling_area_m2: float,
     attribution: SurfaceAttribution,
     volumes: VolumeAttribution,
     finer_possible: bool,
-) -> RuleWarning | None:
-    """The warning that cooling surface of the region may be missing (module docstring,
-    "Warnings"), or ``None``."""
+) -> list[RuleWarning]:
+    """The warnings that cooling surface of the region may be missing (module docstring,
+    "Warnings"): none, one, or one for each of two causes."""
     unattributed = attribution.unattributed_area_m2
     share = attribution.unattributed_fraction
     if modulus_m is not None:
         share = unattributed / (cooling_area_m2 + unattributed)
     if share <= UNRESOLVED_SURFACE_TOLERANCE:
-        return None
+        return []
     share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
     allowed = f"(at most {UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed)"
     valid_range = ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1")
@@ -790,18 +795,21 @@ def _unattributed_surface_warning(
             if modulus_m is None
             else f"up to {share_text} of the cooling surface of region {region}"
         )
-        return RuleWarning(
-            code=WarningCode.OUT_OF_RANGE,
-            quantity=MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
-            value=share,
-            valid_range=valid_range,
-            message=(
-                f"the modulus is unreliable: {surface} has no voxel of a region within one voxel "
-                f"{allowed} and is not counted; the triangles of the model are not consistently "
-                "oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, "
-                "and the modulus can be too large or too small; repair the orientation in CAD"
-            ),
-        )
+        return [
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+                value=share,
+                valid_range=valid_range,
+                message=(
+                    f"the modulus is unreliable: {surface} has no voxel of a region within one "
+                    f"voxel {allowed} and is not counted; the triangles of the model are not "
+                    "consistently oriented, so the voxel grid is empty where bodies overlap, "
+                    "whatever its spacing, and the modulus can be too large or too small; repair "
+                    "the orientation in CAD"
+                ),
+            )
+        ]
     # The share again, without the surface that has no metal on either side: a large part that is
     # turned inside out must not hide a wall that is missing from a small zone.
     without_metal = attribution.unattributed_without_metal_m2
@@ -811,25 +819,10 @@ def _unattributed_surface_warning(
         if modulus_m is None
         else cooling_area_m2 + recoverable
     )
+    total = attribution.casting_area_m2 if modulus_m is None else cooling_area_m2 + unattributed
     if recoverable <= UNRESOLVED_SURFACE_TOLERANCE * cooling:
-        surface = (
-            f"{share_text} of the casting surface"
-            if modulus_m is None
-            else f"up to {share_text} of the cooling surface of region {region}"
-        )
-        return RuleWarning(
-            code=WarningCode.OUT_OF_RANGE,
-            quantity=MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
-            value=share,
-            valid_range=valid_range,
-            message=(
-                f"{surface} has no voxel of a region within one voxel {allowed} and is not "
-                f"counted; apart from at most {UNRESOLVED_SURFACE_TOLERANCE:.0%}, it has no metal "
-                "on either side, whatever the voxel spacing: a part of the model is turned inside "
-                "out, or a void reaches out of its body; the modulus is wrong where a part is "
-                "turned inside out: repair such a part in CAD"
-            ),
-        )
+        return [_without_metal_warning(region, modulus_m, share)]
+    without_metal_share = without_metal / total
     # Only this part can come back on a finer grid, and only this part cools the casting.
     share = recoverable / cooling
     share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
@@ -849,12 +842,40 @@ def _unattributed_surface_warning(
                 for value in (modulus_m * (1.0 - share), modulus_m)
             )
             text += f", so the modulus lies between V/(A+U) = {low} mm and V/A = {high} mm"
+    warnings = [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+            value=share,
+            valid_range=valid_range,
+            message=f"{text}; {_finer_advice(finer_possible)}",
+        )
+    ]
+    if without_metal_share > UNRESOLVED_SURFACE_TOLERANCE:
+        warnings.append(_without_metal_warning(region, modulus_m, without_metal_share))
+    return warnings
+
+
+def _without_metal_warning(region: int, modulus_m: float | None, share: float) -> RuleWarning:
+    share_text = percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)
+    surface = (
+        f"{share_text} of the casting surface"
+        if modulus_m is None
+        else f"up to {share_text} of the cooling surface of region {region}"
+    )
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
-        quantity=MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        quantity=MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
         value=share,
-        valid_range=valid_range,
-        message=f"{text}; {_finer_advice(finer_possible)}",
+        valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
+        message=(
+            f"{surface} has no voxel of a region within one voxel (at most "
+            f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed) and is not counted; apart from at most "
+            f"{UNRESOLVED_SURFACE_TOLERANCE:.0%}, it has no metal on either side, whatever the "
+            "voxel spacing: a part of the model is turned inside out, voids overlap, or a void "
+            "reaches the outside of its body; the modulus is wrong where a part is turned inside "
+            "out: repair such a part in CAD"
+        ),
     )
 
 
