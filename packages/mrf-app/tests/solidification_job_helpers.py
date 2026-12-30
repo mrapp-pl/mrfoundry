@@ -124,6 +124,43 @@ def fail_in_the_sheet(
     return job(report, *args)
 
 
+def refuse_new_folders(error_number: int, *, after: str | None = None) -> Callable[..., None]:
+    """A ``Path.mkdir`` for which no folder of a save can be made.
+
+    So a folder looks whose permission is missing or whose disk is read-only, also for root and on
+    Windows. With ``after`` it is so only once that file exists.
+    """
+    mkdir = Path.mkdir
+
+    def refuse(path: Path, *args: Any, **kwargs: Any) -> None:
+        if path.name.startswith(".mrf-") and (after is None or os.path.exists(after)):
+            raise OSError(error_number, os.strerror(error_number), str(path))
+        mkdir(path, *args, **kwargs)
+
+    return refuse
+
+
+def with_refused_folders(
+    report: JobReport, job: Callable[..., Any], error_number: int, after: str | None, *args: Any
+) -> Any:
+    setattr(Path, "mkdir", refuse_new_folders(error_number, after=after))  # noqa: B010
+    return job(report, *args)
+
+
+def refuse_the_save(
+    report: JobReport, job: Callable[..., Any], error_number: int, folder_too: bool, *args: Any
+) -> Any:
+    """Fail an overwriting save, and if asked for refuse the folder from then on, too."""
+
+    def fail(run: Any, path: Any) -> None:
+        if folder_too:
+            setattr(Path, "mkdir", refuse_new_folders(error_number))  # noqa: B010
+        raise OSError(error_number, os.strerror(error_number), str(path))
+
+    setattr(solidification_job, "save_solidification_run", fail)  # noqa: B010
+    return job(report, *args)
+
+
 def lose_the_network_in_the_save(report: JobReport, job: Callable[..., Any], *args: Any) -> Any:
     """Fail the save, after which no path can be resolved, as on Windows without the network."""
 

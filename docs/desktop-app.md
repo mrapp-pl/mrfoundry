@@ -485,9 +485,12 @@ project: the result is only in the results file." [Solidification simulation](us
   The button is disabled without a result, while the app calculates, and when no sheet could be made; the
   window then gives the reason. The sheet never replaces a project, a file that the run read, its results file
   or a file in the folders of the profile and the public materials.
-- **Missing files.** If the folder for the results file does not exist, before the start or at the end of
+- **Missing files and folders without access.** If the folder for the results file does not exist, before the start or at the end of
   the run, where the summary is still shown, the window says "The folder \<folder>, chosen for the results file, was not found. Create the
-  folder or choose another results file, then start the simulation." If the project file is gone, it says
+  folder or choose another results file, then start the simulation." If that folder cannot be written, it says
+  "The results file cannot be written to the folder \<folder>: there is no write permission, or the disk is
+  read-only. Choose another results file, then start the simulation." The message goes when you choose
+  another results file. If the project file is gone, it says
   "The project \<file> was not found. It may have been moved, renamed or deleted. Put the file back, or
   open the project from its new place, then estimate again."
 

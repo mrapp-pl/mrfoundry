@@ -2,6 +2,7 @@
 
 :func:`preview_lines` tells what is known before a run, :func:`outcome_lines` what came out of it,
 :func:`error_message` why there is no result and :func:`error_detail` the English reason.
+:func:`is_about_results_place` tells whether another results file can help.
 :func:`sheet_error_reason` and :func:`sheet_failure_lines` are about the sheet of a run. They stand
 next to :mod:`mrfoundry.app.solidification_texts`, which has the lines with the numbers of the
 estimate, the progress and the summary, and need no widget.
@@ -15,7 +16,9 @@ only.
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -38,6 +41,7 @@ from mrfoundry.app.solidification_job import (
     InputsChangedError,
     ProjectMissingError,
     ResultsFolderMissingError,
+    ResultsFolderNotWritableError,
     ResultsNotSavedError,
     SolidificationOutcome,
 )
@@ -73,6 +77,7 @@ from mrfoundry.workflow import STAGE_RESULTS_FILE, BodyRole, format_megabytes
 __all__ = [
     "error_detail",
     "error_message",
+    "is_about_results_place",
     "outcome_lines",
     "preview_lines",
     "run_stage_text",
@@ -89,6 +94,9 @@ _KNOWN_VALUE_ERRORS = (ModelImportError, OpenSurfaceError, NegativeMaterialError
 _RESULTS_PLACE = "the results file "
 """Start of the message of every place that ``solidification_job`` refuses for the results file;
 the class of the error does not tell them from inputs that cannot be used."""
+
+_MODEL_OF_BODY = "differ from the model of "
+"""In the message of a file that is refused because it is the model of a body of the run."""
 
 
 _BETWEEN_LAYERS = ("in the loaded layers", "the public layer")
@@ -660,6 +668,25 @@ def _is_about_public_materials(
     )
 
 
+def is_about_results_place(error: BaseException, results: Path) -> bool:
+    """Whether a run was refused because of ``results``, the place for its file.
+
+    ``False`` for an error about the inputs, and for :class:`ResultsNotSavedError`: that run has
+    a result.
+    """
+    if isinstance(error, (ResultsFolderMissingError, ResultsFolderNotWritableError)):
+        return True
+    if type(error) is ValueError:
+        return str(error).startswith(_RESULTS_PLACE)
+    if not isinstance(error, OSError) or error.filename is None:
+        return False
+    # The other errors about the place name the file or, where a link is resolved, its folder.
+    places = {str(results), str(results.parent)}
+    with contextlib.suppress(OSError):  # some network errors
+        places.add(str(Path(os.path.realpath(results)).parent))
+    return str(error.filename) in places
+
+
 def _reason(error: BaseException, decimal_point: str) -> str:
     if isinstance(error, InputsChangedError):
         return QCoreApplication.translate(
@@ -677,6 +704,13 @@ def _reason(error: BaseException, decimal_point: str) -> str:
             "SolidificationDialog",
             "The folder {folder}, chosen for the results file, was not found. Create the folder "
             "or choose another results file, then start the simulation.",
+        ).format(folder=_folder_name(Path(error.filename)))
+    if isinstance(error, ResultsFolderNotWritableError):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The results file cannot be written to the folder {folder}: there is no write "
+            "permission, or the disk is read-only. Choose another results file, then start the "
+            "simulation.",
         ).format(folder=_folder_name(Path(error.filename)))
     if isinstance(error, SolidificationInputFileError):
         return QCoreApplication.translate(
@@ -713,6 +747,11 @@ def _reason(error: BaseException, decimal_point: str) -> str:
             "casting, and spacing_m and sand_thickness_m, both in meters, in the input file.",
         )
     if type(error) is ValueError and str(error).startswith(_RESULTS_PLACE):
+        if _MODEL_OF_BODY in str(error):
+            return QCoreApplication.translate(
+                "SolidificationDialog",
+                "The results file must not replace the model of a body. Choose another one.",
+            )
         return QCoreApplication.translate(
             "SolidificationDialog",
             "The results file cannot be written there. Choose another one. The reason is below.",
@@ -773,6 +812,10 @@ def sheet_error_reason(error: Exception) -> str:
     if isinstance(error, FileNotFoundError):  # the sheet itself need not exist
         return QCoreApplication.translate(
             "SolidificationDialog", "The folder was not found. Choose another one."
+        )
+    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        return QCoreApplication.translate(
+            "SolidificationDialog", "There is not enough free disk space for the sheet."
         )
     if type(error) is not ValueError:
         return describe_error(error)
