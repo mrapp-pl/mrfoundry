@@ -23,6 +23,14 @@ A wheel with 12 hot spots by design, in 4 orientations: 12, 1, 1, 1 on main, 12 
 **Costs after a second grid**
 
 - `mrf hot-spots` takes longer: 23 s instead of 1.4 s for an invented bracket. A profile shows no single cause.
+- `mrf analyze` and `mrf hot-spots` together on three more invented castings that get the second grid (measured by another agent on a88c325c with #3211 and #3228 on top, 4 CPUs, nothing else running, mean of 2 runs). TODO: leave this table out if #3228 is not merged; without the two PRs the times are 29.0, 26.9 and 32.0 s.
+
+  | | main | this PR | Peak memory, main | Peak memory, this PR | Voxel edge |
+  |---|---:|---:|---:|---:|---|
+  | Block | 1.8 s | 20.4 s | 0.16 to 0.17 GB | 1.76 GB | 3.1 to 3.2 → 0.19 mm |
+  | Shaft | 2.2 s | 20.4 s | 0.16 to 0.17 GB | 1.62 GB | 2.0 → 0.23 mm |
+  | Flange | 2.1 s | 22.6 s | 0.16 to 0.17 GB | 1.65 GB | 4.0 to 4.2 → 0.28 mm |
+
 - `--convergence` exceeds the limit of 100 million cells and says so (28 of the 480 runs, 70 on main).
 - If Python runs out of memory in the second pass, the first result stays, with a new warning. If the operating system ends the process, there is no result, as before.
 
