@@ -4,6 +4,8 @@ A voxel spacing smaller than the gap keeps the bodies apart, but in a large mode
 cells than the limit. The Distance field panel and ``mrf analyze`` then must not advise it.
 """
 
+import argparse
+import io
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,6 +15,7 @@ import pytest
 import trimesh
 
 from mrfoundry.app import cli
+from mrfoundry.app.cli_analysis import _print_analysis_notes
 from mrfoundry.app.near_bodies_advice import gap_spacing_exceeds_cell_limit
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid, layout_voxel_grid
@@ -25,7 +28,7 @@ from mrfoundry.mesh.near_bodies import (
     near_bodies_warning,
 )
 from mrfoundry.mesh.voxel_grid import VoxelGrid
-from mrfoundry.project import AnalysisWarning
+from mrfoundry.project import AnalysisWarning, load_project
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -48,10 +51,10 @@ _CELL_LIMIT = {
     "pl": "Limit liczby komórek nie pozwala na mniejszy rozmiar woksela.",
 }
 _HINT = "hint: separate bodies nearly touch; if they belong together, close the gap and merge them "
-_HINT_FINER = (
-    "in CAD; otherwise give a voxel spacing smaller than the narrowest gap with --spacing-mm "
-    "(the thinnest wall does not change this)"
+_HINT_FINER_WITHOUT_SPACING = (
+    "in CAD; otherwise give a voxel spacing smaller than the narrowest gap with --spacing-mm"
 )
+_HINT_FINER = f"{_HINT_FINER_WITHOUT_SPACING} (the thinnest wall does not change this)"
 _HINT_NO_SPACING = (
     "in CAD; if the gap is meant, no voxel spacing within the cell limit is sure to keep the "
     "bodies apart: close the gap, or accept that the grid joins the bodies"
@@ -136,6 +139,30 @@ def test_the_hint_advises_only_a_spacing_within_the_cell_limit(
     assert ("voxel edges smaller than the narrowest one" in warning) is fits
     assert (GAP_SPACING_NOT_POSSIBLE in warning) is not fits
     assert hint == _HINT + (_HINT_FINER if fits else _HINT_NO_SPACING)
+
+
+def test_the_hint_rules_the_thinnest_wall_out_only_next_to_a_given_spacing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #3236: without ``--spacing-mm`` the thinnest wall sets the spacing of the grid."""
+    stl, project = tmp_path / "plate.stl", tmp_path / "plate.mrcast"
+    _plate_with_risers_mm(2.0).export(stl, file_type="stl")
+    assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(project)]) == cli.EXIT_OK
+
+    # A thinner wall keeps the bodies apart that a thicker one joins.
+    for wall_mm, counts in (("30", "2 joined by the grid, 0"), ("6", "0 joined by the grid, 2")):
+        capsys.readouterr()
+        given = ["--thinnest-wall-mm", wall_mm, "--no-field"]
+        assert cli.main(["analyze", str(project), *given]) == cli.EXIT_OK
+        assert f"nearly touch, 2 pairs ({counts} kept apart)" in capsys.readouterr().err
+
+    assert cli.main(["analyze", str(project), "--spacing-mm", "4", "--no-field"]) == cli.EXIT_OK
+    assert capsys.readouterr().err.splitlines()[-1] == _HINT + _HINT_FINER
+    # The same record, printed as if the program had chosen the spacing.
+    record = load_project(project).project.analyses[-1]
+    err = io.StringIO()
+    _print_analysis_notes(record, err, argparse.Namespace(spacing_mm=None))
+    assert err.getvalue().splitlines()[-1] == _HINT + _HINT_FINER_WITHOUT_SPACING
 
 
 def _message(*gaps_m: float) -> str:

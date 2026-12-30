@@ -851,11 +851,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
   solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
-  helps; giving the thinnest wall does not. Next to a slot in one body the distances are measured to
-  the faces of the slot and are right. Bodies that touch on a curved face can give this warning too,
-  because their surface meshes leave narrow slits between them: merge them in CAD. A gap between two
-  separate bodies is not counted in N. It gives the warning "Separate bodies of the casting model
-  nearly touch ..." instead.
+  helps. If you give a voxel spacing, the thinnest wall does not change the grid. If you do not, the
+  thinnest wall sets the spacing, so another value can close or open the gap; still, enter only the
+  real thickness, and give a voxel spacing if the grid has to be finer. Next to a slot in
+  one body the distances are measured to the faces of the slot and are right. Bodies that touch on a
+  curved face can give this warning too, because their surface meshes leave narrow slits between
+  them: merge them in CAD. A gap between two separate bodies is not counted in N. It gives the
+  warning "Separate bodies of the casting model nearly touch ..." instead.
 - "Bodies of the model that touch or overlap meet in a sharp notch or leave slits between them,
   narrower than one voxel diagonal (D mm) ..." The distances of the whole casting, also far from the
   notch, are then measured to voxel centers outside it and not to its surface. They can be too large
