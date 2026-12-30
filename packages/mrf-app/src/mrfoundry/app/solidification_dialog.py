@@ -44,6 +44,12 @@ estimated, because the run would refuse it. The result stays, as it can be hours
 window says when the project would not give the same one any more. Both are compared with what the
 job read and not with what the main window held then: another program can have changed the file.
 
+**A change of the input file by another program** is looked for when the user presses "Edit
+file...", "Estimate" or "Start simulation", before any question, and not in between: the file can be
+on a slow network drive. The estimate goes when the content of the file is another one, as the run
+would refuse it; the result stays, and the window says so when the file has other inputs. A new
+comment does not make the result older.
+
 **The sheet of a run** can only be made right after it, because a results file does not hold all
 that the sheet shows. So the outcome has it, and it can be saved as long as the window shows the
 result; the message says that it cannot be made later. The window asks about an unsaved sheet only
@@ -113,6 +119,7 @@ from mrfoundry.app.solidification_dialog_texts import (
     sheet_failure_lines,
 )
 from mrfoundry.app.solidification_input_file import (
+    SolidificationInputFile,
     SolidificationInputFileError,
     read_solidification_input_file,
 )
@@ -227,11 +234,14 @@ class SolidificationDialog(QWidget):
         self._estimate_is_old = False
         self._threads_changed = False
         self._inputs_changed = False
+        """The form has saved the input file since the estimate."""
+        self._inputs_changed_outside = False
+        """Another program has changed the input file since the estimate."""
         self._public_is_empty = False
         self._outcome: SolidificationOutcome | None = None
         self._calculated: SimulatedCasting | None = None
-        self._calculated_inputs: str | None = None
-        """The hash of the input file of the last run."""
+        self._calculated_inputs: SolidificationInputFile | None = None
+        """The content of the input file of the last run."""
         self._run_estimate: SolidificationEstimate | None = None
         """The estimate of the last run, also when the window has dropped it since."""
         self._sheet_file: Path | None = None
@@ -486,6 +496,7 @@ class SolidificationDialog(QWidget):
         self._estimate_is_old = False
         self._threads_changed = False
         self._inputs_changed = False
+        self._inputs_changed_outside = False
 
     def _clear_result(self) -> None:
         self._outcome = None
@@ -538,6 +549,7 @@ class SolidificationDialog(QWidget):
         path = self._inputs
         if path is None or self.is_busy:
             return
+        self._look_for_changed_inputs()
         form = self._form()
         if self._form_has_newer_inputs():
             self._form_project = self._files_project
@@ -550,7 +562,9 @@ class SolidificationDialog(QWidget):
             log_error(_log, "cannot open the input file in the form", error)
             self._show_unreadable(path, error)
             return
-        if self._open_in_form(lambda: form.open_file(path)):
+        is_open = self._open_in_form(lambda: form.open_file(path))
+        self._look_for_changed_inputs()  # again: the form has read the file after its question
+        if is_open:
             self._show_form(form)
 
     def _open_in_form(self, open_inputs: Callable[[], bool]) -> bool:
@@ -617,10 +631,43 @@ class SolidificationDialog(QWidget):
             self._preview = None
             self._inputs_changed = True
         if self._has_result:
-            self._result_has_old_inputs = _file_hash(path) != self._calculated_inputs
+            self._compare_result_with_inputs()
         else:
             self._clear_result()  # an error can be about what was changed
         self._update()
+
+    def _look_for_changed_inputs(self) -> None:
+        """Find out whether another program has changed the input file, and show it.
+
+        Drops an estimate of another content, also when the file cannot be read now: the run would
+        refuse both. An open form then shows the inputs that the file has.
+        """
+        if self._inputs is None or self.is_busy:
+            return
+        self._compare_result_with_inputs()
+        if self._preview is not None and (
+            _file_hash(self._inputs) != self._estimated_inputs_hash(self._preview)
+        ):
+            self._preview = None
+            self._inputs_changed_outside = True
+            self._update_open_form()
+        self._update()  # a question can come next
+
+    def _compare_result_with_inputs(self) -> None:
+        """Note whether the input file has other inputs than those of the result.
+
+        A file that cannot be found or opened tells nothing about them, so the note stays as it is.
+        """
+        if self._inputs is None or self._calculated_inputs is None:
+            return
+        if _file_hash(self._inputs) is None:
+            return
+        try:
+            now = read_solidification_input_file(self._inputs.absolute())
+        except SolidificationInputFileError:
+            self._result_has_old_inputs = True  # the run has read it without an error
+        else:
+            self._result_has_old_inputs = now != self._calculated_inputs
 
     def close_input_form(self) -> bool:
         """Get ready for the end of the owner; return whether nothing is left to be saved.
@@ -722,6 +769,7 @@ class SolidificationDialog(QWidget):
         return False
 
     def _start_estimate(self) -> bool:
+        self._look_for_changed_inputs()  # the result stays when a question is answered with No
         if not self.can_estimate or not self._may_drop_sheet():
             return False
         if not self.can_estimate:  # the main window went on while the question was open
@@ -748,6 +796,8 @@ class SolidificationDialog(QWidget):
         return False
 
     def _start_run(self) -> bool:
+        # First: an estimate that is too old costs neither an answer nor the result.
+        self._look_for_changed_inputs()
         # Another copy of the program can have stored a number without a call of set_state().
         self._drop_estimate_of_other_threads(self._threads().threads)
         if not self.can_start:
@@ -766,7 +816,8 @@ class SolidificationDialog(QWidget):
                 return False
         if not self.can_start:  # the main window went on while a question was open
             return False
-        # Again: the number can have changed while a question was open.
+        # Again: the file and the number can have changed while a question was open.
+        self._look_for_changed_inputs()
         self._drop_estimate_of_other_threads(self._threads_of_job())
         if not self.can_start:
             return False
@@ -774,7 +825,7 @@ class SolidificationDialog(QWidget):
         self._clear_result()
         self._run_estimate = self._preview.estimate
         self._calculated = self._preview.casting  # the run refuses a file with another one
-        self._calculated_inputs = self._estimated_inputs_hash(self._preview)
+        self._calculated_inputs = self._preview.given  # the same goes for the input file
         self._begin(
             solidification_run_job(
                 self._preview.estimate,
@@ -788,8 +839,9 @@ class SolidificationDialog(QWidget):
 
     def _estimated_inputs_hash(self, preview: SolidificationPreview) -> str | None:
         """The hash of the input file that ``preview`` was made from."""
-        hashes = preview.estimate.hashes
-        return next((content for path, content in hashes if path == self._inputs), None)
+        estimate = preview.estimate
+        inputs = estimate.request.inputs
+        return next((content for path, content in estimate.hashes if path == inputs), None)
 
     def _update_open_form(self) -> None:
         """Let an open form of the input file show the inputs of the estimate, else of the file.
@@ -1261,6 +1313,13 @@ class SolidificationDialog(QWidget):
                         "The input file was saved after the estimate. Estimate again before you "
                         "start."
                     )
+                )
+            elif self._inputs_changed_outside:
+                assert self._inputs is not None  # checked above
+                texts.append(
+                    self.tr(
+                        "{file} was changed after the estimate. Estimate again before you start."
+                    ).format(file=self._inputs.name)
                 )
             elif self._threads_changed:
                 texts.append(

@@ -48,6 +48,14 @@ _RESULT_IS_OLDER = {
     "en": "The input file was changed after this simulation.",
     "pl": "Plik danych został zmieniony po tej symulacji.",
 }
+_CHANGED_OUTSIDE = {
+    "en": "in.toml was changed after the estimate. Estimate again before you start.",
+    "pl": "in.toml: zawartość zmieniła się po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.",
+}
+_SHEET_IS_OLDER = {
+    "en": "The sheet of this simulation does not show the change either.",
+    "pl": "Karta tej symulacji również nie pokazuje tej zmiany.",
+}
 _SPACING_AFTER_MM = "11"
 """FICTITIOUS. The voxel size that another program writes to the input file."""
 _CHANGED_AGAIN = {
@@ -766,13 +774,215 @@ def test_a_change_during_the_estimate_is_named_and_not_shown(
     assert bench.inputs.read_bytes() == content
 
 
-def test_a_run_refused_for_a_changed_file_shows_the_new_inputs(
+def _run(qapp: QApplication, dialog: SolidificationDialog, bench: Any) -> str:
+    """Estimate and run the chosen input file; return the summary."""
+    _estimate(qapp, dialog)
+    dialog._results = bench.results
+    dialog.start_button.click()
+    _end(qapp, dialog)
+    assert dialog._written == bench.results
+    return str(dialog.details_text.toPlainText())
+
+
+def _check_older_result(dialog: SolidificationDialog, language: str, summary: str) -> None:
+    """The result is there with its notes, and only a new estimate can start."""
+    lines = dialog.message_label.text().splitlines()
+    assert lines[2].startswith(_RESULT_IS_OLDER[language])
+    assert lines[3:] == [_SHEET_IS_OLDER[language], _CHANGED_OUTSIDE[language]]
+    assert dialog.details_text.toPlainText() == summary
+    assert dialog.show_results_button.isEnabled()
+    assert dialog.save_sheet_button.isEnabled()
+    assert dialog.estimate_button.isEnabled()
+    assert not dialog.start_button.isEnabled()
+
+
+@pytest.mark.parametrize("press", ["edit", "start"])
+def test_a_file_changed_outside_after_the_run_makes_the_result_older(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    language: str,
+    press: str,
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    summary = _run(qapp, dialog, bench)
+    outcome, content = dialog._outcome, bench.results.read_bytes()
+    before = bench.inputs.read_text("utf-8")
+    _change_outside(bench)
+
+    if press == "edit":
+        dialog.edit_inputs_button.click()
+        assert dialog._input_form is not None
+        assert dialog._input_form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    else:
+        dialog.start_button.click()
+
+    assert not dialog.is_busy
+    assert answers.questions == []  # the results file is there, and would have been replaced
+    assert dialog._outcome is outcome
+    assert bench.results.read_bytes() == content
+    _check_older_result(dialog, language, summary)
+
+    bench.write(before)
+    dialog.edit_inputs_button.click()
+    assert _RESULT_IS_OLDER[language] not in dialog.message_label.text()
+    _estimate(qapp, dialog)
+    assert _CHANGED_OUTSIDE[language] not in dialog.message_label.text()
+
+
+def test_a_file_with_its_former_content_gives_no_note(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    _run(qapp, dialog, bench)
+    message, before = dialog.message_label.text(), bench.inputs.read_text("utf-8")
+    _change_outside(bench)
+    bench.write(before)
+
+    dialog.edit_inputs_button.click()
+
+    assert dialog.message_label.text() == message
+    assert dialog.can_start
+
+
+def test_a_new_comment_does_not_make_the_result_older(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    _run(qapp, dialog, bench)
+    bench.write("# FICTITIOUS\n" + bench.inputs.read_text("utf-8"))
+
+    dialog.start_button.click()
+
+    assert not dialog.is_busy
+    assert dialog._outcome is not None
+    assert _RESULT_IS_OLDER[language] not in dialog.message_label.text()
+    assert _CHANGED_OUTSIDE[language] in dialog.message_label.text()  # as the run would say
+    assert not dialog.can_start
+
+
+@pytest.mark.parametrize("damage", ["not valid", "gone"])
+def test_a_file_that_cannot_be_read_any_more_keeps_the_result(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    language: str,
+    damage: str,
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    summary = _run(qapp, dialog, bench)
+    if damage == "gone":
+        bench.inputs.unlink()
+    else:
+        bench.write("spacing_m = ")
+
+    dialog.edit_inputs_button.click()
+
+    ((_title, text),) = answers.messages
+    assert text.startswith(_UNREADABLE[language])
+    assert dialog.details_text.toPlainText() == summary
+    is_older = _RESULT_IS_OLDER[language] in dialog.message_label.text()
+    assert is_older == (damage == "not valid")  # a file that is gone has no other inputs
+    assert _CHANGED_OUTSIDE[language] in dialog.message_label.text()
+    assert not dialog.can_start
+
+
+@pytest.mark.parametrize("answer", ["No", "Yes"])
+def test_a_change_is_named_before_the_question_about_the_sheet(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    language: str,
+    answer: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    summary = _run(qapp, dialog, bench)
+    bench.results.unlink()  # the sheet is all that is left
+    _change_outside(bench)
+    dialog.start_button.click()
+    assert answers.questions == []
+    dialog._result_has_old_inputs = dialog._inputs_changed_outside = False
+    may_drop = dialog._may_drop_sheet
+    shown: list[str] = []
+
+    def ask() -> bool:
+        shown.append(dialog.message_label.text())
+        return may_drop()
+
+    monkeypatch.setattr(dialog, "_may_drop_sheet", ask)
+    answers.answer = answer
+
+    dialog.estimate_button.click()
+
+    assert len(answers.questions) == 1
+    assert _RESULT_IS_OLDER[language] in shown[0]
+    assert dialog.is_busy == (answer == "Yes")
+    if answer == "No":
+        assert dialog.details_text.toPlainText() == summary
+        assert _RESULT_IS_OLDER[language] in dialog.message_label.text()
+    _end(qapp, dialog)
+
+
+def test_a_change_during_the_question_keeps_the_result(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    language: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    summary = _run(qapp, dialog, bench)
+
+    def change(_results: Path) -> bool:
+        _change_outside(bench)
+        return True
+
+    monkeypatch.setattr(dialog, "_may_replace", change)
+
+    dialog.start_button.click()
+
+    assert not dialog.is_busy
+    _check_older_result(dialog, language, summary)
+
+
+def test_a_start_refused_for_a_changed_file_shows_the_new_inputs_in_the_form(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str
 ) -> None:
     form = _edit(dialog, bench)
     _estimate(qapp, dialog)
     _change_outside(bench)
+
+    dialog.start_button.click()  # asks for no results file, although none is chosen
+
+    assert not dialog.is_busy
+    assert dialog.message_label.text() == _CHANGED_OUTSIDE[language]
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _CHANGED_AGAIN[language] not in form.status_label.text()
+
+
+def test_a_run_refused_for_a_changed_file_shows_the_new_inputs(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    language: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.app import solidification_dialog
+
+    form = _edit(dialog, bench)
+    _estimate(qapp, dialog)
     dialog._results = bench.results
+    make = solidification_dialog.solidification_run_job
+
+    def make_after_change(*args: Any, **kwargs: Any) -> Any:
+        _change_outside(bench)  # after the window has compared the file
+        return make(*args, **kwargs)
+
+    monkeypatch.setattr(solidification_dialog, "solidification_run_job", make_after_change)
 
     dialog.start_button.click()
     assert form.form.spacing.edit.text() == _SPACING_MM[language]  # those of the estimate
