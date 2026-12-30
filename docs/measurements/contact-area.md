@@ -20,7 +20,8 @@ measures the times before and after. How the factor is made:
 - **Before, a finer grid did not help.** The error went to a limit that depends on h, -20 % for the ball at h = 100.
 - **After, the error shrinks with the voxels** and is about as large as on walls along the grid.
 - **On coarse grids some times get worse**, see [below](#what-gets-worse).
-- **The pose of a casting in the grid still changes its time by several percent**, see
+- **Two more complex castings gain little at the usual voxel sizes**: the typical error (root mean square of 22 runs)
+  falls from 3.1 to 2.6 %. The pose of a casting in the grid still changes its time by several percent, see
   [below](#how-much-the-pose-still-matters).
 
 ## Errors before and after
@@ -134,6 +135,12 @@ In brackets: how far the volume of the metal cells is from the true one.
 | 30 about x, 20 about z | -2.9 -> +3.3 (-0.1) | -3.3 -> +2.6 (-0.1) |
 | 77 about (1, 2, 3) | -3.3 -> +2.7 (-0.1) | -4.0 -> +1.9 (-0.1) |
 
+- **The gain at these voxel sizes is small.** In the 22 runs at 2.5 and 1.67 mm the typical error (root mean square)
+  falls from 3.1 to 2.6 %, and the mean error goes from -2.0 to +1.5 %. In 8 of them the error gets larger. The error of
+  the metal in the grid stays, and before it was hidden in part by the error of the area.
+- **The reason for the factors is another one: without them a finer grid does not help.** The bracket turned 30 degrees
+  about x and 20 about z has an error of -4.0, -4.0 and -4.2 % at 2.5, 1.67 and 1.25 mm without the factors, and of
+  +1.1, +1.1 and +0.8 % with them.
 - **The pose still changes the time by several percent**, also with the factors. From the lowest to the highest
   pose it is 8 points for the bracket and 5 for the housing at 2.5 mm (before: 6 and 1), and 5 and 2 points at 1.67 mm
   (before: 8 and 6).
@@ -143,7 +150,9 @@ In brackets: how far the volume of the metal cells is from the true one.
   time depends on the wall where the metal freezes last.
 - **In poses where no wall fits the grid** the volume is right and only the area error is left. There the bracket stops 4
   to 5 % too early without the factors, on 1.67 mm as on 2.5 mm. With them it is 1 to 2 % too late. In the pose 30 about
-  x, 20 about z it is within 1 % at 1.25 mm (+0.8 %; without the factors -4.2 %).
+  x, 20 about z it is within 1 % at 1.25 mm.
+- **The oblique poses of the housing** are 2 to 3 % too late with the factors, more than the staircase explains. The
+  metal is right there, and the error falls with the voxel size. Its cause is not known.
 - **The smaller errors "before" in the other poses are chance**: a wall that is too thick or a coarse grid hides the area
   error.
 - The reference has an error of its own, since its walls lie along the grid at 1 mm. The bracket gives 249.3 s at 2 mm.
