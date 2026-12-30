@@ -734,10 +734,10 @@ top: not set`).
 
 A warning sign (⚠) after a modulus in the Project panel means that the modulus should not be used, or
 that a newer version of mrFOUNDRY computed it. For a newer version the tooltip of the modulus says to
-update mrFOUNDRY. Otherwise it gives the reason, which is a model in another size, an older modulus
-method, triangles that face the wrong way, or more than one of them; the notes below explain them. It
-also says what to do: run the analysis again, or show the current analysis that the project already
-holds.
+update mrFOUNDRY. The other reasons are a model in another size, an older modulus method and triangles
+that face the wrong way; the notes below explain them. For these the tooltip also says what to do: run
+the analysis again, or show the current analysis that the project already holds. It gives every reason
+that applies.
 
 The notes below ask for a new analysis only when the project holds no current one with a distance
 field. Otherwise they end differently and name it: "The analysis in row 1 of the Project panel

@@ -11,8 +11,8 @@ whole casting in millimeters (ADR 0005; an en dash for analyses stored before it
 lists for it (issue #2861). A modulus that a new analysis would correct, or that a newer version of
 the program stored, has a warning sign (:meth:`ProjectPanel.modulus_notices`). The columns are as
 wide as their headers and contents, and the panel as wide as the columns. The values come in meters
-from the stored
-:class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only (rule 1).
+from the stored :class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only
+(rule 1).
 A click on a row, or Enter on the selected row, asks the window to show that analysis's
 stored distance field; the arrow keys only move the selection, so moving through the list reads
 no field and opens no message.
@@ -567,7 +567,8 @@ class ProjectPanel(QDockWidget):
         newer = newer_modulus_version(record.modulus)
         if newer is not None:
             notices.append(self._newer_modulus_text(newer))
-        if predates_triangle_repair(record):
+        unturned = predates_triangle_repair(record)
+        if unturned:
             notices.append(
                 self.tr(
                     "Stored before the program turned triangles that face the wrong way at import; "
@@ -579,7 +580,7 @@ class ProjectPanel(QDockWidget):
                     "the modulus can be wrong. Run the analysis again."
                 )
             )
-        if instead and (size is not None or stored is not None or predates_triangle_repair(record)):
+        if instead and (size is not None or stored is not None or unturned):
             notices.append(instead)
         return notices
 

@@ -5437,6 +5437,18 @@ Powód, po angielsku: {reason}</translation>
         <translation>Nie znaleziono folderu {folder}, wybranego dla pliku wyników. Utwórz ten folder albo wybierz inny plik wyników, a potem rozpocznij symulację.</translation>
     </message>
     <message>
+        <source>The results file cannot be written to the folder {folder}: there is no write permission, or the disk is read-only. Choose another results file, then start the simulation.</source>
+        <translation>Pliku wyników nie można zapisać w folderze {folder}: brak uprawnień do zapisu albo dysk jest tylko do odczytu. Wybierz inny plik wyników, a potem rozpocznij symulację.</translation>
+    </message>
+    <message>
+        <source>The results file must not replace the model of a body. Choose another results file.</source>
+        <translation>Plik wyników nie może zastąpić modelu bryły. Wybierz inny plik wyników.</translation>
+    </message>
+    <message>
+        <source>There is not enough free disk space for the sheet.</source>
+        <translation>Na dysku jest za mało wolnego miejsca na kartę.</translation>
+    </message>
+    <message>
         <source>The input file cannot be used. The reason is below.</source>
         <translation>Nie można użyć pliku danych. Powód jest poniżej.</translation>
     </message>

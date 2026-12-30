@@ -485,11 +485,14 @@ project: the result is only in the results file." [Solidification simulation](us
   The button is disabled without a result, while the app calculates, and when no sheet could be made; the
   window then gives the reason. The sheet never replaces a project, a file that the run read, its results file
   or a file in the folders of the profile and the public materials.
-- **Missing files.** If the folder for the results file does not exist, before the start or at the end of
-  the run, where the summary is still shown, the window says "The folder \<folder>, chosen for the results file, was not found. Create the
-  folder or choose another results file, then start the simulation." If the project file is gone, it says
-  "The project \<file> was not found. It may have been moved, renamed or deleted. Put the file back, or
-  open the project from its new place, then estimate again."
+- **Missing files and folders without access.** If the folder for the results file does not exist, before the
+  start or at the end of the run, where the summary is still shown, the window says "The folder \<folder>,
+  chosen for the results file, was not found. Create the folder or choose another results file, then start the
+  simulation." If that folder cannot be written, it says "The results file cannot be written to the folder
+  \<folder>: there is no write permission, or the disk is read-only. Choose another results file, then start
+  the simulation." If the run was refused before its start, the message goes when you choose a results file in
+  another folder. If the project file is gone, it says "The project \<file> was not found. It may have been
+  moved, renamed or deleted. Put the file back, or open the project from its new place, then estimate again."
 
 An estimate fits only the saved project: with unsaved changes the window says "The project has unsaved
 changes. The simulation reads the file, so save the project first." After a saved change, or when an
@@ -537,7 +540,13 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
   this window does not close with unsaved changes."
 - **Closing** the form, the window of the simulation or the main window asks about unsaved changes: "The
-  inputs have unsaved changes. Save them?" Cancel keeps all of them open.
+  inputs have unsaved changes. Save them?" Cancel keeps all of them open. While a value is missing or
+  wrong, the inputs cannot be saved. The question then says "The inputs have unsaved changes. They cannot
+  be saved as they are.", gives the number of such fields and asks "Discard the changes?" It offers only
+  Discard and Cancel (preselected). "New file..." and "Edit file...", and "Open..." in the form, ask the
+  same questions before the form shows other inputs.
+- **Replacing a file** with comments, or one that another program changed, needs your consent first, see
+  [Replacing files](#replacing-files).
 
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
@@ -731,8 +740,10 @@ Describes the imported file, one item per line:
   bodies with small gaps, and more easily when the triangles are long and thin.
   The same text is shown for a model of more than one closed surface when the import warnings report
   an inconsistent orientation or inverted normals and no overlap, because the search needs correct
-  normals. A single hollow body that is completely inside out keeps its area, and so does a single
-  body with a flat sheet beside it that has consistent orientation.
+  normals. The area is still shown when the bodies are clearly apart, that is, when none of them is
+  hollow and the bounding boxes of no two bodies touch or overlap. A single hollow body that is
+  completely inside out keeps its area, and so does a single body with a flat sheet beside it that
+  has consistent orientation.
 - "Volume: \<volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
   available (the surface is not watertight)" for an open surface, and "Volume: not available
   (see the import warnings)" when the volume would be wrong, for example after an inconsistent
@@ -773,13 +784,16 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   its axes. The line names the wall with the largest relative thickness error, with its true
   thickness, the thickness on the grid and its area, and says how much of the surface these walls
   make up. Curved and oblique walls are not compared. It is information, not a warning: there is no
-  limit for it. Another line can propose an "Explicit voxel spacing" that fits these walls better, and
-  one that starts with "Flat walls missing on the grid" names walls that lie between two voxel
-  centers. The figures are those of [`mrf analyze`](cli.md#mrf-analyze), which has more about them.
-  A project does not store them, so they are there only right after an analysis; a stored analysis
-  says "thickness error not known (calculated only during an analysis, not stored)". Run the analysis
-  again to see them. "the thickness error could not be calculated" means that only this comparison
-  failed, for example for lack of memory; the analysis itself is complete.
+  limit for it. Another line can propose an "Explicit voxel spacing" that fits these walls better.
+  When a warning says that separate bodies nearly touch, that line is there only for a spacing below
+  the narrowest gap, because any other could join the bodies. Without it, a finer spacing below the
+  gap may still fit the walls better. A line that starts with "Flat walls missing on the grid" names
+  walls that lie between two voxel centers. The figures are those of
+  [`mrf analyze`](cli.md#mrf-analyze), which has more about them. A project does not store them, so they
+  are there only right after an analysis; a stored analysis says "thickness error not known
+  (calculated only during an analysis, not stored)". Run the analysis again to see them. "the
+  thickness error could not be calculated" means that only this comparison failed, for example for
+  lack of memory; the analysis itself is complete.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
   \<A> cm²)": V is the volume of the casting in cm³ (see [How the volume is
   taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A is the cooling area,
@@ -808,8 +822,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   same for the modulus method. These lines do not ask for a new analysis, which would only add a
   result of an older method. A modulus of a newer modulus method also has the warning sign (⚠) in the
   column, with the same line in its tooltip. Use the model of the whole casting: [the modulus of a half
-  model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
-  says so.
+  model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and
+  no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the
@@ -935,7 +949,9 @@ Warnings are shown, never hidden, in the panels with a bullet each. The count ap
 status bar and in the project list.
 
 - **Import warnings** (Casting model panel): the model size is implausible for a casting (check
-  the length unit); the surface is not watertight; some triangles faced the other way than their
+  the length unit); the surface is not watertight (for a STEP file the text can go on with a place where
+  two faces miss each other: "Faces of the model do not meet near the point ..."; rebuild that joint
+  in CAD); some triangles faced the other way than their
   neighbors and were turned; neighboring triangles have opposite orientation and could not be
   repaired, so the voxel grid is empty where bodies overlap; the surface, or one of its separate
   bodies, is closed but its normals point inwards; separate bodies overlap; the surface runs
@@ -957,8 +973,10 @@ status bar and in the project list.
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
   model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
   solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
-  grid (the volume or surface check); a gap narrower than a voxel within one body is closed (the
-  gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
+  grid (the volume or surface check); the voxel volume was not checked against the model, because the
+  triangles of the surface mesh are not consistently oriented, and without a given
+  thinnest wall the thin sections were not checked either (repair the orientation in CAD); a gap
+  narrower than a voxel within one body is closed (the gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
   them (the thin-section check); a section next to a thicker one is not counted as a wall
@@ -966,7 +984,10 @@ status bar and in the project list.
   thinnest-wall estimate misses, given with its thickness and coordinates; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
-  unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole
+  unreliable, may be too large, or is undefined; part of the cooling area lies in gaps narrower than a
+  voxel between bodies that the voxel grid joins, so the modulus is too small if the bodies touch there
+  (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the
+  modulus is counted in whole
   voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
@@ -1163,14 +1184,16 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report, STEP export, gating inputs and gating calculation)
-ask before they replace an existing file. The system dialog asks about the name you typed. When the
-app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting
-file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
-replace it?" (preselected answer: No). Declining writes nothing. A name that was not changed gets no
-second question, except for the gating inputs in the cases below. The results file of a solidification
-simulation is different: the same dialog "Replace file" asks once, when you press "Start simulation". For the
-sheet of a simulation it asks once too, after you have chosen the name.
+The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation and the
+[form of the simulation inputs](#the-form-of-the-input-file)) ask before they replace an existing
+file. The system dialog asks about the name you typed. When the app adds a suffix afterwards
+(`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists, it asks again in a
+dialog "Replace file": "\<name> already exists. Do you want to replace it?" (preselected answer: No).
+Declining writes nothing. The form of the simulation inputs has other buttons, see below. A name that
+was not changed gets no second question, except for the gating inputs and the inputs of a simulation
+in the cases below. The results file of a solidification simulation is different: the same dialog
+"Replace file" asks once, when you press "Start simulation". For the sheet of a simulation it asks
+once too, after you have chosen the name.
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
 another program made to the file shown in the panel after it was loaded or saved there, and when
@@ -1179,6 +1202,24 @@ even if you already agreed to replace the file in the system dialog. If the app 
 both questions are in this one dialog. "Replace" writes the file, "Choose another file..." opens
 the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 [user/gating.md](user/gating.md#when-saving-asks-before-it-replaces-a-file).
+
+The form "Inputs of the solidification simulation" asks in the same cases, also when you press "Save"
+and no save dialog opens, and with the same three buttons:
+
+- "\<name> has comments. Saving writes only the inputs, so the comments and the layout of the file will
+  be lost." This concerns, for example, an input file that you wrote by hand. To keep its comments, choose another
+  file, or change the values in a text editor instead.
+- "Another program changed \<name> after it was opened or saved here. Saving replaces those changes with
+  the inputs in the form." The form notices this only for the file that it shows.
+- "\<name> cannot be read, so changes by another program or comments in it may be lost. The reason, in
+  English: \<reason>"
+
+If the form added `.toml` to the name and that file exists, this dialog asks about it too, even
+when nothing else would be lost. It then has the same three buttons, not Yes and No.
+
+After Cancel, the form shows "Unsaved changes" if another program changed the file, even if you changed
+nothing in the form. To take over the changes of the other program, close the form, answer Discard and
+open the file again.
 
 ## Closing while the app works
 
@@ -1230,6 +1271,7 @@ hold all earlier analyses listed in this window. Save the project to keep them?"
 Discard drops the ones that the file lacks. If the file holds another casting model, the dialog says
 so and offers **Save as...** instead of Save. Unsaved inputs of the Gating inputs panel, which are
 saved to a file of their own, are asked about in the same way, after the project if both have
-unsaved changes. The last questions are about the sheet of a
+unsaved changes. If one of these inputs is missing or wrong, only Discard and Cancel are offered.
+The last questions are about the sheet of a
 [solidification simulation](#solidification-simulation) whose results file was not written, and
 about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).

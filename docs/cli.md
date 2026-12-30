@@ -145,9 +145,11 @@ metal, or may do so, and the line then gives the reason, as the panel does:
 `surface area: not available (separate bodies touch or overlap)`, `... (the surface runs through
 itself)` or `... (could not check whether separate bodies touch)`. The last one is also printed when
 a model of more than one closed surface has an inconsistent orientation or inverted normals and no
-overlap was found. A single hollow body that is completely inside out keeps its area, and so does a
-single body with a flat sheet beside it that has consistent orientation. Bodies that overlap or touch
-are not looked for when the surface is not watertight, so its area may count such triangles.
+overlap was found, unless the bodies are clearly apart: the area is printed when none of them is
+hollow and the bounding boxes of no two bodies touch or overlap. A single hollow body that is
+completely inside out keeps its area, and so does a single body with a flat sheet beside it that has
+consistent orientation. Bodies that overlap or touch are not looked for when the surface is not
+watertight, so its area may count such triangles.
 There is no volume line when the surface is not watertight, and the line reads
 `volume: not available (see the warnings)` when an import warning says that the volume
 enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
@@ -271,8 +273,11 @@ oblique to the grid, and walls beside a gap that the grid closes. When a voxel s
 of the present one gives a smaller error, the line names it, with the largest error it leaves on
 these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
 line `flat walls missing on the grid:` then gives the number of such walls and the one with the
-largest area. The proposed voxel spacing does not take these into account. For a U profile with walls
-9 and 12 mm thick:
+largest area. The proposed voxel spacing does not take these into account. When a warning says that
+separate bodies nearly touch, the line names the spacing that fits the walls best only if it is below
+the narrowest gap, which surely keeps the bodies apart. Any other could join them, so the line then
+ends without a proposal, although a finer spacing below the gap may still fit the walls better.
+For a U profile with walls 9 and 12 mm thick:
 
 ```text
 $ mrf analyze u_profile.mrcast --spacing-mm 1.6
