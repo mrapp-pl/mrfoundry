@@ -98,13 +98,13 @@ _CASES: dict[str, tuple[str, Exception, str, str]] = {
     "replaced-before": (
         STAGE_DISTANCE_FIELD,
         ProjectReplacedError("another model"),
-        "Analysis not run",
+        "No new analysis",
         _NO_NEW,
     ),
     "replaced-after": (
         "read-back",
         ProjectReplacedError("another model"),
-        "Analysis not run",
+        "No new analysis",
         _NO_NEW,
     ),
 }
