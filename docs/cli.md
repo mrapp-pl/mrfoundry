@@ -266,12 +266,11 @@ how the volume was taken
 The `flat walls along the grid axes:` line says how thick the grid makes the walls. Only the outer
 faces of the model lie on voxel faces, so an inner wall can be up to one voxel too thick or too
 thin, although enough voxels lie across it. The line names the wall with the largest relative error:
-where it is, its true thickness, the thickness on the grid and its area. There is no limit and no
-warning: a large error of a wall with a small area can be a step that does not matter. The line also
-says how much of the surface these walls make up. The rest is not compared: curved walls, walls
-oblique to the grid, and walls beside a gap that the grid closes. When a voxel spacing down to half
-of the present one gives a smaller error, the line names it, with the largest error it leaves on
-these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
+where it is, its true thickness, the thickness on the grid and its area. There is no warning: a
+large error of a wall with a small area can be a step that does not matter. The line also says how much of the surface these walls make up. The rest is not compared: curved walls, walls
+oblique to the grid, and walls beside a gap that the grid closes. When the largest error is 0.5 % or
+more and a voxel spacing down to half of the present one gives a smaller error, the line names that
+spacing, with the largest error it leaves on these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
 line `flat walls missing on the grid:` then gives the number of such walls and the one with the
 largest area. The proposed voxel spacing does not take these into account. When a warning says that
 separate bodies nearly touch, the line names the spacing that fits the walls best only if it is below
@@ -872,8 +871,11 @@ grid at h/2 has at least 4 voxels across it. A low pin or rib that is named at h
 for the grid at h (less than half a voxel edge tall) does not count either, when the grid at h can
 search for places of its width. With warnings only about the grid at h the line stays
 `result: converged` and ends with `(the grid at h has N warnings)`: the grid at h/2 resolves that
-part. The warnings about the grid at h/2
-start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
+part. A warning about such a section or place does not count there when the grid at h has enough
+voxels across it, because then only the estimate is concerned. The warnings about the grid at h/2
+start with `at h/2:`, because its zones have numbers of their own. One about such a section or place
+is left out when both grids have enough voxels there and the grid at h has a warning of the same
+kind: it would only repeat that nothing has to be done. When a grid of the check joins
 separate bodies that have a gap between them in the model, a `result note:` line after the result
 says which grid does and that the result is about the joined shape: close the gap or resolve it
 with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. For an
@@ -1641,7 +1643,9 @@ wrote cube.h5
   program already finds wrong or doubtful is a `warning:` at this point, for example a body outside the
   mold or without contact with the casting, or a mold too hot to freeze the metal. The time steps and the duration
   are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file
-  has `stop_when_solid = false`. `--estimate-only` stops after these lines.
+  has `stop_when_solid = false`. The duration, and the time left that is shown during the run, are in
+  seconds and minutes, from 2 h on in seconds and hours, and from 2 days on in seconds and days. From 2 h
+  on they are rounded up. `--estimate-only` stops after these lines.
 - **`material ...:` and `contact ...:`** show, before the run, the values of the foundry profile that the
   run calculates with: one line for the alloy, the sand and the material of every other body, then one
   for each of them that touches the metal. A table is shortened to its lowest and highest value and its
