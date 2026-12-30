@@ -7,7 +7,7 @@ shrinkage are inputs without a default, each with its source keys.
 
 **Modulus of a zone.** The modulus ``V/A`` of the zone, or that of its thick part when the zone
 warns that the thick part has a clearly higher one
-(:data:`~mrfoundry.analysis.zone_block.ZONE_BLOCK_MODULUS_QUANTITY`). The volume is always that of
+(:attr:`~mrfoundry.workflow.FeedingZone.thick_part`). The volume is always that of
 the whole zone. "Thickest" means the largest of these moduli.
 
 **When a riser feeds a zone.** :func:`~mrfoundry.analysis.feeding.feeding_routes` gives the route
@@ -46,8 +46,22 @@ that modulus holds too little metal, it is enlarged at the same height-to-diamet
 minimum volume of :func:`~mrfoundry.rules.riser.riser_feed_volume_check`. Cylinders of one ratio are
 similar, so the modulus to ask for grows with the cube root of the volume.
 
-**Not covered.** The feeding distance (:data:`FEEDING_DISTANCE_NOTE`), riser necks, sleeves, the
-place of the riser on the casting, and the cooling surface that the riser takes from its zone.
+**Contact with the zone.** A riser whose bottom does not cool stands on its zone with the whole
+base. The zone, or its thick part when that sizes the riser, then loses the base as cooling surface
+and gets a higher modulus (:func:`~mrfoundry.rules.riser.modulus_under_riser_m`). The riser gets the
+smallest diameter that keeps the margin over this modulus
+(:func:`~mrfoundry.rules.riser.riser_diameters_on_zone`); the other zones keep theirs. A wider riser
+takes more surface, so there may be no such diameter, or the one that the other zones or the feed
+volume ask for may be too large. The riser then has no size (:class:`NoRiserSize`). All this holds
+for a base that lies on the zone as a whole. Whether a face has room for it is not checked: a base
+wider than the face covers only the face, so the calculated correction is then too large, and a
+riser without a size may still be possible. The covered area is compared with the whole cooling
+surface of the zone, so in a wide, thin zone the correction can be too small for the metal right
+under the riser. A riser whose bottom cools stands on
+a neck; its contact is not known, and nothing is corrected.
+
+**Not covered.** The feeding distance (:data:`FEEDING_DISTANCE_NOTE`), riser necks, sleeves and the
+place of the riser on the casting.
 """
 
 from __future__ import annotations
@@ -55,18 +69,20 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, feeding_routes
 from mrfoundry.analysis.modulus import shape_factor_modulus_m
-from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.core.validity import Result, RuleWarning
 from mrfoundry.rules.riser import (
     FEED_VOLUME_RATIO_QUANTITY,
     CylindricalRiser,
     FeedVolumeCheck,
     MarginBasis,
+    cylinder_modulus_m,
+    modulus_under_riser_m,
     required_riser_modulus_m,
+    riser_diameters_on_zone,
     riser_feed_volume_check,
     size_cylindrical_riser,
 )
@@ -76,6 +92,7 @@ from mrfoundry.workflow.hot_spots import FeedingZone, FeedingZoneAnalysis
 __all__ = [
     "FEEDING_DISTANCE_NOTE",
     "NeckModuli",
+    "NoRiserSize",
     "ProposedRiser",
     "RiserInputs",
     "RiserProposals",
@@ -152,6 +169,20 @@ class NeckModuli:
 
 
 @dataclass(frozen=True)
+class NoRiserSize:
+    """Why no riser with its whole base on its zone keeps the margin over it.
+
+    Attributes:
+        needed_diameter_m: Diameter that the other zones or the feed volume ask for; ``None`` when
+            no diameter at all keeps the margin.
+        largest_diameter_m: Largest diameter that keeps the margin; ``None`` in the same case.
+    """
+
+    needed_diameter_m: float | None = None
+    largest_diameter_m: float | None = None
+
+
+@dataclass(frozen=True)
 class ProposedRiser:
     """One riser with the zones it feeds.
 
@@ -161,13 +192,20 @@ class ProposedRiser:
         fed_zones: Labels of the zones it feeds, ``zone`` included, in increasing order.
         fed_through: For each of ``fed_zones`` without the riser's own, the neck on its route that
             comes closest to blocking it.
-        sizing_zone: The zone of ``fed_zones`` with the largest modulus.
-        zone_modulus_m: That modulus (module docstring, "Modulus of a zone").
+        carrier_modulus_m: Modulus of ``zone`` without the riser (module docstring, "Modulus of a
+            zone").
+        carrier_modulus_with_riser_m: Modulus of ``zone`` with the riser on it; ``None`` when the
+            bottom of the riser cools (no correction) or the riser has no size.
+        sizing_zone: The zone of ``fed_zones`` with the largest modulus, ``zone`` with the riser on
+            it when that is known.
+        zone_modulus_m: That modulus.
         fed_volume_m3: Volume of all ``fed_zones``.
-        required_modulus_m: Modulus the riser needs to outlast them, with the margin.
-        riser: The dimensions.
-        feed_volume: The feed volume check of ``riser``.
+        required_modulus_m: Modulus the riser needs to outlast them, with the margin. When the
+            contact decides the size, that of ``riser`` is equal to it but for rounding.
+        riser: The dimensions; ``None`` when no size is possible (``no_size``).
+        feed_volume: The feed volume check of ``riser``; ``None`` without one.
         decided_by: ``"modulus"``, or ``"feed volume"`` when the riser was enlarged for it.
+        no_size: Why there is no size; ``None`` when there is one.
         warnings: Warnings of the rules. The check is not ``sufficient`` only when no riser volume
             is enough, and a warning says so.
         source_keys: Source keys of the inputs.
@@ -177,13 +215,16 @@ class ProposedRiser:
     position_m: tuple[float, float, float]
     fed_zones: tuple[int, ...]
     fed_through: Mapping[int, NeckModuli]
+    carrier_modulus_m: float
+    carrier_modulus_with_riser_m: float | None
     sizing_zone: int
     zone_modulus_m: float
     fed_volume_m3: float
     required_modulus_m: float
-    riser: CylindricalRiser
-    feed_volume: FeedVolumeCheck
+    riser: CylindricalRiser | None
+    feed_volume: FeedVolumeCheck | None
     decided_by: SizeDecision
+    no_size: NoRiserSize | None
     warnings: tuple[RuleWarning, ...]
     source_keys: tuple[str, ...]
 
@@ -277,10 +318,7 @@ def _sizing_modulus_m(zone: FeedingZone) -> float | None:
     """The modulus that sizes a riser for ``zone``; ``None`` when it has none."""
     if zone.modulus_m is None or zone.modulus_m <= 0.0:
         return None
-    for warning in zone.warnings:
-        if warning.quantity == ZONE_BLOCK_MODULUS_QUANTITY and warning.value is not None:
-            return warning.value
-    return zone.modulus_m
+    return zone.modulus_m if zone.thick_part is None else zone.thick_part.modulus_m
 
 
 def _chosen_risers(
@@ -366,44 +404,104 @@ def _sized_riser(
     modulus_m: Mapping[int, float],
     inputs: RiserInputs,
 ) -> ProposedRiser:
-    sizing_zone = min((z.zone for z in fed), key=lambda label: (-modulus_m[label], label))
+    moduli_m = {z.zone: modulus_m[z.zone] for z in fed}
     fed_volume_m3 = math.fsum(z.volume_m3 for z in fed)
-    exponent = inputs.chvorinov_exponent
-    required = required_riser_modulus_m(
-        modulus_m[sizing_zone],
-        margin=inputs.margin.value,
-        basis=inputs.margin_basis,
-        source_keys=inputs.margin.source_keys,
-        chvorinov_exponent=None if exponent is None else exponent.value,
-        chvorinov_exponent_source_keys=() if exponent is None else exponent.source_keys,
-    )
-    sized = _riser_of_modulus(required.value, inputs)
-    check = _feed_volume(sized.value, fed_volume_m3, inputs)
+    on_zone = not inputs.bottom_cools
+    part = zone if zone.thick_part is None else zone.thick_part
+    results: list[Result[Any]] = []  # their warnings and source keys belong to the riser
+
+    needed_m = _required(max(moduli_m.values()), inputs).value
+    largest_m = math.inf
+    no_size: NoRiserSize | None = None
+    if on_zone:
+        allowed = riser_diameters_on_zone(
+            _required(moduli_m[zone.zone], inputs).value,
+            cooling_area_m2=part.cooling_area_m2,
+            height_to_diameter=inputs.height_to_diameter.value,
+            height_to_diameter_source_keys=inputs.height_to_diameter.source_keys,
+            top_cools=inputs.top_cools,
+        )
+        results.append(allowed)
+        if allowed.value is None:
+            no_size = NoRiserSize()
+        else:
+            largest_m = allowed.value.largest_m
+            smallest = cylinder_modulus_m(
+                allowed.value.smallest_m,
+                allowed.value.smallest_m * inputs.height_to_diameter.value,
+                top_cools=inputs.top_cools,
+                bottom_cools=False,
+            )
+            needed_m = max(needed_m, smallest.value)
+
     decided_by: SizeDecision = "modulus"
+    riser: CylindricalRiser | None = None
+    feed_volume: FeedVolumeCheck | None = None
+    sized = _riser_of_modulus(needed_m, inputs)
+    check = _feed_volume(sized.value, fed_volume_m3, inputs)
     minimum_m3 = check.value.minimum_riser_volume_m3
-    if not check.value.sufficient and minimum_m3 is not None:
-        decided_by = "feed volume"
-        sized, check = _riser_of_volume(minimum_m3, sized.value, fed_volume_m3, inputs)
+    if no_size is not None:
+        # There is no riser to warn about, unless no riser volume at all is enough.
+        kept = tuple(
+            warning
+            for warning in check.warnings
+            if warning.quantity != FEED_VOLUME_RATIO_QUANTITY or minimum_m3 is None
+        )
+        results += (sized, check.model_copy(update={"warnings": kept}))
+    else:
+        if not check.value.sufficient and minimum_m3 is not None:
+            decided_by = "feed volume"
+            sized, check = _riser_of_volume(minimum_m3, sized.value, fed_volume_m3, inputs)
+        results += (sized, check)
+        if sized.value.diameter_m > largest_m:
+            no_size = NoRiserSize(sized.value.diameter_m, largest_m)
+        else:
+            riser, feed_volume = sized.value, check.value
+    with_riser_m: float | None = None
+    if on_zone and riser is not None:
+        with_riser_m = modulus_under_riser_m(
+            part.volume_m3, part.cooling_area_m2, riser_diameter_m=riser.diameter_m
+        ).value
+        moduli_m[zone.zone] = with_riser_m
+    sizing_zone = min(moduli_m, key=lambda label: (-moduli_m[label], label))
+    required = _required(moduli_m[sizing_zone], inputs)
+    results.insert(0, required)
     return ProposedRiser(
         zone=zone.zone,
         position_m=zone.position_m,
         fed_zones=tuple(z.zone for z in fed),
         fed_through=fed_through,
+        carrier_modulus_m=modulus_m[zone.zone],
+        carrier_modulus_with_riser_m=with_riser_m,
         sizing_zone=sizing_zone,
-        zone_modulus_m=modulus_m[sizing_zone],
+        zone_modulus_m=moduli_m[sizing_zone],
         fed_volume_m3=fed_volume_m3,
         required_modulus_m=required.value,
-        riser=sized.value,
-        feed_volume=check.value,
+        riser=riser,
+        feed_volume=feed_volume,
         decided_by=decided_by,
-        warnings=(
-            *required.warnings,
-            *sized.warnings,
-            *(_naming_the_riser(warning, zone.zone) for warning in check.warnings),
+        no_size=no_size,
+        warnings=tuple(
+            dict.fromkeys(
+                _naming_the_riser(warning, zone.zone)
+                for result in results
+                for warning in result.warnings
+            )
         ),
-        source_keys=tuple(
-            dict.fromkeys((*required.source_keys, *sized.source_keys, *check.source_keys))
-        ),
+        source_keys=tuple(dict.fromkeys(key for result in results for key in result.source_keys)),
+    )
+
+
+def _required(modulus_m: float, inputs: RiserInputs) -> Result[float]:
+    """The modulus that a riser needs over a zone of ``modulus_m``."""
+    exponent = inputs.chvorinov_exponent
+    return required_riser_modulus_m(
+        modulus_m,
+        margin=inputs.margin.value,
+        basis=inputs.margin_basis,
+        source_keys=inputs.margin.source_keys,
+        chvorinov_exponent=None if exponent is None else exponent.value,
+        chvorinov_exponent_source_keys=() if exponent is None else exponent.source_keys,
     )
 
 

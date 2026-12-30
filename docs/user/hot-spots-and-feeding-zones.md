@@ -121,7 +121,7 @@ zone has V = 276 cm³ and M = 9.96 mm.
 The contact with the riser takes cooling surface from the zone, so with the riser on it the zone has a
 higher modulus than the one you enter. The command does not correct for this: the real margin is
 smaller than the one entered (see `--zone-modulus-mm` under
-[`mrf size-riser`](../cli.md#mrf-size-riser)).
+[`mrf size-riser`](../cli.md#mrf-size-riser)). `mrf propose-risers` corrects for it when the riser stands on the zone with its whole base.
 
 ### How the volume is taken
 

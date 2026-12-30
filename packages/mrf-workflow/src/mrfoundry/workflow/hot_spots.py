@@ -220,6 +220,8 @@ class FeedingZone:
             the casting (rule 11).
         undecided_with: Labels of the zones that a part of this zone could as well belong to, when
             it warns about it (:attr:`mrfoundry.analysis.hot_spots.HotSpot.undecided_with`).
+        thick_part: Volume, cooling surface and modulus of the thick part of the zone, when the
+            zone warns that it has a clearly higher modulus; else ``None``.
     """
 
     zone: int
@@ -234,6 +236,7 @@ class FeedingZone:
     shape_factor: float | None
     warnings: tuple[AnalysisWarning, ...] = ()
     undecided_with: tuple[int, ...] = ()
+    thick_part: RegionModulus | None = None
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the zone."""
@@ -400,19 +403,24 @@ def analyze_hot_spots(
     )
     thick_parts: dict[int, RuleWarning] = {}
     thick_moduli_m: dict[int, tuple[float, float]] = {}
+    blocks: dict[int, RegionModulus] = {}
     for modulus, block in zip(moduli, block_moduli(hot_spots, mesh, parts), strict=True):
         zone_m, block_m = modulus.modulus_m, block.modulus_m
         warning = block_modulus_warning(modulus.region, zone_m, block_m)
         if warning is not None and zone_m is not None and block_m is not None:
             thick_parts[modulus.region] = warning
             thick_moduli_m[modulus.region] = (zone_m, block_m)
+            blocks[modulus.region] = block
     moduli_s = time.perf_counter() - start
 
     zones = tuple(
-        _feeding_zone(
-            spot,
-            modulus,
-            (*volume_warnings, *([thick_parts[spot.zone]] if spot.zone in thick_parts else [])),
+        replace(
+            _feeding_zone(
+                spot,
+                modulus,
+                (*volume_warnings, *([thick_parts[spot.zone]] if spot.zone in thick_parts else [])),
+            ),
+            thick_part=blocks.get(spot.zone),
         )
         for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True)
     )

@@ -1359,20 +1359,33 @@ options:
   that no riser feeds gets one, until every zone is fed. `--riser-zone` gives the zones instead; the
   command then lists what they do not feed after `zones without feed:`. A zone without a modulus is
   listed there too.
-- **Size.** `zone modulus:` is the largest modulus of the zones that the riser feeds. When a zone warns
+- **Size.** `zone modulus:` is the largest modulus of the zones that the riser feeds, counting the zone
+  under the riser with the riser on it. When a zone warns
   about its thick part, it is the modulus of the thick part. `fed volume:` is the sum of the volumes of
   the zones. The riser gets the modulus with the margin; when it then holds too little metal, it is
   enlarged at the same height-to-diameter ratio to the minimum volume. `size decided by:` says which of
   the two it was. When no riser volume is enough, a `warning:` says so and the riser has the size that the
   modulus asks for.
+- **Contact with the casting.** With `--cooling-faces top` or `none` the riser stands on its zone with the
+  whole base. The zone then loses that area of cooling surface, so its modulus rises from `V / A` to
+  `V / (A - pi D^2 / 4)`; for a thick part, `V` and `A` are its own. The riser gets the smallest diameter
+  that keeps the margin over this modulus, and both moduli of the zone are printed. The other zones keep
+  theirs. When the bottom cools, as on a neck, nothing is corrected and the output says so.
+- **`no size:`** A wider riser also takes more cooling surface from the zone. So there can be no diameter
+  that keeps the margin, or the diameter that another zone or the feed volume asks for can be too wide.
+  The riser then has no size, the line says why, and the line `risers:` names the zone. The zones after
+  `feeds zones:` have no feed then. Possible ways out are a riser on a neck, a sleeve or a smaller margin.
+- **Limits of the correction.** It holds for a base that lies on the zone as a whole. **Whether a face has
+  room for the base is not checked**: on a cube of 40 mm the command proposes a diameter of 44.6 mm. A base
+  wider than the face covers only the face, less than calculated. In compact parts such as cubes and
+  bosses `no size:` can therefore appear although a riser wider than the face would keep the margin. In a
+  wide, thin zone the opposite holds: the covered area is compared with the cooling surface of the whole
+  zone, so the modulus can be too low for the metal right under the riser. The result can also jump where
+  a zone starts to warn about its thick part, because the correction then uses the thick part alone.
 - **Not checked or not included.** The feeding distance: there are no data with a source for it, and a
   `note:` repeats this with every result. The command gives no riser necks, no sleeves and no place on the
-  surface: the position is the hot spot inside the metal. The riser takes cooling surface from the
-  casting, so the real margin is smaller than the one entered, and a riser can solidify before the
-  casting although its modulus is larger. Example: for a cube of 40 mm and a margin of 1.2 on the modulus
-  the command proposes a riser of 37.3 mm x 56 mm. Standing on the cube it covers 11 of the 96 cm2 of
-  cooling surface, and in a simulation with fictitious materials the riser was solid first. Check a
-  proposal with [`mrf solidify`](#mrf-solidify).
+  surface: the position is the hot spot inside the metal. Check a proposal with
+  [`mrf solidify`](#mrf-solidify).
 - **Warnings** go to stderr: those of the analysis, of the zones, of the feeding routes and of the rules.
   A zone that is fed still has the warning of its route about the Heuvers criterion. That criterion
   compares the radius of the neck with that of the hot spot, which is stricter. Look at such a neck before
@@ -1401,32 +1414,36 @@ zones: 2
 risers: 2 (zones chosen by the program)
 riser on zone 1: hot spot at (51.25, 48.75, 48.75) mm
   feeds zones: 1
-  zone modulus: 16.0377 mm (zone 1)
+  modulus of zone 1 without the riser: 16.0377 mm
+  modulus of zone 1 with the riser on it: 18.483 mm
+  zone modulus: 18.483 mm (zone 1)
   fed volume: 1020 cm3
-  required riser modulus: 19.2453 mm
-  riser diameter: 89.8113 mm
-  riser height: 134.717 mm
-  riser modulus: 19.2453 mm
-  riser volume: 853.443 cm3
+  required riser modulus: 22.1796 mm
+  riser diameter: 103.505 mm
+  riser height: 155.257 mm
+  riser modulus: 22.1796 mm
+  riser volume: 1306.36 cm3
   size decided by: modulus
   feed volume check: sufficient
-  feed volume available: 170.689 cm3
-  feed volume required: 93.6721 cm3
+  feed volume available: 261.272 cm3
+  feed volume required: 116.318 cm3
   minimum riser volume: 340 cm3
 riser on zone 2: hot spot at (228.7, 48.75, 48.75) mm
   needed because of: neck between zones 1 and 2, modulus as a round bar 4.23896 mm, less than the 9.36508 mm of zone 2
   feeds zones: 2
-  zone modulus: 9.36508 mm (zone 2)
+  modulus of zone 2 without the riser: 9.36508 mm
+  modulus of zone 2 with the riser on it: 10.4949 mm
+  zone modulus: 10.4949 mm (zone 2)
   fed volume: 236 cm3
-  required riser modulus: 11.2381 mm
-  riser diameter: 52.4445 mm
-  riser height: 78.6667 mm
-  riser modulus: 11.2381 mm
-  riser volume: 169.934 cm3
+  required riser modulus: 12.5938 mm
+  riser diameter: 58.7713 mm
+  riser height: 88.1569 mm
+  riser modulus: 12.5938 mm
+  riser volume: 239.153 cm3
   size decided by: modulus
   feed volume check: sufficient
-  feed volume available: 33.9868 cm3
-  feed volume required: 20.2967 cm3
+  feed volume available: 47.8306 cm3
+  feed volume required: 23.7577 cm3
   minimum riser volume: 78.6667 cm3
 zones without feed: none
 source keys: FakeMargin2000, FakeRatio2000, FakeRiser2000, FakeAlloy2000

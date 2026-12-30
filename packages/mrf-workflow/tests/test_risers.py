@@ -21,9 +21,10 @@ from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
-from mrfoundry.project import AnalysisWarning
+from mrfoundry.rules.riser import CylindricalRiser, FeedVolumeCheck
 from mrfoundry.workflow import (
     FeedingZoneAnalysis,
+    ProposedRiser,
     RiserInputs,
     SourcedValue,
     analyze_hot_spots,
@@ -39,13 +40,16 @@ INPUTS = RiserInputs(
     chvorinov_exponent=None,
     height_to_diameter=SourcedValue(1.5, ("key_ratio",)),
     top_cools=True,
-    bottom_cools=False,
+    bottom_cools=True,
     feed_efficiency=SourcedValue(0.2, ("key_efficiency",)),
     shrinkage=SourcedValue(0.05, ("key_shrinkage",)),
 )
-# D = M (4 r + n) / r with r = 1.5 and one cooling end face: 7 M / 1.5; H = 7 M.
-DIAMETER_PER_MODULUS = 7.0 / 1.5
-HEIGHT_PER_MODULUS = 7.0
+"""A riser on a neck: its bottom cools, so nothing is corrected for the contact."""
+# D = M (4 r + n) / r with r = 1.5 and two cooling end faces: 8 M / 1.5; H = 8 M.
+DIAMETER_PER_MODULUS = 8.0 / 1.5
+HEIGHT_PER_MODULUS = 8.0
+ON_ZONE = dataclasses.replace(INPUTS, bottom_cools=False)
+"""A riser that stands on its zone with the whole base: M_R = 1.5 D / 7."""
 
 CUBE: list[Box] = [((0.0, 0.0, 0.0), (0.04, 0.04, 0.04))]
 # Cubes of 120 mm and 80 mm joined by a bar of 72 mm x 72 mm x 60 mm. The bar as a round one has
@@ -69,6 +73,12 @@ def _zones(boxes: list[Box], spacing_m: float) -> FeedingZoneAnalysis:
     return analyze_hot_spots(distance_field_m(generate_voxel_grid(mesh, spacing_m)), mesh)
 
 
+def _size(riser: ProposedRiser) -> tuple[CylindricalRiser, FeedVolumeCheck]:
+    assert riser.riser is not None
+    assert riser.feed_volume is not None
+    return riser.riser, riser.feed_volume
+
+
 def _cube_with_bar_modulus_m(edge_m: float, bar_m: float, volume_m3: float) -> float:
     """``V / A`` of a cube with the length of a square bar that makes up the rest of the volume."""
     length_m = (volume_m3 - edge_m**3) / bar_m**2
@@ -87,7 +97,7 @@ def thin_bar() -> FeedingZoneAnalysis:
 
 
 def test_one_zone_gets_the_riser_calculated_by_hand() -> None:
-    """Cube of 40 mm: M = 40 / 6 mm, with the margin 8 mm, so D = 37.333 mm and H = 56 mm."""
+    """Cube of 40 mm: M = 40 / 6 mm, with the margin 8 mm, so D = 42.667 mm and H = 64 mm."""
     proposals = propose_risers(_zones(CUBE, 0.004), INPUTS)
 
     (riser,) = proposals.risers
@@ -95,14 +105,16 @@ def test_one_zone_gets_the_riser_calculated_by_hand() -> None:
     assert riser.zone_modulus_m == pytest.approx(0.04 / 6.0)
     assert riser.fed_volume_m3 == pytest.approx(64e-6)
     assert riser.required_modulus_m == pytest.approx(0.008)
-    assert riser.riser.diameter_m == pytest.approx(0.112 / 3.0)
-    assert riser.riser.height_m == pytest.approx(0.056)
-    assert riser.riser.modulus_m == pytest.approx(0.008)
-    assert riser.riser.volume_m3 == pytest.approx(math.pi / 4.0 * (0.112 / 3.0) ** 2 * 0.056)
+    assert _size(riser)[0].diameter_m == pytest.approx(0.128 / 3.0)
+    assert _size(riser)[0].height_m == pytest.approx(0.064)
+    assert _size(riser)[0].modulus_m == pytest.approx(0.008)
+    assert _size(riser)[0].volume_m3 == pytest.approx(math.pi / 4.0 * (0.128 / 3.0) ** 2 * 0.064)
     # beta V_C / (eta - beta) = 0.05 x 64 / 0.15 cm3
-    assert riser.feed_volume.minimum_riser_volume_m3 == pytest.approx(64e-6 / 3.0)
-    assert riser.feed_volume.sufficient
+    assert _size(riser)[1].minimum_riser_volume_m3 == pytest.approx(64e-6 / 3.0)
+    assert _size(riser)[1].sufficient
     assert riser.decided_by == "modulus"
+    assert riser.carrier_modulus_m == riser.zone_modulus_m
+    assert riser.carrier_modulus_with_riser_m is None
     assert riser.source_keys == ("key_margin", "key_ratio", "key_efficiency", "key_shrinkage")
     assert proposals.unfed_zones == ()
     assert proposals.warnings == ()
@@ -115,11 +127,11 @@ def test_the_feed_volume_decides_the_size() -> None:
 
     diameter_m = math.cbrt(4.0 * 640e-6 / (1.5 * math.pi))
     assert riser.decided_by == "feed volume"
-    assert riser.feed_volume.sufficient
-    assert riser.riser.volume_m3 == pytest.approx(640e-6)
-    assert riser.riser.diameter_m == pytest.approx(diameter_m)
-    assert riser.riser.height_m == pytest.approx(1.5 * diameter_m)
-    assert riser.riser.modulus_m > riser.required_modulus_m
+    assert _size(riser)[1].sufficient
+    assert _size(riser)[0].volume_m3 == pytest.approx(640e-6)
+    assert _size(riser)[0].diameter_m == pytest.approx(diameter_m)
+    assert _size(riser)[0].height_m == pytest.approx(1.5 * diameter_m)
+    assert _size(riser)[0].modulus_m > riser.required_modulus_m
     assert riser.warnings == ()  # not the one about the smaller riser
 
 
@@ -129,9 +141,9 @@ def test_an_enlarged_riser_passes_the_feed_volume_check(efficiency: float) -> No
     (riser,) = propose_risers(_zones(CUBE, 0.004), inputs).risers
 
     assert riser.decided_by == "feed volume"
-    assert riser.feed_volume.sufficient
-    assert riser.riser.volume_m3 == pytest.approx(
-        riser.feed_volume.minimum_riser_volume_m3, rel=1e-12
+    assert _size(riser)[1].sufficient
+    assert _size(riser)[0].volume_m3 == pytest.approx(
+        _size(riser)[1].minimum_riser_volume_m3, rel=1e-12
     )
 
 
@@ -141,7 +153,7 @@ def test_no_riser_volume_is_enough(thin_bar: FeedingZoneAnalysis) -> None:
 
     for riser in proposals.risers:
         assert riser.decided_by == "modulus"
-        assert not riser.feed_volume.sufficient
+        assert not _size(riser)[1].sufficient
         (warning,) = riser.warnings
         assert warning.code is WarningCode.OUT_OF_RANGE
         assert warning.message.startswith(f"riser on zone {riser.zone}: the riser can give")
@@ -160,9 +172,11 @@ def test_a_zone_behind_a_thick_neck_is_fed(fed_through_the_bar: FeedingZoneAnaly
     modulus_m = _cube_with_bar_modulus_m(0.12, 0.072, large.volume_m3)
     assert riser.zone_modulus_m == pytest.approx(modulus_m, rel=1e-6)
     assert _cube_with_bar_modulus_m(0.08, 0.072, small.volume_m3) < 0.018
-    assert riser.riser.diameter_m == pytest.approx(DIAMETER_PER_MODULUS * 1.2 * modulus_m, rel=1e-6)
-    assert riser.riser.height_m == pytest.approx(HEIGHT_PER_MODULUS * 1.2 * modulus_m, rel=1e-6)
-    assert riser.feed_volume.minimum_riser_volume_m3 == pytest.approx(volume_m3 / 3.0)
+    assert _size(riser)[0].diameter_m == pytest.approx(
+        DIAMETER_PER_MODULUS * 1.2 * modulus_m, rel=1e-6
+    )
+    assert _size(riser)[0].height_m == pytest.approx(HEIGHT_PER_MODULUS * 1.2 * modulus_m, rel=1e-6)
+    assert _size(riser)[1].minimum_riser_volume_m3 == pytest.approx(volume_m3 / 3.0)
     assert riser.decided_by == "modulus"
     assert proposals.unfed_zones == ()
     assert proposals.warnings == proposals.routes.warnings
@@ -204,10 +218,12 @@ def test_two_zones_with_a_thin_neck_need_two_risers(thin_bar: FeedingZoneAnalysi
         assert riser.fed_zones == (zone.zone,)
         modulus_m = _cube_with_bar_modulus_m(edge_m, 0.02, zone.volume_m3)
         assert riser.zone_modulus_m == pytest.approx(modulus_m, rel=1e-6)
-        assert riser.riser.diameter_m == pytest.approx(
+        assert _size(riser)[0].diameter_m == pytest.approx(
             DIAMETER_PER_MODULUS * 1.2 * modulus_m, rel=1e-6
         )
-        assert riser.riser.height_m == pytest.approx(HEIGHT_PER_MODULUS * 1.2 * modulus_m, rel=1e-6)
+        assert _size(riser)[0].height_m == pytest.approx(
+            HEIGHT_PER_MODULUS * 1.2 * modulus_m, rel=1e-6
+        )
         assert riser.fed_volume_m3 == zone.volume_m3
         assert riser.position_m == zone.position_m
         assert riser.fed_through == {}
@@ -238,17 +254,181 @@ def test_chosen_zones_leave_the_others_without_feed(thin_bar: FeedingZoneAnalysi
 
 def test_the_thick_part_of_a_zone_sizes_its_riser(thin_bar: FeedingZoneAnalysis) -> None:
     """The modulus of the thick part, but the volume of the whole zone."""
-    warning = AnalysisWarning(
-        code="out_of_range", message="thick part", quantity=ZONE_BLOCK_MODULUS_QUANTITY, value=0.02
-    )
     first, second = thin_bar.zones
+    part = dataclasses.replace(
+        thin_bar.moduli[0], modulus_m=0.02, volume_m3=0.002, cooling_area_m2=0.1
+    )
     zones = dataclasses.replace(
-        thin_bar, zones=(dataclasses.replace(first, warnings=(warning,)), second)
+        thin_bar, zones=(dataclasses.replace(first, thick_part=part), second)
     )
     riser = propose_risers(zones, INPUTS).risers[0]
-
     assert riser.zone_modulus_m == 0.02
     assert riser.fed_volume_m3 == first.volume_m3
+
+    # On the zone, the base is taken from the surface of the thick part.
+    riser = propose_risers(zones, ON_ZONE).risers[0]
+    assert riser.riser is not None
+    base_m2 = math.pi / 4.0 * _size(riser)[0].diameter_m ** 2
+    assert riser.carrier_modulus_m == 0.02
+    assert riser.carrier_modulus_with_riser_m == pytest.approx(0.002 / (0.1 - base_m2))
+    assert _size(riser)[0].modulus_m == pytest.approx(1.2 * 0.002 / (0.1 - base_m2))
+
+
+def test_the_analysis_gives_the_thick_part_of_a_zone_that_warns_about_it() -> None:
+    """A cube of 60 mm with a plate of 8 mm all around it."""
+    plate: Box = ((-0.04, -0.04, 0.026), (0.1, 0.1, 0.034))
+    zones = _zones([((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)), plate], 0.002).zones
+    warned = [
+        next((w.value for w in z.warnings if w.quantity == ZONE_BLOCK_MODULUS_QUANTITY), None)
+        for z in zones
+    ]
+    assert any(value is not None for value in warned)
+    assert [z.thick_part and z.thick_part.modulus_m for z in zones] == warned
+
+
+def _on_the_zone(area_m2: float, modulus_m: float, margin: float = 1.2) -> tuple[float, float]:
+    """The roots of 1.5 D / 7 (1 - pi D^2 / (4 A)) = margin M, by bisection."""
+
+    def short(diameter_m: float) -> bool:
+        base_m2 = math.pi / 4.0 * diameter_m**2
+        return 1.5 * diameter_m / 7.0 * (1.0 - base_m2 / area_m2) < margin * modulus_m
+
+    best_m = math.sqrt(4.0 * area_m2 / (3.0 * math.pi))
+    roots = []
+    for bad_m in (0.0, 3.0 * best_m):
+        good_m = best_m
+        for _ in range(100):
+            middle_m = 0.5 * (bad_m + good_m)
+            bad_m, good_m = (middle_m, good_m) if short(middle_m) else (bad_m, middle_m)
+        roots.append(good_m)
+    return roots[0], roots[1]
+
+
+def test_a_riser_on_the_zone_makes_up_for_the_surface_it_covers() -> None:
+    """Block of 80 x 80 x 40 mm: V = 256 cm3, A = 256 cm2, M = 10 mm; D is 64.1 mm, not 56 mm."""
+    (riser,) = propose_risers(
+        _zones([((0.0, 0.0, 0.0), (0.08, 0.08, 0.04))], 0.004), ON_ZONE
+    ).risers
+
+    diameter_m, _ = _on_the_zone(0.0256, 0.01)
+    with_riser_m = 256e-6 / (0.0256 - math.pi / 4.0 * diameter_m**2)
+    assert riser.riser is not None
+    assert riser.riser.diameter_m == pytest.approx(diameter_m)
+    assert diameter_m == pytest.approx(0.0641, abs=5e-5)
+    assert riser.riser.height_m == pytest.approx(1.5 * diameter_m)
+    assert riser.carrier_modulus_m == pytest.approx(0.01)
+    assert riser.carrier_modulus_with_riser_m == pytest.approx(with_riser_m)
+    assert riser.zone_modulus_m == riser.carrier_modulus_with_riser_m
+    assert riser.required_modulus_m == pytest.approx(1.2 * with_riser_m)
+    assert riser.riser.modulus_m == pytest.approx(riser.required_modulus_m)
+    assert (riser.decided_by, riser.no_size) == ("modulus", None)
+    assert riser.source_keys == ("key_margin", "key_ratio", "key_efficiency", "key_shrinkage")
+
+
+@pytest.mark.parametrize("margin", [1.2, 3.0])
+def test_a_riser_with_no_cooling_end_face(margin: float) -> None:
+    """The riser has D / 4. Block of 80 x 80 x 40 mm: A = 256 cm2, M = 10 mm."""
+    zones = _zones([((0.0, 0.0, 0.0), (0.08, 0.08, 0.04))], 0.004)
+    inputs = dataclasses.replace(ON_ZONE, top_cools=False, margin=SourcedValue(margin, ("key",)))
+    (riser,) = propose_risers(zones, inputs).risers
+    if margin > 2.0:
+        assert riser.no_size == risers.NoRiserSize()
+        return
+    size, _ = _size(riser)
+    base_m2 = math.pi / 4.0 * size.diameter_m**2
+    assert size.diameter_m / 4.0 == pytest.approx(margin * 256e-6 / (0.0256 - base_m2))
+    assert size.diameter_m < math.sqrt(4.0 * 0.0256 / (3.0 * math.pi))  # the smaller solution
+
+
+def test_a_riser_without_a_size_keeps_the_warnings_about_the_inputs() -> None:
+    inputs = RiserInputs(
+        margin=SourcedValue(2.0, ()),
+        margin_basis="modulus",
+        chvorinov_exponent=None,
+        height_to_diameter=SourcedValue(1.5, ()),
+        top_cools=True,
+        bottom_cools=False,
+        feed_efficiency=SourcedValue(0.2, ()),
+        shrinkage=SourcedValue(0.05, ()),
+    )
+    zones = _zones(CUBE, 0.004)
+    missing = ["riser_modulus_margin", "riser_height_to_diameter", "riser_feed_efficiency"]
+    (riser,) = propose_risers(zones, inputs).risers
+    assert riser.riser is None
+    assert [warning.quantity for warning in riser.warnings] == [*missing, "shrinkage"]
+
+    # No riser volume is enough: that holds without a size too.
+    inputs = dataclasses.replace(inputs, feed_efficiency=SourcedValue(0.04, ()))
+    (riser,) = propose_risers(zones, inputs).risers
+    assert [w.quantity for w in riser.warnings].count("riser_feed_volume_ratio") == 1
+
+
+def test_no_diameter_keeps_the_margin_on_the_zone() -> None:
+    """Cube of 40 mm: 1.5 D / 7 (1 - pi D^2 / 4 A) is at most 9.12 mm, or 1.368 times its M."""
+    zones = _zones(CUBE, 0.004)
+    for margin, sized in ((1.36, True), (1.38, False)):
+        inputs = dataclasses.replace(ON_ZONE, margin=SourcedValue(margin, ("key",)))
+        (riser,) = propose_risers(zones, inputs).risers
+        assert (riser.riser is not None) is sized
+        assert (riser.feed_volume is not None) is sized
+        assert riser.no_size == (None if sized else risers.NoRiserSize())
+        assert riser.fed_zones == (1,)
+        if not sized:
+            assert riser.carrier_modulus_with_riser_m is None
+            assert riser.required_modulus_m == pytest.approx(margin * 0.04 / 6.0)
+
+
+def test_the_feed_volume_can_ask_for_too_wide_a_base() -> None:
+    """The cube allows 44.6 mm to 81.3 mm; 640 cm3 need 81.6 mm, and 400 cm3 need 69.8 mm."""
+    zones = _zones(CUBE, 0.004)
+    _, largest_m = _on_the_zone(0.0096, 0.04 / 6.0)
+    for efficiency, volume_m3 in ((0.055, 640e-6), (0.058, 400e-6)):
+        inputs = dataclasses.replace(ON_ZONE, feed_efficiency=SourcedValue(efficiency, ("key",)))
+        (riser,) = propose_risers(zones, inputs).risers
+        diameter_m = math.cbrt(4.0 * volume_m3 / (1.5 * math.pi))
+        assert riser.decided_by == "feed volume"
+        if diameter_m > largest_m:
+            assert riser.riser is None
+            assert riser.no_size is not None
+            assert riser.no_size.needed_diameter_m == pytest.approx(diameter_m)
+            assert riser.no_size.largest_diameter_m == pytest.approx(largest_m)
+        else:
+            assert riser.riser is not None
+            assert riser.riser.diameter_m == pytest.approx(diameter_m)
+            assert riser.riser.modulus_m > riser.required_modulus_m
+            with_riser_m = 64e-6 / (0.0096 - math.pi / 4.0 * diameter_m**2)
+            assert riser.carrier_modulus_with_riser_m == pytest.approx(with_riser_m)
+    assert 0.0698 < largest_m < 0.0816
+
+
+@pytest.mark.parametrize(("other_m", "sizing"), [(0.0255, 1), (0.027, 2), (0.06, 2)])
+def test_only_the_zone_under_the_riser_is_corrected(
+    fed_through_the_bar: FeedingZoneAnalysis,
+    monkeypatch: pytest.MonkeyPatch,
+    other_m: float,
+    sizing: int,
+) -> None:
+    """The 120 mm cube has 21.0 mm alone, 25.5 mm under its riser; the other keeps its own."""
+    large, small = fed_through_the_bar.zones
+    zones = dataclasses.replace(
+        fed_through_the_bar, zones=(large, dataclasses.replace(small, modulus_m=other_m))
+    )
+    monkeypatch.setattr(risers.NeckModuli, "feeds", property(lambda self: True))
+    (riser,) = propose_risers(zones, ON_ZONE, riser_zones=[1]).risers
+    assert large.modulus_m is not None
+    smallest_m, largest_m = _on_the_zone(large.cooling_area_m2, large.modulus_m)
+    needed_m = max(smallest_m, 7.0 / 1.5 * 1.2 * other_m)
+
+    assert riser.fed_zones == (1, 2)
+    assert riser.sizing_zone == sizing
+    if needed_m > largest_m:
+        assert riser.no_size is not None
+        assert riser.no_size.needed_diameter_m == pytest.approx(needed_m)
+        assert riser.decided_by == "modulus"
+        return
+    assert riser.riser is not None
+    assert riser.riser.diameter_m == pytest.approx(needed_m)
+    assert riser.riser.modulus_m == pytest.approx(riser.required_modulus_m)
 
 
 def test_a_zone_without_a_modulus_is_listed_as_not_fed(thin_bar: FeedingZoneAnalysis) -> None:

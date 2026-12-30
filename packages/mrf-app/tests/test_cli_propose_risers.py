@@ -11,13 +11,14 @@ import io
 import shlex
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from mrfoundry import workflow
 from mrfoundry.app import cli
-from mrfoundry.app.cli_propose_risers import _blocked_text
+from mrfoundry.app.cli_propose_risers import _blocked_text, _size_lines
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import format_significant
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
@@ -26,6 +27,7 @@ from mrfoundry.project import AnalysisWarning, load_project, save_project
 from mrfoundry.workflow import (
     FEEDING_DISTANCE_NOTE,
     NeckModuli,
+    NoRiserSize,
     RiserInputs,
     SourcedValue,
     analyze_hot_spots,
@@ -108,16 +110,23 @@ def test_the_printed_risers_are_those_of_the_function(
     assert len(blocks) == 2
     for block, riser in zip(blocks, risers, strict=True):
         lines = block.splitlines()
+        size, with_riser_m = riser.riser, riser.carrier_modulus_with_riser_m
+        assert size is not None
+        assert with_riser_m is not None
         assert lines[0].startswith(f"{riser.zone}: hot spot at (")
         for line in (
             f"  feeds zones: {riser.zone}",
+            f"  modulus of zone {riser.zone} without the riser: "
+            f"{format_significant(riser.carrier_modulus_m * 1e3)} mm",
+            f"  modulus of zone {riser.zone} with the riser on it: "
+            f"{format_significant(with_riser_m * 1e3)} mm",
             f"  zone modulus: {format_significant(riser.zone_modulus_m * 1e3)} mm "
             f"(zone {riser.sizing_zone})",
             f"  fed volume: {format_significant(riser.fed_volume_m3 * 1e6)} cm3",
-            f"  riser diameter: {format_significant(riser.riser.diameter_m * 1e3)} mm",
-            f"  riser height: {format_significant(riser.riser.height_m * 1e3)} mm",
-            f"  riser modulus: {format_significant(riser.riser.modulus_m * 1e3)} mm",
-            f"  riser volume: {format_significant(riser.riser.volume_m3 * 1e6)} cm3",
+            f"  riser diameter: {format_significant(size.diameter_m * 1e3)} mm",
+            f"  riser height: {format_significant(size.height_m * 1e3)} mm",
+            f"  riser modulus: {format_significant(size.modulus_m * 1e3)} mm",
+            f"  riser volume: {format_significant(size.volume_m3 * 1e6)} cm3",
             "  size decided by: modulus",
             "  feed volume check: sufficient",
         ):
@@ -127,6 +136,48 @@ def test_the_printed_risers_are_those_of_the_function(
     assert captured.out.count(f"note: {FEEDING_DISTANCE_NOTE}") == 1
     assert captured.err == ""
     assert dumbbell.read_bytes() == before
+
+
+def test_the_texts_about_the_contact(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    def lines(changes: dict[str, str]) -> list[str]:
+        assert _main(_argv(dumbbell, VALUES, SOURCES, changes)) == cli.EXIT_OK
+        captured = capsys.readouterr()
+        assert captured.err == ""
+        return [line.strip() for line in captured.out.splitlines()]
+
+    printed = lines({"--cooling-faces": "both"})
+    assert (
+        "modulus of zone 1 without the riser: 16.0377 mm; not corrected for the contact, because "
+        "the bottom of the riser cools"
+    ) in printed
+    printed = lines({"--margin": "2"})
+    assert (
+        "no size: with any diameter, a base that lies on zone 1 as a whole takes so much of its "
+        "cooling surface that the riser does not keep the margin over it"
+    ) in printed
+    assert (
+        "risers: 2 (zones chosen by the program); no size found for the riser on zone 1, 2"
+    ) in printed
+    assert "modulus of zone 1 without the riser: 16.0377 mm" in printed
+    assert not any(line.startswith("riser diameter") for line in printed)
+
+
+@pytest.mark.parametrize(
+    ("decided_by", "text"), [("feed volume", "the feed volume"), ("modulus", "another zone")]
+)
+def test_the_reason_for_too_wide_a_base(decided_by: Any, text: str) -> None:
+    riser: Any = SimpleNamespace(
+        zone=2,
+        riser=None,
+        feed_volume=None,
+        decided_by=decided_by,
+        no_size=NoRiserSize(needed_diameter_m=0.09, largest_diameter_m=0.08),
+    )
+    assert _size_lines(riser) == [
+        f"no size: {text} asks for a diameter of 90 mm, but above 80 mm a base that lies on zone 2 "
+        "as a whole takes so much of its cooling surface that the riser does not keep the margin "
+        "over it"
+    ]
 
 
 def test_the_values_without_a_source_have_one_warning(

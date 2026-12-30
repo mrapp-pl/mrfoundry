@@ -158,7 +158,7 @@ def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> in
         f"risers for {path} (analysis {index + 1}, geometric method)",
         *(f"input {text}" for text in (*riser_input_texts(args), *feed_input_texts(args))),
         f"zones: {count}",
-        f"risers: {len(proposals.risers)} (zones chosen by {chosen_by})",
+        f"risers: {len(proposals.risers)} (zones chosen by {chosen_by}){_without_size(proposals)}",
         *(
             line
             for riser in proposals.risers
@@ -302,16 +302,53 @@ def _proposal_lines(
             f"{mm_text(neck.zone_modulus_m)} of zone {neck.zone}"
             for zone, neck in riser.fed_through.items()
         ),
+        *_carrier_lines(riser),
         f"zone modulus: {mm_text(riser.zone_modulus_m)} (zone {riser.sizing_zone})",
         f"fed volume: {cm3_text(riser.fed_volume_m3)}",
         f"required riser modulus: {mm_text(riser.required_modulus_m)}",
-        *riser_lines(riser.riser),
-        f"size decided by: {riser.decided_by}",
-        *check_lines(riser.feed_volume),
+        *_size_lines(riser),
     ]
     return [
         f"riser on zone {riser.zone}: hot spot at ({position}) mm",
         *(f"  {text}" for text in texts),
+    ]
+
+
+def _without_size(proposals: RiserProposals) -> str:
+    zones = [riser.zone for riser in proposals.risers if riser.riser is None]
+    return f"; no size found for the riser on zone {_labels(zones)}" if zones else ""
+
+
+def _carrier_lines(riser: ProposedRiser) -> list[str]:
+    alone = f"modulus of zone {riser.zone} without the riser: {mm_text(riser.carrier_modulus_m)}"
+    if riser.carrier_modulus_with_riser_m is not None:
+        with_riser = mm_text(riser.carrier_modulus_with_riser_m)
+        return [alone, f"modulus of zone {riser.zone} with the riser on it: {with_riser}"]
+    if riser.no_size is None:
+        return [f"{alone}; not corrected for the contact, because the bottom of the riser cools"]
+    return [alone]
+
+
+def _size_lines(riser: ProposedRiser) -> list[str]:
+    if riser.riser is not None and riser.feed_volume is not None:
+        return [
+            *riser_lines(riser.riser),
+            f"size decided by: {riser.decided_by}",
+            *check_lines(riser.feed_volume),
+        ]
+    reason = riser.no_size
+    if reason is None or reason.needed_diameter_m is None or reason.largest_diameter_m is None:
+        return [
+            "no size: with any diameter, a base that lies on zone "
+            f"{riser.zone} as a whole takes so much of its cooling surface that the riser does not "
+            "keep the margin over it"
+        ]
+    asked_by = "the feed volume" if riser.decided_by == "feed volume" else "another zone"
+    return [
+        f"no size: {asked_by} asks for a diameter of {mm_text(reason.needed_diameter_m)}, but "
+        f"above {mm_text(reason.largest_diameter_m)} a base that lies on zone "
+        f"{riser.zone} as a whole takes so much of its cooling surface that the riser does not "
+        "keep the margin over it"
     ]
 
 
