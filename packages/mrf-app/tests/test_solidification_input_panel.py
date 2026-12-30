@@ -1117,7 +1117,132 @@ def test_what_belongs_to_an_open_top_is_noted_without_one(form: SolidificationIn
         entry.set_choice("adiabatic")
     assert all("because nothing has an open top" in entry.note for entry in entries)
     form.open_casting_top.box.setChecked(True)
-    assert all(entry.note == "" for entry in entries)
+    assert all(entry.note == "" for entry in entries[1:])
+    assert "because nothing has an open top" not in form.mold_above.note
+
+
+_UP_NOTE = {
+    "en": "This height replaces the sand thickness on the {side}. The thickness entered there must "
+    "still be above 0.",
+    "pl": "Ta wysokość zastępuje grubość masy po {side}. Podana tam grubość i tak musi być "
+    "większa od 0.",
+}
+_UNNAMED = {"en": "upper side", "pl": "górnej stronie"}
+_NAMED = {"en": "side {side}", "pl": "stronie {side}"}
+_NOT_USED = {"en": "Not used: the mold height", "pl": "Nieużywana: zastępuje ją"}
+_NOT_USED_ABOVE = {"en": "Not used on the upper side", "pl": "Nieużywana po górnej stronie"}
+
+
+def _enter_sides(form: SolidificationInputForm, *texts: str) -> None:
+    form.sand_by_side.box.setChecked(True)
+    for entry, text in zip(form.sand_sides, texts, strict=True):
+        entry.edit.setText(text)
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize(
+    ("up", "vector", "side"),
+    [
+        ("+z", None, "z_max"),
+        ("-x", None, "x_min"),
+        ("other", ("0", "-2", "0"), "y_min"),
+        ("other", ("0", "1", "1"), None),  # along no axis: a run refuses it
+        (None, None, None),  # the project gives the direction
+    ],
+)
+def test_a_mold_height_says_that_it_replaces_the_sand_of_the_upper_side(
+    shown: _Window,
+    language: str,
+    up: str | None,
+    vector: tuple[str, ...] | None,
+    side: str | None,
+) -> None:
+    shown.set_language(language)
+    form = shown.panel.form
+    _enter_sides(form, *["20"] * 5, "40")
+    form.up.set_choice(up)
+    for entry, text in zip(form.up_vector, vector or (), strict=False):
+        entry.edit.setText(text)
+    form.bodies.add_button.click()
+    form.bodies.rows[0].open_top.box.setChecked(True)
+    assert [entry.note for entry in (form.mold_above, *form.sand_sides)] == [""] * 7
+
+    form.mold_above.edit.setText("10")
+    named = _UNNAMED[language] if side is None else _NAMED[language].format(side=side)
+    assert form.mold_above.note == _UP_NOTE[language].format(side=named)
+    noted = [name for name, entry in zip(Side, form.sand_sides, strict=False) if entry.note]
+    assert noted == ([] if side is None else [side])
+    for name in noted:
+        note = form.sand_sides[list(Side).index(name)].note
+        assert note.startswith(_NOT_USED[language])
+
+    form.sand_by_side.box.setChecked(False)
+    form.sand_thickness.edit.setText("20")
+    assert form.sand_thickness.note.startswith(_NOT_USED_ABOVE[language])
+    form.bodies.rows[0].open_top.box.setChecked(False)
+    assert form.sand_thickness.note == ""
+
+
+def test_a_replaced_thickness_still_says_how_it_was_read_and_what_is_refused(
+    form: SolidificationInputForm,
+) -> None:
+    form.open_casting_top.box.setChecked(True)
+    form.mold_above.edit.setText("1,500")
+    form.sand_thickness.edit.setText("2,500")
+    assert form.mold_above.note.startswith("This height replaces")
+    assert "Read as 1.5. Type 1500" in form.mold_above.note
+    assert form.sand_thickness.note.startswith("Not used on the upper side")
+    assert "Read as 2.5. Type 2500" in form.sand_thickness.note
+    form.sand_thickness.edit.setText("-1")
+    assert form.sand_thickness.note == "A run refuses this value. Must not be negative."
+    form.sand_thickness.edit.clear()
+    assert form.sand_thickness.note.startswith("Missing.")
+    form.sand_thickness.edit.setText("20")
+    form.mold_above.edit.setText("-1")
+    assert form.mold_above.note == "A run refuses this value. Must not be negative."
+    assert form.sand_thickness.note == ""
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_a_thickness_of_0_that_a_run_refuses_is_noted(shown: _Window, language: str) -> None:
+    shown.set_language(language)
+    form = shown.panel.form
+    perhaps = {"en": "If the open top points", "pl": "Jeśli otwarta górna powierzchnia"}[language]
+    refused, no_sand, not_cut, upper = {
+        "en": ("A run refuses this value.", "At least one", "0 is only for a side", "The open top"),
+        "pl": ("Symulacja nie przyjmie", "Przynajmniej po", "0 jest tylko dla", "Otwarta górna"),
+    }[language]
+    form.sand_thickness.edit.setText("0")
+    assert form.sand_thickness.note.startswith(refused)
+    assert no_sand in form.sand_thickness.note
+    _enter_sides(form, *["0"] * 6)
+    assert no_sand in form.sand_sides[0].note
+
+    _enter_sides(form, *["20"] * 5, "0")
+    top = form.sand_sides[5]
+    assert top.note.startswith(refused)
+    assert not_cut in top.note
+    form.sides[Side.Z_MAX].kind.set_choice("symmetry_plane")
+    assert top.note == ""
+    # An open surface is no plane of symmetry, also without a mold height.
+    form.open_casting_top.box.setChecked(True)
+    form.up.set_choice("+z")
+    assert top.note.startswith(refused)
+    assert upper in top.note
+    form.mold_above.edit.setText("10")
+    assert upper in top.note
+    form.up.set_choice("-z")
+    assert top.note == ""
+    # The project gives the direction, so the form cannot tell whether the run refuses it.
+    form.up.set_choice(None)
+    assert top.note.startswith(perhaps)
+    form.sides[Side.Z_MAX].kind.set_choice(None)
+    assert top.note.startswith(refused)
+    assert not_cut in top.note
+    assert perhaps in top.note
+    top.edit.setText("20")
+    assert top.note == ""
+    assert form.problems() == {}
 
 
 def test_a_hidden_thickness_and_the_name_of_the_casting_are_noted(

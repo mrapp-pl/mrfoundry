@@ -122,7 +122,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 
 | Entry | What it does |
 | --- | --- |
-| **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it, after a question (see [Replacing files](#replacing-files)). The suffix `.mrcast` is added when missing. A STEP solid is also stored in the project (see [STEP solid](#step-solid)). If the open project has unsaved changes, "Unsaved changes" asks whether to save them, after these questions and just before the import. |
+| **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it, after a question (see [Replacing files](#replacing-files)). The suffix `.mrcast` is added when missing. A STEP solid is also stored in the project (see [STEP solid](#step-solid)). If the open project has unsaved changes, or its file may lack earlier analyses (see [Analysis](#analysis)), "Unsaved changes" asks whether to save, after these questions and just before the import. |
 | **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
 | **Open recent** | Lists the projects opened, created or saved most recently, newest first. Disabled while the list is empty. See [Open recent](#open-recent). |
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
@@ -159,7 +159,8 @@ saved or saved as, newest first, by file name with a number; the status bar show
 of the highlighted entry. A project opened or saved again moves to the top and is listed once.
 
 Choosing an entry opens the project as **File > Open project...** opens a chosen file: unsaved
-changes of the open project are offered for saving first ("Unsaved changes"), and "Cannot open
+changes of the open project, and earlier analyses that its file may lack (see
+[Analysis](#analysis)), are offered for saving first ("Unsaved changes"), and "Cannot open
 project" says why a project cannot be opened. If the file no longer exists, "Project not found"
 says so and the entry is removed from the list. **Clear list** empties the list.
 
@@ -207,8 +208,9 @@ inputs" offers its values (see
 Dropping a file on the window opens it as the File menu does:
 
 - A project (`.mrcast`) opens as with **File > Open project...**: unsaved changes of the open
-  project are offered for saving first ("Unsaved changes"), "Cannot open project" says why a
-  project cannot be opened, and the project goes to [Open recent](#open-recent).
+  project, and earlier analyses that its file may lack (see [Analysis](#analysis)), are offered for
+  saving first ("Unsaved changes"), "Cannot open project" says why a project cannot be opened, and
+  the project goes to [Open recent](#open-recent).
 - A casting model (STL or STEP, by the same suffixes as the "Casting models" file filter)
   starts **File > New project from model...** with that file: the [STL unit
   question](#stl-unit-question) for an STL file, then "Save the new project".
@@ -343,9 +345,9 @@ the earlier analyses. **File > Save** adds the ones that the file lacks and keep
 save first, then open the project again. If the window lists earlier analyses, the app asks "Unsaved
 changes" before it opens a project or a model, creates a new project or closes, until a save works
 or another analysis ends with all of them in the file. Save keeps the earlier analyses; Discard
-drops the ones that the file lacks. What kept the app from reading the file can also make the save
-(or **Save as**) fail. The title bar then marks the project as changed. Choose Cancel when the app
-asks, remove the cause and save again.
+drops the ones that the file lacks. [Export report](#report) asks too. What kept the app from
+reading the file can also make the save (or **Save as**) fail. The title bar then marks the project
+as changed. Choose Cancel when the app asks, remove the cause and save again.
 
 After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses, and opening the project again drops them
@@ -520,8 +522,9 @@ project (tool tip: "Open a project to choose the mold top.") and while the app w
 Choosing one turns the 3D view so that the mold top points up, and draws an arrow above the model
 pointing to it. The Project panel shows "Mold top: \<direction>" or "Mold top: not set". The
 choice marks the project as modified; it is written by **File > Save** (see
-[Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes is about to be
-replaced, the app asks "Unsaved changes" first.
+[Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes, or one
+whose file may lack earlier analyses (see [Analysis](#analysis)), is about to be replaced, the app
+asks "Unsaved changes" first.
 
 A model or project that is opened is shown in the isometric view, with its mold top up, or +Z
 without a mold top. The viewing direction of the model before is not kept. The whole model is
@@ -1012,14 +1015,25 @@ and shows only the analyses stored in the project. **Export without this analysi
 The app notices a program that replaces the file later only when it reads the file for the report,
 so it does not ask then, but says afterwards that the report lacks the analysis shown (see below).
 
-Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report.
-With unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
-\<name> has unsaved changes that the report would not show. Save them before exporting?" The
-buttons are "Save and export" (the default), "Export saved version" (the report shows the file
-as it was saved) and Cancel. The file dialog comes after this question; cancelling either one
-saves nothing. With "Save and export" the project is saved only after you have chosen the report
-file, and the report is written once the save has succeeded; if the save fails, its error dialog
-shows and nothing is exported.
+Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report, and
+so would earlier analyses that the window lists but the file lacks. The app therefore first asks, in
+the dialog "Unsaved changes":
+
+- With such edits: "The project \<name> has unsaved changes that the report would not show.
+  Save them before exporting?"
+- When the file may lack earlier analyses, after "Cannot show analysis" or "Analysis may not be
+  stored" (see [Analysis](#analysis)): "The project file \<name> may no longer hold all earlier
+  analyses listed in this window. The report would not show the missing ones. Save the project
+  before exporting?"
+- With both, the first question, followed by "Saving also keeps the earlier analyses listed in this
+  window, should the file no longer hold them."
+
+The buttons are "Save and export" (the default; the report shows the edits and all analyses listed
+in the window), "Export saved version" (the report shows the file as it is, without the edits and
+without the analyses that the file lacks) and Cancel. The file dialog comes after this question;
+cancelling either one saves nothing. With "Save and export" the project is saved only after you have
+chosen the report file, and the report is written once the save has succeeded; if the save fails,
+its error dialog shows and nothing is exported.
 
 The report is rendered from the project file as it is on disk when the export runs, not from the
 copy the window holds. Analyses that another program added to the same casting model since the
@@ -1144,6 +1158,10 @@ The window of the simulation does not close during its job either.
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
 changes": Save writes the project and closes the window once the save has succeeded (if it
 fails or is cancelled, the window stays open), Discard closes without saving, Cancel keeps the
-window open. Unsaved inputs of the Gating inputs panel, which are saved to a file of their own, are
-asked about in the same way, after the project if both have unsaved changes. The last question is about
-unsaved inputs in the [form of the solidification simulation](#the-form-of-the-input-file).
+window open. When the project file may lack earlier analyses that the window lists (see
+[Analysis](#analysis)), the same dialog comes without unsaved changes too and asks "The project file
+\<name> may no longer hold all earlier analyses listed in this window. Save the project to keep
+them?": Save keeps them, Discard drops the ones that the file lacks. Unsaved inputs of the Gating
+inputs panel, which are saved to a file of their own, are asked about in the same way, after the
+project if both have unsaved changes. The last question is about unsaved inputs in the
+[form of the solidification simulation](#the-form-of-the-input-file).
