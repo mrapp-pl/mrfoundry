@@ -1,0 +1,27 @@
+"""obl.py <shape>...: small castings along the grid and turned 30 about x, 20 about z; contents (#3131) on; contact h = 500 and perfect; with and without the area factors"""
+import sys,json,math,time,dataclasses
+sys.path.insert(0,'tools')  # run from the root of feat/true-metal-in-surface-cells, 8212ce55
+import numpy as np, contact_area_study as C, metal_contents_study as M
+from functools import partial
+from mrfoundry.geometry import SurfaceMesh,t0
+from mrfoundry.solid import NativeUpdateStep
+def boxes(*b):
+    u=t0.boxes_union_mesh([tuple(tuple(v/1e3 for v in p) for p in x) for x in b]); return SurfaceMesh.from_arrays(u.vertices,u.faces)
+def cyl(r,l,n=180):
+    a=np.arange(n)*2*math.pi/n; k=r*math.sqrt(2*math.pi/n/math.sin(2*math.pi/n)); ring=np.c_[k*np.cos(a),k*np.sin(a)]
+    v=np.r_[np.c_[ring,np.zeros(n)],np.c_[ring,np.full(n,l)],[[0,0,0],[0,0,l]]]/1e3; i=np.arange(n); j=(i+1)%n
+    return SurfaceMesh.from_arrays(v,np.r_[np.c_[i,j,n+j],np.c_[i,n+j,n+i],np.c_[j,i,np.full(n,2*n)],np.c_[n+i,n+j,np.full(n,2*n+1)]])
+S={'plate':lambda:boxes(((0,0,0),(20,100,100))),'cylinder':lambda:cyl(20,120),
+   'tee':lambda:boxes(((0,0,0),(120,120,20)),((50,0,20),(70,120,80))),
+   'pocket':lambda:boxes(((0,0,0),(80,100,20)),((0,0,20),(20,100,80)),((60,0,20),(80,100,80)))}
+SAND=((.04,.04),)*3
+for n in sys.argv[1:]:
+    for pose in ((0,0,0),(30,0,20)):
+        mesh=C.turned(S[n](),*pose) if any(pose) else S[n]()
+        for h in (2.5,5/3,1.25):
+            s=time.time(); d=M.domain_of(mesh,h/1e3,SAND); r=d.interfaces[0]
+            for c in (500.0,math.inf):
+                for f in ((True,False) if any(pose) and c==500 else (True,)):
+                    e=d if f else dataclasses.replace(d,contact_area=None)
+                    x=M.run(e,c,update_step=partial(NativeUpdateStep,threads=1)); t=x.solidification_time_s
+                    print(json.dumps(dict(n=n,pose=pose,h=round(h,3),c=c,factors=f,t=round(float(np.nanmax(t)),3),dA=round(100*(r.contact_area_m2/r.surface_area_m2-1),2),dA_voxel=round(100*(r.voxel_area_m2/r.surface_area_m2-1),1),s=round(time.time()-s))),flush=True)

@@ -1,0 +1,46 @@
+"""Steady heat flow through one oblique staircase wall: resistance beyond the exact one, in units of voxel/k_sand; then the time error it predicts from the one-dimensional program."""
+import sys,math
+sys.path.insert(0,'tools')  # run from the root of feat/true-metal-in-surface-cells, 8212ce55
+import numpy as np, contact_area_study as C
+from scipy.sparse import lil_matrix
+from scipy.sparse.linalg import spsolve
+S=C.study
+def extra(n,v,h,km,ks):
+    L=math.sqrt(sum(a*a for a in n)); f=L/sum(n); N=40*max(n); M=2*N; g=max(n)
+    k=np.where(np.arange(M)<N,km,ks); half=v/(2*k); rc=0 if math.isinf(h) else 1/(h*f)
+    A=lil_matrix((M,M)); b=np.zeros(M)
+    def res(i,j): return half[i]+half[j]+(rc if (i<N)!=(j<N) else 0)
+    for i in range(g,M-g):
+        for a in n:
+            for j in(i-a,i+a): G=1/res(i,j); A[i,i]+=G; A[i,j]-=G
+    # linear profiles prescribed at both ends would need the flux: fix the end layers to a ramp by superposition of two solutions
+    x=(np.arange(M)-N+.5)*v/L
+    sol=[]
+    for q in(0.,1.):
+        B=A.copy(); c=b.copy()
+        for i in list(range(g))+list(range(M-g,M)):
+            B[i,i]=1; c[i]=(1. if i<N else 0.)-q*x[i]/k[i]
+        sol.append(spsolve(B.tocsr(),c))
+    def flux(T):  # through the plane between layers N//2-1 and N//2
+        p=N//2; return sum((T[i]-T[i+a])/res(i,i+a) for a in n for i in range(p-a,p))/L
+    F0,F1=flux(sol[0]),flux(sol[1]); q=F0/(1-(F1-F0))
+    T=sol[0]+q*(sol[1]-sol[0])
+    # far profiles have slope -q/k: jump extrapolated to the wall
+    i=N//2; j=N+N//2
+    jump=(T[i]+q*x[i]/km)-(T[j]+q*x[j]/ks)
+    return jump/q-(0 if math.isinf(h) else 1/h)
+print('extra resistance / (voxel/k_sand), k_metal 28, k_sand 1.2')
+for n in((1,),(3,4),(1,2,2),(2,3,6),(1,4,8),(30,0) and (12,29,19)):
+    print(n,{h:tuple(round(extra(n,v,h,28.,1.2)*1.2/v,3) for v in(.0025,.00125)) for h in(100.,300.,500.,1000.,math.inf)},flush=True)
+def t(h): return float(S.reference('plate',C.SLAB_M,h,C.SLAB_SAND_M).solidification_time_s)
+print('predicted time error % at 2.5, 1.67, 1.25, 0.625 mm; computed slab error at 0.625')
+for n in((2,3,6),(1,2,2)):
+    for h in(100.,300.,500.,1000.,math.inf):
+        out=[]
+        for ks in(1.0,1.3):
+            row=[]
+            for v in C.SLAB_VOXELS_M:
+                e=extra(n,v,h,28.,ks); R=(0 if math.isinf(h) else 1/h)+e
+                row.append('%+.2f'%(100*(t(1/R)/t(h)-1)) if R>0 else 'R<0')
+            out.append(' '.join(row))
+        print(n,h,'| ks 1.0:',out[0],'| ks 1.3:',out[1],'| slab %+.2f'%(100*(C.slab_time_s(n,.000625,h)/t(h)-1)),flush=True)

@@ -1,0 +1,11 @@
+import sys,math,dataclasses,time
+sys.path.insert(0,'tools')  # run from the root of feat/true-metal-in-surface-cells, 8212ce55
+import contact_area_study as C
+S=C.study; M0,S0=S.METAL,S.SAND
+V=C.SLAB_VOXELS_M[:3]
+def scaled(m,f): return dataclasses.replace(m,conductivity_w_per_m_k=tuple(f*k for k in m.conductivity_w_per_m_k))
+for name,m,s in (('as is',M0,S0),('metal k x4',scaled(M0,4),S0),('metal k /4',scaled(M0,.25),S0),('sand k x4',M0,scaled(S0,4)),('sand k /4',M0,scaled(S0,.25))):
+    S.METAL,S.SAND=m,s
+    for c in (100.,300.,500.,1000.,math.inf) if name=='as is' else (500.,):
+        t0=time.time(); ref=float(S.reference('plate',C.SLAB_M,c,C.SLAB_SAND_M,media=(m,s)).solidification_time_s)
+        for n in ((1,),(2,3,6),(1,2,2)): print('SLAB',name,'h',c,n,'ref %.1f'%ref,' '.join('%+.2f'%(100*(C.slab_time_s(n,v,c)/ref-1)) for v in V),round(time.time()-t0),flush=True)
