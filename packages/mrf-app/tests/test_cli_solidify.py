@@ -277,6 +277,10 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
     )
     assert lines["input up"] == "+z, the mold top of the project"
     assert lines["input mold above the open top"] == "0 mm"
+    assert lines["input sand"] == (
+        f"{fake.SAND}, 20 mm on every side; not used on z_max, where the mold height above the "
+        "open top replaces it"
+    )
     assert lines["input body riser 1"].startswith("riser, open top, 20 x 20 x 20 mm, ")
     assert lines["input body chill 1"].startswith(f"chill, {fake.CHILL}, 10 x 20 x 20 mm, ")
     assert lines["input open metal"] == (
@@ -692,6 +696,35 @@ def test_half_a_casting_with_a_plane_of_symmetry_keeps_the_time_of_the_whole(ben
     assert half["input sand"] == (
         f"{fake.SAND}, x 20 / 0, y 20 / 20, z 20 / 20 mm (minimum / maximum side)"
     )
+
+
+_UPPER_SIDES = {"-x": "x_min", "+x": "x_max", "-y": "y_min", "+z": "z_max"}
+
+
+@pytest.mark.parametrize("up", _UPPER_SIDES)
+def test_the_sand_line_names_the_side_where_a_mold_height_replaces_it(
+    bench: Bench, up: str
+) -> None:
+    # The top of the casting itself is open: it is a cube, so every direction will do.
+    code, _, err = bench.main("set-mold", bench.project, f"--top={up}")
+    assert code == cli.EXIT_OK, err
+    sides = "[[0.02, 0.02], [0.02, 0.02], [0.02, 0.04]]"
+    given = "open_casting_top = true\n" + INPUTS.replace(
+        "sand_thickness_m = 0.02", f"sand_thickness_m = {sides}"
+    )
+    typed = f"{fake.SAND}, x 20 / 20, y 20 / 20, z 20 / 40 mm (minimum / maximum side)"
+    for height, expected in (
+        ("", typed),
+        (
+            "mold_above_open_top_m = 0.01\n",
+            f"{typed}; not used on {_UPPER_SIDES[up]}, where the mold height above the open top "
+            "replaces it",
+        ),
+    ):
+        bench.write(height + given + OPEN_METAL)
+        code, out, err = bench.solidify("--estimate-only")
+        assert code == cli.EXIT_OK, err
+        assert _lines(out)["input sand"] == expected
 
 
 def test_the_temperatures_can_come_from_the_profile(bench: Bench) -> None:

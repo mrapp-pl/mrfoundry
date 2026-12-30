@@ -1074,6 +1074,9 @@ def input_lines(
         sand = f"{sand} mm (minimum / maximum side)"
     else:
         sand = f"{_shown(m_to_mm(thickness))} mm on every side"
+    if given.mold_above_open_top_m is not None and open_tops:
+        upper = f"{'xyz'[open_tops[0].axis]}_{'max' if open_tops[0].upwards else 'min'}"
+        sand += f"; not used on {upper}, where the mold height above the open top replaces it"
     assert given.end_time_s is not None  # the same
     lines = [
         f"input pour temperature: {_given_temperature(given.pour_temperature_k)}",
