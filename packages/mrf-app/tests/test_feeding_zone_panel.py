@@ -2508,6 +2508,32 @@ def test_the_texts_for_many_zones_have_the_largest_value(
         assert expected in text
 
 
+@pytest.mark.parametrize(
+    ("language", "expected", "too_large"),
+    [
+        ("en", "so these zones have no cooling area and no modulus.", "too large"),
+        ("pl", "więc te strefy nie mają powierzchni oddawania ciepła ani modułu.", "za duże"),
+    ],
+)
+def test_zones_with_all_their_surface_in_gaps_have_no_modulus_that_is_too_large(
+    window: MainWindow, language: str, expected: str, too_large: str
+) -> None:
+    from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_ZONES_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    window.set_language(language)
+    warning = AnalysisWarning(
+        code="low_confidence",
+        quantity=MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+        value=1.0,
+        message="raw",
+    )
+    text = window.field_panel.warning_message(warning)
+    assert expected in text
+    assert too_large not in text
+    assert "%" not in text
+
+
 def test_two_necks_with_the_same_radius_are_listed_with_their_zones(window: MainWindow) -> None:
     # Issue #2599: both necks exist only at h/2 and had the same sentence, listed once.
     panel = _zones_of(window, _WEBS, 6.0)

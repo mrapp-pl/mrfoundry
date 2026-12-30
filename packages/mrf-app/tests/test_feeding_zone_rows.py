@@ -1,5 +1,7 @@
 """Display rows of the feeding-zone table (mrfoundry.app.feeding_zone_rows)."""
 
+from dataclasses import replace
+
 import pytest
 
 from mrfoundry.analysis.hot_spot_convergence import NeckComparison
@@ -329,6 +331,9 @@ def test_the_line_of_a_zone_has_its_modulus_with_the_surface_in_contact_gaps() -
     row = _row(_zone(warnings=(warning,)))
     assert row.modulus_with_gaps_mm == "8.163"
     assert "M = 12.5 mm, M with the gaps = 8.163 mm, A cooling" in _zone_line(row)
+    # Beside the modulus of the same metal, not after that of the thick part.
+    both = replace(row, thick_part_modulus_mm="15.2")
+    assert "M with the gaps = 8.163 mm, M thick part = 15.2 mm, A cooling" in _zone_line(both)
     plain = _row(_zone())
     assert plain.modulus_with_gaps_mm is None
     assert "with the gaps" not in _zone_line(plain)

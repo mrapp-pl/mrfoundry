@@ -1,6 +1,7 @@
 """Gaps no wider than the tessellation error of a STEP import count as contact (issue #2673)."""
 
 import math
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import numpy as np
@@ -261,6 +262,12 @@ def test_the_warning_for_many_zones_names_a_zone_without_other_surface() -> None
     alone = contact_gap_zones_warning(moduli[1:], 2e-4)
     assert alone.value == 1.0
     assert "too large" not in alone.message
+
+    # Two zones without a modulus before one that has it: in order, and they are counted.
+    of_three = [replace(moduli[1], region=n) for n in (1, 2)] + [replace(moduli[0], region=3)]
+    three = contact_gap_zones_warning(of_three, 2e-4)
+    assert "in 3 zones (1, 2, 3)" in three.message
+    assert "% in zone 3; 2 of them have no other surface, so no modulus; " in three.message
 
 
 def test_a_region_with_all_its_surface_in_contact_gaps_gives_a_warning() -> None:
