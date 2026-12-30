@@ -69,6 +69,7 @@ DOCS = (
     "docs/user/getting-started.md",
     "docs/user/keyboard-shortcuts.md",
     "docs/user/solidification.md",
+    "docs/user/solidification-example.md",
     "docs/user/troubleshooting.md",
     "docs/user/workflow-steps.md",
     "docs/user/hot-spots-and-feeding-zones.md",
