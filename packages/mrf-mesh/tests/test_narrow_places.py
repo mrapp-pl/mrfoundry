@@ -21,9 +21,9 @@ from mrfoundry.mesh.narrow_places import (
     PLACE_RESOLVED,
     NarrowPlace,
     _closest_on,
+    _foot_starts,
     _Lines,
     _shortest,
-    _starts,
     _Surface,
     narrow_place_warning,
     narrow_place_warning_on,
@@ -220,18 +220,70 @@ def test_a_square_pin_lower_than_wide_is_found_at_its_foot(
     assert place.thickness_m == pytest.approx(0.01, rel=1e-6)
 
 
-def test_every_start_lies_on_its_triangle() -> None:
+def test_every_start_beside_a_foot_lies_on_its_triangle() -> None:
     # A void with slanted faces: the corners of its triangles do not lie above the edges opposite.
     void = trimesh.creation.box((0.02, 0.02, 0.02))
     void.vertices[:, 0] += 3.0 * void.vertices[:, 2] + 2.0 * void.vertices[:, 1]
     mesh = with_voids(trimesh.creation.box((0.3, 0.3, 0.3)), void)
-    starts = _starts(mesh, inward(mesh), 0.012)
+    starts = _foot_starts(mesh, inward(mesh), 0.012, (0.01, 0.01, 0.01))
+    assert len(starts.points) > 0
     on_triangle = _closest_on(starts.points, mesh.triangles_m[starts.triangle])
     assert np.linalg.norm(on_triangle - starts.points, axis=1).max() < 1e-9
 
 
 def test_a_square_pin_lower_than_half_its_width_is_no_narrow_place() -> None:
     assert place_in(on_a_block(0.01, 0.0045), 0.028) is None
+
+
+LOW_PIN_HEIGHT_M = 0.007
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_a_low_pin_has_to_be_half_the_voxel_edge_along_its_height(axis: int) -> None:
+    mesh = on_a_block(0.01, LOW_PIN_HEIGHT_M)
+    mesh = SurfaceMesh.from_arrays(np.roll(mesh.vertices_m, axis + 1, axis=1), mesh.faces)
+
+    def found(edge_m: float, other_m: float) -> bool:
+        x, y, z = (edge_m if k == axis else other_m for k in range(3))
+        return narrowest_place(mesh, 0.028, inward(mesh), spacing_m=(x, y, z)) is not None
+
+    assert found(1.98 * LOW_PIN_HEIGHT_M, 0.03)
+    assert not found(2.02 * LOW_PIN_HEIGHT_M, 0.001)
+
+
+def test_the_height_of_a_turned_low_pin_is_measured_across_the_grid() -> None:
+    mesh = on_a_block(0.01, LOW_PIN_HEIGHT_M)
+    turn = trimesh.transformations.euler_matrix(0.6, 0.0, 0.0)  # type: ignore[no-untyped-call]
+    turned_mesh = SurfaceMesh.from_arrays(mesh.vertices_m @ turn[:3, :3].T, mesh.faces)
+    spacing = np.array([0.03, 0.012, 0.016])
+    edge_m = float(np.linalg.norm(turn[:3, 2] * spacing))
+    for factor, named in ((1.98, True), (2.02, False)):
+        x, y, z = (factor * LOW_PIN_HEIGHT_M / edge_m * spacing).tolist()
+        place = narrowest_place(turned_mesh, 0.028, inward(turned_mesh), spacing_m=(x, y, z))
+        assert (place is not None) == named
+
+
+def test_a_tall_mark_is_named_whatever_its_height() -> None:
+    # As without the second search: 1 mm wide and tall, on voxels of 10 mm.
+    mesh = on_a_block(0.001, 0.001)
+    place = narrowest_place(mesh, 0.028, inward(mesh), spacing_m=(0.01, 0.01, 0.01))
+    assert place is not None
+    assert place.thickness_m == pytest.approx(0.001, rel=1e-6)
+
+
+def test_the_warning_about_a_low_pin_does_not_change_the_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mesh = on_a_block(0.01, LOW_PIN_HEIGHT_M)
+    generated = generate_voxel_grid(mesh)
+    assert warning_of(generated) is not None
+    monkeypatch.setattr("mrfoundry.mesh.generate.narrowest_place", lambda *_, **__: None)
+    without = generate_voxel_grid(mesh)
+    assert warning_of(without) is None
+    assert without.grid.spacing_m == generated.grid.spacing_m
+    assert without.grid.shape == generated.grid.shape
+    assert without.wall_estimate == generated.wall_estimate
+    assert without.estimate_stable == generated.estimate_stable
 
 
 def test_a_round_raised_mark_is_no_narrow_place() -> None:

@@ -866,7 +866,9 @@ class _FillSource:
             thin_section_m=thin_section_m,
         )
 
-    def narrow_place(self, estimate: WallEstimate, threads: int) -> NarrowPlace | None:
+    def narrow_place(
+        self, estimate: WallEstimate, spacing_m: tuple[float, float, float], threads: int
+    ) -> NarrowPlace | None:
         """A place of the mesh that is thinner than the estimate allows
         (:mod:`mrfoundry.mesh.narrow_places`). The limit of an estimate without a stated
         uncertainty is that of one with it."""
@@ -876,6 +878,7 @@ class _FillSource:
             self.surface_mesh,
             estimate.thickness_m - WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m,
             self.inward_normals,
+            spacing_m=spacing_m,
             on_boundary=self.on_boundary,
             threads=threads,
         )
@@ -1439,7 +1442,7 @@ def generate_voxel_grid(
                             finer_possible=finer_possible,
                         )
                     )
-            narrow = fill_source.narrow_place(estimate, parallel)
+            narrow = fill_source.narrow_place(estimate, grid.spacing_m, parallel)
             if narrow is not None:
                 # A section of the same thickness is the same place: the warning that also says
                 # where it is replaces the other one. Any other section keeps its warning.

@@ -213,6 +213,7 @@ from mrfoundry.mesh.resolution import (
     HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
     VOXELS_ACROSS_WALL_QUANTITY,
+    WALL_ESTIMATE_UNCERTAINTY_VOXELS,
 )
 
 if TYPE_CHECKING:
@@ -1188,6 +1189,11 @@ class HotSpotConvergence:
         warning is about the estimate, and a riser sunk into a block often gives it. This does not
         show that no hot spot is missing: a grid at h/4 gave other hot spots in 4 of 42 made-up
         castings with only this warning, and in 8 of 115 that were confirmed without it.
+
+        A low pin, rib or raised mark is named from a height in voxels on
+        (:data:`~mrfoundry.mesh.narrow_places.LEAST_HEIGHT_VOXELS`), so the grid at h/2 can name one
+        that the grid at h leaves out. This says nothing about the hot spots either: the warning is
+        left out where the grid at h has searched for places of that thickness and names none.
         """
         _, fine = self.grid_warnings
         resolved_m = MIN_VOXELS_ACROSS_WALL * max(self.study.fine.grid.spacing_m)
@@ -1198,8 +1204,21 @@ class HotSpotConvergence:
             and not (
                 w.quantity in _ABOUT_THE_WALL_ESTIMATE
                 and w.value is not None
-                and w.value >= resolved_m
+                and (w.value >= resolved_m or self._only_low_at_h(w))
             )
+        )
+
+    def _only_low_at_h(self, warning: RuleWarning) -> bool:
+        """Whether a narrow place at h/2 was left out at h for its small height alone."""
+        coarse, estimate = self.study.coarse, self.study.coarse.wall_estimate
+        return (
+            warning.quantity == NARROW_PLACE_QUANTITY
+            and warning.value is not None
+            and estimate is not None
+            and coarse.thinnest_wall_m is not None
+            and warning.value
+            < estimate.thickness_m - WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
+            and not any(w.quantity == NARROW_PLACE_QUANTITY for w in coarse.warnings)
         )
 
     @property

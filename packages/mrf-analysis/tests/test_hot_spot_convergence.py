@@ -897,13 +897,41 @@ def test_a_thinner_section_that_the_finer_grid_resolves_makes_no_agreement_doubt
             value=value,
             message="raw",
         )
-        grid = dataclasses.replace(sunk.study.fine, warnings=(section,))
-        return dataclasses.replace(sunk, study=dataclasses.replace(sunk.study, fine=grid))
+        # On both grids, which search the same surface.
+        coarse, fine = (
+            dataclasses.replace(grid, warnings=(section,))
+            for grid in (sunk.study.coarse, sunk.study.fine)
+        )
+        study = dataclasses.replace(sunk.study, coarse=coarse, fine=fine)
+        return dataclasses.replace(sunk, study=study)
 
     enough_m = MIN_VOXELS_ACROSS_WALL * max(sunk.study.fine.grid.spacing_m)
     assert with_section(enough_m).is_confirmed
     assert not with_section(0.99 * enough_m).is_confirmed
     assert not with_section(None).is_confirmed
+
+
+def test_a_low_pin_named_only_on_the_finer_grid_makes_no_agreement_doubtful() -> None:
+    # A pin 10 mm wide and 5.5 mm tall: under half a voxel edge at h (13.9 mm), over it at h/2.
+    pin = _boxes(
+        ((0.0, 0.0, 0.0), (0.1, 0.1, 0.05)), ((0.045, 0.045, 0.05), (0.055, 0.055, 0.0555))
+    )
+    result = hot_spot_convergence(pin, 0.014)
+    assert result.comparison.agrees
+    coarse, fine = result.grid_warnings
+    assert NARROW_PLACE_QUANTITY not in [w.quantity for w in coarse]
+    (named,) = (w for w in fine if w.quantity == NARROW_PLACE_QUANTITY)
+    assert named.value == pytest.approx(0.01, rel=1e-6)
+    assert named not in result.doubtful_warnings
+    # It is a doubt when the grid at h could not search for it, or names it as well.
+    grid = result.study.coarse
+    for other in (
+        dataclasses.replace(grid, wall_estimate=None),
+        dataclasses.replace(grid, thinnest_wall_m=None),
+        dataclasses.replace(grid, warnings=(named,)),
+    ):
+        study = dataclasses.replace(result.study, coarse=other)
+        assert named in dataclasses.replace(result, study=study).doubtful_warnings
 
 
 def test_grid_warnings_count_the_repeated_wall_warning_once() -> None:

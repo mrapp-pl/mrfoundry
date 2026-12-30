@@ -18,8 +18,13 @@ each. A ball that touches at one side only, or at the faces of a corner, is no n
 **Where the search starts.** The center of every triangle; the middle of every edge between two
 triangles of one plane, which is the center of a rectangle; samples along every edge that points
 into the metal, and its ends. The way into the metal is the normal there, or the mean of the normals
-around the edge or the corner. A pin or a rib that is lower than wide is narrow only near its foot,
-so starts lie also on both faces beside every edge that points into the metal, close to the edge.
+around the edge or the corner.
+
+**Low pins and ribs.** A pin that is lower than wide is narrow only near its foot, so a second
+search starts on both faces beside every edge that points into the metal, close to the edge. It
+comes after the first one and only for places clearly thinner than what that one found. A mark of
+less than :data:`LEAST_HEIGHT_VOXELS` voxel edges above its foot is left out: raised letters are the
+usual case, and most often the grid does not contain them.
 
 **How it goes on.** A ball as wide as the limit asked about is laid against each start. Where it
 holds no other surface, no thinner place begins, and nearly all starts of a thick casting end here.
@@ -40,21 +45,23 @@ start can miss a place but cannot invent one.
 **Limits.** The place has to be reachable from a start: between two round faces that both have few
 triangles, or under a corner whose nearest face lies more than about 60 degrees off its mean normal,
 it can be missed. So can the crossing of two sharp, slender grooves, which lies between the samples
-of a long edge. A pad, a pip or a raised letter lower than about half its width is no narrow place,
-because the ball between its sides reaches its top; a taller one is named with its own width, as is
-a pin or a rib. Only a rounded foot, or sides that lean by about 15 degrees, can hide it. The faces
-of a wall that tapers get a line where a start lies, not at the thin end. Where bodies overlap, the
-faces of one inside the other still cut the balls, so a thinner place there can go unnamed, or a
-thicker one is named. On a rough scanned surface a place can be a tip of the roughness. The sides of
-the metal must be known, so nothing is searched in a mesh whose triangles are not consistently
-oriented. A large mesh that is round about one point and wavy costs most, because every ball then
-ends near that point, equally far from all triangles.
+of a long edge. A pin, a rib or a mark lower than about half its width is no narrow place, because
+the ball between its sides reaches its top. A rounded foot, or sides that lean by about 15 degrees,
+can hide a taller one. A mark about as tall as wide is found by the first search, whatever its
+height. The faces of a wall that tapers get a line where a start lies, not at the thin end. Where
+bodies overlap, the faces of one inside the other still cut the balls, so a thinner place there can
+go unnamed, or a thicker one is named. On a rough scanned surface a place can be a tip of the
+roughness. The sides of the metal must be known, so nothing is searched in a mesh whose triangles
+are not consistently oriented. A large mesh that is round about one point and wavy costs most,
+because every ball then ends near that point, equally far from all triangles.
 """
 
 from __future__ import annotations
 
+import functools
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
@@ -70,6 +77,7 @@ from mrfoundry.native import TriangleBvh
 
 __all__ = [
     "BALL_TOLERANCE",
+    "LEAST_HEIGHT_VOXELS",
     "NARROW_PLACE_QUANTITY",
     "PLACE_RESOLVED",
     "NarrowPlace",
@@ -91,6 +99,14 @@ BALL_TOLERANCE: Final = 0.02
 """Share of its radius by which the ball of a narrow place may be cut (module docstring). A
 numerical parameter, not a physical constant."""
 
+LEAST_HEIGHT_VOXELS: Final = 0.5
+"""Least height above its foot of a pin, rib or mark that the second search names, in voxel edges.
+Our own choice, from the grid and not from foundry practice: voxel centers lie one edge apart, so
+along the grid a mark of half an edge lies between two layers of them in half of all positions and a
+lower one more often than not. The analysis then does not contain it. The edge is the one along the
+height; across the grid it is the length of the height direction with each component times its own
+edge, which lies between the smallest and the largest edge."""
+
 _FLAT_COSINE: Final = 1.0 - 1e-6
 """Cosine of the angle between two triangles from which on they count as one plane."""
 
@@ -111,9 +127,8 @@ along one of these normals is found from that face, and around the foot of a rai
 the plane the mark stands on. A numerical parameter."""
 
 _FOOT_SHARE: Final = 0.05
-"""A start on a face beside an edge that points into the metal lies this share of the triangle's
-height off the edge. The ball there is free when the pin or rib above the edge is about half as tall
-as wide. A numerical parameter."""
+"""A start beside a foot lies this share of the triangle's height off the edge. The ball there is
+free when the pin or rib is about half as tall as wide. A numerical parameter."""
 
 _FIRST_BATCH: Final = 2048
 _BATCH_GROWTH: Final = 8
@@ -157,6 +172,8 @@ class _Starts:
     """Whether the start lies on an edge or a corner, which has no normal of its own."""
     least_cosine: NDArray[np.float64]
     """How far a line may turn away from ``inward``, as the cosine of the angle."""
+    reach: NDArray[np.float64]
+    """From the middle of a line to a point that must lie in the metal, too. Zero: no such point."""
 
     def of(self, keep: NDArray[np.bool_] | NDArray[np.int64]) -> _Starts:
         return _Starts(
@@ -165,7 +182,11 @@ class _Starts:
             self.triangle[keep],
             self.pointed[keep],
             self.least_cosine[keep],
+            self.reach[keep],
         )
+
+
+_StartsOf = Callable[[SurfaceMesh, NDArray[np.float64], float], _Starts]
 
 
 @dataclass
@@ -309,14 +330,7 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
     inward = [normals]
     index = [used]
 
-    ends = np.concatenate([faces[:, [k, (k + 1) % 3]] for k in range(3)])
-    opposite = np.concatenate([faces[:, (k + 2) % 3] for k in range(3)])
-    owner = np.tile(np.arange(len(faces)), 3)
-    ends = np.sort(ends, axis=1)
-    order = np.lexsort((ends[:, 1], ends[:, 0]))
-    ends, opposite, owner = ends[order], opposite[order], owner[order]
-    pair = np.flatnonzero((ends[1:] == ends[:-1]).all(axis=1))
-    first, second, edge = owner[pair], owner[pair + 1], ends[pair]
+    edge, (first, _), (second, corner) = _shared_edges(faces)
     cosine = _dot(normals[first], normals[second])
     flat = cosine >= _FLAT_COSINE
     points.append(vertices[edge[flat]].mean(axis=1))
@@ -325,40 +339,16 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
 
     # The second triangle lies on the inner side of the first one at an outer edge of the metal,
     # and on the outer side where the edge points into it.
-    height = _dot(vertices[opposite[pair + 1]] - vertices[edge[:, 0]], normals[first])
+    height = _dot(vertices[corner] - vertices[edge[:, 0]], normals[first])
     mean = normals[first] + normals[second]
     length = np.linalg.norm(mean, axis=1)
     into = ~flat & (height < 0.0) & (length > _SETTLED)
-    sides = [(first[into], opposite[pair[into]]), (second[into], opposite[pair[into] + 1])]
     edge, mean, owner_of = edge[into], mean[into] / length[into, None], first[into]
     # The mean encloses half the angle between the two normals with each of them.
     widest = np.arccos(np.minimum(0.5 * length[into], 1.0)) - _EDGE_MARGIN
     a, b = vertices[edge[:, 0]], vertices[edge[:, 1]]
-    count = np.clip(
-        np.ceil(np.linalg.norm(b - a, axis=1) / limit_m * _SAMPLES_PER_LIMIT), 1, _MAX_EDGE_SAMPLES
-    ).astype(np.int64)
-    count |= 1  # the middle of the edge is one of them: a square pin is narrow only there
-    row = np.repeat(np.arange(len(edge)), count)
-    along = (np.arange(len(row)) - np.repeat(np.cumsum(count) - count, count) + 0.5) / count[row]
-    samples = a[row] + along[:, None] * (b - a)[row]
-
-    # Both faces beside such an edge, close to it: the sides of a pin or rib at its foot.
-    way = b - a
-    squared = _dot(way, way)
-    squared[squared == 0.0] = 1.0
-    for side, corner in sides:
-        aside = vertices[corner] - a
-        foot = _dot(aside, way) / squared
-        aside -= foot[:, None] * way
-        # Not beyond the other two edges: outside its triangle a start lies in the air or the metal.
-        least = (_FOOT_SHARE * foot)[row]
-        inside = np.clip(along, least, least + 1.0 - _FOOT_SHARE)
-        points.append(a[row] + inside[:, None] * way[row] + _FOOT_SHARE * aside[row])
-        inward.append(normals[side[row]])
-        index.append(used[side[row]])
-    on_faces = sum(map(len, points))
-
-    points.append(samples)
+    row, along = _samples(_sample_count(b - a, limit_m))
+    points.append(a[row] + along[:, None] * (b - a)[row])
     inward.append(mean[row])
     index.append(used[owner_of[row]])
 
@@ -377,6 +367,7 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
     inward.append(total[corners] / length[:, None])
     index.append(some[corners])
 
+    on_faces = len(points[0]) + len(points[1])
     count_all = sum(map(len, points))
     least_cosine = np.zeros(count_all)
     least_cosine[on_faces : on_faces + len(row)] = np.cos(np.maximum(widest, 0.0))[row]
@@ -386,7 +377,84 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
         np.concatenate(index),
         np.arange(count_all) >= on_faces,
         least_cosine,
+        np.zeros((count_all, 3)),
     )
+
+
+def _foot_starts(
+    mesh: SurfaceMesh,
+    inward_normals: NDArray[np.float64],
+    limit_m: float,
+    spacing_m: tuple[float, float, float],
+) -> _Starts:
+    """The starts on both faces beside the edges that point into the metal, close to the edge.
+
+    An edge between two facets of a round face is no foot: the centers of its triangles serve there.
+    """
+    vertices, faces = mesh.vertices_m, mesh.faces.astype(np.int64)
+    used = np.flatnonzero(_dot(inward_normals, inward_normals) > 0.0)
+    faces, normals = faces[used], inward_normals[used]
+    edge, one, two = _shared_edges(faces)
+    height = _dot(vertices[two[1]] - vertices[edge[:, 0]], normals[one[0]])
+    foot = (_dot(normals[one[0]], normals[two[0]]) < _OPPOSITE_COSINE) & (height < 0.0)
+    a, way = vertices[edge[foot, 0]], vertices[edge[foot, 1]] - vertices[edge[foot, 0]]
+    # An odd number has the middle of the edge: a square pin is narrow only there.
+    row, along = _samples(_sample_count(way, limit_m) | 1)
+    points, side, reach = [], [], []
+    for owner, corner in (one, two):
+        up = vertices[corner[foot]] - a
+        across = _dot(up, way) / _dot(way, way)
+        up -= across[:, None] * way
+        # Not beyond the other two edges: a start outside its triangle lies in the air or the metal.
+        least = (_FOOT_SHARE * across)[row]
+        inside = np.clip(along, least, least + 1.0 - _FOOT_SHARE)
+        points.append(a[row] + inside[:, None] * way[row] + _FOOT_SHARE * up[row])
+        side.append(owner[foot][row])
+        size = np.linalg.norm(up, axis=1)
+        least_height = LEAST_HEIGHT_VOXELS * np.linalg.norm(up * np.array(spacing_m), axis=1) / size
+        reach.append((np.maximum(least_height / size - _FOOT_SHARE, 0.0)[:, None] * up)[row])
+    of_side = np.concatenate(side)
+    count = len(of_side)
+    return _Starts(
+        np.concatenate(points),
+        normals[of_side],
+        used[of_side],
+        np.zeros(count, dtype=bool),
+        np.zeros(count),
+        np.concatenate(reach),
+    )
+
+
+def _shared_edges(
+    faces: NDArray[np.int64],
+) -> tuple[
+    NDArray[np.int64],
+    tuple[NDArray[np.int64], NDArray[np.int64]],
+    tuple[NDArray[np.int64], NDArray[np.int64]],
+]:
+    """Both ends of the edges between two faces, and for each of the two the face and the corner
+    opposite to the edge."""
+    ends = np.concatenate([faces[:, [k, (k + 1) % 3]] for k in range(3)])
+    opposite = np.concatenate([faces[:, (k + 2) % 3] for k in range(3)])
+    owner = np.tile(np.arange(len(faces)), 3)
+    ends = np.sort(ends, axis=1)
+    order = np.lexsort((ends[:, 1], ends[:, 0]))
+    ends, opposite, owner = ends[order], opposite[order], owner[order]
+    pair = np.flatnonzero((ends[1:] == ends[:-1]).all(axis=1))
+    first, second = (owner[pair], opposite[pair]), (owner[pair + 1], opposite[pair + 1])
+    return ends[pair], first, second
+
+
+def _sample_count(way: NDArray[np.float64], limit_m: float) -> NDArray[np.int64]:
+    count = np.ceil(np.linalg.norm(way, axis=1) / limit_m * _SAMPLES_PER_LIMIT)
+    return np.clip(count, 1, _MAX_EDGE_SAMPLES).astype(np.int64)
+
+
+def _samples(count: NDArray[np.int64]) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    """The edge of each sample, and how far along the edge it lies (0 to 1)."""
+    row = np.repeat(np.arange(len(count)), count)
+    along = (np.arange(len(row)) - np.repeat(np.cumsum(count) - count, count) + 0.5) / count[row]
+    return row, along
 
 
 def _straight(surface: _Surface, starts: _Starts, limit_m: float, least_m: float) -> _Lines:
@@ -442,7 +510,7 @@ def _straight(surface: _Surface, starts: _Starts, limit_m: float, least_m: float
     line = contact - starts.points
     length = np.linalg.norm(line, axis=1)
     opposite = np.flatnonzero(large & (_dot(line, starts.inward) > _OPPOSITE_COSINE * length))
-    return _Lines.join(
+    lines = _Lines.join(
         [
             _Lines(starts.points[row], starts.triangle[row], end, triangle),
             _Lines(
@@ -453,6 +521,27 @@ def _straight(surface: _Surface, starts: _Starts, limit_m: float, least_m: float
             ),
         ]
     )
+    return lines.of(_reaching(surface, lines, starts.reach[np.concatenate([row, opposite])]))
+
+
+def _reaching(surface: _Surface, lines: _Lines, reach: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Whether the metal goes on from the middle of each line over the whole of ``reach``."""
+    far = np.linalg.norm(reach, axis=1)
+    reaching: NDArray[np.bool_] = far == 0.0
+    # Half the length of the line is free, or the line is dropped later.
+    gone = 0.5 * lines.length * (1.0 - BALL_TOLERANCE)
+    reaching |= gone >= far
+    center = lines.center
+    active = np.flatnonzero(~reaching)
+    for _ in range(_TRACE_STEPS):
+        if len(active) == 0:
+            break
+        share = (gone[active] / far[active])[:, None]
+        distance = surface.distance(center[active] + share * reach[active])
+        gone[active] += distance
+        reaching[active] = gone[active] >= far[active]
+        active = active[~reaching[active] & (distance > _SETTLED * far[active])]
+    return reaching
 
 
 def _shrinking(surface: _Surface, starts: _Starts, limit_m: float, least_m: float) -> _Lines:
@@ -567,6 +656,7 @@ def narrowest_place(
     limit_m: float,
     inward_normals: NDArray[np.float64],
     *,
+    spacing_m: tuple[float, float, float] = (0.0, 0.0, 0.0),
     on_boundary: BoundaryTest | None = None,
     threads: int = 1,
 ) -> NarrowPlace | None:
@@ -576,6 +666,8 @@ def narrowest_place(
         surface_mesh: The closed surface of the casting.
         limit_m: Only places thinner than this are searched.
         inward_normals: Unit normal of every triangle toward the metal, zero for one without area.
+        spacing_m: Voxel edges of the grid: a pin or rib that only the second search finds has to be
+            :data:`LEAST_HEIGHT_VOXELS` of them tall. Zero takes one of any height.
         on_boundary: Which surface points lie on the boundary of the material; ``None`` when
             every point does.
         threads: Number of threads for the distances. The result does not depend on it.
@@ -587,14 +679,25 @@ def narrowest_place(
         return None
     surface = _Surface(surface_mesh, inward_normals, threads)
     floor_m = _LEAST_SHARE * limit_m
-    place: NarrowPlace | None = None
-    found = _narrowest_below(surface, surface_mesh, limit_m, floor_m, on_boundary)
-    while found is not None:
-        place = found
-        # A wide ball can meet another surface before the one of a much thinner place beside it.
-        limit_m = 0.5 * place.thickness_m
-        found = _narrowest_below(surface, surface_mesh, limit_m, floor_m, on_boundary)
-    return place
+
+    def search(limit_m: float, starts_of: _StartsOf) -> NarrowPlace | None:
+        place: NarrowPlace | None = None
+        found = _narrowest_below(surface, surface_mesh, limit_m, floor_m, on_boundary, starts_of)
+        while found is not None:
+            place = found
+            # A wide ball can meet another surface before the one of a much thinner place beside it.
+            limit_m = 0.5 * place.thickness_m
+            found = _narrowest_below(
+                surface, surface_mesh, limit_m, floor_m, on_boundary, starts_of
+            )
+        return place
+
+    place = search(limit_m, _starts)
+    if place is not None:
+        # Within the tolerance of the ball it would be the same place, or one just as narrow.
+        limit_m = (1.0 - BALL_TOLERANCE) * place.thickness_m
+    low = search(limit_m, functools.partial(_foot_starts, spacing_m=spacing_m))
+    return place if low is None else low
 
 
 def _narrowest_below(
@@ -603,9 +706,10 @@ def _narrowest_below(
     limit_m: float,
     floor_m: float,
     on_boundary: BoundaryTest | None,
+    starts_of: _StartsOf,
 ) -> NarrowPlace | None:
     """The narrowest place that balls as wide as the limit find."""
-    starts = _starts(surface_mesh, surface.inward, limit_m)
+    starts = starts_of(surface_mesh, surface.inward, limit_m)
     least_m = max(surface_mesh.contact_tolerance_m, limit_m * _SETTLED**2)
     order = np.random.default_rng(0).permutation(len(starts.points))
     place: NarrowPlace | None = None
