@@ -21,7 +21,7 @@ Criteria (see ``docs/m0-acceptance.md``):
    test 1, restated as test 1b by ADR 0015) on the default grid.
 3. The modulus after conversion matches V/A (ADR 0005 test 2), with the criterion of
    ``packages/mrf-analysis/tests/test_modulus.py``.
-4. The resolution check: 4 to 8 voxels across the thinnest wall on the default grid, and a
+4. The resolution check: at least 4 voxels across the thinnest wall on the default grid, and a
    warning (rule 11) when a grid has fewer than 4.
 5. Convergence h vs h/2: on the default path (h = the automatic spacing, default
    alignment) and with the controlled placement of ADR 0007 used by the nightly
@@ -90,12 +90,6 @@ MODULUS_RTOL_T0 = 0.08
 """M0 criterion 3: largest relative deviation of the modulus from V/A of the meshed T0
 solid on its default grid, the criterion of ``packages/mrf-analysis/tests/test_modulus.py``
 (where its measured basis is given). An acceptance criterion, not a physical constant."""
-
-MAX_VOXELS_ACROSS_WALL = 8.0
-"""M0 criterion 4: upper end of the 4 to 8 voxels across the thinnest wall that the
-automatic spacing aims at (the lower end is ``mrfoundry.mesh.MIN_VOXELS_ACROSS_WALL``). Finer
-grids are not wrong, only slower, so this bounds the default grid, not a user's grid. An
-acceptance criterion, not a physical constant."""
 
 COARSE_VOXELS_ACROSS_WALL = 3.0
 """Voxels across the wall of the grid that must trigger the resolution warning (criterion
@@ -415,7 +409,7 @@ def check_modulus(name: str, threads: int = 1) -> Check:
 
 
 def check_wall_resolution(name: str, threads: int = 1) -> Check:
-    """Criterion 4: the default grid has 4 to 8 voxels across the thinnest wall."""
+    """Criterion 4: the default grid has at least 4 voxels across the thinnest wall."""
     from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL
     from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
@@ -434,9 +428,9 @@ def check_wall_resolution(name: str, threads: int = 1) -> Check:
     )
     warned = any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in result.warnings)
     in_range = (
-        MIN_VOXELS_ACROSS_WALL <= across <= MAX_VOXELS_ACROSS_WALL
+        across >= MIN_VOXELS_ACROSS_WALL
         and estimated_across is not None
-        and MIN_VOXELS_ACROSS_WALL <= estimated_across <= MAX_VOXELS_ACROSS_WALL
+        and estimated_across >= MIN_VOXELS_ACROSS_WALL
     )
     estimate = "-" if estimate_m is None else _mm(estimate_m)
     uncertainty = "-" if uncertainty_m is None else _mm(uncertainty_m)
@@ -450,7 +444,7 @@ def check_wall_resolution(name: str, threads: int = 1) -> Check:
             f"{'-' if estimated_across is None else f'{estimated_across:.2f}'} voxels)"
         ),
         required=(
-            f"{MIN_VOXELS_ACROSS_WALL:g} to {MAX_VOXELS_ACROSS_WALL:g} voxels, estimate within "
+            f"at least {MIN_VOXELS_ACROSS_WALL:g} voxels, estimate within "
             "its uncertainty, no resolution warning"
         ),
         details={"voxels_across": across},

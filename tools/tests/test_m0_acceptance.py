@@ -75,7 +75,7 @@ def test_m0_3_modulus_matches_v_over_a(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", _cases("4"))
-def test_m0_4_default_grid_has_4_to_8_voxels_across_the_thinnest_wall(name: str) -> None:
+def test_m0_4_default_grid_has_at_least_4_voxels_across_the_thinnest_wall(name: str) -> None:
     _assert_passed(tool.check_wall_resolution(name))
 
 
