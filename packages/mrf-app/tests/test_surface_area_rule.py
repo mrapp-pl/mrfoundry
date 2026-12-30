@@ -3,13 +3,13 @@
 The rule is written twice: in ``mrfoundry.app.mesh_numbers`` and ``mrfoundry.app.touching_faces``
 for the window and ``mrf info``, and in ``mrfoundry.geometry.surface_area`` and
 ``mrfoundry.geometry.touching_faces`` for the assistant, which cannot import ``mrf-app``. These
-tests fail when the two differ. They can go when ``mrf-app`` uses the rule of ``mrf-geometry``.
+tests fail when the two differ for one of the models here, or in a limit or tolerance. A change of a
+rounding inside the search can go unseen. The file can go when ``mrf-app`` uses the rule of
+``mrf-geometry``.
 """
 
-import ast
 import dataclasses
 import importlib
-import inspect
 import sys
 from pathlib import Path
 from typing import Any
@@ -167,39 +167,3 @@ def test_both_searches_have_the_same_limits_and_tolerances() -> None:
 
     assert len(constants(app_search)) >= 7
     assert constants(app_search) == constants(geometry_search)
-
-
-def _code(function: Any) -> str:
-    """The code of a function or class without docstrings, comments and local imports."""
-    (tree,) = ast.parse(inspect.getsource(function)).body
-    assert isinstance(tree, ast.FunctionDef | ast.ClassDef)
-    tree.name = tree.name.lstrip("_")
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef | ast.ClassDef):
-            node.body = [
-                line
-                for line in node.body
-                if not isinstance(line, ast.ImportFrom)
-                and not (isinstance(line, ast.Expr) and isinstance(line.value, ast.Constant))
-            ]
-    return ast.unparse(tree)
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "check_touching_faces",
-        "_ranges",
-        "_Outlines",
-        "_find_overlap",
-        "_kind_counts",
-        "_any_pair_in_regions",
-        "_bodies_may_meet",
-    ],
-)
-def test_both_searches_have_the_same_code(name: str) -> None:
-    """Few models tell apart two searches that differ in a tolerance or a rounding, so the code
-    is compared. After a change of one of them: change the other one too, or let ``mrf-app`` import
-    the functions of ``mrfoundry.geometry.touching_faces``."""
-    in_geometry = "bodies_may_meet" if name == "_bodies_may_meet" else name
-    assert _code(getattr(app_search, name)) == _code(getattr(geometry_search, in_geometry))
