@@ -34,7 +34,7 @@ from mrfoundry.app.gating_input_file import (
     write_gating_input_file,
 )
 from mrfoundry.app.gating_input_panel import GatingInputPanel
-from mrfoundry.app.input_file_replacement import toml_comments
+from mrfoundry.app.input_file_replacement import Unreadable, present_bytes, toml_comments
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import ValidityRange
@@ -1109,12 +1109,9 @@ def test_inputs_are_unsaved_when_a_save_fails_because_their_file_is_gone(
     assert not panel.is_modified  # nothing was edited, and no save has looked at the file yet
 
     assert not panel.save_file(path)
-    if taken and dialogs.losses:  # Windows: a folder cannot be read, and the answer is Cancel
-        assert dialogs.losses[0].startswith("in.toml cannot be read")
-        assert dialogs.errors == []
-    else:
-        (error,) = dialogs.errors
-        assert error.startswith("in.toml was not saved.")
+    (error,) = dialogs.errors
+    assert error.startswith("in.toml was not saved.")
+    assert dialogs.losses == []
     assert panel.is_modified
     assert panel.file_label.full_text() == "File: in.toml\nUnsaved changes"
     assert not panel.maybe_save_changes()
@@ -1195,7 +1192,6 @@ def test_inputs_are_unsaved_when_their_file_cannot_be_read_and_is_not_replaced(
     monkeypatch: pytest.MonkeyPatch,
     answer: str,
 ) -> None:
-    # On Windows this is what happens when a folder has taken the name of the file.
     path = _write(tmp_path / "in.toml", _FULL)
     assert panel.load_file(path)
     if answer == "other file not chosen":
@@ -1212,6 +1208,26 @@ def test_inputs_are_unsaved_when_their_file_cannot_be_read_and_is_not_replaced(
     assert panel.is_modified
     assert not panel.maybe_save_changes()
     assert len(dialogs.questions) == 1
+
+
+def test_a_folder_is_no_file_that_could_be_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / "in.toml"
+    file.write_bytes(b"")
+
+    def refuse(_path: Path) -> bytes:  # what Windows raises for a folder, too
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    assert present_bytes(tmp_path) is None
+    assert present_bytes(file) == Unreadable("Permission denied")
+
+    def refuse_status(_path: Path) -> None:
+        raise PermissionError(errno.EACCES, "No access")
+
+    monkeypatch.setattr(Path, "stat", refuse_status)
+    assert present_bytes(tmp_path) == Unreadable("Permission denied")
 
 
 def test_a_name_that_is_too_long_gives_the_error_only(

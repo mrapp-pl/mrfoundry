@@ -882,12 +882,9 @@ def test_inputs_are_unsaved_when_a_save_fails_because_their_file_is_gone(
     assert not panel.is_modified  # nothing was edited, and no save has looked at the file yet
 
     assert not panel.save_file(path)
-    if taken and dialogs.losses:  # Windows: a folder cannot be read, and the answer is Cancel
-        assert dialogs.losses[0].startswith("in.toml cannot be read")
-        assert dialogs.errors == []
-    else:
-        (error,) = dialogs.errors
-        assert error.startswith("in.toml was not saved.")
+    (error,) = dialogs.errors
+    assert error.startswith("in.toml was not saved.")
+    assert dialogs.losses == []
     assert panel.is_modified
     assert panel.file_label.full_text() == "File: in.toml\nUnsaved changes"
     assert not panel.maybe_save_changes()
@@ -953,7 +950,6 @@ def test_inputs_are_unsaved_when_their_file_cannot_be_read_and_is_not_replaced(
     monkeypatch: pytest.MonkeyPatch,
     answer: str,
 ) -> None:
-    # On Windows this is what happens when a folder has taken the name of the file.
     path = _write(tmp_path / "in.toml", FULL)
     assert panel.open_file(path)
     if answer == "other file not chosen":
