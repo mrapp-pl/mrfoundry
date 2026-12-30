@@ -1464,7 +1464,8 @@ def _is_lost(results: Path, mark: FileMark | None) -> bool:
     """Whether the file that a run wrote is gone or has another mark than ``mark``.
 
     ``False`` when that is not known, as without access to the file. Windows also says "not found"
-    for a network share that does not answer; then the root of the path is not found either.
+    for a network share that does not answer; then the root of the path is not found either. A
+    volume that was mounted in a folder and is no longer there cannot be told from a deleted file.
     """
     try:
         if path_exists(results):

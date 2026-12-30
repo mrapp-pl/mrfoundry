@@ -516,8 +516,9 @@ project: the result is only in the results file." [Solidification simulation](us
   or "The results file \<file> was changed, moved or deleted after the last simulation, and its sheet is not
   saved. The sheet cannot be made later. Go on without it?" The app looks at the file only when the sheet
   would be dropped. Another size or modification time counts as a change, so the question can also come after
-  another program has only given the file a new time. It does not come when the app cannot reach the file, for
-  example on a network drive that does not answer. After No, the window keeps the result and the
+  another program has only given the file a new time. It does not come when the system reports that the file
+  cannot be reached, for example without access to its folder or on a network drive that does not answer. A
+  disk that is no longer mounted can look like a deleted file, and then the app asks. After No, the window keeps the result and the
   input file that it had, also when the form has just saved another one. The app asks the same before it opens
   another project or a model, makes a new project, or changes the profile with **File > Foundry profile**. The
   question comes after you have chosen the file or folder and before the one about unsaved changes. After No,
