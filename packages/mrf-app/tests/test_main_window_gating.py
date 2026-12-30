@@ -8,6 +8,7 @@ come from ``calculate_gating`` itself, called here with the same inputs.
 import dataclasses
 import math
 import os
+import shutil
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -2247,6 +2248,80 @@ def test_the_values_of_the_foundry_profile_are_offered_and_calculated(session: _
 
     window.forget_profile_dir()
     assert panel.profile_label.full_text().startswith("No foundry profile is loaded")
+    assert panel.inputs() == inputs
+    assert _shown(session) is not None
+
+
+def _write_revision_3(profile: Path) -> None:
+    """Make a draft revision 3 of the FICTITIOUS profile, with another loss coefficient."""
+    for name, old, new in (
+        ("profile.toml", 'revision = 2\nstatus = "released"', 'revision = 3\nstatus = "draft"'),
+        ("process/loss_coefficient.toml", "value = 0.111", "value = 0.177"),
+    ):
+        path = profile / name
+        text = path.read_text("utf-8")
+        assert text.count(old) == 1
+        path.write_text(text.replace(old, new), "utf-8")
+
+
+@pytest.mark.parametrize("menu", ["Analysis", "View"])
+@pytest.mark.parametrize("was_open", [False, True])
+def test_the_menu_offers_the_values_of_a_profile_changed_meanwhile(
+    session: _Session, menu: str, was_open: bool
+) -> None:
+    profile = shutil.copytree(_PROFILE_A, session.folder / "profile")
+    window = session.start()
+    session.new_project()
+    panel = window.gating_input_panel
+    session.load()
+    window.set_profile_dir(profile)
+    check = window._profile_check
+    assert check is not None
+    assert check.profile is not None
+    assert window.set_alloy(require_alloy(check.profile.materials, "fictitious_steel_a"))
+    if was_open and menu == "Analysis":
+        window.gating_inputs_action.trigger()
+
+    def offered() -> LossCoefficientInput:
+        (loss,) = panel.loss_offer.offer.candidates
+        assert isinstance(loss.value, LossCoefficientInput)
+        return loss.value
+
+    (loss,) = panel.loss_offer.offer.candidates
+    panel.loss_offer.choose(loss.id)
+    panel.loss_offer.button.click()
+    inputs = panel.inputs()
+    assert inputs is not None
+    assert inputs.loss_coefficient.value == 0.111
+    session.calculate()
+    _write_revision_3(profile)
+
+    def open_panel() -> None:
+        if menu == "Analysis":
+            window.gating_inputs_action.trigger()
+            return
+        if not panel.isHidden():
+            panel.toggleViewAction().trigger()
+        panel.toggleViewAction().trigger()
+
+    open_panel()
+
+    assert not panel.isHidden()
+    assert "(r3), not released" in window.profile_label.accessibleDescription()
+    assert offered().value == 0.177
+    assert all("@r3#" in key for key in offered().source_keys)
+    assert panel.inputs() == inputs  # what is in the fields stays, with the key of its revision
+    assert any("@r2#" in key for key in inputs.loss_coefficient.source_keys)
+    assert _shown(session) is not None
+
+    (profile / "profile.toml").write_text("damaged", "utf-8")
+    open_panel()
+    assert "cannot be loaded" in window.profile_label.accessibleDescription()
+    assert panel.inputs() == inputs
+
+    shutil.rmtree(profile)
+    open_panel()
+    assert "directory not found" in window.profile_label.accessibleDescription()
     assert panel.inputs() == inputs
     assert _shown(session) is not None
 

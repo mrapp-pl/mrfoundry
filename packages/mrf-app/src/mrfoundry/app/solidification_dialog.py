@@ -182,6 +182,9 @@ class SolidificationDialog(QWidget):
     """A job found that the project file is gone or holds another casting model than the open one.
 
     Sent before :attr:`busy_changed` with the error."""
+    profile_used = Signal(object, object)
+    """A job with a foundry profile ended, and was not canceled: the folder of the profile and the
+    hash of the content that was read, or ``None`` for the hash when the job failed."""
     _progress_reported = Signal(object)
     """The progress of the run, sent from the thread of the worker."""
 
@@ -926,8 +929,22 @@ class SolidificationDialog(QWidget):
             self.project_read.emit(received.project)
         elif isinstance(received, (ProjectMissingError, ProjectReplacedError)):
             self.project_refused.emit(received)
+        if self._profile is not None and not self._was_canceled:
+            self.profile_used.emit(self._profile, self._used_profile_hash(received))
         self.busy_changed.emit()
         self.job_ended.emit(isinstance(received, (SolidificationPreview, SolidificationOutcome)))
+
+    def _used_profile_hash(self, received: object) -> str | None:
+        """The hash of the profile that the job read, ``None`` when it failed."""
+        estimate = None
+        if isinstance(received, SolidificationPreview):
+            estimate = received.estimate
+        elif isinstance(received, SolidificationOutcome):
+            estimate = self._run_estimate  # the run refuses another content than that of it
+        if estimate is None:
+            return None
+        folder = estimate.request.profile
+        return next((content for path, content in estimate.hashes if path == folder), None)
 
     def _keep_error(self, error: BaseException, job: ChildJob[object]) -> None:
         log_error(_log, "solidification simulation failed", error)

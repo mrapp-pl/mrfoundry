@@ -7,9 +7,10 @@ first argument, ``MainWindow`` imported only for type checking, one-line public 
 as literal ``QCoreApplication.translate("MainWindow", "...")`` calls.
 
 The directory is remembered with :mod:`mrfoundry.app.profile_setting` (ADR 0017). The window
-checks it at start and after every change with
-:func:`~mrfoundry.app.profile_setting.check_profile_setting`, against the public materials that
-``mrf profile check`` uses when ``--public-materials`` is not given
+checks it with :func:`~mrfoundry.app.profile_setting.check_profile_setting` at start, after every
+change, when Material > Alloy or the panel Gating inputs is opened, and after a simulation that read
+another content from the same directory (:func:`check_profile_used`). It loads it on top of the
+public materials that ``mrf profile check`` uses when ``--public-materials`` is not given
 (:func:`mrfoundry.app.cli_profile.public_layer`). Without that public layer (the Windows bundle
 has no ``data/``) a stored profile is not loaded and the status bar says why. A public layer that
 cannot be read counts as not there, and the log has the reason.
@@ -33,6 +34,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from mrfoundry.app import main_window_solidification
 from mrfoundry.app.cli_profile import public_layer
+from mrfoundry.app.input_file_replacement import is_same_file
 from mrfoundry.app.profile_setting import (
     ProfileProblem,
     ProfileSettingCheck,
@@ -68,6 +70,17 @@ def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
     loads on top of are not there (:func:`~mrfoundry.app.cli_profile.public_layer`) or cannot
     be read, which is logged. Never raises for a profile or a public layer that cannot be loaded.
     """
+    check = refresh_profile(window)
+    main_window_solidification.update_state(window)
+    return check
+
+
+def refresh_profile(window: "MainWindow") -> ProfileSettingCheck | None:
+    """Do the same as :func:`check_profile`, but leave the window of the simulation as it is.
+
+    For a check that the user did not ask for: another copy of the program can have stored another
+    directory, for which the window of the simulation would drop its sheet without a question.
+    """
     settings = window._settings
     try:
         layer = public_layer()
@@ -84,8 +97,26 @@ def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
     window._profile_check = check
     update_profile_status(window)
     window._update_gating()
-    main_window_solidification.update_state(window)
     return check
+
+
+def check_profile_used(window: "MainWindow", directory: Path, content_hash: str | None) -> None:
+    """Check the stored profile again if a simulation read another content from its directory.
+
+    ``directory`` is the profile of the simulation, which can be one chosen for its window only:
+    that changes nothing here. ``content_hash`` is that of the content it read, or ``None`` when it
+    failed, so that it is not known what it read, or whether the profile could be loaded.
+    """
+    stored = load_profile_dir(window._settings)
+    if stored is None or not (
+        is_same_file(directory, stored)  # False when the directory is gone
+        or os.path.realpath(directory) == os.path.realpath(stored)
+    ):
+        return
+    check = window._profile_check
+    shown = None if check is None or check.profile is None else check.profile.content_hash
+    if content_hash is None or content_hash != shown:
+        refresh_profile(window)
 
 
 def choose_profile_dialog(window: "MainWindow") -> bool:
