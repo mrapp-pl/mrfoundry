@@ -1260,6 +1260,7 @@ def test_the_color_bar_can_be_read_over_a_dark_casting(
         # The first frame has the darkest color everywhere.
         view = TimeSeriesView(_temperatures(quantity), cast("QtInteractor", plotter))
         plotter.renderer.view_isometric()
+        _pixels(plotter)  # pyvista fits the camera again at the first picture
         plotter.renderer.GetActiveCamera().Zoom(20.0)
         shown = _pixels(plotter)
         assert _contrast_to_black(shown[:20]).max() < 3.0, "the casting must fill the view"
