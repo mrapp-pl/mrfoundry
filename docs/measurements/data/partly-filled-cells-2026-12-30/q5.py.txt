@@ -1,0 +1,28 @@
+"""Gradient, cooling rate, Niyama value and time in every metal layer of a wall along the grid, at T=1720 K, against a wall
+on a grid 16 times finer, at the true place."""
+from wall import *
+import re
+src=open(__file__.replace("q5.py","wall.py")).read()
+src=src.replace("H+=dt/h*q_/body; old=T.copy()","old=T.copy(); H+=dt/h*q_/body")
+src=src.replace("now=left&(T<=sk);","""
+        ev=metal&np.isnan(PG)&(T<=TE)
+        if ev.any():
+            up=np.r_[metal[1:],False]&metal; dn=np.r_[False,metal[:-1]]&metal
+            for i in np.flatnonzero(ev):
+                w=(old[i]-TE)/(old[i]-T[i]); X_=old+w*(T-old)
+                PG[i]=abs((X_[i+1] if up[i] else X_[i])-(X_[i-1] if dn[i] else X_[i]))/(h*(int(up[i])+int(dn[i]))); PR[i]=(old[i]-T[i])/dt; PT[i]=t+w*dt
+        now=left&(T<=sk);""").replace("left=metal.copy()","left=metal.copy(); TE=1720.; PG=np.full(len(x),np.nan); PR=PG.copy(); PT=PG.copy()")
+src=src.replace("info.update(x=x[metal]-(lo+hi)/2,sol=sol[metal])","info.update(x=x[metal]-(lo+hi)/2,sol=sol[metal],G=PG[metal],R=PR[metal],PT=PT[metal],body=body[metal])")
+g={"__file__":__file__,"__name__":"w"}; exec(src,g); W=g["wall"]
+h=.0025
+for hc in (300.,math.inf):
+    for t,ph in ((7.4,0.),(7.6,0.),(7.4,.4),(8.,0.)):
+        d=t*h; f={}; W((1,),d/118.,hc,d,info=f); 
+        print(f"\nh {hc:g}, {t} voxels, place {ph}: distance from the middle mm | finer grid t s, G K/mm, R K/s, Ny | today error % t G R Ny | heat only: body, error % t G R Ny")
+        r={}
+        for how in ("today","heat-m"): i={}; W((1,),h,hc,d,ph,how,info=i); r[how]=i
+        for j,x in enumerate(r["today"]["x"]):
+            q=[np.interp(abs(x),np.abs(f["x"])[59:],f[k][59:]) for k in ("PT","G","R")]; q.append(q[1]/math.sqrt(q[2])); o=[]
+            for how in ("today","heat-m"):
+                i=r[how]; z=[i["PT"][j],i["G"][j],i["R"][j]]; z.append(z[1]/math.sqrt(z[2])); o.append(" ".join(f"{100*(a/b-1):+4.0f}" for a,b in zip(z,q)))
+            print(f"  {1e3*x:+5.1f} | {q[0]:5.1f} {q[1]/1e3:5.2f} {q[2]:5.2f} {q[3]:5.0f} | {o[0]} | {r['heat-m']['body'][j]:.2f} {o[1]}",flush=True)

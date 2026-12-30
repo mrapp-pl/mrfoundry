@@ -1,0 +1,70 @@
+import sys; sys.path.insert(0,"./orient")
+from common import *
+import ctypes as C,time
+from mrfoundry.mesh.volume_fractions import cut_cell_fractions
+from mrfoundry.mesh.alignment import GridLayout
+st=c.study; lib=C.CDLL("./k.so"); D=C.POINTER(C.c_double)
+lib.run.restype=C.c_long
+p=lambda a,t=C.c_double:a.ctypes.data_as(C.POINTER(t)); NT=200000
+class A17:      # the invented materials of the other study: melting at one temperature
+    def __init__(s,rho,cp,k,L): s.rho,s.cp,s.L=rho,cp,L; s.temperature_k=(300.,1800.); s.conductivity_w_per_m_k=(k,k); s.solidus_k=1700.
+    def enthalpy_table(s): return np.array([300.,1700.,1700.,1800.]),s.rho*np.array([0,s.cp*1400,s.cp*1400+s.L,s.cp*1500+s.L])
+import os
+if os.environ.get("MAT")=="A17": MET,SND=A17(7000.,700.,30.,250e3),A17(1500.,1000.,.7,0.); CAPM,CAPS,KMX,KSX=4.9e6,1.5e6,30.,.7
+else: MET,SND=st.METAL,st.SAND; CAPM,CAPS,KMX,KSX=3.5e6,1.28e6,45.,1.4
+def table(m):
+    T,H=m.enthalpy_table(); g=np.linspace(0,H[-1],NT+1); return np.ascontiguousarray(np.interp(g,H,T)),float(H[-1])
+kt=lambda m:np.ascontiguousarray(np.interp(np.arange(300.,1803.),m.temperature_k,m.conductivity_w_per_m_k))
+(TS,hs_),(TM,hm_)=table(SND),table(MET); KS,KM=kt(SND),kt(MET); a_,b_=MET.enthalpy_table(); HSOL=float(b_[np.flatnonzero(a_==1700.)[0]]) if 1700. in a_ else float(np.interp(1700.,a_,b_))
+def shares(dom,mesh):
+    d=dom.domain; ids=np.asarray(d.material_ids); metal=np.isin(ids,list(d.table.metal_ids))
+    lay=GridLayout(tuple(map(float,d.origin_m)),tuple(map(float,d.spacing_m)),ids.shape,"bounding_box",0)
+    r=cut_cell_fractions(mesh,lay); return metal,ids,r
+def give(metal,f):
+    """share of the metal in cells that are not metal goes to metal neighbors, in equal parts: faces, else edges, else corners"""
+    body=np.where(metal,f,0.); rest=np.where(metal,0.,f); src=np.argwhere(rest>0); amount=rest[rest>0]; lost=0.; far=0
+    off=np.array([(i,j,k) for i in(-1,0,1) for j in(-1,0,1) for k in(-1,0,1) if (i,j,k)!=(0,0,0)]); o=np.abs(off).sum(1)
+    todo=np.ones(len(src),bool)
+    for kind in (1,2,3):
+        cnt=np.zeros(len(src),int); hits=[]
+        for v in off[o==kind]:
+            q=src+v; ok=todo&((q>=0)&(q<metal.shape)).all(1); ok[ok]=metal[tuple(q[ok].T)]; cnt+=ok; hits.append((ok,q))
+        for ok,q in hits: np.add.at(body,tuple(q[ok].T),amount[ok]/cnt[ok])
+        if kind>1: far+=int((cnt>0).sum())
+        todo&=cnt==0
+    return body,float(amount[todo].sum()),far
+def solve(dom,h,hc,body=None,dt=None):
+    d=dom.domain; ids=np.asarray(d.material_ids); metal=np.isin(ids,list(d.table.metal_ids)); m=np.where(metal,2,np.where(ids!=0,1,0)).astype(np.uint8)
+    f=[]
+    for a in range(3):
+        x=np.ones(m.size,np.float32); 
+        if dom.contact_area is not None: x[np.asarray(dom.contact_area.cells[a])]=dom.contact_area.factors[a]
+        f.append(x)
+    B=np.ones(m.shape) if body is None else np.where(metal,body,1.); B=np.ascontiguousarray(B)
+    # step: sum of the highest conductances over the capacity
+    sp=list(map(float,d.spacing_m)); kx=np.where(metal,KMX,KSX); g=np.zeros(m.shape)
+    for a in range(3):
+        l=tuple(slice(0,-1) if i==a else slice(None) for i in range(3)); u=tuple(slice(1,None) if i==a else slice(None) for i in range(3))
+        ha=sp[a]; w=np.where((m[l]>0)&(m[u]>0),1/ha/(ha/2/kx[l]+ha/2/kx[u]+np.where(metal[l]!=metal[u],0 if math.isinf(hc) else 1/hc,0)),0); g[l]+=w; g[u]+=w
+    lim=np.where(m>0,np.where(metal,CAPM,CAPS)*B/np.maximum(g,1e-9),np.inf); dt=dt or .9*lim.min()
+    T=np.where(metal,st.POUR_K,st.MOLD_K).astype(float).copy(); H=np.where(metal,hm_,0.).copy(); sol=np.full(m.shape,np.nan); m=np.ascontiguousarray(m)
+    n=lib.run(*map(C.c_long,m.shape),p(m,C.c_ubyte),p(B),p(f[0],C.c_float),p(f[1],C.c_float),p(f[2],C.c_float),*map(C.c_double,sp),C.c_double(hc),C.c_double(dt),p(TS),C.c_double(hs_),p(TM),C.c_double(hm_),C.c_long(NT),p(KS),p(KM),C.c_double(300.),C.c_double(1.),C.c_double(HSOL),C.c_double(5000.),p(T),p(H),p(sol))
+    return sol,dt,n
+def R(deg):
+    if deg==(77.,):
+        a=np.array([1,2,3.])/14**.5; t=math.radians(77); K=np.array([[0,-a[2],a[1]],[a[2],0,-a[0]],[-a[1],a[0],0]]); return np.eye(3)+math.sin(t)*K+(1-math.cos(t))*K@K
+    r=np.eye(3)
+    for axis,a in enumerate(map(math.radians,deg)):
+        i,j=(axis+1)%3,(axis+2)%3; t=np.eye(3); t[i,i]=t[j,j]=math.cos(a); t[i,j],t[j,i]=-math.sin(a),math.sin(a); r=t@r
+    return r
+if __name__=="__main__":
+    name,hh,hc=sys.argv[1],[float(x) for x in sys.argv[2].split(",")],float(sys.argv[3]); M=mesh(name); V=M.volume_m3
+    sand=float(sys.argv[5])/1000 if len(sys.argv)>5 else .03; SIDES=((sand,sand),)*3
+    for h in hh:
+        h/=1000
+        for pose in [tuple(map(float,q.split("/"))) for q in sys.argv[4].split(",")]:
+            t0=time.time(); mm=SurfaceMesh.from_arrays(np.asarray(M.vertices_m)@R(pose).T,np.asarray(M.faces)) if hasattr(M,'faces') else rot(M,pose); dom=c.domain_of(mm,h,SIDES); metal,ids,r=shares(dom,mm); body,lost,far=give(metal,r.fractions); vox=float(np.prod(dom.domain.spacing_m)); o=[]
+            for b in (None,body):
+                s,dt,n=solve(dom,h,hc,b); i=np.unravel_index(np.nanargmax(s),s.shape); w=np.ones(s.shape) if b is None else b
+                x=(np.asarray(dom.domain.origin_m)+(np.array(i)+.5)*np.asarray(dom.domain.spacing_m))@R(pose)*1000; ok=np.isfinite(s); o.append((np.nanmax(s),np.average(s[ok],weights=w[ok]),x.round(0),dt))
+            print(f"{name} {1000*h:.3g} mm {'/'.join(f'{a:g}' for a in pose):9} volume {100*(metal.sum()*vox/V-1):+.2f} -> {100*(body.sum()*vox/V-1):+.4f}% (lost {100*lost*vox/V:.4f}%, by edge or corner {far}, share {body[metal].min():.2f}..{body[metal].max():.2f}) last {o[0][0]:.1f} -> {o[1][0]:.1f} mean {o[0][1]:.1f} -> {o[1][1]:.1f} at {o[0][2]} {o[1][2]} step {o[0][3]:.3f} {o[1][3]:.3f} ({time.time()-t0:.0f} s)",flush=True)

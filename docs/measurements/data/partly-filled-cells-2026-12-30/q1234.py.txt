@@ -1,0 +1,20 @@
+from b3 import *
+from mrfoundry.geometry import t0
+from mrfoundry.mesh import DomainBody,MaterialCategory,generate_material_domain,generate_voxel_grid
+def look(name,M,h,pose=(0,0,0),sand=.01):
+    mm=rot(M,pose) if any(pose) else M; dom=c.domain_of(mm,h,((sand,sand),)*3); metal,ids,r=shares(dom,mm); B,lost,far=give(metal,r.fractions); v=float(np.prod(dom.domain.spacing_m)); V=M.volume_m3
+    n=np.zeros(metal.shape)      # conductance of a cell to metal neighbors, in units of k*h
+    for a in range(3):
+        l=tuple(slice(0,-1) if i==a else slice(None) for i in range(3)); u=tuple(slice(1,None) if i==a else slice(None) for i in range(3)); w=metal[l]&metal[u]; n[l]+=w; n[u]+=w
+    ratio=np.where(metal,B/np.maximum(n,1e-9),9).min()*6      # 1: like an inner cell
+    q=B[metal]; print(f"{name:26} {1e3*h:.3g} mm {'/'.join(map(str,pose)):9} metal {100*(metal.sum()*v/V-1):+7.3f}% -> {100*(B.sum()*v/V-1):+.1e}% without a cell {100*lost*v/V:.3f}% | content {q.min():.3f}..{q.max():.3f}, below .5: {100*(q<.5).mean():.2f}% above 1.5: {100*(q>1.5).mean():.3f}% | step x {min(ratio,1):.2f} | all exactly 1: {bool((B[metal]==1).all())}",flush=True); return dom,metal,r,B
+print("1. walls that fit"); look("plate 20 mm",t0.plate(.02,.12,.12).mesh,.0025); look("plate 20 mm",t0.plate(.02,.12,.12).mesh,.005)
+print("2. and 3. castings")
+for name in ("bracket","housing","wheel","valve","bearing"):
+    M=mesh(name)
+    for h in (.005,.0025):
+        for q in ((0,0,0),(37,17,53)): look(name,M,h,q)
+print("3. thin sheets, 60 x 60 mm, 2.5 mm voxels, turned 20/30/10")
+for t in (.0004,.001,.002,.003): 
+    try: look(f"sheet {1e3*t:g} mm",t0.plate(t,.06,.06).mesh,.0025,(20,30,10))
+    except Exception as e: print(f"sheet {1e3*t:g} mm:",type(e).__name__,str(e)[:150])

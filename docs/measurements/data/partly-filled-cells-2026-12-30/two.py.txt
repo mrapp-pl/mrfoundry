@@ -1,0 +1,18 @@
+from b3 import *
+from mrfoundry.geometry import t0
+from mrfoundry.mesh import DomainBody,MaterialCategory,generate_material_domain,generate_voxel_grid
+h=.0025
+def box(lo,hi):
+    m=t0.plate(1.,1.,1.).mesh; v=np.asarray(m.vertices_m); v=(v-v.min(0))/(v.max(0)-v.min(0)); return SurfaceMesh.from_arrays(np.asarray(lo)+v*(np.asarray(hi)-np.asarray(lo)),np.asarray(M0.triangles if hasattr(M0,'triangles') else M0.faces))
+M0=t0.plate(1.,1.,1.).mesh
+print([a for a in dir(M0) if not a.startswith('_')])
+A=box((0,0,0),(.08,.08,.0212)); B_=box((.02,.02,.0212),(.0605,.0605,.06)); rib=box((.0,.0385,.0212),(.08,.0391,.045))
+def dom_of(bs): return generate_material_domain([DomainBody(n,k,"fictitious_alloy",m) for n,k,m in bs],generate_voxel_grid(bs[0][2],h).grid,sand_thickness_m=.02,sand_material="fictitious_sand")
+def per_body(d,bs):
+    metal=np.isin(np.asarray(d.domain.material_ids),list(d.domain.table.metal_ids)); tot=np.zeros(metal.shape); v=float(np.prod(d.domain.spacing_m))
+    for n,_,m in bs:
+        _,_,r=shares(d,m); f=r.fractions; tot+=f; b,lost,far=give(metal,f); print(f"  {n}: true {m.volume_m3*1e6:.3f} cm3, shares on the grid {f.sum()*v*1e6:.3f}, given to metal cells {b.sum()*v*1e6:.3f}, without a metal neighbor {lost*v*1e6:.3f}")
+    b,lost,far=give(metal,np.minimum(tot,1)); print(f"  together: metal cells {metal.sum()*v*1e6:.3f}, contents {b.sum()*v*1e6:.3f}, content {b[metal].min():.2f}..{b[metal].max():.2f}; cells holding both bodies keep both; warnings:",[w.quantity for w in getattr(d,'warnings',())])
+C_,R_=MaterialCategory.CASTING,MaterialCategory.RISER
+for title,bs in (("casting and riser, joint at 8.48 voxels",[("casting",C_,A),("riser",R_,B_)]),("plate and a rib of 0.6 mm between two cell centers",[("casting",C_,A),("rib",R_,rib)])):
+    print(title); d=dom_of(bs); per_body(d,bs)

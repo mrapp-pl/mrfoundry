@@ -1,0 +1,7 @@
+from wall import *
+h=.0025
+print("wall 7.6 voxels, from .4 to 8; sand q+.4 voxels below and q above, nothing passes outside; reference: grid 16 times finer")
+for hc in (300.,math.inf):
+  for q in (5,6,8,12):
+    f=16; s=h/f; r=wall((1,),s,hc,7.6*h,.4*f,sand=(q*f-1-.5)*s); r2=wall((1,),h/10,hc,7.6*h,4.,sand=(q*10-1.5)*h/10); r=r+(r-r2)/3
+    print(f"h {hc:g} sand {q} voxels: reference {r:.0f} s",*(f"{k} {100*(wall((1,),h,hc,7.6*h,.4,k,sand=(q-1.5)*h)/r-1):+.1f}%" for k in ("today","heat-m","heat")),flush=True)

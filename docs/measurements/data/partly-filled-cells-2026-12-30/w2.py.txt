@@ -1,0 +1,18 @@
+from cut import *
+import time
+h=.0025
+i={};print("fits: today",wall((1,),h,300.,.02),"heat-m",wall((1,),h,300.,.02,0.,"heat-m"),"cut",cut((1,),h,300.,.02,info=i),i["dt"],flush=True)
+rng=np.random.default_rng(1)
+for n in ((1,),(1,1),(2,3,6)):
+    for hc in (300.,1000.,math.inf):
+        E={}; D=[]
+        for t in np.arange(7,8.01,.2):
+            r=ref(hc,t*h)
+            for ph in (0,.4,.8):
+                E.setdefault("today",[]).append(wall(n,h,hc,t*h,ph)/r-1); E.setdefault("heat-m",[]).append(wall(n,h,hc,t*h,ph,"heat-m")/r-1)
+                for l in (.25,.5):
+                    i={}; E.setdefault(f"cut, merged<{l}",[]).append(cut(n,h,hc,t*h,ph,least=l,info=i)/r-1); D.append((l,i["dt"],i["volume"]))
+        print(n,hc," | ".join(f"{k} {100*min(v):+.1f}..{100*max(v):+.1f}" for k,v in E.items()),"| smallest step",{l:round(min(d[1] for d in D if d[0]==l),4) for l in (.25,.5)},"volume error",f"{max(abs(d[2]-1) for d in D):.0e}",flush=True)
+print("no merging, small shares, along the grid: thickness 7.05..7.4 voxels")
+for t in (7.05,7.1,7.2,7.4):
+    r=ref(300.,t*h); i={}; t0=time.time(); e=cut((1,),h,300.,t*h,0.,info=i)/r-1; print(t,f"{100*e:+.2f}%",f"step {i['dt']:.4f} ({i['limiting']}), merged<.25: {100*(cut((1,),h,300.,t*h,0.,least=.25)/r-1):+.2f}%, <.5: {100*(cut((1,),h,300.,t*h,0.,least=.5)/r-1):+.2f}%, heat-m {100*(wall((1,),h,300.,t*h,0.,'heat-m')/r-1):+.2f}%",f"{time.time()-t0:.0f} s",flush=True)

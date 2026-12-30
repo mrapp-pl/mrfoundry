@@ -1,0 +1,66 @@
+"""Endless wall on a voxel grid, one value per layer m = n.(i,j,k); see slab_time_s.
+Node = center of the voxel, always. The body of a node is the metal (or sand) of its own voxel plus what
+belongs to its side in the voxels whose centers are on the other side (merged into the neighbors across faces).
+today:    body 1, path h/2 to the voxel face on both sides
+heat:     true bodies, paths as today
+full:     true bodies, path of a contact face split where the axis line meets the true wall
+heat-m:   true body for the metal only"""
+import sys; sys.path.insert(0,"tools")
+import math,numpy as np, contact_area_study as c
+st=c.study
+def below(x,ns):
+    """share of a cube of edge 1 (center 0, unit normal ns) with n.r < x; sorted exact formula"""
+    ns=[abs(a) for a in ns if abs(a)>1e-12]; x=np.asarray(x,float)+sum(ns)/2; k=len(ns); v=np.zeros_like(x)
+    for b in range(2**k):
+        t=x-sum(ns[i] for i in range(k) if b>>i&1); v+=(-1)**bin(b).count("1")*np.maximum(t,0)**k
+    return np.clip(v/(math.factorial(k)*math.prod(ns)),0,1)
+def wall(n,h,hc,d,phase=0.,how="today",sand=.04,info=None):
+    """phase: shift of the wall in layers; 0: its lower face on a voxel face (n=(1,))"""
+    size=math.sqrt(sum(a*a for a in n)); f=size/sum(n); s=h/size; q=int(math.ceil(sand/s))+max(n)
+    lo=phase*s; hi=lo+d; M=int(math.ceil(hi/s))+q; x=(np.arange(-q,M)+.5)*s   # layer centers
+    metal=(x>lo)&(x<hi); ns=[a/size for a in n]
+    share=below((hi-x)/h,ns)-below((lo-x)/h,ns)
+    body=np.ones(len(x))
+    if how!="today":
+        body=np.where(metal,share,1-share); 
+        for side in (True,False):
+            other=np.where(metal!=side,(share if side else 1-share),0.)     # what this side owns elsewhere
+            count=np.zeros(len(x))
+            for a in n:
+                count[a:]+=(metal[:-a]==side); count[:-a]+=(metal[a:]==side)
+            if (other[count==0]>1e-9).any(): raise ValueError("no neighbor for a share")
+            give=np.where(count>0,other/np.maximum(count,1),0)
+            for a in n:
+                w=(metal[:-a]==side)&(metal[a:]!=side); body[:-a]+=np.where(w,give[a:],0)
+                w=(metal[a:]==side)&(metal[:-a]!=side); body[a:]+=np.where(w,give[:-a],0)
+        if how=="heat-m": body=np.where(metal,body,1.)
+    R=0. if math.isinf(hc) else 1/(hc*f)
+    med=((metal,st.METAL),(~metal,st.SAND)); tab=[(w,m,*m.enthalpy_table()) for w,m in med]
+    # part of the center distance that lies in the lower layer's material
+    parts=[]
+    for a in n:
+        cross=metal[:-a]!=metal[a:]; u=np.full(len(cross),.5)
+        if how=="full":
+            wallx=np.where(metal[a:],lo,hi); u=np.where(cross,np.clip((wallx-x[:-a])/(x[a:]-x[:-a]),0,1),.5)
+        parts.append((a,cross,u))
+    # the bound of the explicit scheme, per layer
+    kmax=np.where(metal,max(st.METAL.conductivity_w_per_m_k),max(st.SAND.conductivity_w_per_m_k)); cap=np.where(metal,7000*500.,1600*800.)
+    g=np.zeros(len(x))
+    for a,cross,u in parts:
+        w=1/(h*u/kmax[:-a]+h*(1-u)/kmax[a:]+np.where(cross,R,0)); g[:-a]+=w; g[a:]+=w
+    lim=body*h*cap/g; dt=.9*lim.min()
+    if info is not None: info.update(dt=dt,volume=body[metal].sum()*s/d,least=body.min(),limiting="metal" if metal[lim.argmin()] else "sand")
+    T=np.where(metal,st.POUR_K,st.MOLD_K); H=np.zeros(len(x))
+    for w,_,at,heat in tab: H[w]=np.interp(T[w],at,heat)
+    k=np.zeros(len(x)); t=0.; sol=np.zeros(len(x)); sk=st.METAL.solidus_k; left=metal.copy()
+    while left.any():
+        for w,m,_,_ in tab: k[w]=np.interp(T[w],m.temperature_k,m.conductivity_w_per_m_k)
+        q_=np.zeros(len(x))
+        for a,cross,u in parts:
+            fl=(T[a:]-T[:-a])/(h*u/k[:-a]+h*(1-u)/k[a:]+np.where(cross,R,0)); q_[:-a]+=fl; q_[a:]-=fl
+        H+=dt/h*q_/body; old=T.copy()
+        for w,_,at,heat in tab: T[w]=np.interp(H[w],heat,at)
+        now=left&(T<=sk); sol[now]=t+dt*(old[now]-sk)/np.maximum(old[now]-T[now],1e-12); left&=~now; t+=dt
+    if info is not None: info.update(x=x[metal]-(lo+hi)/2,sol=sol[metal])
+    return sol.max()
+def ref(hc,d): return st.reference("plate",d,hc,.04).solidification_time_s

@@ -1,0 +1,22 @@
+import sys; sys.path.insert(0,"tools")
+import math,numpy as np
+import contact_area_study as c
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.cad import read_step,tessellate
+S="./orient/"
+POSES=[(0,0,0),(0,0,30),(0,30,0),(30,0,0),(45,0,0),(0,45,0),(20,30,10),(37,17,53),(35,45,0)]
+def mesh(name):
+    z=np.load(S+name+".npz"); v,i=np.unique(np.round(z["v"],9)+0.0,axis=0,return_inverse=True); f=i.reshape(-1)[z["f"]]
+    f=f[(f[:,0]!=f[:,1])&(f[:,1]!=f[:,2])&(f[:,0]!=f[:,2])]
+    return SurfaceMesh.from_arrays(v,f)
+def rot(m,deg): return c.turned(m,*deg)
+def area(dom):
+    """corrected and staircase area of the metal-mold faces"""
+    d=dom.domain; ids=np.asarray(d.material_ids); met=np.isin(ids,list(d.table.metal_ids)); mold=(ids!=0)&~met
+    dx=d.spacing_m; vol=np.prod(dx); st=co=0.
+    ca=dom.contact_area
+    for a in range(3):
+        l=tuple(slice(0,-1) if k==a else slice(None) for k in range(3)); u=tuple(slice(1,None) if k==a else slice(None) for k in range(3))
+        n=np.count_nonzero((met[l]&mold[u])|(mold[l]&met[u])); f=vol/dx[a]
+        st+=n*f; co+=(n+(ca.factors[a]-1).sum())*f
+    return st,co,met.sum()*vol

@@ -1,0 +1,68 @@
+"""(b) The real cut-cell scheme for the endless wall. Each layer has a metal node and a sand node, at the center of
+mass of its part. Conductance: open part of the voxel face * |n_a| * k / distance of the centers along the normal (exact
+for a field that is linear along the normal). Contact inside the voxel: true wall area / (path metal + 1/h + path sand)."""
+from wall import *
+def moments(ns,lo,hi,m=4001):
+    """share, center (from the voxel center, in units of h along n) of lo<n.r<hi and the section area at lo, hi"""
+    e=np.linspace(-sum(ns)/2,sum(ns)/2,m); B=below(e,ns); mid=(e[1:]+e[:-1])/2; w=np.diff(B)
+    F=lambda x:np.interp(x,e,B); G0=np.r_[0,np.cumsum(w*mid)]; G=lambda x:np.interp(x,e,G0)
+    s=F(hi)-F(lo); dens=lambda x:(below(x+1e-5,ns)-below(x-1e-5,ns))/2e-5
+    return s,np.where(s>1e-12,(G(hi)-G(lo))/np.maximum(s,1e-12),0),dens
+def cut(n,h,hc,d,phase=0.,sand=.04,least=0.,info=None):
+    size=math.sqrt(sum(a*a for a in n)); s=h/size; ns=[a/size for a in n]; q=int(math.ceil(sand/s))+max(n)+sum(n)
+    lo=phase*s; hi=lo+d; M=int(math.ceil(hi/s))+q; x=(np.arange(-q,M)+.5)*s; N=len(x); big=1e9
+    xl,xh=(lo-x)/h,(hi-x)/h
+    V=[];X=[];K=[]    # nodes: 0 metal, 1 lower sand, 2 upper sand
+    for a,b in ((xl,xh),(np.full(N,-big),xl),(xh,np.full(N,big))):
+        a=np.clip(a,-9,9);b=np.clip(b,-9,9); v,c_,dens=moments(ns,a,b); V.append(v); X.append(x+c_*h)
+    A=[dens(xl),dens(xh)]
+    V=np.array(V);X=np.array(X); V[V<1e-9]=0
+    G=[]   # (phase i, node, phase j, node, geometric length: conductance/h^2 = 1/(p_i/k_i+R+p_j/k_j))
+    for ph,(a,b) in enumerate(((xl,xh),(np.full(N,-9.),xl),(xh,np.full(N,9.)))):
+        for t,na in enumerate(n):
+            rest=[v for j,v in enumerate(ns) if j!=t]; xf=(x[:-na]+x[na:])/2
+            l=(np.array([lo,-9*h-1,hi][ph])-xf)/h; u=(np.array([hi,lo,1e3][ph])-xf)/h
+            op=(below(u,rest)-below(l,rest)) if rest else ((u>1e-9)&(l<-1e-9)).astype(float)
+            i=np.arange(N-na); j=i+na; ok=(op>1e-9)&(V[ph,i]>0)&(V[ph,j]>0)
+            G+= [(ph*N+i[ok],ph*N+j[ok],op[ok]*ns[t],(X[ph,j]-X[ph,i])[ok]/2,(X[ph,j]-X[ph,i])[ok]/2,0.)]
+    R=0. if math.isinf(hc) else 1/hc
+    for ph,at,sg in ((1,lo,1),(2,hi,-1)):
+        ar=A[ph-1]; i=np.flatnonzero((ar>1e-9)&(V[0]>0)&(V[ph]>0))
+        G.append((i,ph*N+i,ar[i],np.maximum(sg*(X[0,i]-at),0),np.maximum(sg*(at-X[ph,i]),0),R))
+        # wall exactly on voxel faces: contact between neighbors
+        if len(ns)==1 and not len(i):
+            k=int(round((at-x[0])/s-.5)); m_,s_=(k+1,k) if ph==1 else (k,k+1)
+            G.append((np.array([m_]),np.array([ph*N+s_]),np.ones(1),np.full(1,h/2),np.full(1,h/2),R))
+    vol=V.ravel().copy(); to=np.arange(3*N)
+    if least>0:      # merge small parts into the largest neighbor of the same material
+        I=np.concatenate([g[0] for g in G[:3*len(n)]]);J=np.concatenate([g[1] for g in G[:3*len(n)]])
+        for c_ in np.flatnonzero((vol>0)&(vol<least)):
+            nb=np.r_[J[I==c_],I[J==c_]]; nb=nb[vol[nb]>=least]
+            if len(nb): b=nb[np.argmax(vol[nb])]; to[c_]=b
+        v=np.zeros_like(vol); np.add.at(v,to,vol); mx=np.zeros_like(vol); np.add.at(mx,to,vol*X.ravel())
+        X=np.where(v>0,mx/np.maximum(v,1e-300),X.ravel()).reshape(3,N); vol=v; Y=X.ravel(); q_=[]
+        for g_,(a,b,ar_,p1,p2,R_) in enumerate(G):      # paths to the new centers
+            a2,b2=to[a],to[b]
+            if g_<3*len(n):
+                dist=np.maximum(Y[b2]-Y[a2],.25*ns[g_%len(n)]*h); q_.append((a,b,ar_,dist/2,dist/2,R_))
+            else:
+                wallx=np.where(b<2*N,lo,hi); q_.append((a,b,ar_,np.maximum(np.abs(Y[a2]-wallx),0),np.maximum(np.abs(Y[b2]-wallx),0),R_))
+        G=q_
+    use=vol>0; idx=np.cumsum(use)-1; vol=vol[use]; metal=(np.arange(3*N)<N)[use]; X=X.ravel()[use]
+    I=np.concatenate([idx[to[g[0]]] for g in G]);J=np.concatenate([idx[to[g[1]]] for g in G]);ar=np.concatenate([g[2] for g in G])
+    pi=np.concatenate([g[3] for g in G]);pj=np.concatenate([g[4] for g in G]);Rs=np.concatenate([np.full(len(g[0]),g[5]) for g in G])
+    k_=I!=J; I,J,ar,pi,pj,Rs=(z[k_] for z in (I,J,ar,pi,pj,Rs)); n_=len(vol)
+    kmax=np.where(metal,45.,1.4); cap=np.where(metal,7000*500.,1600*800.)
+    w=ar/(pi/kmax[I]+pj/kmax[J]+Rs); g=np.bincount(I,w,n_)+np.bincount(J,w,n_); lim=vol*h*cap/g; dt=.9*lim.min()
+    if info is not None: info.update(dt=dt,volume=vol[metal].sum()*s/d,limiting="metal" if metal[lim.argmin()] else "sand",least=vol.min())
+    med=((metal,st.METAL),(~metal,st.SAND)); tab=[(w_,m,*m.enthalpy_table()) for w_,m in med]
+    T=np.where(metal,st.POUR_K,st.MOLD_K); H=np.zeros(n_); k=np.zeros(n_)
+    for w_,_,at,heat in tab: H[w_]=np.interp(T[w_],at,heat)
+    t=0.; sk=st.METAL.solidus_k; left=metal.copy(); sol=np.zeros(n_)
+    while left.any():
+        for w_,m,_,_ in tab: k[w_]=np.interp(T[w_],m.temperature_k,m.conductivity_w_per_m_k)
+        f=ar*(T[J]-T[I])/(pi/k[I]+pj/k[J]+Rs); H+=dt/h*(np.bincount(I,f,n_)-np.bincount(J,f,n_))/vol; old=T.copy()
+        for w_,_,at,heat in tab: T[w_]=np.interp(H[w_],heat,at)
+        now=left&(T<=sk); sol[now]=t+dt*(old[now]-sk)/np.maximum(old[now]-T[now],1e-12); left&=~now; t+=dt
+    if info is not None: info.update(x=X[metal]-(lo+hi)/2,sol=sol[metal])
+    return sol.max()

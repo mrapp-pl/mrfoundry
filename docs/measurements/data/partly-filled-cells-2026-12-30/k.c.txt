@@ -1,0 +1,24 @@
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+/* mat: 0 void, 1 sand, 2 metal. Uniform tables: T(H) with NT+1 points, k(T) piecewise by table of KT+1 points */
+long run(long nx,long ny,long nz,const unsigned char*m,const double*body,const float*fx,const float*fy,const float*fz,
+ double hx,double hy,double hz,double hc,double dt,const double*HT0,double hmax0,const double*HT1,double hmax1,long NT,
+ const double*KS,const double*KM,double t0,double dT,double solidus,double tend,double*T,double*H,double*sol){
+ long N=nx*ny*nz,sy=nz,sx=ny*nz,steps=0; double*k=malloc(N*8),*q=malloc(N*8); long left=0; double t=0; double R=isinf(hc)?0:1/hc;
+ for(long i=0;i<N;i++) left+=m[i]==2;
+ while(left>0&&t<tend){
+  #pragma omp parallel for
+  for(long i=0;i<N;i++) if(m[i]){double u=(T[i]-t0)/dT;long j=(long)u;u-=j;const double*K=m[i]==2?KM:KS;k[i]=K[j]+u*(K[j+1]-K[j]);}
+  #pragma omp parallel for
+  for(long x=0;x<nx;x++)for(long y=0;y<ny;y++)for(long z=0;z<nz;z++){long i=x*sx+y*sy+z;double s=0;if(!m[i]){q[i]=0;continue;}
+   #define F(c,j,ff,g,h) if((c)&&m[j]){double r=h/2/k[i]+h/2/k[j]; if(m[i]!=m[j]) r+=R/ff[g]; s+=(T[j]-T[i])/r/h;}
+   F(x>0,i-sx,fx,i-sx,hx) F(x<nx-1,i+sx,fx,i,hx) F(y>0,i-sy,fy,i-sy,hy) F(y<ny-1,i+sy,fy,i,hy) F(z>0,i-1,fz,i-1,hz) F(z<nz-1,i+1,fz,i,hz)
+   q[i]=s;}
+  long gone=0;
+  #pragma omp parallel for reduction(+:gone)
+  for(long i=0;i<N;i++) if(m[i]){double Ho=H[i]; H[i]+=dt*q[i]/body[i]; int me=m[i]==2; const double*A=me?HT1:HT0;double hm=me?hmax1:hmax0;
+   double u=H[i]/hm*NT; if(u<0)u=0; if(u>NT-1e-9)u=NT-1e-9; long j=(long)u;u-=j;double n=A[j]+u*(A[j+1]-A[j]);
+   if(me&&isnan(sol[i])&&H[i]<=solidus){sol[i]=t+dt*(Ho-solidus)/fmax(Ho-H[i],1e-30);gone++;} T[i]=n;}
+  left-=gone;t+=dt;steps++;}
+ free(k);free(q);return steps;}

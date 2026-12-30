@@ -1,0 +1,19 @@
+from cut import *
+h=.0025
+print("no merging at 45 deg and 2/3/6, h=300, range over 3 thicknesses x 2 places")
+for n in ((1,1),(2,3,6)):
+    e=[];g=[];D=[]
+    for t in (7.2,7.4,7.6):
+        r=ref(300.,t*h)
+        for ph in (0.1,.4):
+            i={}; e.append(100*(cut(n,h,300.,t*h,ph,least=.05,info=i)/r-1)); D.append(i["dt"])
+    print(n,f"cut merged<.05 {min(e):+.2f}..{max(e):+.2f} step {min(D):.4f}",flush=True)
+print("fewer voxels through the wall: range over thickness t..t+1 and place, percent")
+for n in ((1,),(1,1),(2,3,6)):
+    for hc in (300.,math.inf):
+        for t0 in (2,3,4,10):
+            A=[];B=[]
+            for t in np.arange(t0,t0+1.01,.25):
+                r=ref(hc,t*h)
+                for ph in (0,.3,.6): A.append(100*(wall(n,h,hc,t*h,ph)/r-1)); B.append(100*(wall(n,h,hc,t*h,ph,"heat-m")/r-1))
+            print(f"  {n} h {hc:g} {t0}-{t0+1} voxels: today {min(A):+.1f}..{max(A):+.1f}, heat only {min(B):+.1f}..{max(B):+.1f}",flush=True)
