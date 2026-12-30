@@ -63,7 +63,7 @@ wall of 20 mm.
 | 3 | Modulus after conversion matches V/A | The whole-casting modulus of the same analysis against V/A of the meshed solid, with the criterion of `packages/mrf-analysis/tests/test_modulus.py`: within 8 % and within one voxel edge, without warnings. |
 | 4 | 4 to 8 voxels across the wall | On the default grid the true thinnest wall and the generator's estimate must both span 4 to 8 voxels, the estimate must lie within its stated uncertainty of the true wall, and there must be no resolution warning. A grid with 3 voxels across the wall must give the resolution warning (rule 11). |
 | 5 | Convergence h vs h/2 | `mrfoundry.analysis.convergence.convergence_study` with the inscribed radius and the volume of the meshed solid as references; the error of both must decrease from h to h/2. An error of the radius within 0.001 voxel counts as zero, and so does one of the volume within the float64 rounding (1e-9 of the volume). Checked on the default path (h = the automatic spacing, default alignment) and with the controlled placement of ADR 0007 (symmetry planes through voxel centers) at h = 5 mm, as in the nightly convergence report. |
-| 6 | Analysis time | Wall-clock time of the import and of each analysis stage (grid generation, distance field, search for the largest sphere, modulus) on the default path. M0 sets no limit, so this row is only measured. |
+| 6 | Analysis time | Wall-clock time of the import and of each analysis stage (grid generation, distance field, search for the largest sphere, hot spot check, modulus) on the default path. M0 sets no limit, so this row is only measured. |
 
 ### Measured rows and margins
 

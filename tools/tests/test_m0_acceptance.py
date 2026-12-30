@@ -103,6 +103,7 @@ def test_m0_6_analysis_time_is_measured(name: str) -> None:
         "grid_generation_s",
         "distance_field_s",
         "inscribed_radius_s",
+        "hot_spot_check_s",
         "modulus_s",
         "total_s",
     )

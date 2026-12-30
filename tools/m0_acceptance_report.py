@@ -594,6 +594,7 @@ def check_timing(name: str, threads: int = 1, import_s: float | None = None) -> 
     """Criterion 6: the analysis time, measured; M0 sets no limit."""
     from mrfoundry.analysis.distance_analysis import STAGE_INSCRIBED_RADIUS
     from mrfoundry.workflow import STAGE_DISTANCE_FIELD, STAGE_GRID_GENERATION, STAGE_MODULUS
+    from mrfoundry.workflow.distance_analysis import STAGE_HOT_SPOT_CHECK
 
     result = default_analysis(name, threads)
     timings = result.timings_s
@@ -602,6 +603,7 @@ def check_timing(name: str, threads: int = 1, import_s: float | None = None) -> 
         "grid_generation_s": timings.get(STAGE_GRID_GENERATION, math.nan),
         "distance_field_s": timings.get(STAGE_DISTANCE_FIELD, math.nan),
         "inscribed_radius_s": timings.get(STAGE_INSCRIBED_RADIUS, math.nan),
+        "hot_spot_check_s": timings.get(STAGE_HOT_SPOT_CHECK, 0.0),
         "modulus_s": timings.get(STAGE_MODULUS, math.nan),
         "total_s": result.total_time_s,
     }
@@ -700,8 +702,8 @@ def format_report(checks: Sequence[Check]) -> str:
             "### Analysis time (default path, wall-clock)",
             "",
             "| T0 solid | voxels | import STL + STEP [s] | grid generation [s] "
-            "| distance field [s] | largest sphere [s] | modulus [s] | analysis total [s] |",
-            "|---|---|---|---|---|---|---|---|",
+            "| distance field [s] | largest sphere [s] | hot spot check [s] | modulus [s] | analysis total [s] |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
         footnote = "The first import includes loading the readers (OCCT)."
         for check in timing:
@@ -710,7 +712,7 @@ def format_report(checks: Sequence[Check]) -> str:
             lines.append(
                 f"| {check.case} | {d['cells']} | {imported} | {d['grid_generation_s']:.3f} "
                 f"| {d['distance_field_s']:.3f} | {d['inscribed_radius_s']:.3f} "
-                f"| {d['modulus_s']:.3f} | {d['total_s']:.3f} |"
+                f"| {d['hot_spot_check_s']:.3f} | {d['modulus_s']:.3f} | {d['total_s']:.3f} |"
             )
         lines += ["", footnote]
 
