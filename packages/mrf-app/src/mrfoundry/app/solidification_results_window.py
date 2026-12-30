@@ -700,7 +700,7 @@ class SolidificationResultsWindow(QWidget):
             end = time_text(time_cell(playback.end_time_s, self._decimal_point()))
             notes.append(
                 self.tr(
-                    "The run was stopped early, at {time}. The last frame shows that time, not "
+                    "The run was stopped early, at {time}. The result ends there, not at "
                     "the end time that was asked for."
                 ).format(time=end)
             )

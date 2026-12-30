@@ -622,10 +622,11 @@ a message in that window. The 3D view of such a window has keys that move the ca
 
 The box "Quantity" offers "Temperature", "Solid fraction" (not for an alloy without one) and
 "Solidification time". The last one is one picture for the whole run: when each metal voxel became fully
-solid, in seconds, as the results file holds it. The slider, the play button and the speed are off then: "One picture for
-the whole run: there is nothing to play." Metal that was not solid at the end of the run is red, with the
-line "Not solid at the end of the run" below the color range, and the line "Metal voxels" says how many of
-the voxels that are. [When each place froze](user/solidification.md#when-each-place-froze) explains the picture.
+solid, in seconds, as the results file holds it. The slider, the play button and the speed are off then:
+"One picture for the whole run: there is nothing to play." Metal that was not solid at the end of the run
+is red, with the line "Not solid at the end of the run" below the color range, and the line "Metal voxels"
+says how many voxels that is. [When each place froze](user/solidification.md#when-each-place-froze) explains
+the picture.
 
 The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
 plots the temperature of every thermocouple of the run over time, and the third lists the same values in a

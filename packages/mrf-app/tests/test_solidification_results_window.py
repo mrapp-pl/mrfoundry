@@ -1535,8 +1535,12 @@ def test_tab_goes_down_the_window(
             player.play_button,
             player.speed_combo,
         ]
+        if player.is_still:
+            controls = [player.frame_values_label]
         assert player.range_label.text()  # with a text it is a Tab stop
         controls.append(player.range_label)
+        if player.is_still:  # both files have metal that was not solid at the end
+            controls.append(player.gap_label)
         top: list[QWidget] = [window.file_label, window.quantity_combo]
         if window.path == long_name:  # its row is below that of the quantity
             top.reverse()
@@ -1545,8 +1549,9 @@ def test_tab_goes_down_the_window(
     assert _open(qapp, window, stopped)
     assert window.warnings_text.toPlainText()
     assert _tab_stops(window) == expected()
-    window.quantity_combo.setCurrentIndex(1)
-    assert _tab_stops(window) == expected()
+    for name in ("Solid fraction", _TIME, "Solid fraction"):
+        _choose(window, name)
+        assert _tab_stops(window) == expected()
     for path in (unfinished, long_name, unfinished):
         assert _open(qapp, window, path)
         window._keep_texts_whole()  # places the name, as a shown window does

@@ -349,7 +349,7 @@ The picture shows a run with fictitious materials that ended early, so its times
 - **Red metal was not solid at the end of the run.** It has no time, and a line below the color range says
   what the red means. The line "Metal voxels" gives the lowest and the highest time of the other metal, and how many
   voxels were not solid. If nothing froze, the whole casting is red and there is no color bar. To see the
-  missing times, run the simulation again with a larger `end_time_s`.
+  missing times, run the simulation again with a larger `end_time_s`, or without stopping it.
 - **Metal that melted again** has the time at which it became solid for the last time. If it was not solid
   again at the end, it is red.
 - The 3D view shows the outside of the metal. Inside a thick part the times are usually the latest, and red

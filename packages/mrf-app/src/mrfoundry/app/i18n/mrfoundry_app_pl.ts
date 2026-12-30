@@ -6234,8 +6234,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Widok 3D pokazuje tylko metal, bez formy.</translation>
     </message>
     <message>
-        <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>
-        <translation>Symulację zatrzymano przed końcem, w chwili {time}. Ostatnia klatka pokazuje tę chwilę, a nie zadany czas końcowy.</translation>
+        <source>The run was stopped early, at {time}. The result ends there, not at the end time that was asked for.</source>
+        <translation>Symulację zatrzymano przed końcem, w chwili {time}. Wynik kończy się w tej chwili, a nie w zadanym czasie końcowym.</translation>
     </message>
     <message>
         <source>The run ended at {time}, before all metal was solid.</source>
