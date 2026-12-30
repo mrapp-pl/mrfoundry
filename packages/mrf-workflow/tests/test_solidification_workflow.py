@@ -2311,6 +2311,32 @@ def test_a_run_refused_before_its_domain_has_the_warnings_known_by_then(
     assert all(warning.message in later for warning in refused.warnings)
 
 
+@pytest.mark.parametrize(
+    ("max_memory_bytes", "what"),
+    [(1000, "search for the thinnest wall"), (10**6, "the voxel grid of the casting has")],
+)
+def test_a_refused_automatic_grid_has_the_warnings_of_the_inputs(
+    max_memory_bytes: int, what: str
+) -> None:
+    given = inputs(spacing_m=None, pour_temperature_k=SourcedValue(POUR.value, ()))
+    with pytest.raises(RunRefusedError, match=what) as caught:
+        prepare_solidification(
+            CUBE.mesh, given, limits=RunLimits(max_memory_bytes=max_memory_bytes)
+        )
+    codes = [warning.code for warning in caught.value.warnings]
+    assert codes.count("missing_source") == 1
+
+
+def test_a_run_refused_before_its_domain_advises_only_a_finer_given_spacing() -> None:
+    with pytest.raises(RunRefusedError, match="needs at least about") as caught:
+        prepare_solidification(
+            PLATE.mesh, inputs(spacing_m=0.02), limits=RunLimits(max_memory_bytes=10_000)
+        )
+    texts = [warning.message for warning in caught.value.warnings]
+    assert any("give a finer voxel spacing" in text for text in texts)
+    assert not any("thinnest_wall_m" in text for text in texts)
+
+
 def test_a_run_refused_for_a_body_has_the_warnings_of_the_grid() -> None:
     body = MoldAssemblyBody("long", BodyRole.RISER, box((0.0, 0.0, 0.05), (0.1, 0.1, 2.0)))
     given = replace(warned_inputs(), bodies=(body,))

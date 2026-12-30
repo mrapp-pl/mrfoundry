@@ -1659,9 +1659,10 @@ wrote cube.h5
   `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`. The lines
   before the run come first, then the `error:`, because a wrong input or material value can be the
   reason. When the memory is above its limit before the first steps are tried, the time steps and the
-  duration are not known and their lines are left out. When already a grid or the cells of the mold
-  take too much, only the warnings known by then and the `input` lines come before the `error:`,
-  without `input up`.
+  duration are not known and their lines are left out. When already a grid, the
+  box of a body or the cells of the mold take too much, only the warnings known by then and the
+  `input` lines come before the `error:`, without `input up`, but with `input voxel spacing` and
+  `input thinnest wall` when the input file gives them.
   The estimate itself, also with `--estimate-only`, tries a few steps and takes up to the memory of
   the run. On a terminal the command says how much before these steps. `--max-memory-mb` holds for
   the estimate too: the command stops before it fills a grid or tries steps that take more. The limit

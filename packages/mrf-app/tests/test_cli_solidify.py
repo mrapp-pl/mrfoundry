@@ -1017,8 +1017,30 @@ def test_a_run_refused_before_its_domain_shows_its_inputs(
     assert error.startswith(reason)
     assert f"above the limit of {limit_mb} MB" in error
     # Materials, contacts, sizes and the estimate need the domain.
-    assert out.splitlines() == [x for x in allowed.splitlines() if x.startswith("input ")]
+    assert out.splitlines() == [
+        *(line for line in allowed.splitlines() if line.startswith("input ")),
+        "input voxel spacing: 5 mm",
+    ]
     assert "input body riser 1" in _lines(out)
+
+
+def test_a_refused_run_shows_the_given_wall_and_the_warnings_of_the_bodies(bench: Bench) -> None:
+    text = INPUTS.replace("spacing_m = 0.005\n", "thinnest_wall_m = 0.04\n")
+    assert text != INPUTS
+    bench.write(text + RISER.replace('unit = "mm"', 'unit = "m"'))  # a riser of 20 m
+    code, out, err = bench.solidify("--estimate-only", "--max-memory-mb", "0.001")
+    assert code == cli.EXIT_ERROR
+    assert "input thinnest wall: 40 mm" in out.splitlines()
+    assert "input voxel spacing" not in out
+    warnings = [line for line in err.splitlines() if line.startswith("warning: ")]
+    assert any("riser 1" in line for line in warnings)
+
+
+def test_a_refused_run_says_what_set_the_voxel_size(bench: Bench) -> None:
+    bench.write(INPUTS.replace("spacing_m = 0.005\n", ""))
+    code, out, _ = bench.solidify("--estimate-only", "--max-minutes", "0.00001")
+    assert code == cli.EXIT_ERROR
+    assert _lines(out)["voxel size"].endswith(" mm (from the cell budget)")
 
 
 def test_a_run_refused_before_its_domain_does_not_name_the_side_of_an_open_top(

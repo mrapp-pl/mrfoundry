@@ -17,7 +17,8 @@ Everything that is missing is named in one error before the grid is made. Then t
 the inputs of the file, the values of the materials and the estimate. On a terminal it asks whether
 to start, unless ``--yes`` is given. Without a terminal there is nobody to ask, so ``--yes`` or
 ``--estimate-only`` is required, and the command says so before any work. ``--max-minutes`` and
-``--max-memory-mb`` refuse a run whose estimate is larger, after the same lines.
+``--max-memory-mb`` refuse a run whose estimate is larger, after the same lines as far as they are
+known by then.
 
 While it runs, a line on stderr that is written again and again shows the progress, only when
 stderr is a terminal. Ctrl-C ends the run after the current step: the result up to that time is
@@ -444,7 +445,7 @@ def _prepare(
 ) -> PreparedSolidification:
     """Check the inputs and make the grid; every error is in the words of the input file.
 
-    Only a ``RunRefusedError`` is raised as it is: the caller shows its estimate first.
+    Only a ``RunRefusedError`` is raised as it is: the caller first shows what is known.
     """
     from mrfoundry.app.solidification_input_file import missing_inputs
     from mrfoundry.mesh.errors import CellLimitError
@@ -1216,12 +1217,24 @@ def _lines_before_run(
 
     Of a run refused before its domain is made only the inputs are known: which materials and
     contacts it has follows from the domain, and its estimate is about one grid or a part of the
-    memory, as the error says.
+    memory, as the error says. The spacing and the wall of the input file stand in for the line of
+    the voxel size then, because they can be the reason.
     """
     from mrfoundry.app.solidification_rows import casting_size_m, estimate_rows, spacing_mm_texts
 
     if ready.domain is None:
-        return input_lines(given, bodies, None)
+        lengths = {
+            "input voxel spacing": given.spacing_m,
+            "input thinnest wall": given.thinnest_wall_m,
+        }
+        return [
+            *input_lines(given, bodies, None),
+            *(
+                f"{label}: {_shown(m_to_mm(length_m))} mm"
+                for label, length_m in lengths.items()
+                if length_m is not None
+            ),
+        ]
     domain = ready.domain.domain
     assert ready.spacing_source is not None  # known with the domain
     return [
