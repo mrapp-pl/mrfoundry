@@ -317,7 +317,8 @@ line that names the options to use follows them, for the first of these cases th
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
   `--thinnest-wall-mm`; a smaller one if it was given),
 - separate bodies nearly touch and the estimated thinnest wall could not be determined (close the
-  gap and merge them in CAD, or a `--spacing-mm` smaller than the narrowest gap),
+  gap and merge them in CAD, or a `--spacing-mm` smaller than the narrowest gap; when a grid that
+  fine needs more cells than the limit, the hint says so instead),
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
   given `--thinnest-wall-mm` or `--spacing-mm`).
 

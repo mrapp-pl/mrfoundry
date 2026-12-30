@@ -1387,6 +1387,10 @@
         <translation>Jeśli szczeliny są zamierzone, podaj rozmiar woksela mniejszy niż najwęższa z nich: siatka rozdzieli wtedy bryły.</translation>
     </message>
     <message>
+        <source>If the gap is meant, no voxel spacing within the cell limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies.</source>
+        <translation>Jeśli szczelina jest zamierzona, żaden rozmiar woksela mieszczący się w limicie liczby komórek nie daje pewności, że siatka rozdzieli bryły: zlikwiduj szczelinę albo pogódź się z tym, że siatka połączy bryły.</translation>
+    </message>
+    <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns that the distances can be too large.</source>
         <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega, że odległości mogą być za duże.</translation>
     </message>
