@@ -4961,6 +4961,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Pliku wyników ostatniej symulacji nie zapisano, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
     </message>
     <message>
+        <source>The results file {name} was changed, moved or deleted after the last simulation, and its sheet is not saved. The sheet cannot be made later. Go on without it?</source>
+        <translation>Plik wyników {name} został zmieniony, przeniesiony lub usunięty po ostatniej symulacji, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
+    </message>
+    <message>
         <source>Results file changed</source>
         <translation>Plik wyników zmieniony</translation>
     </message>
