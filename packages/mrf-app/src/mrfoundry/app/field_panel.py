@@ -1155,6 +1155,14 @@ class FieldPanel(QDockWidget):
             )
         if read.kept_apart:
             parts.append(self.tr("Bodies kept apart do not feed each other."))
+        if read.contact_mm is not None:
+            parts.append(
+                self.tr(
+                    "Where a gap is at most {width} mm wide, the error of the facets of this "
+                    "model, the modulus takes it for contact: no metal flows across it, but it "
+                    "gives off no heat either."
+                ).format(width=self.number(read.contact_mm))
+            )
         if read.diagonal_mm is not None:
             parts.append(
                 self.tr(

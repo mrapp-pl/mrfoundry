@@ -231,7 +231,7 @@ from mrfoundry.geometry.shells import (
     ShellStructure,
     find_shells,
 )
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_gap_m
 from mrfoundry.mesh.alignment import (
     COUNT_RTOL,
     MAX_COORDINATE_BAND_VOXELS,
@@ -1573,7 +1573,12 @@ def generate_voxel_grid(
             )
         )
 
-    near_warning = near_bodies_warning(near, grid.spacing_m, finer_possible=finer_possible)
+    near_warning = near_bodies_warning(
+        near,
+        grid.spacing_m,
+        finer_possible=finer_possible,
+        contact_gap_m=contact_gap_m(surface_mesh),
+    )
     if near_warning is not None:
         warnings.append(near_warning)
 

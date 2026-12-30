@@ -10,6 +10,8 @@ from __future__ import annotations
 import dataclasses
 import re
 from collections.abc import Collection
+from datetime import UTC, datetime
+from typing import Any
 
 import numpy as np
 import pytest
@@ -50,6 +52,7 @@ from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS, NearBodies, near_bodies
+from mrfoundry.project import ProvenanceStep
 
 H = 0.004
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
@@ -370,6 +373,70 @@ def test_padding_is_not_advised_without_the_riser_that_does_not_touch(gap_mm: fl
     assert ": give the zone its own riser, pad" in alone.warnings[0].message
 
 
+def _imported(analysis: HotSpotAnalysis, deflection_m: float) -> HotSpotAnalysis:
+    """``analysis`` as if its model came from a STEP file with facets of this error."""
+    field = analysis.field
+    assert field.surface_mesh is not None
+    step = ProvenanceStep(
+        name="import",
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        parameters={"reader_linear_deflection_m": deflection_m},
+    )
+    mesh = field.surface_mesh.with_import("mm", step)
+    return dataclasses.replace(analysis, field=dataclasses.replace(field, surface_mesh=mesh))
+
+
+CUBE: Box = ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04))
+ABOVE: Box = ((0.0, 0.0, 0.045), (0.04, 0.04, 0.085))
+
+
+@pytest.mark.parametrize(
+    ("bodies", "risers", "quantity"),
+    [
+        (((CUBE,), (ABOVE,)), (1,), FEEDING_UNFED_ZONE_QUANTITY),
+        (
+            ((CUBE,), (ABOVE,)),
+            (1, 2),
+            FEEDING_RISER_GAP_QUANTITY,
+        ),
+        (
+            ((CUBE,), (((0.0402, 0.028, 0.0), (0.0822, 0.068, 0.04)),)),
+            (1,),
+            FEEDING_ACROSS_GAP_QUANTITY,
+        ),
+        (
+            (DUMBBELL, (((0.2, 0.02, 0.085), (0.26, 0.08, 0.165)),)),
+            ((0.05, 0.05, 0.05), (0.23, 0.05, 0.125)),
+            FEEDING_HEUVERS_DEFICIT_QUANTITY,
+        ),
+    ],
+)
+def test_every_text_about_a_gap_says_when_it_counts_as_contact(
+    bodies: tuple[tuple[Box, ...], ...], risers: tuple[Any, ...], quantity: str
+) -> None:
+    """The modulus takes a gap no wider than the error of the facets for contact. Next to that, "no
+    metal flows across it" alone would seem to contradict it."""
+    analysis = _analyze(*bodies)
+    zones = [zone if isinstance(zone, int) else _zone_near(analysis, zone) for zone in risers]
+    note = (
+        "; where a gap is at most 6 mm wide, the error of the facets of this model, the modulus "
+        "takes it for contact: no metal flows across it, but it gives off no heat either"
+    )
+    plain, narrow = (
+        next(
+            warning.message
+            for warning in feeding_routes(model, zones).warnings
+            if warning.quantity == quantity
+        )
+        for model in (analysis, _imported(analysis, 0.006))
+    )
+    assert note not in plain
+    assert narrow.count(note) == 1
+    assert narrow.replace(note, "") == plain
+    finer = feeding_routes(_imported(analysis, 1e-4), zones)
+    assert plain in [warning.message for warning in finer.warnings]
+
+
 @pytest.mark.parametrize("gap_mm", [5.0, 20.0])
 def test_each_zone_names_the_riser_that_stands_at_it(gap_mm: float) -> None:
     """A large cube with a small one on each side, each under a riser of its own at equal gaps, and
@@ -574,10 +641,10 @@ def test_a_route_across_many_gaps_lists_the_first_and_counts_the_rest() -> None:
         RouteGap((1,), 1e-4 * k, (0.01 * k, 0.0, 0.0), (0, k))
         for k in range(1, MAX_LISTED_PAIRS + 4)
     )
-    whole = _across_gap_text((2, 1), gaps[:MAX_LISTED_PAIRS])
+    whole = _across_gap_text((2, 1), gaps[:MAX_LISTED_PAIRS], 0.0)
     assert len(_places_mm(whole)) == MAX_LISTED_PAIRS
     assert "more" not in whole
-    text = _across_gap_text((2, 1), gaps)
+    text = _across_gap_text((2, 1), gaps, 0.0)
     assert _places_mm(text) == _places_mm(whole)
     assert "; and 3 more):" in text
     assert f"leads across {MAX_LISTED_PAIRS + 3} gaps" in text

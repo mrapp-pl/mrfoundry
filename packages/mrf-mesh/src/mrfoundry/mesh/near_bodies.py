@@ -61,6 +61,11 @@ some others at any width, for a caller that has a reason to ask (:mod:`mrfoundry
 Not covered. Voxels that touch only at an edge or a corner do not join two bodies, because the hot
 spot analysis does not take them for a contact (:mod:`mrfoundry.analysis.hot_spots`, "Bodies"). A
 body so thin that it has no voxel is never joined; it is listed as kept apart.
+
+**Gaps that count as contact.** No metal flows across a gap, so bodies kept apart do not feed each
+other. But the modulus takes a gap no wider than the error of the facets of an imported model for
+contact, whose surface gives off no heat (:mod:`mrfoundry.mesh.contact_gaps`). The warning says both
+where a listed gap is that narrow (:func:`contact_note`).
 """
 
 from __future__ import annotations
@@ -94,6 +99,7 @@ if TYPE_CHECKING:
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
+    "CONTACT_DIGITS",
     "JOINED_BODIES_QUANTITY",
     "MAX_LISTED_PAIRS",
     "NEAR_BODIES_QUANTITY",
@@ -102,6 +108,8 @@ __all__ = [
     "NearBodies",
     "NearBodiesText",
     "closed_gap_share_within_bodies",
+    "contact_note",
+    "counts_as_contact",
     "near_bodies",
     "near_bodies_warning",
     "nearest_bodies",
@@ -145,6 +153,9 @@ _GAP_DIGITS: Final = 3
 _DIAGONAL_DIGITS: Final = 4
 """Significant digits of the voxel diagonal in the message."""
 
+CONTACT_DIGITS: Final = 2
+"""Significant digits of the width in :func:`contact_note`, as in the warning about the modulus."""
+
 _JOINED: Final = "joined by the grid"
 _THROUGH_ANOTHER: Final = f"{_JOINED} through another body"
 _KEPT_APART: Final = "kept apart"
@@ -162,6 +173,9 @@ _OLD_COUNT: Final = re.compile(r"joins separate bodies of the casting model \(([
 """The pairs and their number in a warning about :data:`JOINED_BODIES_QUANTITY`."""
 
 _COUNTS: Final = re.compile(rf"\(([0-9]+) {_JOINED}, ([0-9]+) {_KEPT_APART}\)")
+_CONTACT_WIDTH: Final = re.compile(
+    r"where a gap is at most ([0-9.]+) mm wide, the error of the facets of this model"
+)
 _DIAGONAL: Final = re.compile(r"one voxel diagonal \(([0-9.]+) mm\)")
 
 _ROUNDING: Final = 1e-6
@@ -668,16 +682,37 @@ def _state(pair: NearBodies) -> str:
     return _JOINED if pair.joined else _KEPT_APART
 
 
+def counts_as_contact(gap_m: float, contact_gap_m: float) -> bool:
+    """Whether a gap between two bodies can count as contact in the modulus.
+
+    ``gap_m`` is the smallest distance between the two, as in :class:`NearBodies`, and
+    ``contact_gap_m`` the width of :func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`. Where the
+    bodies are farther apart than that, their surface counts as cooling all the same.
+    """
+    return gap_m * (1.0 - _GAP_TOLERANCE) <= contact_gap_m
+
+
+def contact_note(contact_gap_m: float) -> str:
+    """What a gap that counts as contact means, for a message about feeding across it."""
+    width = format_significant(m_to_mm(contact_gap_m), CONTACT_DIGITS)
+    return (
+        f"where a gap is at most {width} mm wide, the error of the facets of this model, the "
+        "modulus takes it for contact: no metal flows across it, but it gives off no heat either"
+    )
+
+
 def near_bodies_warning(
     pairs: tuple[NearBodies, ...],
     spacing_m: tuple[float, float, float],
     *,
     finer_possible: bool = True,
+    contact_gap_m: float = 0.0,
 ) -> RuleWarning | None:
     """The one warning about all pairs, the narrowest gap first; ``None`` without a pair.
 
     With ``finer_possible=False`` the cell limit set the grid: the warning then says so instead of
-    the advice to give a finer spacing.
+    the advice to give a finer spacing. ``contact_gap_m`` is the width up to which the modulus takes
+    a gap for contact, 0 when it takes none (:func:`counts_as_contact`).
     """
     if not pairs:
         return None
@@ -700,6 +735,8 @@ def near_bodies_warning(
         )
     if joined < len(pairs):
         follows.append("bodies kept apart do not feed each other")
+    if counts_as_contact(listed[0].gap_m, contact_gap_m):
+        follows.append(contact_note(contact_gap_m))
     advice = [
         "if bodies belong together, such as a riser and its casting, close the gap and merge them "
         "in CAD"
@@ -753,12 +790,15 @@ class NearBodiesText:
         kept_apart: Number of the other pairs.
         listed: The pairs that the message lists.
         diagonal_mm: The voxel diagonal, when the message says that distances can be too large.
+        contact_mm: The width up to which a gap counts as contact in the modulus, when a listed one
+            is that narrow.
     """
 
     joined: int
     kept_apart: int
     listed: tuple[ListedPair, ...]
     diagonal_mm: str | None
+    contact_mm: str | None = None
 
 
 def read_near_bodies_message(message: str) -> NearBodiesText | None:
@@ -782,6 +822,7 @@ def read_near_bodies_message(message: str) -> NearBodiesText | None:
     if counts is None:
         return None
     diagonal = _DIAGONAL.search(message)
+    contact = _CONTACT_WIDTH.search(message)
     return NearBodiesText(
         joined=int(counts[1]),
         kept_apart=int(counts[2]),
@@ -790,4 +831,5 @@ def read_near_bodies_message(message: str) -> NearBodiesText | None:
             for gap, x, y, z, state in _LISTED_PAIR.findall(message)
         ),
         diagonal_mm=None if diagonal is None else diagonal[1],
+        contact_mm=None if contact is None else contact[1],
     )
