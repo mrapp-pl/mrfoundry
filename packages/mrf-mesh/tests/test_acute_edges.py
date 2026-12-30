@@ -555,3 +555,41 @@ def test_the_blunt_end_of_a_wedge_is_a_wall_or_a_named_section(
     else:
         assert generated.thinnest_wall_m == pytest.approx(0.002, rel=0.05)
         assert named == [pytest.approx(0.0003, abs=0.00025)]
+
+
+def test_a_ridge_point_partway_along_a_drafted_rib_gives_its_tip() -> None:
+    # The ridge test accepts a point of this rib by itself. Its thickness there is 6.1 mm.
+    generated = generate_voxel_grid(
+        _rib_on_block(0.004, 0.02, 9.0, half_block_m=0.03, length_m=0.04)
+    )
+    half = math.radians(9.0)
+    tip_ball_m = 0.004 * math.cos(half) / (1.0 - math.sin(half))
+    assert generated.thinnest_wall_m == pytest.approx(tip_ball_m, abs=generated.grid.max_spacing_m)
+
+
+def test_a_ridge_point_partway_along_a_long_taper_gives_its_end() -> None:
+    """A bar of 2 mm that narrows to 0.93 mm at 12 degrees; the estimate was 1.32 mm."""
+    taper = (0.001 - 0.000465) / math.tan(math.radians(6.0))
+    bar = _extruded(
+        [
+            (0.0, -0.001),
+            (0.060, -0.001),
+            (0.060 + taper, -0.000465),
+            (0.060 + taper, 0.000465),
+            (0.060, 0.001),
+            (0.0, 0.001),
+        ],
+        [[0, 1, 4, 5], [1, 2, 3, 4]],
+        0.003,
+    )
+    vertices = Rotation.from_euler("z", 45.0, degrees=True).apply(np.asarray(bar.vertices_m))
+    vertices += np.array([0.000336, 0.000442, -0.00221])
+    generated = generate_voxel_grid(
+        SurfaceMesh.from_arrays(vertices, np.asarray(bar.faces), merge_vertices=False)
+    )
+    assert generated.thinnest_wall_m is not None
+    assert generated.thinnest_wall_uncertainty_m is not None
+    half = math.radians(6.0)
+    end_ball_m = 0.00093 * math.cos(half) / (1.0 - math.sin(half))
+    assert generated.thinnest_wall_m - generated.thinnest_wall_uncertainty_m < end_ball_m
+    assert generated.thinnest_wall_m == pytest.approx(end_ball_m, rel=0.1)

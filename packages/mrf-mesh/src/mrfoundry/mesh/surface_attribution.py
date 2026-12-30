@@ -183,16 +183,18 @@ SURFACE_SAMPLES_PER_VOXEL_EDGE: Final = 1.0
 parameter, not a physical constant."""
 
 MAX_SURFACE_SAMPLES: Final = 40_000_000
-"""Largest number of surface sample points beyond the one that every triangle takes; above it
-all samples are made larger alike (the total area stays exact, only the attribution along
-region borders gets coarser). A software limit, not a physical constant.
+"""Largest number of surface sample points of one body beyond the one that every triangle takes;
+above it all samples of the body are made larger alike (the total area stays exact, only the
+attribution along region borders gets coarser). A software limit, not a physical constant.
 
 It leaves room for the finer grid of 50 million cells that an analysis chooses by itself: a plate 16
-voxels thick that fills such a grid takes 26 million samples. A million samples take about 0.3 s,
-and the memory does not grow with them. The limit was 4 million up to generator version 25, and
-such a grid then warned about borders that were finer than on the first grid of 1 million cells,
-which gave no warning. On two castings the moduli of the zones differ by at most 0.05 % between the
-two limits."""
+voxels thick that fills such a grid takes 26 million samples. The memory does not grow with the
+samples, but the time does: a million took 0.3 to 1.6 s in measurements on 4 CPUs, that plate 18 s
+and a plate at the limit about 50 s. Separate bodies have the limit each, so many large thin bodies
+take longer. With the earlier limit of 4 million the finer grid warned about borders that were finer
+than on the first grid of 1 million cells, which gave no warning. On two castings the moduli of the
+zones differ by at most 0.05 % between the two limits; with many narrow zones the difference can be
+larger."""
 
 SURFACE_BORDER_WIDTH_QUANTITY: Final = "surface_border_width_voxels"
 """Quantity of the warning that the limit on the surface samples makes the borders of the

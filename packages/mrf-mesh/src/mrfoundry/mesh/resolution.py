@@ -141,7 +141,8 @@ Between two flat faces that open by a small angle ``s`` is the same all along th
 ridge can lie anywhere on it and at another place on every grid. The estimate is therefore taken at
 the narrow end: from the hidden ridge the depth is followed on the surface mesh to where the taper
 stops (:meth:`~mrfoundry.mesh.medial_growth.SurfaceContacts.taper_fall_m`), and the thickness is
-reduced by twice the fall.
+reduced by twice the fall. The same is done from the ridge point that gives the estimate, where that
+is as many voxels thick, because the ridge test can accept a point partway along a taper.
 
 What this does not cover. Where ``s`` is above the limit of a wall and 1/3 or less, the ridge test
 on the grid alone decides, so a step or a false hidden ridge is kept and the automatic spacing can
@@ -160,6 +161,13 @@ An edge below 45 degrees is a thin section for the thin-section measure of
 :mod:`mrfoundry.mesh.fill_check`, so the automatic spacing still refines it to the cell
 limit, whatever the estimate. An estimate on a bare grid has no surface and keeps both
 artifacts.
+
+The estimate can also settle on a parallel section without a warning although the part has a thinner
+blunt end or neck, on either side of the limit of a wall. A bar of 2 mm that narrows to 1.1 mm at an
+opening of 23 degrees, turned by 35 degrees on the grid, gives 1.79 mm with an uncertainty of
+0.43 mm. A bar of 2 mm, 10 mm long and parallel to the axes, that narrows at 20 degrees to a neck of
+1.43 mm in front of a thicker block gives 1.92 mm with 0.32 mm. The thin place can be too small a
+share of the surface for the thin-section measure, and a finer grid does not always help.
 
 Limitations: only ridges count as walls, so a fillet is not reported, nor is the thin end of a
 taper whose faces open too widely for a wall ("Waists"). On a bare grid neither is a wall shorter
@@ -850,7 +858,8 @@ def _ridges(
         taper_fall: Tells how much the depth falls, in meters, from the voxel at an index to the
             narrow end of the taper it lies on; ``None`` where the depth grows too fast, so that
             a hidden ridge there is no wall ("Waists" in the module docstring). It is asked only for
-            a hidden ridge that is thick enough to count as the thinnest wall.
+            the ridge point of the estimate and for a hidden ridge, and only where the thickness is
+            enough to count as the thinnest wall. A ridge point stays one with ``None``.
 
     Returns:
         The smallest ridge value, the thinnest-wall estimate, and the value and thickness
@@ -881,6 +890,7 @@ def _ridges(
 
     ridge: float | None = None
     thickness = math.inf
+    thinnest = 0
     for start, stop, k in _window_groups(values, grid.spacing_m, RIDGE_WINDOW_MARGIN_VOXELS * h):
         if ridge is not None and values[start] > ridge + _ESTIMATE_BAND_VOXELS * h:
             break
@@ -931,11 +941,20 @@ def _ridges(
                 while estimates[smallest] < thickness:
                     if counts(int(positions[smallest])):
                         thickness = float(estimates[smallest])
+                        thinnest = int(positions[smallest])
                     else:
                         estimates[smallest] = math.inf
                         smallest = int(np.argmin(estimates))
     # The global maximum of the field always passes, so a ridge point exists.
     assert ridge is not None
+    enough = WALL_ESTIMATE_BOUNDED_MIN_VOXELS * h * rounded_down
+    if taper_fall is not None and thickness >= enough:
+        # The ridge point can lie anywhere on a taper, as a hidden ridge can.
+        index = np.unravel_index(int(flat[thinnest]), shape)
+        fall_m = taper_fall((int(index[0]), int(index[1]), int(index[2])))
+        if fall_m is not None:
+            ridge = min(ridge, float(values[thinnest]) - fall_m)
+            thickness -= 2.0 * fall_m
     hidden_m: float | None = None
     hidden_thickness: float | None = None
     # Only a rejected maximum clearly below the ridge hides a thinner section.
@@ -943,7 +962,6 @@ def _ridges(
         hidden_m = float(values[hidden])
         point = flat[hidden : hidden + 1]
         hidden_thickness = hidden_m + float(_across_ridge_values(field, point, grid.spacing_m)[0])
-        enough = WALL_ESTIMATE_BOUNDED_MIN_VOXELS * h * rounded_down
         if taper_fall is not None and enough <= hidden_thickness < thickness:
             index = np.unravel_index(int(flat[hidden]), shape)
             fall_m = taper_fall((int(index[0]), int(index[1]), int(index[2])))
