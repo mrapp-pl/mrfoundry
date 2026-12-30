@@ -140,3 +140,20 @@ def test_the_file_has_the_numbers_as_a_person_writes_them(
     assert shown == ["4.9", "32.3", "1550.1", "0.2"]
     assert panel.save_file(second)
     assert second.read_text("utf-8") == text
+
+
+def test_a_file_with_rounding_tails_is_saved_as_it_was(
+    panel: SolidificationInputPanel, tmp_path: Path
+) -> None:
+    first, second = tmp_path / "first.toml", tmp_path / "second.toml"
+    first.write_text(
+        "spacing_m = 0.004900000000000001\nmold_temperature_k = { value = 273.34999999999997 }\n",
+        "utf-8",
+    )
+    assert panel.open_file(first)
+    assert panel.form.spacing.edit.text().replace(",", ".") == "4.9"
+    assert panel.form.mold_temperature.number.edit.text().replace(",", ".") == "0.2"
+    assert panel.save_file(second)
+    saved = second.read_text("utf-8")
+    assert "0.004900000000000001" in saved
+    assert "273.34999999999997" in saved
