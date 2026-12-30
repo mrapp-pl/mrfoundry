@@ -23,7 +23,7 @@ from mrfoundry.mesh import (
 from mrfoundry.mesh.fill_check import SECTION_GROWTH_RATE
 from mrfoundry.mesh.generate import _FillSource
 from mrfoundry.mesh.medial_growth import SurfaceContacts, _closest_points, growth_rate
-from mrfoundry.mesh.resolution import EDGE_GROWTH_RATE
+from mrfoundry.mesh.resolution import EDGE_GROWTH_RATE, HIDDEN_SECTION_QUANTITY
 
 MAX_CELLS = 1_000_000
 """Cell limit of the runs: a grid that runs away ends just below it."""
@@ -522,3 +522,36 @@ def test_the_wall_of_a_taper_is_its_narrow_end(index: int) -> None:
     estimate = generated.wall_estimate
     assert estimate is not None
     assert estimate.thickness_m == pytest.approx(_end_ball_m(22.0), abs=estimate.spacing_m)
+
+
+@pytest.mark.parametrize(("opening_deg", "end_is_wall"), [(21.0, True), (24.0, False)])
+def test_the_blunt_end_of_a_wedge_is_a_wall_or_a_named_section(
+    opening_deg: float, end_is_wall: bool
+) -> None:
+    """A bar of 2 mm that narrows to an end of 0.3 mm, on both sides of the opening of 23 degrees.
+
+    Which side is right for a foundry is open (issue #2321). Neither may be silent about the end.
+    """
+    end_x = 0.010 + 0.00085 / math.tan(math.radians(opening_deg / 2.0))
+    bar = _extruded(
+        [
+            (0.0, -0.001),
+            (0.010, -0.001),
+            (end_x, -0.00015),
+            (end_x, 0.00015),
+            (0.010, 0.001),
+            (0.0, 0.001),
+        ],
+        [[0, 1, 4, 5], [1, 2, 3, 4]],
+        0.010,
+    )
+    generated = generate_voxel_grid(bar)
+    named = [w.value for w in generated.warnings if w.quantity == HIDDEN_SECTION_QUANTITY]
+    assert generated.thinnest_wall_m is not None
+    if end_is_wall:
+        assert generated.thinnest_wall_uncertainty_m is not None
+        off_m = abs(generated.thinnest_wall_m - 0.0003)
+        assert off_m <= generated.thinnest_wall_uncertainty_m
+    else:
+        assert generated.thinnest_wall_m == pytest.approx(0.002, rel=0.05)
+        assert named == [pytest.approx(0.0003, abs=0.00025)]
