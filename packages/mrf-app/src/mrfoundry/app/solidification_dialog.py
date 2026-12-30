@@ -450,7 +450,12 @@ class SolidificationDialog(QWidget):
         casting = None if saved is None else simulated_casting(saved)
         if self._has_result:
             self._result_is_old = casting != self._calculated
-        elif before is None or casting != simulated_casting(before):
+        elif (
+            before is None
+            or casting != simulated_casting(before)
+            # The main window has just read or written the file, with its own casting model.
+            or isinstance(self._error, (ProjectMissingError, ProjectReplacedError))
+        ):
             self._clear_result()  # an error can be about what was changed
 
     def _drop_estimate_of_other_threads(self, threads: int) -> None:
