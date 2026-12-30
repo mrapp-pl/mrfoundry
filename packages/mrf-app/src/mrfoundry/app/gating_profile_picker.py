@@ -74,7 +74,8 @@ from mrfoundry.workflow import (
 )
 
 if TYPE_CHECKING:
-    from mrfoundry.app.gating_input_panel import GatingInputPanel, _SourceEntry
+    from mrfoundry.app.gating_input_panel import GatingInputPanel
+    from mrfoundry.app.input_entries import SourceEntry
 
 __all__ = ["MoldTypeBox", "OfferBox", "ProfilePicker"]
 
@@ -481,7 +482,7 @@ class ProfilePicker:
         self._casting_volume_m3: float | None = None
         self._asked: tuple[Profile, KnownInputs] | None = None
         self._offers = GatingOffers()
-        self._kept: dict[_SourceEntry, _KeptKeys] = {}
+        self._kept: dict[SourceEntry, _KeptKeys] = {}
         self._boxes: list[OfferBox] = []
         self._mold_types_of: str | None = None
         """The id of the profile that the listed mold types are from."""
@@ -551,7 +552,7 @@ class ProfilePicker:
         ):
             shown = cast(Offer[OfferedValue], offer)
             in_fields = None
-            held: dict[_SourceEntry, tuple[str, ...]] = {}
+            held: dict[SourceEntry, tuple[str, ...]] = {}
             for candidate in shown.candidates:
                 held = self._held_sources(candidate.value) or {}
                 if held:
@@ -622,7 +623,7 @@ class ProfilePicker:
             gross_poured_mass_kg=gross_mass,
         )
 
-    def _pour_time_sources(self) -> tuple[_SourceEntry, ...]:
+    def _pour_time_sources(self) -> tuple[SourceEntry, ...]:
         match self._panel.pour_time_method.choice:
             case PourTimeMethod.SQRT_MASS:
                 return (self._panel.coefficient.source,)
@@ -630,7 +631,7 @@ class ProfilePicker:
                 return (self._panel.chart_source,)
         return ()
 
-    def _numbers(self) -> dict[_SourceEntry, Callable[[], tuple[object, ...]]]:
+    def _numbers(self) -> dict[SourceEntry, Callable[[], tuple[object, ...]]]:
         """For every source field that a profile can fill, the numbers its keys stand for."""
         panel = self._panel
         rows = panel.chart_points.rows
@@ -658,7 +659,7 @@ class ProfilePicker:
             panel.filter_ratio.source: lambda: (panel.filter_ratio.number.value,),
         }
 
-    def _held_sources(self, value: OfferedValue) -> dict[_SourceEntry, tuple[str, ...]] | None:
+    def _held_sources(self, value: OfferedValue) -> dict[SourceEntry, tuple[str, ...]] | None:
         """The source fields in use whose numbers and keys are those of ``value``.
 
         Each with the keys that came with the value; the user may have added others. ``None`` when
@@ -666,7 +667,7 @@ class ProfilePicker:
         """
         panel, numbers = self._panel, self._numbers()
         method = panel.pour_time_method.choice
-        parts: list[tuple[_SourceEntry, tuple[str, ...], tuple[object, ...]]] = []
+        parts: list[tuple[SourceEntry, tuple[str, ...], tuple[object, ...]]] = []
         match value:
             case LossCoefficientInput(valid_range=bounds):
                 ends = (None, None) if bounds is None else (bounds.min, bounds.max)
@@ -701,7 +702,7 @@ class ProfilePicker:
 
     # -- source keys -------------------------------------------------------------------
 
-    def _box_of(self, source: _SourceEntry) -> OfferBox:
+    def _box_of(self, source: SourceEntry) -> OfferBox:
         panel = self._panel
         return {
             panel.loss.source: panel.loss_offer,
@@ -825,5 +826,5 @@ def _part_count(value: OfferedValue) -> int:
     return 1
 
 
-def _profile_keys(source: _SourceEntry) -> tuple[str, ...]:
+def _profile_keys(source: SourceEntry) -> tuple[str, ...]:
     return tuple(key for key in source.keys if key.startswith(_PROFILE_KEY_PREFIX))

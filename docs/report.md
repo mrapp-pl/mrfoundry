@@ -25,7 +25,10 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
 
 The report describes the project **as saved in its file**. In the desktop app, a change of the mold
 top, the parting plane or the alloy that is not saved yet would be missing from it, so the app first
-asks "Save them before exporting?" and leaves the change out only after "Export saved version".
+asks "Save them before exporting?" and leaves the change out only after "Export saved version". It
+also asks when the file [may lack earlier analyses](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
+that the window lists: "Save and export" gives a report with all of them, "Export saved version" one
+without those that the file lacks.
 
 ## Sections
 
