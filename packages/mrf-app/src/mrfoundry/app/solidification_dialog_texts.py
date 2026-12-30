@@ -1,7 +1,8 @@
 """The longer texts of the window for a solidification run, in the language of the interface.
 
 :func:`preview_lines` tells what is known before a run, :func:`outcome_lines` what came out of it,
-:func:`error_message` why there is no result and :func:`error_detail` the English reason. They stand
+:func:`error_message` why there is no result and :func:`error_detail` the English reason.
+:func:`sheet_error_reason` and :func:`sheet_failure_lines` are about the sheet of a run. They stand
 next to :mod:`mrfoundry.app.solidification_texts`, which has the lines with the numbers of the
 estimate, the progress and the summary, and need no widget.
 
@@ -23,6 +24,7 @@ from PySide6.QtCore import QCoreApplication
 from mrfoundry.app.cli_solidify import _INPUT_DIGITS, _KELVIN, _in_file_words, _unique
 from mrfoundry.app.error_texts import describe_error, technical_detail
 from mrfoundry.app.number_text import localize_number
+from mrfoundry.app.report_export import PdfFontsMissingError, PdfQtMissingError
 from mrfoundry.app.solidification_input_file import SolidificationInputFileError
 from mrfoundry.app.solidification_job import (
     InputsChangedError,
@@ -41,6 +43,7 @@ from mrfoundry.app.solidification_preview import (
     UpDirection,
 )
 from mrfoundry.app.solidification_rows import estimate_rows
+from mrfoundry.app.solidification_sheet import SheetFailure
 from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts
 from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import UNLOADED_PATH_MESSAGE, MaterialLoadError
@@ -64,6 +67,8 @@ __all__ = [
     "outcome_lines",
     "preview_lines",
     "run_stage_text",
+    "sheet_error_reason",
+    "sheet_failure_lines",
 ]
 
 _BULLET = "• "
@@ -552,8 +557,8 @@ def error_message(
     if isinstance(error, ResultsNotSavedError):
         return QCoreApplication.translate(
             "SolidificationDialog",
-            "The simulation has ended, but its results file was not written, so only the summary "
-            "below is left. {reason}",
+            "The simulation has ended, but its results file was not written. The summary is below. "
+            "{reason}",
         ).format(reason=error_message(error.error, decimal_point))
     text = _reason(error, decimal_point)
     if unsure_file is not None:
@@ -677,3 +682,55 @@ def error_detail(error: BaseException) -> list[str]:
         QCoreApplication.translate("SolidificationDialog", "Details, in English:"),
         _BULLET + detail,
     ]
+
+
+# --- the sheet of a run ---------------------------------------------------------------------
+
+
+def sheet_failure_lines(failure: SheetFailure) -> list[str]:
+    """The English reason why a run has no sheet, under its heading."""
+    return [
+        QCoreApplication.translate("SolidificationDialog", "Why there is no sheet, in English:"),
+        _BULLET + failure.reason,
+    ]
+
+
+def sheet_error_reason(error: Exception) -> str:
+    """Why ``write_solidification_sheet`` did not write the sheet, in the current language."""
+    if isinstance(error, (PdfFontsMissingError, PdfQtMissingError)):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "This installation cannot write a PDF, because a component or the fonts are missing. "
+            "Save the sheet as HTML.",
+        )
+    if isinstance(error, FileNotFoundError):  # the sheet itself need not exist
+        return QCoreApplication.translate(
+            "SolidificationDialog", "The folder was not found. Choose another one."
+        )
+    if type(error) is not ValueError:
+        return describe_error(error)
+    # The class of the error does not tell these places apart, only its text does.
+    texts = {
+        "suffix of a project": QCoreApplication.translate(
+            "SolidificationDialog",
+            "The name ends in .mrcast, the suffix of a project, or is a link to such a file.",
+        ),
+        "from the input file": QCoreApplication.translate(
+            "SolidificationDialog", "The sheet must not replace the input file."
+        ),
+        "from the results file": QCoreApplication.translate(
+            "SolidificationDialog", "The sheet must not replace the results file."
+        ),
+        "folder with materials": QCoreApplication.translate(
+            "SolidificationDialog",
+            "The folder belongs to the foundry profile or to the public materials. Choose another "
+            "one.",
+        ),
+        "from the model of a body": QCoreApplication.translate(
+            "SolidificationDialog", "The sheet must not replace the model of a body."
+        ),
+    }
+    for part, text in texts.items():
+        if part in str(error):
+            return text
+    return describe_error(error)
