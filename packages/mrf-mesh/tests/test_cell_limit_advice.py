@@ -162,8 +162,17 @@ def test_the_warnings_about_the_estimate_name_the_spacing_only_when_it_can_be_fi
 
 
 # A low boss on a block has a ridge that is not counted, a short web between two flanges has none.
+# The faces of the tapered boss lean too much for a narrow place on the surface.
 LOW_BOSS = _mesh(
     (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.07, 0.06, 0.08))),
+)
+TAPERED_BOSS = SurfaceMesh.from_arrays(
+    np.where(
+        LOW_BOSS.vertices_m[:, 2:] > 0.079,
+        (0.05, 0.04, 0.0) + LOW_BOSS.vertices_m * (0.6, 0.6, 1.0) - (0.03, 0.024, 0.0),
+        LOW_BOSS.vertices_m,
+    ),
+    LOW_BOSS.faces,
 )
 SHORT_WEB = _mesh(
     (
@@ -176,7 +185,11 @@ SHORT_WEB = _mesh(
 
 @pytest.mark.parametrize(
     ("mesh", "max_cells", "quantity"),
-    [(LOW_BOSS, 50_000, HIDDEN_SECTION_QUANTITY), (SHORT_WEB, 10_000, NARROW_PLACE_QUANTITY)],
+    [
+        (TAPERED_BOSS, 50_000, HIDDEN_SECTION_QUANTITY),
+        (LOW_BOSS, 50_000, NARROW_PLACE_QUANTITY),
+        (SHORT_WEB, 10_000, NARROW_PLACE_QUANTITY),
+    ],
 )
 def test_a_section_that_is_not_counted_at_the_cell_limit_does_not_ask_for_a_finer_grid(
     mesh: SurfaceMesh, max_cells: int, quantity: str
@@ -185,7 +198,7 @@ def test_a_section_that_is_not_counted_at_the_cell_limit_does_not_ask_for_a_fine
     messages = {w.quantity: w.message for w in limited.warnings}
     assert set(messages) == {CELL_LIMIT_QUANTITY, quantity}
     advice = {
-        # 16 and 5 voxels across them, so the warnings ask for nothing (issue #3044).
+        # At least 5 voxels across them, so the warnings ask for nothing (issue #3044).
         HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED,
         NARROW_PLACE_QUANTITY: PLACE_RESOLVED,
     }

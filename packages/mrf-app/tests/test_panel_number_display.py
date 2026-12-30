@@ -14,8 +14,11 @@ from mrfoundry.app.field_panel import FieldPanel, format_mm
 from mrfoundry.app.languages import translation_binary
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import ProjectPanel
+from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.fill_check import sections_thinner_than
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
@@ -244,3 +247,39 @@ def test_the_share_of_the_surface_is_read_from_the_real_warning(
         assert "%" not in panel.warning_message(old)
     finally:
         QCoreApplication.removeTranslator(translator)
+
+
+@pytest.mark.parametrize(
+    ("language", "texts"),
+    [
+        ("en", ("about 10 mm thick at (85; 85; ", "about 6 mm thick at (3")),
+        ("pl", ("około 10 mm grubości w punkcie (85; 85; ", "około 6 mm grubości w punkcie (3")),
+    ],
+)
+def test_two_narrow_places_of_one_casting_have_a_text_each(
+    qapp: "QApplication", language: str, texts: tuple[str, str]
+) -> None:
+    """A fictitious block with a tall pin of 10 mm and a low one of 6 mm (issue #3143)."""
+    block = ((0.0, 0.0, 0.0), (0.12, 0.12, 0.05))
+    tall, low = (
+        ((0.08, 0.08, 0.05), (0.09, 0.09, 0.062)),
+        ((0.03, 0.03, 0.05), (0.036, 0.036, 0.0545)),
+    )
+    mesh = boxes_union_mesh([block, tall, low])
+    model = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    places = [
+        AnalysisWarning(code=w.code.value, message=w.message, quantity=w.quantity, value=w.value)
+        for w in generate_voxel_grid(model, 0.008).warnings
+        if w.quantity == NARROW_PLACE_QUANTITY
+    ]
+    translator = QTranslator()
+    if language == "pl":
+        assert translator.load(str(translation_binary("pl")))
+        assert QCoreApplication.installTranslator(translator)
+    try:
+        messages = [FieldPanel().warning_message(place) for place in places]
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    assert len(messages) == len(texts)
+    for message, text in zip(messages, texts, strict=True):
+        assert text in message
