@@ -271,6 +271,8 @@ from mrfoundry.mesh.narrow_places import (
 from mrfoundry.mesh.near_bodies import (
     NearBodies,
     closed_gap_share_within_bodies,
+    gap_spacing_exceeds_limit,
+    narrowest_gap_mm,
     near_bodies,
     near_bodies_warning,
 )
@@ -1573,7 +1575,19 @@ def generate_voxel_grid(
             )
         )
 
-    near_warning = near_bodies_warning(near, grid.spacing_m, finer_possible=finer_possible)
+    near_warning = near_bodies_warning(
+        near,
+        grid.spacing_m,
+        finer_possible=finer_possible,
+        gap_spacing_possible=not near
+        or not gap_spacing_exceeds_limit(
+            narrowest_gap_mm(near),
+            bounds,
+            alignment,
+            padding_voxels=padding_voxels,
+            max_cells=max_cells,
+        ),
+    )
     if near_warning is not None:
         warnings.append(near_warning)
 
