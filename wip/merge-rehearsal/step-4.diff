@@ -1,0 +1,384 @@
+diff --git a/docs/cli.md b/docs/cli.md
+remerge CONFLICT (content): Merge conflict in docs/cli.md
+index a0149c003..6d74387b9 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -972,22 +972,15 @@ another surface, the line says that the uncertainty is not known. A value that i
+ as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when they cannot be
+ determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
+ that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+-its riser. A zone of a STEP model that warns about surface in narrow gaps between bodies has
+-`M with the gaps = ... mm` right after `M`: the modulus of the whole zone if the gaps are real.
+-`M thick part` leaves such surface out too where it lies at the thick part, and is then also too
+-large. A zone that warns about
+-undecided metal has `V undecided = ... % (could be in: ...)`: the
+-share of its volume that could as well belong to those zones
+-([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
+-=======
+ its riser. A zone with walls that the grid does not resolve has `M for a riser >= ... mm` instead:
+-size the riser from that value and not from `M`. `M not for a riser (see the warning)`
+-means that the grid is too coarse for any such value: use a finer voxel spacing. A zone that warns
+-about undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that
+-could as well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
+-`--convergence`, `undecided:` lines
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
++size the riser from that value and not from `M`. `M not for a riser (see the warning)` means that
++the grid is too coarse for any such value: use a finer voxel spacing. A zone of a STEP model that
++warns about surface in narrow gaps between bodies has `M with the gaps = ... mm` right after `M`:
++the modulus of the whole zone if the gaps are real. `M thick part` leaves such surface out too where
++it lies at the thick part, and is then also too large. A zone that warns about undecided metal has
++`V undecided = ... % (could be in: ...)`: the share of its volume that could as well belong to those
++zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:`
++lines
+ give the same for the zones at h/2 when one warning stands for more than four of them. The
+ `volumes:` line says whether the volumes are exact, estimated in part or counted in whole voxels,
+ as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the
+@@ -1027,11 +1020,8 @@ today's words. A stored warning about the voxel volume is left out when an older
+ it: the command checks the volumes of its own moduli with the current method. When more than four
+ zones warn about their thick part, one warning stands for all of them; it names the first eight
+ zones and the largest value, and each `zone` line has the value of its zone. The same holds for
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+-undecided metal and for surface in narrow gaps between bodies that counts as contact. Too few voxels across the thinnest wall are also reported once: when the hot spot
+-=======
+-undecided metal and for walls that the grid does not resolve. Too few voxels across the thinnest wall are also reported once: when the hot spot
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
++undecided metal, for surface in narrow gaps between bodies that counts as contact, and for walls that
++the grid does not resolve. Too few voxels across the thinnest wall are also reported once: when the hot spot
+ step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
+ the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
+ zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing
+diff --git a/docs/user/hot-spots-and-feeding-zones.md b/docs/user/hot-spots-and-feeding-zones.md
+remerge CONFLICT (content): Merge conflict in docs/user/hot-spots-and-feeding-zones.md
+index b306ad23b..be7b500f1 100644
+--- a/docs/user/hot-spots-and-feeding-zones.md
++++ b/docs/user/hot-spots-and-feeding-zones.md
+@@ -381,24 +381,15 @@ calculate the modulus of the thick part by hand. No warning is no proof that the
+ out evenly: equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
+ 
+ **Many zones with the same warning.** When more than four zones have one of the last two warnings,
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+-or the one about surface in gaps between bodies that are no wider than the error of the facets, the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
+-7, 8 and 375 more)") and the largest value in the text. Nothing is lost: every zone still counts its warning
+-in the last column of the zone table, and the text for that zone appears when you point at the
+-number. [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence
+-check names the hot spots with undecided metal at h/2 in the same way. These numbers belong to the
+-finer grid, so they can differ from those in the zone table. The command also prints the share of
+-each of them; the panel does not.
+-=======
+-or the one about [walls that the grid does not resolve](#warnings), the list shows it once for all
+-of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6, 7, 8 and 375 more)") and the
++or the one about surface in gaps between bodies that are no wider than the error of the facets, or
++the one about [walls that the grid does not resolve](#warnings), the list shows it once for all of
++them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6, 7, 8 and 375 more)") and the
+ largest value in the text. Nothing is lost: every zone still counts its warning in the last column
+-of the zone table, and the text for that zone appears when you point at the number.
+-[`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence check names
++of the zone table, and the text for that zone appears when you point at the number. [`mrf
++hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence check names
+ the hot spots with undecided metal at h/2 in the same way. These numbers belong to the finer grid,
+ so they can differ from those in the zone table. The command also prints the share of each of them;
+ the panel does not.
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+ 
+ **The voxel volume does not match the model.** This warning is for models whose volume is counted in
+ whole voxels ([How the volume is taken](#how-the-volume-is-taken)); the exact volume matches the
+diff --git a/packages/mrf-analysis/src/mrfoundry/analysis/modulus.py b/packages/mrf-analysis/src/mrfoundry/analysis/modulus.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-analysis/src/mrfoundry/analysis/modulus.py
+index 449b78e19..505f60625 100644
+--- a/packages/mrf-analysis/src/mrfoundry/analysis/modulus.py
++++ b/packages/mrf-analysis/src/mrfoundry/analysis/modulus.py
+@@ -288,11 +288,8 @@ __all__ = [
+     "CASTING_REGION",
+     "MAX_SURFACE_SAMPLES",
+     "MODULUS_CONTACT_GAPS_QUANTITY",
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+     "MODULUS_CONTACT_GAPS_ZONES_QUANTITY",
+-=======
+     "MODULUS_FOR_RISER_UNKNOWN_QUANTITY",
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+     "MODULUS_METHOD",
+     "MODULUS_METHOD_VERSION",
+     "MODULUS_REFERENCE_VOLUME_QUANTITY",
+diff --git a/packages/mrf-app/src/mrfoundry/app/cli_hot_spots.py b/packages/mrf-app/src/mrfoundry/app/cli_hot_spots.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-app/src/mrfoundry/app/cli_hot_spots.py
+index 552b89121..bf4d4e0ce 100644
+--- a/packages/mrf-app/src/mrfoundry/app/cli_hot_spots.py
++++ b/packages/mrf-app/src/mrfoundry/app/cli_hot_spots.py
+@@ -905,15 +905,12 @@ def _zone_line(row: ZoneRow) -> str:
+     thick_part = (
+         f"M thick part = {row.thick_part_modulus_mm} mm, " if row.thick_part_modulus_mm else ""
+     )
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+     with_gaps = (
+         f"M with the gaps = {row.modulus_with_gaps_mm} mm, " if row.modulus_with_gaps_mm else ""
+     )
+-=======
+     riser = f"M for a riser >= {row.riser_modulus_mm} mm, " if row.riser_modulus_mm else ""
+     if row.riser_modulus_unknown:
+         riser = "M not for a riser (see the warning), "
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+     undecided = (
+         f"V undecided = {row.undecided_percent} % (could be in: {row.undecided_with}), "
+         if row.undecided_percent
+@@ -922,11 +919,7 @@ def _zone_line(row: ZoneRow) -> str:
+     return (
+         f"zone {row.zone}: position ({position}) mm, r = {row.inscribed_radius_mm} mm, "
+         f"prominence {_with_unit(row.prominence_mm, 'mm')}, V = {row.volume_cm3} cm3, "
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+-        f"M = {_with_unit(row.modulus_mm, 'mm')}, {with_gaps}{thick_part}{undecided}"
+-=======
+-        f"M = {_with_unit(row.modulus_mm, 'mm')}, {thick_part}{riser}{undecided}"
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
++        f"M = {_with_unit(row.modulus_mm, 'mm')}, {with_gaps}{thick_part}{riser}{undecided}"
+         f"A cooling = {row.cooling_area_cm2} cm2, "
+         f"A contact = {row.contact_area_cm2} cm2, k = {row.shape_factor}, "
+         f"warnings: {row.warning_count}"
+diff --git a/packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py b/packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py
+index 91b94769f..f601b878d 100644
+--- a/packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py
++++ b/packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py
+@@ -193,11 +193,8 @@ of the check joins separate bodies."""
+ _ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
+     HOT_SPOT_UNDECIDED_ZONES_QUANTITY: HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+     ZONE_BLOCK_ZONES_QUANTITY: ZONE_BLOCK_MODULUS_QUANTITY,
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+     MODULUS_CONTACT_GAPS_ZONES_QUANTITY: MODULUS_CONTACT_GAPS_QUANTITY,
+-=======
+     MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY: MODULUS_UNRESOLVED_WALLS_QUANTITY,
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+ }
+ """The one warning for many zones, and the warning that each of these zones keeps."""
+ 
+diff --git a/packages/mrf-app/src/mrfoundry/app/feeding_zone_rows.py b/packages/mrf-app/src/mrfoundry/app/feeding_zone_rows.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-app/src/mrfoundry/app/feeding_zone_rows.py
+index 543911205..f7efc3e6a 100644
+--- a/packages/mrf-app/src/mrfoundry/app/feeding_zone_rows.py
++++ b/packages/mrf-app/src/mrfoundry/app/feeding_zone_rows.py
+@@ -50,12 +50,9 @@ from mrfoundry.analysis.hot_spots import (
+     zone_list_text,
+ )
+ from mrfoundry.analysis.modulus import (
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+     MODULUS_CONTACT_GAPS_QUANTITY,
+-=======
+     MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+     MODULUS_UNRESOLVED_WALLS_QUANTITY,
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+     MODULUS_VOLUME_COUNTED_QUANTITIES,
+     MODULUS_VOLUME_DEVIATION_QUANTITY,
+     MODULUS_VOLUME_SAMPLED_QUANTITY,
+@@ -138,11 +135,6 @@ class ZoneRow:
+             number for comparison, not a classification.
+         warning_count: Number of warnings of the zone.
+         thick_part_modulus_mm: Modulus of the thick part of the zone when the zone warns about
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+-            it, else ``None``. Not a cell of the table.
+-        modulus_with_gaps_mm: Modulus with the surface in gaps between bodies that counts as
+-            contact, when the zone warns about it, else ``None``. Not a cell of the table.
+-=======
+             it, else ``None``; also ``None`` when ``riser_modulus_mm`` is larger. Not a cell of the
+             table.
+         riser_modulus_mm: Modulus to size a riser from when the zone warns about walls that the
+@@ -150,7 +142,8 @@ class ZoneRow:
+             is as large or larger. Not a cell of the table.
+         riser_modulus_unknown: The zone warns that this grid gives no modulus for its riser. Not a
+             cell of the table.
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
++        modulus_with_gaps_mm: Modulus with the surface in gaps between bodies that counts as
++            contact, when the zone warns about it, else ``None``. Not a cell of the table.
+         undecided_percent: Share of the volume that could as well belong to other zones when the
+             zone warns about it, else ``None``. Not a cell of the table.
+         undecided_with: Those other zones, else empty. Not a cell of the table.
+@@ -167,12 +160,9 @@ class ZoneRow:
+     shape_factor: str
+     warning_count: str
+     thick_part_modulus_mm: str | None = None
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+     modulus_with_gaps_mm: str | None = None
+-=======
+     riser_modulus_mm: str | None = None
+     riser_modulus_unknown: bool = False
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+     undecided_percent: str | None = None
+     undecided_with: str = ""
+ 
+@@ -335,9 +325,7 @@ def zone_row(
+     """
+     warned = {warning.quantity: warning.value for warning in zone.warnings}
+     thick_part_m = warned.get(ZONE_BLOCK_MODULUS_QUANTITY)
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+     with_gaps_m = warned.get(MODULUS_CONTACT_GAPS_QUANTITY)
+-=======
+     riser_m = warned.get(MODULUS_UNRESOLVED_WALLS_QUANTITY)
+     if thick_part_m is not None and riser_m is not None:
+         # One value for a riser: the larger one.
+@@ -345,7 +333,6 @@ def zone_row(
+             riser_m = None
+         else:
+             thick_part_m = None
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+     undecided = warned.get(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY)
+     return ZoneRow(
+         zone=str(zone.zone),
+@@ -361,16 +348,13 @@ def zone_row(
+         thick_part_modulus_mm=None
+         if thick_part_m is None
+         else length_mm_text(thick_part_m, decimal_point, missing),
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+         modulus_with_gaps_mm=None
+         if with_gaps_m is None
+         else length_mm_text(with_gaps_m, decimal_point, missing),
+-=======
+         riser_modulus_mm=None
+         if riser_m is None
+         else length_mm_text(riser_m, decimal_point, missing),
+         riser_modulus_unknown=MODULUS_FOR_RISER_UNKNOWN_QUANTITY in warned,
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+         undecided_percent=None
+         if undecided is None
+         else undecided_percent_text(undecided, decimal_point),
+diff --git a/packages/mrf-app/src/mrfoundry/app/field_panel.py b/packages/mrf-app/src/mrfoundry/app/field_panel.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-app/src/mrfoundry/app/field_panel.py
+index 0ce6c4e80..1741ce470 100644
+--- a/packages/mrf-app/src/mrfoundry/app/field_panel.py
++++ b/packages/mrf-app/src/mrfoundry/app/field_panel.py
+@@ -58,11 +58,8 @@ from mrfoundry.analysis.hot_spots import (
+ )
+ from mrfoundry.analysis.modulus import (
+     MODULUS_CONTACT_GAPS_QUANTITY,
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+     MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+-=======
+     MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+     MODULUS_REFERENCE_VOLUME_QUANTITY,
+     MODULUS_SURFACE_QUANTITY,
+     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+diff --git a/packages/mrf-app/tests/test_feeding_zone_panel.py b/packages/mrf-app/tests/test_feeding_zone_panel.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-app/tests/test_feeding_zone_panel.py
+index 468d5c898..20dbd60d7 100644
+--- a/packages/mrf-app/tests/test_feeding_zone_panel.py
++++ b/packages/mrf-app/tests/test_feeding_zone_panel.py
+@@ -2397,11 +2397,8 @@ def _own_warning(quantity: str, value: float) -> Any:
+     [
+         ("hot_spot_undecided_volume", "hot_spot_undecided_zones"),
+         ("zone_block_modulus", "zone_block_zones"),
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+         ("modulus_with_contact_gaps", "modulus_with_contact_gaps_zones"),
+-=======
+         ("modulus_unresolved_walls", "modulus_unresolved_walls_zones"),
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+     ],
+ )
+ def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(
+@@ -2536,46 +2533,32 @@ def test_the_convergence_part_names_the_hot_spots_of_each_grid(window: MainWindo
+ 
+ 
+ @pytest.mark.parametrize(
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+-    ("language", "thick", "undecided", "gaps"),
+-=======
+-    ("language", "thick", "undecided", "walls"),
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
++    ("language", "thick", "undecided", "gaps", "walls"),
+     [
+         (
+             "en",
+             "a modulus up to 57 % higher",
+             "Up to 24.3 % of the volume of many feeding zones",
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+             "each is lower by its share, by up to 45.1 %.",
+-=======
+             "it is up to 98 % higher than V/A",
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+         ),
+         (
+             "pl",
+             "moduł większy nawet o 57 %",
+             "24,3 % objętości wielu stref",
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+             "każdy jest mniejszy o jej udział, nawet o 45,1 %.",
+-=======
+             "jest on większy od V/A nawet o 98 %",
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+         ),
+     ],
+ )
+ def test_the_texts_for_many_zones_have_the_largest_value(
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+-    window: MainWindow, language: str, thick: str, undecided: str, gaps: str
++    window: MainWindow, language: str, thick: str, undecided: str, gaps: str, walls: str
+ ) -> None:
+     from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_ZONES_QUANTITY
+-    from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_ZONES_QUANTITY
+-=======
+-    window: MainWindow, language: str, thick: str, undecided: str, walls: str
+-) -> None:
+-    from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_ZONES_QUANTITY
+-    from mrfoundry.analysis.modulus import MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
++    from mrfoundry.analysis.modulus import (
++        MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
++        MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
++    )
+     from mrfoundry.analysis.zone_block import ZONE_BLOCK_ZONES_QUANTITY
+     from mrfoundry.project import AnalysisWarning
+ 
+@@ -2583,11 +2566,8 @@ def test_the_texts_for_many_zones_have_the_largest_value(
+     for quantity, value, expected in (
+         (ZONE_BLOCK_ZONES_QUANTITY, 0.57, thick),
+         (HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.243, undecided),
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+         (MODULUS_CONTACT_GAPS_ZONES_QUANTITY, 0.451, gaps),
+-=======
+         (MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY, 0.98, walls),
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+     ):
+         warning = AnalysisWarning(
+             code="out_of_range", quantity=quantity, value=value, message="raw"
+diff --git a/packages/mrf-workflow/src/mrfoundry/workflow/hot_spots.py b/packages/mrf-workflow/src/mrfoundry/workflow/hot_spots.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-workflow/src/mrfoundry/workflow/hot_spots.py
+index 3fde0aafa..02e9dc5cd 100644
+--- a/packages/mrf-workflow/src/mrfoundry/workflow/hot_spots.py
++++ b/packages/mrf-workflow/src/mrfoundry/workflow/hot_spots.py
+@@ -70,14 +70,11 @@ the quantity :data:`~mrfoundry.analysis.zone_block.ZONE_BLOCK_MODULUS_QUANTITY`
+ (:mod:`mrfoundry.analysis.zone_block`). The modulus of the zone itself stays that of the whole.
+ When more than :data:`~mrfoundry.analysis.hot_spots.MAX_SEPARATE_ZONE_WARNINGS` zones warn, the
+ list of the whole casting has one warning for all of them, and every zone keeps its own. The same
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+ holds for surface in narrow gaps between bodies that counts as contact
+-(:func:`~mrfoundry.analysis.hot_spots.contact_gap_zones_warning`).
+-=======
+-holds for walls that the grid does not resolve
+-(:data:`~mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY`). A zone with that warning
+-and a modulus for its riser has no warning about its thick part: one advice for one riser.
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
++(:func:`~mrfoundry.analysis.hot_spots.contact_gap_zones_warning`) and for walls that the grid does
++not resolve (:data:`~mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY`). A zone with
++that warning and a modulus for its riser has no warning about its thick part: one advice for one
++riser.
+ 
+ Shape-factor descriptor
+ -----------------------
+@@ -444,14 +441,13 @@ def analyze_hot_spots(
+         (
+             *hot_spots.warnings,
+             *with_one_for_all(
+-                (w for modulus in moduli for w in modulus.warnings),
+-<<<<<<< 9ef2e09f3 (Merge commit 'b2770090' into wip/merge-rehearsal)
+-                MODULUS_CONTACT_GAPS_QUANTITY,
+-                lambda: contact_gap_zones_warning(moduli, surface_contact_gap_m(mesh)),
+-=======
++                with_one_for_all(
++                    (w for modulus in moduli for w in modulus.warnings),
++                    MODULUS_CONTACT_GAPS_QUANTITY,
++                    lambda: contact_gap_zones_warning(moduli, surface_contact_gap_m(mesh)),
++                ),
+                 MODULUS_UNRESOLVED_WALLS_QUANTITY,
+                 lambda: unresolved_walls_zones_warning(moduli, finer_possible=field.finer_possible),
+->>>>>>> 0967c14d7 (fix(analysis): state the riser modulus of many zones without an upper limit)
+             ),
+             *volume_warnings,
+             *with_one_for_all(

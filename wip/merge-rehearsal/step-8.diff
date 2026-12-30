@@ -1,0 +1,166 @@
+diff --git a/docs/solidification-workflow.md b/docs/solidification-workflow.md
+remerge CONFLICT (content): Merge conflict in docs/solidification-workflow.md
+index ae1d0c9fa..ec116dc68 100644
+--- a/docs/solidification-workflow.md
++++ b/docs/solidification-workflow.md
+@@ -230,9 +230,6 @@ The comparison is not in the results file, because it follows from the times the
+ - Half a casting in a box with sand on all sides gives a time that is too short, because the cut face gives off heat to that sand: 28 % for a bar of 80 x 40 x 40 mm cut across its length, 40 to 50 % for a cube, little for a long bar. The program cannot tell that a model is a half, so it warns only when `outer.sides` has a `SymmetryPlane` for a side with sand. Give half a casting as described in "Half a casting".
+ - A `SymmetryPlane` on a side with sand is right only when the mold holds the mirror image of the casting at the same distance on the other side of the plane.
+ - Insulating and exothermic covers of an open riser are not modeled, and neither is radiation.
+-<<<<<<< a1ab743d8 (Merge remote-tracking branch 'origin/feat/gap-between-bodies-asks-for-no-finer-grid' into wip/merge-rehearsal-2)
+-- The staircase area ratio is reported but not corrected. Slits between metal bodies that touch on a curved face are left out of the surface it uses where the grid closes them and they are no wider than the error that a STEP import recorded for its facets; `contact_gap_area_m2` of the interface says how much was left out. An STL file records no such error, so the ratio is too small when bodies of STL files touch on a curved face.
+-=======
+ - On curved and oblique walls the heat transfer coefficient is reduced to make up for the larger area of the voxel faces. The correction is an average over about 2 voxels, so it is less exact at edges, and it is missing where the triangles of a metal body are not consistently oriented (the run warns).
+->>>>>>> a6cd0f385 (feat(app): texts for the four warnings about the metal contents)
++- The check of the area after that correction leaves out the slits between metal bodies that touch on a curved face, where the grid closes them and they are no wider than the error that a STEP import recorded for its facets; `contact_gap_area_m2` of the interface says how much was left out. An STL file records no such error, so the run can warn that the area is too small when bodies of STL files touch on a curved face, although it is right.
+ - The results stay in memory; nothing is stored in the project.
+diff --git a/docs/user/solidification.md b/docs/user/solidification.md
+remerge CONFLICT (content): Merge conflict in docs/user/solidification.md
+index 32181a638..0d93922ed 100644
+--- a/docs/user/solidification.md
++++ b/docs/user/solidification.md
+@@ -178,31 +178,15 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
+   there. A thermocouple in the metal above the chill shows the difference as a curve.
+ - `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
+   coarse.
+-<<<<<<< a1ab743d8 (Merge remote-tracking branch 'origin/feat/gap-between-bodies-asks-for-no-finer-grid' into wip/merge-rehearsal-2)
+-- A warning such as `the voxel faces between the riser and the mold have 1.2 times the area of its
+-  surface` comes with most round or inclined bodies. The grid shows such a surface as stairs, which have a
+-  larger area, so the contact between metal and mold passes too much heat, by at most this factor. Smaller
+-  voxels do not help against stairs. A factor very close to 1, above or below it, can also come from a
+-  flat wall that lies between two layers of voxels; it matters little, and there smaller voxels do help.
+-- When bodies of an STL file touch on a round face, a riser neck in its hole for example, the factor in
+-  that warning is too small and can even be below 1: the thin slits between the facets of the two bodies
+-  count as surface. Do not correct the heat transfer coefficient by such a factor. Join the bodies in CAD,
+-  or use a STEP file, where slits as thin as the error of the facets are left out.
+-- How much the time changes depends on what limits the heat flow, the sand or the contact. In an example
+-  with made-up materials and a factor of 1.2 it was 2 % with a high heat transfer coefficient and 9 % with
+-  one ten times lower. To see it for your casting, copy the profile, divide the heat transfer coefficient
+-  between the alloy and the sand by the factor (the largest one, when several bodies are named), run again
+-  and compare the times. The coefficient holds for all metal in that sand, also where the area is right,
+-  so the real effect is normally smaller than this difference. Use the copy only for this comparison.
+-- When the warning says `the ratio cannot be told from 1`, the bodies meet inside a voxel and the area is
+-  not known exactly. There, smaller voxels do help.
+-=======
+ - **Round and inclined walls** are shown on the grid as stairs, which have a larger area than the wall. The
+   program makes up for it, so with fine voxels their times are about as exact as those of straight walls.
+   With coarse voxels the times are normally too long: with 4 to 10 voxels across the part, 2 to 13 %
+   in examples with made-up materials. The program warns when the area is still wrong by more than 10 %. Give
+   smaller voxels then.
+->>>>>>> a6cd0f385 (feat(app): texts for the four warnings about the metal contents)
++- When bodies of an STL file touch on a round face, a riser neck in its hole for example, that warning can
++  come although the area is right: the thin slits between the facets of the two bodies count as surface, so
++  the factor in the warning is too small. Smaller voxels do not help. Join the bodies in CAD, or use a STEP
++  file, where slits as thin as the error of the facets are left out.
+ - **Read every warning.** The most important one says that the grid is coarse for the heat that the
+   sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
+   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
+diff --git a/packages/mrf-mesh/src/mrfoundry/mesh/material_domain.py b/packages/mrf-mesh/src/mrfoundry/mesh/material_domain.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-mesh/src/mrfoundry/mesh/material_domain.py
+index 04cc45c76..fca498b60 100644
+--- a/packages/mrf-mesh/src/mrfoundry/mesh/material_domain.py
++++ b/packages/mrf-mesh/src/mrfoundry/mesh/material_domain.py
+@@ -923,11 +923,8 @@ class MetalInterface:
+     surface_area_m2: float | None
+     surface_tolerance_m2: float
+     mold_areas_m2: tuple[tuple[int, float], ...]
+-<<<<<<< a1ab743d8 (Merge remote-tracking branch 'origin/feat/gap-between-bodies-asks-for-no-finer-grid' into wip/merge-rehearsal-2)
+     contact_gap_area_m2: float | None = None
+-=======
+     contact_area_m2: float | None = None
+->>>>>>> a6cd0f385 (feat(app): texts for the four warnings about the metal contents)
+ 
+     @property
+     def area_ratio(self) -> float | None:
+@@ -2758,15 +2755,12 @@ def _metal_interfaces(
+                 surface_area_m2=surface,
+                 surface_tolerance_m2=border.tolerance_m2(number),
+                 mold_areas_m2=tuple((mold, area) for mold, area in areas if area > 0.0),
+-<<<<<<< a1ab743d8 (Merge remote-tracking branch 'origin/feat/gap-between-bodies-asks-for-no-finer-grid' into wip/merge-rehearsal-2)
+                 contact_gap_area_m2=in_gaps,
+-=======
+                 contact_area_m2=(
+                     None
+                     if lost is None
+                     else math.fsum(area for _, area in areas) - float(lost[number])
+                 ),
+->>>>>>> a6cd0f385 (feat(app): texts for the four warnings about the metal contents)
+             )
+         )
+     return tuple(result)
+diff --git a/packages/mrf-mesh/tests/test_material_domain.py b/packages/mrf-mesh/tests/test_material_domain.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-mesh/tests/test_material_domain.py
+index 22e560db3..174e8818f 100644
+--- a/packages/mrf-mesh/tests/test_material_domain.py
++++ b/packages/mrf-mesh/tests/test_material_domain.py
+@@ -812,7 +812,6 @@ def test_a_gap_the_grid_closes_is_reported_by_the_name_of_the_region() -> None:
+     assert "too small" in warning.message
+ 
+ 
+-<<<<<<< a1ab743d8 (Merge remote-tracking branch 'origin/feat/gap-between-bodies-asks-for-no-finer-grid' into wip/merge-rehearsal-2)
+ def _imported(mesh: SurfaceMesh, deflection_m: float | None) -> SurfaceMesh:
+     """The mesh as a STEP import with this deflection, or as a file that records none."""
+     if deflection_m is None:
+@@ -888,16 +887,18 @@ def test_slits_of_a_step_import_do_not_count_as_metal_surface(one_body: bool) ->
+     assert other_surface - step_surface == pytest.approx(SLIT_AREA_M2, rel=0.02)
+ 
+ 
+-def test_the_ratio_of_a_neck_in_its_hole_does_not_name_the_wrong_direction() -> None:
++def test_the_slits_of_a_neck_give_no_warning_with_the_recorded_deflection() -> None:
++    # The factors of the contact area leave the slits out (issue #2408), so the surface has to.
+     mesh = _both_in_one(*_neck_in_its_hole())
+     known = _imported(mesh, 1.01 * NECK_SAGITTA_M)
+-    sides = {}
+-    for name, given in (("step", known), ("other", mesh)):
+-        result = _domain(_body("casting", CASTING, given), lattice=_lattice(0.002))
+-        (warning,) = _interface_warnings(result)
+-        assert warning.value is not None
+-        sides[name] = warning.value
+-    assert sides["other"] < 1.0 < sides["step"]
++    assert (
++        _interface_warnings(_domain(_body("casting", CASTING, known), lattice=_lattice(0.002)))
++        == []
++    )
++    (warning,) = _interface_warnings(
++        _domain(_body("casting", CASTING, mesh), lattice=_lattice(0.002))
++    )
++    assert "too small" in warning.message
+ 
+ 
+ def test_the_record_of_the_interface_has_the_area_in_contact_gaps() -> None:
+@@ -974,17 +975,12 @@ def test_a_gap_wider_than_the_deflection_keeps_its_surface() -> None:
+     assert counted["wider"] - counted["no wider"] == pytest.approx(288 * H**2, abs=strip)
+ 
+ 
+-def _uncertain(result: GeneratedMaterialDomain) -> list[RuleWarning]:
+-    quantity = material_domain.INTERFACE_RATIO_UNCERTAINTY_QUANTITY
+-    return [warning for warning in result.warnings if warning.quantity == quantity]
+-=======
+ def test_a_body_the_grid_shows_too_coarsely_is_reported() -> None:
+     # A ball of 6 cells across: with the factors its faces still have 1.13 times its surface.
+     result = _domain(_body("ball", CASTING, t0.sphere(3 * H, 5).mesh))
+     (warning,) = _interface_warnings(result)
+     assert warning.value == pytest.approx(1.13, abs=0.02)
+     assert "too large" in warning.message
+->>>>>>> a6cd0f385 (feat(app): texts for the four warnings about the metal contents)
+ 
+ 
+ @pytest.mark.parametrize(
+diff --git a/packages/mrf-workflow/src/mrfoundry/workflow/solidification.py b/packages/mrf-workflow/src/mrfoundry/workflow/solidification.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-workflow/src/mrfoundry/workflow/solidification.py
+index 559c53246..e35229419 100644
+--- a/packages/mrf-workflow/src/mrfoundry/workflow/solidification.py
++++ b/packages/mrf-workflow/src/mrfoundry/workflow/solidification.py
+@@ -186,11 +186,8 @@ from mrfoundry.mesh.generate import (
+     finer_spacing_possible,
+ )
+ from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID, fitting_spacing_m
+-<<<<<<< a1ab743d8 (Merge remote-tracking branch 'origin/feat/gap-between-bodies-asks-for-no-finer-grid' into wip/merge-rehearsal-2)
+-from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, narrow_place_warning_on
+-=======
+ from mrfoundry.mesh.metal_contents import MetalContents
+->>>>>>> a6cd0f385 (feat(app): texts for the four warnings about the metal contents)
++from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, narrow_place_warning_on
+ from mrfoundry.mesh.resolution import (
+     EXPLICIT_INPUT_ADVICE,
+     EXPLICIT_WALL_ADVICE,

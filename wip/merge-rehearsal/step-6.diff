@@ -1,0 +1,65 @@
+diff --git a/packages/mrf-workflow/tests/test_hot_spots_workflow.py b/packages/mrf-workflow/tests/test_hot_spots_workflow.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-workflow/tests/test_hot_spots_workflow.py
+index fd49d92e4..a6f95633b 100644
+--- a/packages/mrf-workflow/tests/test_hot_spots_workflow.py
++++ b/packages/mrf-workflow/tests/test_hot_spots_workflow.py
+@@ -834,12 +834,18 @@ def test_an_exact_grid_of_overlapping_bodies_has_no_volume_deviation() -> None:
+     assert _volume_quantities(result) == []
+ 
+ 
+-<<<<<<< 2d623b011 (Merge commit '57054551' into wip/merge-rehearsal)
+-def test_overlapping_bodies_on_the_default_grid_give_no_false_warning(
++def test_overlapping_bodies_on_the_default_grid_are_exact() -> None:
++    result = _checked_the_same(OVERLAP, None)
++    assert result.volumes.fallback is None
++    assert result.volume_deviation == pytest.approx(0.0, abs=1e-9)
++    assert _volume_quantities(result) == []
++
++
++def test_overlapping_bodies_that_cross_in_voxels_give_no_false_warning(
+     request: pytest.FixtureRequest,
+ ) -> None:
+     # The surfaces of the bodies cross inside voxels, which are sampled (issue #1070).
+-    sampled = _checked_the_same(OVERLAP, None)
++    sampled = _checked_the_same(OVERLAP, 0.00375)
+     assert sampled.volumes.fallback is None
+     assert sampled.voxel_volume_m3 == pytest.approx(OVERLAP_UNION_M3, rel=1e-3)
+     assert sampled.volume_deviation == pytest.approx(0.0, abs=1e-3)
+@@ -847,20 +853,7 @@ def test_overlapping_bodies_on_the_default_grid_give_no_false_warning(
+ 
+     # Counted, the voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
+     request.getfixturevalue("counted_volume")
+-    result = _checked_the_same(OVERLAP, None)
+-=======
+-def test_overlapping_bodies_on_the_default_grid_are_exact() -> None:
+-    result = _checked_the_same(OVERLAP, None)
+-    assert result.volumes.fallback is None
+-    assert result.volume_deviation == pytest.approx(0.0, abs=1e-9)
+-    assert _volume_quantities(result) == []
+-
+-
+-def test_overlapping_bodies_counted_in_voxels_give_no_false_warning() -> None:
+-    # The voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
+-    # The surfaces of the bodies cross inside voxels, so this is a voxel count.
+     result = _checked_the_same(OVERLAP, 0.00375)
+->>>>>>> 4751a052e (test(app): use an example that is coarse for variant C too)
+     assert result.volumes.fallback is VolumeFallback.UNDETERMINED_CELLS
+     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
+     assert record["volume_method"] == "voxel_count"
+diff --git a/packages/mrf-workflow/tests/test_self_crossing_casting.py b/packages/mrf-workflow/tests/test_self_crossing_casting.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-workflow/tests/test_self_crossing_casting.py
+index c26f7481b..bc07a26bc 100644
+--- a/packages/mrf-workflow/tests/test_self_crossing_casting.py
++++ b/packages/mrf-workflow/tests/test_self_crossing_casting.py
+@@ -5,11 +5,8 @@ not cool. The reference is the same shape as one solid, a union of boxes.
+ """
+ 
+ import itertools
+-<<<<<<< 2d623b011 (Merge commit '57054551' into wip/merge-rehearsal)
+ import re
+-=======
+ import math
+->>>>>>> 4751a052e (test(app): use an example that is coarse for variant C too)
+ import sys
+ from collections.abc import Callable
+ from datetime import UTC, datetime
