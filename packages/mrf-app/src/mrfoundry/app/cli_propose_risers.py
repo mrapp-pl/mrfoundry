@@ -58,7 +58,13 @@ from mrfoundry.core.units import mm_to_m
 from mrfoundry.project import LoadedProject, load_project
 
 if TYPE_CHECKING:
-    from mrfoundry.workflow import ImportResult, NeckModuli, ProposedRiser, RiserInputs
+    from mrfoundry.workflow import (
+        ImportResult,
+        NeckModuli,
+        ProposedRiser,
+        RiserInputs,
+        RiserProposals,
+    )
 
 _CURRENT: Final = (
     "has a distance field and was made from the present model by this version of the program"
@@ -162,12 +168,7 @@ def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> in
                 proposals.blocked_by.get(riser.zone),
             )
         ),
-        f"zones without feed: {_labels(proposals.unfed_zones) or 'none'}",
-        *(
-            f"  zone {zone} is not fed: {_blocked_text(proposals.blocked_by[zone])}"
-            for zone in proposals.unfed_zones
-            if zone in proposals.blocked_by
-        ),
+        *_unfed_lines(proposals),
         source_keys_text(key for riser in proposals.risers for key in riser.source_keys),
         f"note: {FEEDING_DISTANCE_NOTE}",
     ]
@@ -225,7 +226,8 @@ def _current_analysis(loaded: LoadedProject, imported: ImportResult, requested: 
         return requested - 1
     # A new analysis would only add a result of an older method to one of a newer version.
     asked = analyses if requested is None else [analyses[requested - 1]]
-    if any(newer_analysis_version(record) is not None for record in asked):
+    own = [record for record in asked if record.input_model.sha256 == imported.sha256]
+    if any(newer_analysis_version(record) is not None for record in own):
         raise ValueError(
             "the analysis was made by a newer version of mrFOUNDRY, so no riser is sized from it; "
             "update mrFOUNDRY"
@@ -267,7 +269,24 @@ def _moduli_text(neck: NeckModuli) -> str:
     )
 
 
+def _unfed_lines(proposals: RiserProposals) -> list[str]:
+    if not proposals.unfed_zones:
+        return ["zones without feed: none"]
+    lines = [f"zones without feed: {_labels(proposals.unfed_zones)} (no riser is sized for them)"]
+    for zone in proposals.unfed_zones:
+        if zone in proposals.blocked_by:
+            lines.append(f"  zone {zone} is not fed: {_blocked_text(proposals.blocked_by[zone])}")
+        elif (route := proposals.routes.route(zone)) is not None and route.gaps:
+            lines.append(f"  zone {zone} is not fed: a gap between bodies on its route")
+    return lines
+
+
 def _blocked_text(neck: NeckModuli) -> str:
+    if not neck.bound_known:
+        return (
+            f"{_moduli_text(neck)} by its measured radius, against {mm_text(neck.zone_modulus_m)} "
+            f"of zone {neck.zone}; not counted, because the error of the grid is not known"
+        )
     return f"{_moduli_text(neck)}, less than the {mm_text(neck.zone_modulus_m)} of zone {neck.zone}"
 
 

@@ -6,6 +6,7 @@ checked against hand calculations in ``mrf-workflow/tests/test_risers.py``.
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import shlex
 import sys
@@ -14,13 +15,17 @@ from typing import Any
 
 import pytest
 
+from mrfoundry import workflow
 from mrfoundry.app import cli
+from mrfoundry.app.cli_propose_risers import _blocked_text
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import format_significant
+from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.project import AnalysisWarning, load_project, save_project
 from mrfoundry.workflow import (
     FEEDING_DISTANCE_NOTE,
+    NeckModuli,
     RiserInputs,
     SourcedValue,
     analyze_hot_spots,
@@ -136,7 +141,8 @@ def test_given_riser_zones(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -
     assert _main(_argv(dumbbell, VALUES, SOURCES, {"--riser-zone": "2"})) == cli.EXIT_OK
     captured = capsys.readouterr()
     assert "risers: 1 (zones chosen by --riser-zone)\n" in captured.out
-    assert "zones without feed: 1\n  zone 1 is not fed: neck between zones 2 and 1," in captured.out
+    assert "zones without feed: 1 (no riser is sized for them)\n" in captured.out
+    assert "\n  zone 1 is not fed: neck between zones 2 and 1," in captured.out
     assert "warning: zone 1 has no riser of its own" in captured.err
 
     assert _main(_argv(dumbbell, VALUES, {"--riser-zone": "3"})) == cli.EXIT_USAGE
@@ -214,6 +220,7 @@ def test_an_analysis_of_an_older_method_is_refused(
         ({"results_file": None}, "run 'mrf analyze' first"),
         ({"modulus": None}, "run 'mrf analyze' first"),
         ({"other_model": True}, "run 'mrf analyze' first"),
+        ({"other_model": True, "version": "99"}, "run 'mrf analyze' first"),
     ],
 )
 def test_an_analysis_that_is_not_current_is_refused(
@@ -225,6 +232,7 @@ def test_an_analysis_that_is_not_current_is_refused(
 ) -> None:
     loaded = load_project(dumbbell)
     record = loaded.project.analyses[0]
+    changes = dict(changes)
     if changes.pop("other_model", False):
         changes["input_model"] = record.input_model.model_copy(update={"sha256": "0" * 64})
     project = loaded.project.model_copy(update={"analyses": [record.model_copy(update=changes)]})
@@ -269,6 +277,63 @@ def test_the_stored_warnings_are_printed_and_the_last_analysis_is_used(
     captured = capsys.readouterr()
     assert "(analysis 2, geometric method)" in captured.out
     assert captured.err == "warning: a stored warning\n"
+
+    assert _main(_argv(tmp_path / "p.mrcast", VALUES, SOURCES, {"--analysis": "1"})) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "(analysis 1, geometric method)" in captured.out
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize("step", ["import_casting_model_from_project", "analyze_hot_spots"])
+def test_the_warnings_of_the_import_and_of_the_zones_are_printed(
+    dumbbell: Path, step: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    original = getattr(workflow, step)
+
+    def with_a_warning(*args: Any, **kwargs: Any) -> Any:
+        text = "a warning of this step"
+        warning = (
+            ImportWarning(code=ImportWarningCode.IMPLAUSIBLE_SIZE, message=text)
+            if step.startswith("import")
+            else AnalysisWarning(code="out_of_range", message=text)
+        )
+        return dataclasses.replace(original(*args, **kwargs), warnings=(warning,))
+
+    monkeypatch.setattr(workflow, step, with_a_warning)
+    assert _main(_argv(dumbbell, VALUES, SOURCES)) == cli.EXIT_OK
+    assert capsys.readouterr().err == "warning: a warning of this step\n"
+
+
+def test_a_gap_on_the_route_is_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Cubes of 80 mm and a bar of 40 mm that ends 0.2 mm before the second cube."""
+    boxes = [
+        ((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)),
+        ((0.08, 0.02, 0.02), (0.14, 0.06, 0.06)),
+        ((0.1402, 0.0, 0.0), (0.2202, 0.08, 0.08)),
+    ]
+    boxes_union_mesh(boxes).export(tmp_path / "gap.stl")
+    path = tmp_path / "gap.mrcast"
+    model = str(tmp_path / "gap.stl")
+    assert cli.main(["import", model, "--unit", "m", "-o", str(path)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(path), "--spacing-mm", "2"]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert _main(_argv(path, VALUES, SOURCES, {"--riser-zone": "1"})) == cli.EXIT_OK
+    assert "  zone 2 is not fed: a gap between bodies on its route\n" in capsys.readouterr().out
+
+
+def test_a_neck_with_an_unknown_error_is_not_shown_as_0() -> None:
+    neck = NeckModuli(
+        near_zone=1,
+        far_zone=2,
+        neck_modulus_m=0.018,
+        zone=2,
+        zone_modulus_m=0.016,
+        bound_known=False,
+    )
+    assert _blocked_text(neck) == (
+        "neck between zones 1 and 2, modulus as a round bar 18 mm by its measured radius, against "
+        "16 mm of zone 2; not counted, because the error of the grid is not known"
+    )
 
 
 def test_a_large_prominence_leaves_one_zone(

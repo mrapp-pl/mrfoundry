@@ -22,11 +22,13 @@ that): the thinnest bar between two blocks is a route. The modulus of a neck is 
 round bar with the radius of the neck, ``r / 2``
 (:func:`~mrfoundry.analysis.modulus.shape_factor_modulus_m`), and ``r`` is the smallest radius that
 the voxel grid allows
-(:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.neck_radius_uncertainty_m`; 0 when no bound is
-known). This is a comparison of moduli with an assumption about the shape of the neck, not a rule
+(:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.neck_radius_uncertainty_m`). When no bound is
+known, for example because the grid joins bodies that nearly touch, no neck counts as thick enough.
+This is a comparison of moduli with an assumption about the shape of the neck, not a rule
 from the literature. A flat neck has up to twice the modulus of a round one, so the check can
 propose a riser that is not needed. :class:`NeckModuli` gives the two moduli of every
-decision, and the caller can choose the zones instead.
+decision, and the caller can choose the zones instead. A riser is never sized for a zone that fails
+the check, so for such a zone the caller has to add its volume by hand.
 
 Only the route of ``feeding_routes``, the one with the widest necks, is compared. When it leads
 through a thicker zone, a shorter way with a narrower neck that would pass is not found: with risers
@@ -129,9 +131,11 @@ class NeckModuli:
         near_zone: The zone on the riser side of the neck.
         far_zone: The zone on the other side.
         neck_modulus_m: Modulus of the neck as a round bar of the smallest radius that the voxel
-            grid allows (module docstring).
+            grid allows (module docstring), or of the measured radius without ``bound_known``.
         zone: The zone with the largest modulus behind the neck, on the way to the zone in question.
         zone_modulus_m: The modulus of ``zone``.
+        bound_known: Whether it is known how much smaller than measured the neck can be. If not,
+            the neck does not feed.
     """
 
     near_zone: int
@@ -139,11 +143,12 @@ class NeckModuli:
     neck_modulus_m: float
     zone: int
     zone_modulus_m: float
+    bound_known: bool
 
     @property
     def feeds(self) -> bool:
         """Whether the neck solidifies no earlier than ``zone``."""
-        return self.neck_modulus_m >= self.zone_modulus_m
+        return self.bound_known and self.neck_modulus_m >= self.zone_modulus_m
 
 
 @dataclass(frozen=True)
@@ -248,9 +253,7 @@ def propose_risers(
             zones[riser_zone],
             tuple(zones[zone] for zone in sorted(feeder) if feeder[zone] == riser_zone),
             {
-                route.zone: min(
-                    _neck_moduli(route, known), key=lambda n: n.neck_modulus_m / n.zone_modulus_m
-                )
+                route.zone: _closest(_neck_moduli(route, known))
                 for route in routes.routes
                 if feeder.get(route.zone) == riser_zone
             },
@@ -337,7 +340,7 @@ def _neck_moduli(route: FeedingRoute, modulus_m: Mapping[int, float]) -> list[Ne
         if modulus_m[zone] > modulus_m[behind]:
             behind = zone
         below_m = neck.neck_radius_uncertainty_m
-        radius_m = 0.0 if below_m is None else max(0.0, neck.neck_radius_m - below_m)
+        radius_m = max(0.0, neck.neck_radius_m - (below_m or 0.0))
         necks.append(
             NeckModuli(
                 near_zone=neck.near_zone,
@@ -345,9 +348,15 @@ def _neck_moduli(route: FeedingRoute, modulus_m: Mapping[int, float]) -> list[Ne
                 neck_modulus_m=shape_factor_modulus_m(radius_m, "cylinder"),
                 zone=behind,
                 zone_modulus_m=modulus_m[behind],
+                bound_known=below_m is not None,
             )
         )
     return necks
+
+
+def _closest(necks: list[NeckModuli]) -> NeckModuli:
+    """The neck that comes closest to blocking the route."""
+    return min(necks, key=lambda neck: neck.neck_modulus_m / neck.zone_modulus_m)
 
 
 def _sized_riser(

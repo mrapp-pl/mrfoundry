@@ -326,7 +326,20 @@ def test_an_uncertain_neck_counts_with_its_smallest_radius(
         )
 
     monkeypatch.setattr("mrfoundry.workflow.risers.feeding_routes", with_uncertainty)
-    assert len(propose_risers(zones, INPUTS).risers) == count
+    proposals = propose_risers(zones, INPUTS)
+    assert len(proposals.risers) == count
+    if uncertainty_m is None:
+        neck = proposals.blocked_by[2]
+        assert not neck.bound_known
+        assert neck.neck_modulus_m == pytest.approx(0.018)  # as measured, not 0
+
+
+def test_the_neck_closest_to_blocking_a_fed_zone_is_named() -> None:
+    """Ratios of 0.021 / 0.02 and 0.0205 / 0.01: the neck with the larger modulus is closer."""
+    modulus_m = {1: 0.03, 2: 0.02, 3: 0.01}
+    necks = risers._neck_moduli(_route((3, 2, 1), (0.041, 0.042)), modulus_m)
+    assert all(neck.feeds for neck in necks)
+    assert risers._closest(necks) is necks[1]
 
 
 def _route(zones: tuple[int, ...], radii_m: tuple[float, ...], **more: Any) -> FeedingRoute:
@@ -378,6 +391,8 @@ def _routes(route: FeedingRoute) -> FeedingAnalysis:
         ((0.02, 0.01, 0.01), (0.020, 0.019), (1, 2, 3)),  # the second neck counts too
         ((0.02, 0.008, 0.01), (0.020, 0.018), (1, 2, 3)),  # for zone 3, not only for zone 2
         ((0.02, 0.012, 0.01), (0.020, 0.022), (1, 2, 2)),  # and for the thicker zone on the way
+        ((0.02, 0.012, 0.01), (0.020, 0.024), None),
+        ((0.02, 0.01, 0.01), (0.010, 0.010), (2, 3, 3)),  # the first of two
     ],
 )
 def test_every_neck_must_outlast_all_zones_behind_it(
@@ -402,3 +417,5 @@ def test_a_riser_does_not_feed_across_a_gap() -> None:
         routes = _routes(given)
         assert (2 in risers._feeders(routes, modulus_m)) is fed
         assert risers._blocking_necks(routes, modulus_m) == {}
+    thin = dataclasses.replace(across, necks=_route((2, 1), (0.001,)).necks)
+    assert risers._blocking_necks(_routes(thin), modulus_m) == {}  # the gap is the reason
