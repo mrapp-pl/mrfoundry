@@ -113,6 +113,10 @@ _BETWEEN_LAYERS = ("in the loaded layers", "the public layer")
 a contact names a material that neither has, or a value must agree with the public one."""
 
 
+_OUT_OF_SPACE_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
+"""A full disk, and a used-up disk quota, which is common on a network folder."""
+
+
 def run_stage_text(stage: str) -> str:
     """The text of a stage of the estimate or the run, also of the one that writes the file."""
     if stage == STAGE_RESULTS_FILE:
@@ -727,6 +731,11 @@ def _folders(results: Path) -> set[str]:
     return folders
 
 
+def _is_out_of_space(error: BaseException) -> bool:
+    """Whether the disk is full, or the part of it that the user may fill (a quota)."""
+    return isinstance(error, OSError) and error.errno in _OUT_OF_SPACE_ERRNOS
+
+
 def _reason(error: BaseException, decimal_point: str) -> str:
     if isinstance(error, InputsChangedError):
         return QCoreApplication.translate(
@@ -771,14 +780,14 @@ def _reason(error: BaseException, decimal_point: str) -> str:
             "Give fewer output_times_s or thermocouples, a shorter end_time_s or a larger "
             "spacing_m in the input file.",
         ).format(size=size, limit=limit)
-    if isinstance(error, TemporaryFolderError) and error.errno == errno.ENOSPC:
+    if isinstance(error, TemporaryFolderError) and _is_out_of_space(error):
         # The whole path: nobody chose this folder in the window, and its disk is what matters.
         return QCoreApplication.translate(
             "SolidificationDialog",
             "There is not enough free disk space in the folder for temporary files, {folder}. "
             "Free some space on its disk, then try again.",
         ).format(folder=error.filename)
-    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+    if _is_out_of_space(error):
         return QCoreApplication.translate(
             "SolidificationDialog", "There is not enough free disk space for the results file."
         )
@@ -861,7 +870,7 @@ def sheet_error_reason(error: Exception) -> str:
         return QCoreApplication.translate(
             "SolidificationDialog", "The folder was not found. Choose another one."
         )
-    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+    if _is_out_of_space(error):
         return QCoreApplication.translate(
             "SolidificationDialog", "There is not enough free disk space for the sheet."
         )
