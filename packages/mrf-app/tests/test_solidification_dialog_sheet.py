@@ -9,7 +9,6 @@ from __future__ import annotations
 import errno
 import importlib
 import os
-import re
 import shutil
 import sys
 from collections.abc import Callable, Iterator
@@ -368,7 +367,7 @@ def test_after_changed_inputs_the_sheet_is_still_that_of_the_run(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any
 ) -> None:
     _run(qapp, dialog, bench)
-    bench.write(re.sub("(?m)^spacing_m = .*$", "spacing_m = 0.0125", helpers.INPUTS))
+    bench.write(helpers.INPUTS + "\n# changed\n")
 
     dialog._on_inputs_saved(bench.inputs)
 

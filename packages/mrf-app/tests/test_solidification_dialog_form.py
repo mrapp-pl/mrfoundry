@@ -846,20 +846,35 @@ def test_a_file_with_its_former_content_gives_no_note(
     assert dialog.can_start
 
 
-def test_a_new_comment_does_not_make_the_result_older(
+def test_a_new_comment_counts_as_a_change(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str
 ) -> None:
     dialog.set_inputs(bench.inputs)
-    _run(qapp, dialog, bench)
+    summary = _run(qapp, dialog, bench)
     bench.write("# FICTITIOUS\n" + bench.inputs.read_text("utf-8"))
 
     dialog.start_button.click()
 
     assert not dialog.is_busy
-    assert dialog._outcome is not None
-    assert _RESULT_IS_OLDER[language] not in dialog.message_label.text()
-    assert _CHANGED_OUTSIDE[language] in dialog.message_label.text()  # as the run would say
-    assert not dialog.can_start
+    _check_older_result(dialog, language, summary)
+
+
+def test_an_error_goes_with_the_estimate_that_it_asks_to_start_again(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    dialog.set_inputs(bench.inputs)
+    _estimate(qapp, dialog)
+    dialog._results = bench.folder / "no folder" / "out.h5"
+    dialog.start_button.click()
+    _end(qapp, dialog)
+    assert dialog._error is not None
+    assert dialog.can_start
+    _change_outside(bench)
+
+    dialog.start_button.click()
+
+    assert dialog.message_label.text() == _CHANGED_OUTSIDE[language]
+    assert dialog.details_text.toPlainText() == ""
 
 
 @pytest.mark.parametrize("damage", ["not valid", "gone"])
@@ -878,13 +893,22 @@ def test_a_file_that_cannot_be_read_any_more_keeps_the_result(
     else:
         bench.write("spacing_m = ")
 
+    message, before = dialog.message_label.text(), dialog._outcome
+
     dialog.edit_inputs_button.click()
 
     ((_title, text),) = answers.messages
     assert text.startswith(_UNREADABLE[language])
-    assert dialog.details_text.toPlainText() == summary
-    is_older = _RESULT_IS_OLDER[language] in dialog.message_label.text()
-    assert is_older == (damage == "not valid")  # a file that is gone has no other inputs
+    if damage == "not valid":
+        _check_older_result(dialog, language, summary)
+        return
+    assert dialog.message_label.text() == message  # the file can come back as it was
+    assert dialog.can_start
+    dialog.start_button.click()
+    assert not dialog.is_busy
+    assert answers.questions == []
+    assert dialog._outcome is before
+    assert _RESULT_IS_OLDER[language] not in dialog.message_label.text()
     assert _CHANGED_OUTSIDE[language] in dialog.message_label.text()
     assert not dialog.can_start
 

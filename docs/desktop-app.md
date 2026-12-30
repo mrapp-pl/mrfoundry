@@ -554,12 +554,11 @@ the project as it was before." The sheet is still that of the simulation, too: "
 does not show the change either." The warnings, the missing inputs and the reasons of errors are in English, as
 the command prints them.
 
-If another program changes the inputs in the input file, the result stays, too, and the window says "The input
-file was changed after this simulation. The result is for the inputs as they were before." It looks at the file
-when you press "Edit file...", **Estimate** or **Start simulation**, not in between. If the estimate is of an
-older content, the window drops it and says so as above. When the file has the inputs of the simulation again,
-the note about the result goes the next time that you press one of these buttons. After a new comment in the
-file you have to estimate again, but the result gets no note.
+If another program changes the input file, the result stays, too, and the window says "The input file was changed
+after this simulation. The result is for the inputs as they were before." It looks at the file when you press
+"Edit file...", **Estimate** or **Start simulation**, not in between. If the estimate is of an older content, the
+window drops it and says so as above. When the file has the content of the simulation again, "Edit file..." takes
+the note about the result away. A new comment in the file counts as a change, too.
 
 The installed program has no public materials, on which a foundry profile builds. There the window has
 one more row, "Public materials:", and calculates only after you have chosen their folder with "Choose
