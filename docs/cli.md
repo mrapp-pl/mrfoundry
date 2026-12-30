@@ -1930,8 +1930,8 @@ The file holds a JSON list with at least one record. Each record is checked with
 `RiserSpec.model_validate`: `id` (lowercase `snake_case`, unique in the file), `kind` (`open`
 or `blind`), `dimensions` (`body_d_m`, `body_h_m` and a `neck` with `d_m` and `h_m`, or
 `null`), `placement` (`base_m`, the center of the neck base on the casting surface, and
-`axis`, a unit vector from the casting into the riser), and the optional `sleeve_id` and
-`sources`. `kind` and `sleeve_id` do not change the solid. The numbers in this example are
+`axis`, the direction from the casting into the riser, of any length but zero), and the optional
+`sleeve_id` (lowercase `snake_case`) and `sources`. `kind` and `sleeve_id` do not change the solid. The numbers in this example are
 illustrative, not a sized riser:
 
 ```json
@@ -2004,7 +2004,7 @@ $ mrf risers casting.mrcast bad.json
 usage: mrf risers [-h] [-o OUTPUT] [--risers-only] [--solid NAME]
                   [--schema {AP214,AP242}] [--force]
                   project risers
-mrf risers: error: riser file bad.json: record 0: dimensions.body_d_m: Input should be greater than 0; record 0: placement.axis: Value error, the riser axis must be a unit vector, got length 2.0
+mrf risers: error: riser file bad.json: record 0: dimensions.body_d_m: Input should be greater than 0; record 0: placement.axis: Value error, the riser axis must not be the zero vector
 (exit 2)
 
 $ mrf risers casting.mrcast far.json -o out.step --solid casting.step
