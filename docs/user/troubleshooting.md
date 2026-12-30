@@ -780,8 +780,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The cell limit forces a coarser voxel spacing of X mm." The model is too large for the
   requested resolution (limit: 100 million cells). A noticeably finer spacing is then not possible,
   also not by hand, so the other warnings say "The cell limit does not allow a finer voxel spacing." instead of
-  advising one. A gap between bodies that is not meant can be the reason why the program looked for
-  such a fine grid: close it in CAD.
+  advising one. A slot in one body, or a gap between bodies that hides a thin wall, can be the
+  reason why the program looked for such a fine grid. If it is not meant, close it in CAD.
 - "The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined.
   Give the thinnest wall thickness or the voxel spacing explicitly." Tick one of them in
   "Analysis resolution". When the cell limit set the grid, the text is "The thinnest-wall estimate is
@@ -830,8 +830,15 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
   not when they only come close at an edge or a corner. If the bodies belong together, close the gap
   and merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
-  keeps the bodies apart. Bodies that touch or overlap are one casting already and do not give this
-  warning.
+  keeps the bodies apart. For a gap of a few tenths of a millimeter, such a grid often needs more
+  cells than the limit allows. Bodies that touch or overlap are one casting already and do not give
+  this warning.
+
+  Without a given spacing, the program does not refine a grid of 1 million cells or more only to
+  open such a gap. So it usually joins a riser that stands 0.2 mm above its casting, and this
+  warning says so. The modulus still counts both sides of the gap as cooling area. Only when the
+  joint hides a thinner wall, as with a thin plate under a block, does the program refine the grid
+  up to the cell limit.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
