@@ -467,12 +467,14 @@ change in the folder after the estimate is not noticed: press **Estimate** again
 
 "New file..." opens the form with empty fields, and "Edit file..." opens the chosen input file in it. The
 form is a window of its own, "Inputs of the solidification simulation", and can stay open beside the
-others. If the chosen file cannot be read, the form does not open, and a message gives the reason: "\<name>
+others. If the chosen file cannot be read, the form does not show it, and a message gives the reason: "\<name>
 cannot be read, so the form does not show it. Correct the file in a text editor, or choose another one."
 
-- **Saving.** A file that you save in the form becomes the input file of the simulation window, whichever
-  project is open. The estimate is dropped, also when the file has the same name as before: "The input file
-  was changed after the estimate. Estimate again before you start." A result stays, and the window says
+- **Saving.** A file that you save in the form becomes the input file of the simulation window.
+  There are two exceptions. After another project was opened, a file from the form that was open before is
+  saved but not chosen. And when "New file..." or "Edit file..." asks about unsaved changes, saving them
+  does not replace the file that is chosen. The estimate is dropped, also when the file has the same name as before: "The input file
+  was saved after the estimate. Estimate again before you start." A result stays. If the content is another one, the window says
   "The input file was changed after this simulation. The result is for the inputs as they were before." A
   file with another name drops the result and the results file, too. The form never replaces the file of the
   open project.

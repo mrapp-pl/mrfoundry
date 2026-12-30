@@ -13,10 +13,12 @@ with an installed program. Without them the window has a row for their folder, l
 guessed.
 
 **The form of the input file** is a window of its own that stays open beside this one. A file saved
-there becomes the input file here and drops the estimate. While a job runs, the form is blocked: it
-shows its inputs, but nothing can be changed or saved. It closes with this window, after a question
-about unsaved inputs. The owner calls :meth:`SolidificationDialog.close_input_form` before it closes
-itself, because Qt asks no child window then.
+there becomes the input file here and drops the estimate, unless another project was opened since
+the form was: no project is calculated with the inputs of another one by accident. While a job runs,
+the form is blocked: it shows its inputs, but nothing can be changed or saved. It closes with this
+window, after a question about unsaved inputs. The owner calls
+:meth:`SolidificationDialog.close_input_form` before it closes itself, because Qt asks no child
+window then.
 
 **The jobs** are those of :mod:`mrfoundry.app.solidification_preview` and
 :mod:`mrfoundry.app.solidification_job`, each in a child process that a
@@ -171,6 +173,8 @@ class SolidificationDialog(QWidget):
         self._results: Path | None = None
         self._input_form: SolidificationInputPanel | None = None
         """Made when it is first needed; hidden, not deleted, when it closes."""
+        self._form_project: tuple[Path, object] | None = None
+        """The project for which the form was opened, as in ``_files_project``."""
         self._is_opening_inputs = False
 
         self._preview: SolidificationPreview | None = None
@@ -180,6 +184,8 @@ class SolidificationDialog(QWidget):
         self._public_is_empty = False
         self._outcome: SolidificationOutcome | None = None
         self._calculated: SimulatedCasting | None = None
+        self._calculated_inputs: str | None = None
+        """The hash of the input file of the last run."""
         self._result_is_old = False
         self._result_has_old_inputs = False
         self._written: Path | None = None
@@ -389,6 +395,7 @@ class SolidificationDialog(QWidget):
     def _clear_result(self) -> None:
         self._outcome = None
         self._calculated = None
+        self._calculated_inputs = None
         self._result_is_old = False
         self._result_has_old_inputs = False
         self._written = None
@@ -425,7 +432,7 @@ class SolidificationDialog(QWidget):
         """Open the form with empty fields for a new input file."""
         if not self.is_busy:
             form = self._form()
-            if form.new_file():
+            if self._open_in_form(form.new_file):
                 self._show_form(form)
 
     def edit_inputs(self) -> None:
@@ -435,6 +442,7 @@ class SolidificationDialog(QWidget):
             return
         form = self._form()
         if form.is_modified and form.path == path:
+            self._form_project = self._files_project
             _bring_to_front(form)  # the inputs that are being edited
             return
         # Before the form asks about its changes or is shown: it has nothing to show then.
@@ -444,13 +452,19 @@ class SolidificationDialog(QWidget):
             log_error(_log, "cannot open the input file in the form", error)
             self._show_unreadable(path, error)
             return
+        if self._open_in_form(lambda: form.open_file(path)):
+            self._show_form(form)
+
+    def _open_in_form(self, open_inputs: Callable[[], bool]) -> bool:
+        """Call ``open_inputs``, which can save the inputs that the form has shown before."""
         self._is_opening_inputs = True
         try:
-            is_open = form.open_file(path)
+            is_open = open_inputs()
         finally:
             self._is_opening_inputs = False
         if is_open:
-            self._show_form(form)
+            self._form_project = self._files_project
+        return is_open
 
     def _show_unreadable(self, path: Path, error: SolidificationInputFileError) -> None:
         box = QMessageBox(self)
@@ -485,8 +499,9 @@ class SolidificationDialog(QWidget):
     def _on_inputs_saved(self, path: Path) -> None:
         """Take the file that the form has saved as the input file."""
         if path != self._inputs:
-            # Not the changes of another file, saved because the form is to show the chosen one.
-            if not self._is_opening_inputs:
+            # The inputs that the form has shown before do not replace a file chosen since.
+            is_of_before = self._is_opening_inputs and self._inputs is not None
+            if not is_of_before and self._form_project == self._files_project:
                 self.set_inputs(path)
             return
         # As after a saved change of the project: the estimate goes and a result stays.
@@ -494,7 +509,7 @@ class SolidificationDialog(QWidget):
             self._preview = None
             self._inputs_changed = True
         if self._outcome is not None or self._written is not None or self._unsure_file is not None:
-            self._result_has_old_inputs = True
+            self._result_has_old_inputs = _file_hash(path) != self._calculated_inputs
         else:
             self._clear_result()  # an error can be about what was changed
         self._update()
@@ -506,7 +521,8 @@ class SolidificationDialog(QWidget):
             return True
         if form.is_modified:
             _bring_to_front(form)  # so that the user sees what the question is about
-        return form.close()
+        # During a question of the form, a second close() returns True and closes nothing.
+        return form.close() and form.isHidden()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         """Take the focus back when the form closes (not when it is minimized)."""
@@ -614,6 +630,14 @@ class SolidificationDialog(QWidget):
         assert self._preview is not None  # can_start
         self._clear_result()
         self._calculated = self._preview.casting  # the run refuses a file with another one
+        self._calculated_inputs = next(
+            (
+                content_hash
+                for path, content_hash in self._preview.estimate.hashes
+                if path == self._inputs
+            ),
+            None,
+        )
         self._begin(
             solidification_run_job(
                 self._preview.estimate,
@@ -841,7 +865,7 @@ class SolidificationDialog(QWidget):
                     "as it was before."
                 )
             )
-        if self._result_has_old_inputs:
+        if self._result_has_old_inputs and (self._outcome is not None or self._written is not None):
             texts.append(
                 self.tr(
                     "The input file was changed after this simulation. The result is for the "
@@ -864,7 +888,7 @@ class SolidificationDialog(QWidget):
             elif self._inputs_changed:
                 texts.append(
                     self.tr(
-                        "The input file was changed after the estimate. Estimate again before you "
+                        "The input file was saved after the estimate. Estimate again before you "
                         "start."
                     )
                 )

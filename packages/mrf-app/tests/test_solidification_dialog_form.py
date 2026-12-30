@@ -37,9 +37,9 @@ helpers = importlib.import_module("solidification_dialog_helpers")
 
 _SPACING_MM = {"en": "12.5", "pl": "12,5"}
 """FICTITIOUS. A voxel size that the form shows with the separator of the language."""
-_INPUTS_CHANGED = {
-    "en": "The input file was changed after the estimate. Estimate again before you start.",
-    "pl": "Plik danych został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.",
+_INPUTS_SAVED = {
+    "en": "The input file was saved after the estimate. Estimate again before you start.",
+    "pl": "Plik danych został zapisany po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.",
 }
 _RESULT_IS_OLDER = {
     "en": "The input file was changed after this simulation.",
@@ -334,10 +334,19 @@ def test_a_save_under_the_same_name_drops_the_estimate(
     assert read_solidification_input_file(bench.inputs).spacing_m == 0.01
     assert not dialog.can_start
     assert dialog.can_estimate
-    assert dialog.message_label.text() == _INPUTS_CHANGED[language]
+    assert dialog.message_label.text() == _INPUTS_SAVED[language]
     assert dialog.details_text.toPlainText() == ""
     _estimate(qapp, dialog)
-    assert _INPUTS_CHANGED[language] not in dialog.message_label.text()
+    dialog._preview = None  # else the text would not be shown in any case
+    assert _INPUTS_SAVED[language] not in dialog.message_text()
+
+
+def test_a_save_without_an_estimate_does_not_speak_of_one(
+    dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    form.save_button.click()
+    assert _INPUTS_SAVED[language] not in dialog.message_label.text()
 
 
 def test_a_save_under_another_name_chooses_that_file_and_drops_the_rest(
@@ -359,12 +368,16 @@ def test_a_save_keeps_the_result_and_says_that_it_is_older(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str
 ) -> None:
     form = _edit(dialog, bench)
+    form.save_button.click()  # the file is then as the form writes it
     _estimate(qapp, dialog)
     dialog._results = bench.results
     dialog.start_button.click()
     _end(qapp, dialog)
     assert dialog._written == bench.results
     summary = dialog.details_text.toPlainText()
+    form.save_button.click()  # with the same content
+    assert not dialog.can_start
+    assert _RESULT_IS_OLDER[language] not in dialog.message_label.text()
     form.form.spacing.edit.setText("10")
 
     form.save_button.click()
@@ -485,6 +498,9 @@ def test_during_a_run_the_form_is_blocked_and_closes_without_changes(
 
     assert not form.save_button.isEnabled()
     assert not form.form.isEnabled()
+    assert not form.new_file()
+    assert not form.open_file(bench.inputs)
+    assert form.path == bench.inputs
     assert form.close()
 
     bench.let_go()
@@ -492,6 +508,107 @@ def test_during_a_run_the_form_is_blocked_and_closes_without_changes(
     dialog.edit_inputs_button.click()
     assert form.isVisible()
     assert form.form.isEnabled()
+
+
+def test_a_job_that_begins_during_a_question_of_the_form_forbids_the_save(
+    dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.gating_input_panel import _Replace
+
+    form = _edit(dialog, bench)
+    bench.write(bench.inputs.read_text("utf-8") + "# a comment\n")  # the save asks about it
+    content = bench.inputs.read_bytes()
+
+    def begin(_losses: object) -> _Replace:
+        form.set_blocked(True)
+        return _Replace.YES
+
+    monkeypatch.setattr(form, "_ask_about_losses", begin)
+    assert not form.save()
+    assert bench.inputs.read_bytes() == content
+    form.set_blocked(False)
+
+
+def test_the_focus_goes_back_only_where_the_user_has_left_it(
+    dialog: SolidificationDialog, bench: Any
+) -> None:
+    form = _edit(dialog, bench)
+    form.save_button.setFocus()
+    form.set_blocked(True)
+    assert form.focusWidget() is form.status_label
+    form.set_blocked(False)
+    assert form.focusWidget() is form.save_button
+
+    form.set_blocked(True)
+    form.note_label.setFocus()
+    form.set_blocked(False)
+    assert form.focusWidget() is form.note_label
+
+
+# -- another project -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["save", "close", "new"])
+def test_the_inputs_of_one_project_are_not_chosen_for_another_one(
+    qapp: QApplication,
+    window: MainWindow,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    how: str,
+) -> None:
+    form = _edit(dialog, bench)
+    form.form.spacing.edit.setText("10")
+    other = helpers.Bench(Path(shutil.copytree(bench.folder, bench.folder.parent / "other")))
+    assert window.open_project(other.project)
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+    content = other.project.read_bytes()
+    assert form.project_path() == other.project
+    assert not form.save_file(other.project)
+    assert other.project.read_bytes() == content
+    answers.answer = "Save"
+
+    if how == "save":
+        form.save_button.click()
+    elif how == "close":
+        assert form.close()
+    else:
+        dialog.new_inputs_button.click()
+
+    assert read_solidification_input_file(bench.inputs).spacing_m == 0.01
+    assert dialog.inputs_edit.text() == ""
+    _edit(dialog, other)
+    answers.save_as = other.folder / "second.toml"
+    form.save_as_button.click()
+    assert dialog.inputs_edit.text() == str(answers.save_as)  # the form is for this project now
+
+
+def test_changes_saved_before_a_new_file_keep_the_chosen_one(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, answers: _Answers
+) -> None:
+    form = _edit(dialog, bench)
+    form.form.spacing.edit.setText("10")
+    other = Path(shutil.copy(bench.inputs, bench.folder / "other.toml"))
+    dialog.set_inputs(other)
+    _estimate(qapp, dialog)
+    answers.answer = "Save"
+
+    dialog.new_inputs_button.click()
+
+    assert form.path is None
+    assert read_solidification_input_file(bench.inputs).spacing_m == 0.01
+    assert dialog.inputs_edit.text() == str(other)
+    assert dialog.can_start
+
+
+def test_nothing_is_said_about_a_result_that_may_not_exist(
+    dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    dialog._error, dialog._unsure_file = RuntimeError("FICTITIOUS"), bench.results
+    form.form.spacing.edit.setText("10")
+    form.save_button.click()
+    assert _RESULT_IS_OLDER[language] not in dialog.message_label.text()
 
 
 # -- closing -------------------------------------------------------------------------------------
@@ -526,6 +643,56 @@ def test_unsaved_inputs_are_asked_about_once_before_anything_closes(
         assert window.isVisible() == (closed != "main window")
     saved = read_solidification_input_file(bench.inputs).spacing_m
     assert saved == (0.01 if answer == "Save" else 0.0125)
+
+
+@pytest.mark.parametrize("closed", ["dialog", "main window"])
+def test_a_second_close_during_the_question_of_the_form_closes_nothing(
+    window: MainWindow,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    closed: str,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    form = _edit(dialog, bench)
+    form.form.spacing.edit.setText("10")
+    results: list[bool] = []
+
+    def question(*_args: object) -> object:
+        if not results:  # as at the end of the save of the project
+            results.append(window.close() if closed == "main window" else dialog.close())
+        return QMessageBox.StandardButton.Cancel
+
+    with monkeypatch.context() as patch:
+        patch.setattr(QMessageBox, "question", question)
+        assert not form.close()
+
+    assert results == [False]
+    assert all(shown.isVisible() for shown in (form, dialog, window))
+    assert form.is_modified
+
+
+def test_the_gating_inputs_are_asked_about_before_the_form(
+    window: MainWindow,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    form = _edit(dialog, bench)
+    form.form.spacing.edit.setText("10")
+    seen: list[int] = []
+
+    def ask() -> bool:
+        seen.append(len(answers.questions))
+        return True
+
+    with monkeypatch.context() as patch:
+        patch.setattr(window.gating_input_panel, "maybe_save_changes", ask)
+        assert not window.close()
+    assert seen == [0]
+    assert len(answers.questions) == 1
 
 
 # -- the keyboard --------------------------------------------------------------------------------

@@ -47,7 +47,8 @@ There are two ways to the same file: fill in the form of the app, or write the f
 **New file...** next to "Input file:". The fields have the units of the foundry, such as °C and mm; the app
 writes the file in SI units. No physical value is filled in for you, and what is missing or wrong is named
 below its field. **Save** asks where to put the file, and `mrf solidify` can read it too. The notes below
-hold for the form as well, except for the table of units.
+on the values hold for the form as well. It has a field for each of them, with its unit beside it, so skip
+the table of units and what is said about blocks.
 
 **By hand**, copy this into `solidify.toml` and replace every `...`. The file cannot be read before that, so no
 value is used by accident.
@@ -256,7 +257,8 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
 1. Open the project. Set the alloy with **Material > Alloy** and, for an open top, the mold top with
    **Orientation > Mold top**, if the project does not have them yet. Save the project.
 2. Choose the input file with **Choose input file...**, or make one with **New file...**. **Edit file...**
-   opens the chosen file in the form. A file that you save in the form becomes the input file of the window.
+   opens the chosen file in the form. A file that you save in the form becomes the input file of the window,
+   unless you have opened another project since then.
    The estimate and the run read the saved file, so save your changes first. When you
    save a file that you wrote by hand, the app asks before its comments are lost.
    The foundry profile is the one of the app; you can choose another one for this window.

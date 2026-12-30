@@ -4687,8 +4687,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Projekt został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
-        <source>The input file was changed after the estimate. Estimate again before you start.</source>
-        <translation>Plik danych został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+        <source>The input file was saved after the estimate. Estimate again before you start.</source>
+        <translation>Plik danych został zapisany po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>The number of threads was changed after the estimate. Estimate again before you start.</source>
