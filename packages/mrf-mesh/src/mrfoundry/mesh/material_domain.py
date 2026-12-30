@@ -2804,8 +2804,9 @@ def _metal_contents_warnings(
                 quantity=METAL_CONTENTS_UNKNOWN_QUANTITY,
                 message=(
                     "how much metal the cells at the surface hold is not known: the triangles of a "
-                    "body are not consistently oriented, a body encloses itself twice, or a part "
-                    "without a metal cell lies too far away. Every metal cell counts as full: a "
+                    "body are not consistently oriented, a body encloses a part of space twice or "
+                    "is partly inside out, or a part without a metal cell lies too far away. That "
+                    "part is left out of the run. Every metal cell counts as full: a "
                     "wall that does not fit the grid freezes too early or too late"
                 ),
             )
@@ -2851,8 +2852,8 @@ def _metal_contents_warnings(
                 value=open_m3,
                 message=(
                     f"the metal can be off by up to {1e6 * open_m3:.3g} cm3 where the surfaces of "
-                    "overlapping bodies pass through the same voxels, which count as whole "
-                    f"voxels{finer}"
+                    "overlapping bodies pass through the same voxels, which count as all metal or "
+                    f"no metal{finer}"
                 ),
             )
         )

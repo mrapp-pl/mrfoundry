@@ -242,8 +242,8 @@ CONTACT_AREA_ASSUMPTIONS: Final = {
 """The assumption about the voxel faces of a run with and without contact area factors."""
 
 METAL_CONTENTS_ASSUMPTION: Final = (
-    "Every metal cell holds the metal that the model has there, so all metal and its heat count; "
-    "the heat paths are those of whole voxels."
+    "Every metal cell holds the metal that the model has there, apart from the amounts that the "
+    "record of the metal contents and its warnings give; the heat paths are those of whole voxels."
 )
 """The assumption of a run with metal contents (:mod:`mrfoundry.mesh.metal_contents`)."""
 

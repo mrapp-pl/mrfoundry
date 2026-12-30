@@ -23,6 +23,9 @@ voxel, like in :mod:`mrfoundry.mesh.volume_attribution`: full if it is metal, el
 :attr:`MetalContents.undecided_m3` is the largest error that this can make. Issue #1070 brings a
 better value.
 
+One body that crosses itself by less than about half a voxel has that little metal twice, and
+nothing reports it.
+
 Where bodies overlap, metal counts before chills, sleeves and sand, as in the domain. Only metal
 gets contents: the cells of chills and sleeves stay full.
 

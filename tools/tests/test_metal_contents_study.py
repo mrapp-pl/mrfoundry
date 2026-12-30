@@ -3,21 +3,39 @@
 from __future__ import annotations
 
 import importlib.util
+import itertools
 import sys
 from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
+from typing import Any, cast
 
 import numpy as np
 import pytest
 
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.mesh import (
+    Alignment,
+    DomainBody,
+    MaterialCategory,
+    generate_material_domain,
+    generate_voxel_grid,
+)
 from mrfoundry.solid import (
+    Adiabatic,
     InstantFill,
     LiquidRegions,
     NumpyUpdateStep,
+    ObservedRun,
+    ObservedStep,
+    ObserverReport,
+    OuterConditions,
     RunSettings,
     simulate_solidification,
 )
+from mrfoundry.solid.liquid_regions import label_regions
+from mrfoundry.solid.run_setup import set_up_run
+from mrfoundry.solid.solver import _heat_per_cooling_area_j_per_m2
 from mrfoundry.workflow.solidification import _body_times, _region_times
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -116,3 +134,130 @@ def test_every_volume_of_the_run_is_that_of_the_model() -> None:
     (region,) = _region_times(result, domain.metal_contents)
     assert body.unfinished_volume_m3 == pytest.approx(warning.value, rel=1e-12)
     assert region.unfinished_volume_m3 == pytest.approx(warning.value, rel=1e-12)
+
+
+def test_the_heat_per_cooling_area_counts_the_metal_that_is_there() -> None:
+    domain = tool.domain_of(tool.contact.turned(tool.contact.mixed_mesh(), 20, 30, 10), 0.005)
+    materials = tool.study.solver_materials(tool.study.METAL, tool.study.SAND, 300.0)
+    fill = InstantFill(tool.study.POUR_K, tool.study.MOLD_K)
+    setup = set_up_run(domain.domain, materials, fill, OuterConditions(open_metal=Adiabatic()))
+    ours, plain = (
+        _heat_per_cooling_area_j_per_m2(domain.domain, setup, contents)
+        for contents in (domain.metal_contents, None)
+    )
+    whole_m3 = tool.metal_volume_m3(replace(domain, metal_contents=None))
+    assert abs(tool.metal_volume_m3(domain) / whole_m3 - 1.0) > 5e-4
+    assert ours / plain == pytest.approx(tool.metal_volume_m3(domain) / whole_m3, rel=1e-12)
+
+
+class _Liquid:
+    """Keeps which cells are not solid at every time."""
+
+    name = "liquid_cells"
+
+    def start(self, run: ObservedRun) -> None:
+        self.run = run
+        self.at: dict[float, Any] = {}
+
+    def observe(self, step: ObservedStep) -> None:
+        if not self.at:
+            self._keep(step.start_s, step.old)
+        self._keep(step.end_s, step.new)
+
+    def _keep(self, time_s: float, state: Any) -> None:
+        kept = np.zeros(self.run.domain.cell_count, dtype=np.bool_)
+        cells = self.run.metal_cells
+        solid = self.run.metal_table.fully_solid_enthalpy_j_per_m3
+        kept[cells] = state.enthalpy_j_per_m3.reshape(-1)[cells] > solid
+        self.at[time_s] = kept.reshape(self.run.domain.shape)
+
+    def finish(self) -> ObserverReport:
+        return ObserverReport()
+
+
+def _block(low: tuple[float, ...], high: tuple[float, ...]) -> SurfaceMesh:
+    """A block between two corners in mm, turned with the others."""
+    unit = np.array(list(itertools.product((0.0, 1.0), repeat=3)))
+    points = 1e-3 * (np.array(low) + unit * (np.array(high) - np.array(low)))
+    cube = tool.contact.t0.cube(1.0).mesh
+    own = np.asarray(cube.vertices_m)
+    corner = np.argmin(
+        np.linalg.norm((own - own.min(axis=0))[:, None] - unit[None], axis=2), axis=1
+    )
+    return cast(
+        SurfaceMesh,
+        tool.contact.turned(SurfaceMesh.from_arrays(points[corner], cube.faces), 10, 20, 5),
+    )
+
+
+@pytest.mark.parametrize("end_time_s", [1e5, 60.0])
+def test_the_volumes_of_all_parts_are_the_sums_over_their_cells(end_time_s: float) -> None:
+    """Two blocks on a neck that freezes first, a riser, and a thin second casting."""
+    bodies = [
+        DomainBody(name, category, "fictitious_alloy", mesh)
+        for name, category, mesh in (
+            ("block", MaterialCategory.CASTING, _block((0, 0, 0), (23, 23, 22))),
+            ("neck", MaterialCategory.GATING, _block((23, 6, 6), (36, 15, 15))),
+            ("second", MaterialCategory.CASTING, _block((36, 0, 0), (57, 22, 21))),
+            ("riser", MaterialCategory.RISER, _block((3, 3, 22), (19, 19, 43))),
+            ("alone", MaterialCategory.CASTING, _block((8, 36, 1), (28, 52, 7))),
+        )
+    ]
+    domain = generate_material_domain(
+        bodies,
+        generate_voxel_grid(bodies[0].surface_mesh, 0.0025, alignment=Alignment.none()).grid,
+        sand_thickness_m=((0.02, 0.01), (0.0125, 0.02), (0.015, 0.01)),
+        sand_material="fictitious_sand",
+        with_metal_contents=True,
+    )
+    contents = domain.metal_contents
+    assert contents is not None
+    liquid, regions = _Liquid(), LiquidRegions()
+    result = simulate_solidification(
+        domain,
+        tool.study.solver_materials(tool.study.METAL, tool.study.SAND, 400.0),
+        initial=InstantFill(tool.study.POUR_K, tool.study.MOLD_K),
+        settings=RunSettings(end_time_s, stop_when_solid=True),
+        observers=[liquid, regions],
+    )
+    volume_m3 = np.full(domain.domain.shape, domain.domain.cell_volume_m3)
+    volume_m3.reshape(-1)[contents.cells] *= contents.contents
+    metal = np.isin(domain.domain.material_ids, domain.domain.table.metal_ids)
+    left = metal & np.isnan(result.solidification_time_s)
+    assert np.any(left) == (end_time_s < 1e5)
+
+    for region in _region_times(result, contents):
+        mask = domain.domain.mask_of(region.category)
+        assert region.volume_m3 == pytest.approx(volume_m3[mask].sum(), rel=1e-9)
+        assert region.unfinished_volume_m3 == pytest.approx(volume_m3[mask & left].sum(), rel=1e-9)
+
+    assert domain.body_ids is not None
+    numbers = np.zeros(domain.domain.shape, dtype=np.int64)
+    numbers[
+        tuple(
+            slice(low, low + size)
+            for low, size in zip(domain.body_ids_low, domain.body_ids.shape, strict=True)
+        )
+    ] = domain.body_ids
+    times = _body_times(result, domain)
+    assert len(times) == len(bodies)
+    for number, body in enumerate(times, start=1):
+        mask = numbers == number
+        assert body.volume_m3 == pytest.approx(volume_m3[mask].sum(), rel=1e-9)
+        assert body.unfinished_volume_m3 == pytest.approx(volume_m3[mask & left].sum(), rel=1e-9)
+
+    later, partly_filled = 0, False
+    for found in regions.result.regions:
+        labels, count = label_regions(liquid.at[found.start_s], 6)
+        volumes_m3 = [volume_m3[labels == label].sum() for label in range(1, count + 1)]
+        nearest_m3 = min(volumes_m3, key=lambda one: abs(one - found.start_volume_m3))
+        assert found.start_volume_m3 == pytest.approx(nearest_m3, rel=1e-9)
+        later += found.start_s > 0.0
+        last = found.last_to_freeze
+        if last is not None:
+            own_m3 = volume_m3.reshape(-1)[np.asarray(last.cells)].sum()
+            assert last.volume_m3 == pytest.approx(own_m3, rel=1e-9)
+            whole_m3 = len(last.cells) * domain.domain.cell_volume_m3
+            partly_filled |= abs(own_m3 / whole_m3 - 1.0) > 0.01
+    assert later >= 2
+    assert partly_filled

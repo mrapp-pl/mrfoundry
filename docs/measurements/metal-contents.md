@@ -136,6 +136,8 @@ right.
 - **Overlapping bodies.** Where the surfaces of both pass through one voxel, the fraction of the union is not known. The
   voxel counts as a whole, as without contents, and a warning says how far the metal can be off if that is more than 1 %.
   Issue #1070 brings a better value for these voxels.
+- **A body that crosses itself** by less than about half a voxel has that little metal twice, without a warning. With more,
+  the contents are not used, and a warning says so.
 - **Gaps thinner than a voxel.** The metal in them goes to both sides. Two plates of 3.4 and 3.0 voxels with a gap of 0.6
   voxels get 3.2 each.
 - **Metal in parts so thin that no cell is metal** is left out of the run, with a warning that gives its volume. Parts
@@ -147,6 +149,8 @@ right.
 
 - **A switch** in the workflow and the app, a new solver version, the theory page and the memory estimate.
 - **The text of the warning about the volume of the grid**, see above.
+- **The advice of a finer grid.** At the cell limit of the analysis the app replaces it, also in the warnings about the
+  contents. They belong to the grid of casting and mold, which has a limit of its own.
 
 The tables come from `tools/metal_contents_study.py` (`wall`, `share`, `cost`, `castings`). The bracket and the housing
 are invented castings that are not in this repository.

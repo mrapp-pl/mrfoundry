@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -116,9 +117,12 @@ def test_a_riser_drawn_a_little_into_the_casting_loses_no_metal(overlap_m: float
     """Both faces pass through the same voxels, and the two bodies together fit the grid."""
     middle = 0.01125  # half way through a voxel
     low = box((0, 0, 0), (0.04, 0.04, middle + overlap_m / 2))
-    high = box((0, 0, middle - overlap_m / 2), (0.04, 0.04, 0.02))
+    high = box((0, 0, middle - overlap_m / 2), (0.04, 0.04, 0.06))
     made = domain(casting(low), casting(high, "riser"))
-    assert metal_m3(made) == pytest.approx(0.04 * 0.04 * 0.02, rel=1e-9)
+    assert metal_m3(made) == pytest.approx(0.04 * 0.04 * 0.06, rel=1e-9)
+    assert made.metal_contents is not None
+    if overlap_m > 0.0:
+        assert 0.01 < made.metal_contents.undecided_m3 / metal_m3(made) < 0.03
     warned = METAL_UNDECIDED_QUANTITY in {warning.quantity for warning in made.warnings}
     assert warned == (overlap_m > 0.0)
 
@@ -134,6 +138,41 @@ def test_metal_added_to_a_thin_sheet_is_named_with_its_volume() -> None:
     assert warning.value == made.metal_contents.added_m3
     true_m3 = block.volume_m3 + sheet.volume_m3
     assert metal_m3(made) - made.metal_contents.added_m3 == pytest.approx(true_m3, rel=1e-9)
+
+
+def strip(sweep_deg: float) -> SurfaceMesh:
+    """A strip bent to a ring, one closed shell. Its ends cross beyond 360 degrees."""
+    angles = np.radians(np.linspace(0.0, sweep_deg, 80))
+    around = np.column_stack([np.cos(angles), np.sin(angles)])
+    rings = [np.column_stack([r * around, np.full(80, z)]) for z in (0.0, 5.3) for r in (10.6, 7.4)]
+    outer, inner, outer_top, inner_top = (80 * n + np.arange(80) for n in range(4))
+    faces: list[tuple[Any, ...]] = []
+    for a, b in ((outer, inner), (outer_top, outer), (inner, inner_top), (inner_top, outer_top)):
+        faces += [(a[i], b[i], b[i + 1]) for i in range(79)]
+        faces += [(a[i], b[i + 1], a[i + 1]) for i in range(79)]
+    for end, order in ((0, 1), (79, -1)):
+        o, i, ot, it = (int(side[end]) for side in (outer, inner, outer_top, inner_top))
+        faces += [(o, ot, it)[::order], (o, it, i)[::order]]
+    return SurfaceMesh.from_arrays(VOXEL_M * np.concatenate(rings), np.array(faces))
+
+
+def test_a_body_that_crosses_itself_has_no_contents() -> None:
+    whole = domain(casting(strip(340.0)))
+    assert strip(340.0).volume_m3 > 0.0
+    assert whole.metal_contents is not None
+    crossed = domain(casting(strip(380.0)))
+    assert crossed.metal_contents is None
+    assert METAL_CONTENTS_UNKNOWN_QUANTITY in {warning.quantity for warning in crossed.warnings}
+
+
+def test_a_small_open_amount_gives_no_warning() -> None:
+    """A slim riser drawn into a large plate: its foot is a small share of the metal."""
+    plate = box((0, 0, 0), (0.1, 0.1, 0.02125))
+    riser = box((0.04, 0.04, 0.0205), (0.055, 0.055, 0.05))
+    made = domain(casting(plate), casting(riser, "riser"))
+    assert made.metal_contents is not None
+    assert 0.0004 * metal_m3(made) < made.metal_contents.undecided_m3 < 0.01 * metal_m3(made)
+    assert METAL_UNDECIDED_QUANTITY not in {warning.quantity for warning in made.warnings}
 
 
 def test_a_part_without_a_cell_far_away_stops_no_domain() -> None:

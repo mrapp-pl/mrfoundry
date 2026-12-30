@@ -1737,16 +1737,17 @@ class FieldPanel(QDockWidget):
         if warning.quantity == METAL_UNDECIDED_QUANTITY and warning.value is not None:
             return self.tr(
                 "The surfaces of overlapping bodies pass through the same voxels. Each of "
-                "these voxels counts as a whole, so the amount of metal can be wrong by up to "
-                "{volume} cm³. Give a finer voxel spacing."
+                "these voxels counts as all metal or no metal, so the amount of metal can be "
+                "wrong by up to {volume} cm³. Give a finer voxel spacing."
             ).format(volume=self.number(_fixed_significant(m3_to_cm3(warning.value), 3)))
         if warning.quantity == METAL_CONTENTS_UNKNOWN_QUANTITY:
             return self.tr(
                 "How much metal the voxels at the surface hold is not known: the triangles of "
-                "a body are not consistently oriented, a body encloses itself twice, or a "
-                "part without a metal voxel lies too far away. Every metal voxel counts as "
-                "full, so in a solidification simulation a wall that does not fit the voxel "
-                "grid freezes too early or too late. Repair the model."
+                "a body are not consistently oriented, a body encloses a part of space twice "
+                "or is partly inside out, or a part without a metal voxel lies too far away. "
+                "That part is left out. Every metal voxel counts as full, so in a "
+                "solidification simulation a wall that does not fit the voxel grid freezes "
+                "too early or too late. Repair the model."
             )
         # Results of older versions still have this one and the one on its uncertainty below.
         if warning.quantity == INTERFACE_AREA_RATIO_QUANTITY and warning.value is not None:
