@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
+from typing import Any
 
 import numpy as np
 import pytest
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
+from mrfoundry.analysis import zone_block
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots, zone_moduli
 from mrfoundry.analysis.zone_block import (
@@ -289,6 +291,32 @@ def test_a_voxel_just_out_of_reach_of_the_spheres_is_not_rounded_into_the_block(
     grid = generate_voxel_grid(_union(boxes), (1e-3, 2e-3, 2e-3))
     # Compared as float32, 4 more voxels were in the block.
     assert np.count_nonzero(zone_blocks(find_hot_spots(distance_field_m(grid)))) == 3800
+
+
+@pytest.mark.parametrize("pose", [p for p in POSES if any(p)][:2])
+@pytest.mark.parametrize("spacing_m", [(2e-3, 2e-3, 2e-3), (1.6e-3, 2.1e-3, 1.9e-3)])
+def test_the_distance_transform_gives_the_same_block(
+    pose: tuple[float, float, float],
+    spacing_m: tuple[float, float, float],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # With a wide band it decides for many voxels that are not near a sphere at all.
+    analysis = find_hot_spots(
+        distance_field_m(generate_voxel_grid(_union(_boss(8), pose), spacing_m))
+    )
+    expected = zone_blocks(analysis)
+    asked = 0
+
+    def counted(*args: Any) -> bool:
+        nonlocal asked
+        asked += 1
+        return holds(*args)
+
+    holds = zone_block._holds
+    monkeypatch.setattr(zone_block, "_holds", counted)
+    monkeypatch.setattr(zone_block, "_DISTANCE_DOUBT", 0.05)
+    np.testing.assert_array_equal(zone_blocks(analysis), expected)
+    assert asked > 10
 
 
 def test_the_blocks_do_not_need_the_ascent_of_the_zones() -> None:

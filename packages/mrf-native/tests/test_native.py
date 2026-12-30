@@ -25,6 +25,8 @@ def test_the_package_re_exports_the_compiled_module() -> None:
         "TriangleBvh",
         "add",
         "basin_passes",
+        "climb_to_covered",
+        "cover_with_spheres",
         "cpp_standard",
         "steepest_ascent",
     ]

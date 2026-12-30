@@ -10,6 +10,8 @@ from mrfoundry.native._native import (
     TriangleBvh,
     add,
     basin_passes,
+    climb_to_covered,
+    cover_with_spheres,
     cpp_standard,
     steepest_ascent,
 )
@@ -20,6 +22,8 @@ __all__ = [
     "TriangleBvh",
     "add",
     "basin_passes",
+    "climb_to_covered",
+    "cover_with_spheres",
     "cpp_standard",
     "steepest_ascent",
 ]

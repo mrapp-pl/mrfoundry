@@ -69,6 +69,19 @@ threads=1)` gives the highest pass between every two basins that touch. Use them
   list of 16 bytes per entry, which is shortened to one entry per pair of basins when it has 65,536
   entries, or twice as many as after the last time.
 
+## The thick part of a feeding zone
+
+`cover_with_spheres(level, radii_m, spacing_m, doubt, threads=1)` tells for every voxel whether one
+of many spheres of several radii holds its center. `climb_to_covered(values_m, mask, codes,
+distances_m, least_slope, covered)` follows the steepest ascent of every voxel and tells whether it
+meets such a voxel. Use them through `mrfoundry.analysis.zone_block`, which has the method.
+
+- **One pass for all spheres.** The work grows with the voxels, not with the number of radii.
+- **What rounding could decide is said, not decided:** a voxel that lies on a sphere within `doubt`
+  is in doubt, and so is a voxel whose way depends on one. The caller decides those.
+- **The same result for every number of threads.** The climb runs on one.
+- **Memory:** 8 bytes per voxel of the box for the spheres, 2 per voxel of the grid for the climb.
+
 ## The conduction step
 
 `ConductionStep` holds the cells, the material curves, the contact resistances and the outer faces
@@ -105,7 +118,8 @@ where its accuracy is derived.
 | `src/triangle_bvh.hpp`, `src/triangle_bvh.cpp` | The exact distance query, plain C++ without Python. |
 | `src/conduction_step.hpp`, `src/conduction_step.cpp` | The conduction step, plain C++ without Python. |
 | `src/basins.hpp`, `src/basins.cpp` | The two loops of the hot spots, plain C++ without Python. |
-| `src/parallel_blocks.hpp` | The threads of all three: runs a list of blocks. |
+| `src/spheres.hpp`, `src/spheres.cpp` | The two loops of the thick parts, plain C++ without Python. |
+| `src/parallel_blocks.hpp` | The threads of all of them: runs a list of blocks. |
 | `src/mrfoundry/native/__init__.py` | Re-exports the public names of `mrfoundry.native._native`. |
 | `src/mrfoundry/native/_native.pyi` | Hand-written type stub for mypy. Update it with every change to the bindings. |
 | `tests/` | pytest tests run against the compiled module. |
