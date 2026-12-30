@@ -1,7 +1,11 @@
 # Before the PR of variant C is opened
 
 1. Open it from `feat/variant-c-with-m0`: variant C with branches 1 and 2 and the M0 commits (criterion 4 "at least 4", ADR 0015). From `feat/monotone-voxels-across-the-wall` alone 25 M0 tests fail.
-2. Merge main, then cherry-pick fe14b155 from `wip/coarser-thin-wall-example`, which has the edits below. After the merge of main, 6 tests of `packages/mrf-app/tests/test_thin_wall_advice.py` (#3152, partner B) fail. The wall search now finds the block of 40 mm below the riser itself, so the warning about a hidden section is rightly gone. Edits by A20, tried on a trial merge (all 16 tests pass):
+2. Done on 4751a052 for main as of 2026-12-30 07:35 UTC (with #3210 and #3211): main merged, nine conflicts joined, fe14b155 taken over. #3187 (low pins and ribs) needed two choices:
+   - Its search for low places runs after the wall estimate. A low boss that the estimate counts as the wall is not named as a narrow place too.
+   - Its test at the cell limit (`test_cell_limit_advice.py`) uses lower bosses and 5,000 cells, because its bosses now count as the wall. Both are named as a hidden section; what is checked is the same.
+
+   For reference, the edits of fe14b155: after the merge of main, 6 tests of `packages/mrf-app/tests/test_thin_wall_advice.py` (#3152, partner B) fail. The wall search now finds the block of 40 mm below the riser itself, so the warning about a hidden section is rightly gone. Edits by A20, tried on a trial merge (all 16 tests pass):
    - new after `_GIVE_THE_WALL`:
 
      ```python
