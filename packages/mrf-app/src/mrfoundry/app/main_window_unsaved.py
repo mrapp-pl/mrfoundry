@@ -5,26 +5,42 @@ A block of :mod:`mrfoundry.app.main_window` in its own module, following the pat
 :mod:`mrfoundry.app.main_window_settings`, so the modules that read or write the project file can
 all use it.
 
-Two members of the window say what is known about its project file; reading, saving or replacing
-the project clears both:
+Three members of the window say what is known about its project file; reading, saving or replacing
+the project clears them:
 
 - ``_file_may_lack_analyses``: the file lacks, or may lack, analyses that the window lists. The
   window then asks before it drops them.
 - ``_file_holds_another_model``: another program replaced the file by a project of another casting
-  model. File > Save is then refused, so the questions offer File > Save as.
+  model.
+- ``_file_is_no_project``: something is there under the name of the file, but it cannot be read as a
+  project: a damaged file, one of a newer version, or a folder.
+
+With one of the last two File > Save is refused (:func:`save_is_refused`), so the questions offer
+File > Save as.
 """
 
+import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox
 
+from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.main_window_settings import changed_settings
-from mrfoundry.app.path_checks import path_is_file
+from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.app.report_export import ProjectReplacedError
-from mrfoundry.project import AnalysisRecord, LoadedProject
-from mrfoundry.workflow import ProjectMismatchError, SettingConflictError
+from mrfoundry.project import (
+    AnalysisRecord,
+    ArchiveTooLargeError,
+    LoadedProject,
+    ProjectFileError,
+)
+from mrfoundry.workflow import (
+    AnalysisTooLargeToStoreError,
+    ProjectMismatchError,
+    SettingConflictError,
+)
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -41,9 +57,18 @@ def holds_earlier_analyses(window: "MainWindow") -> bool:
 
     When the file holds another casting model (:class:`ProjectReplacedError`, also from the
     exports), it does not hold them, and File > Save is refused: only File > Save as keeps them.
+    The same goes for a file that cannot be read as a project.
     """
     loaded = window._loaded_project
     return loaded is not None and bool(loaded.project.analyses)
+
+
+def save_is_refused(window: "MainWindow") -> bool:
+    """Whether File > Save would not write the project file, as far as the window knows.
+
+    It never overwrites another casting model, nor anything that it cannot read as a project.
+    """
+    return window._file_holds_another_model or window._file_is_no_project
 
 
 def missing_analyses(window: "MainWindow", on_disk: LoadedProject) -> tuple[AnalysisRecord, ...]:
@@ -73,6 +98,7 @@ def note_file_read(window: "MainWindow", on_disk: LoadedProject) -> None:
     keeps its own state of the project.
     """
     window._file_holds_another_model = False
+    window._file_is_no_project = False
     if missing_analyses(window, on_disk):
         window._file_may_lack_analyses = True
         return
@@ -84,20 +110,84 @@ def note_file_read(window: "MainWindow", on_disk: LoadedProject) -> None:
 def note_file_error(window: "MainWindow", error: BaseException) -> None:
     """Remember what ``error`` of a job that used the project file says about the analyses.
 
-    When the file holds another casting model or is gone, only the window holds the analyses it
-    lists. Any other error says nothing about them.
+    When the file holds another casting model, cannot be read as a project or is gone, only the
+    window holds the analyses it lists, as far as it can tell. Any other error says nothing about
+    them, for example that the file cannot be reached.
     """
+    another_model = no_project = False
     if isinstance(error, (ProjectReplacedError, ProjectMismatchError)):
-        window._file_holds_another_model = True
+        another_model = True
     elif isinstance(error, SettingConflictError):
-        window._file_holds_another_model = False  # found by comparing two states of one model
+        # Found by comparing two states of one model.
+        window._file_holds_another_model = window._file_is_no_project = False
         return
-    elif isinstance(error, FileNotFoundError) and _project_file_is_gone(window):
-        window._file_holds_another_model = False
-    else:
+    elif _found_no_project(window, error):
+        no_project = True
+    elif not (isinstance(error, FileNotFoundError) and _project_file_is_gone(window)):
         return
+    window._file_holds_another_model = another_model
+    window._file_is_no_project = no_project
     if holds_earlier_analyses(window):
         window._file_may_lack_analyses = True
+
+
+def note_open_error(window: "MainWindow", path: Path, error: BaseException) -> None:
+    """Remember what ``error`` of opening the project ``path`` says about the analyses.
+
+    Only when ``path`` is the file of the open project, which the window keeps after the error.
+    """
+    if _is_open_project(window, path):
+        note_file_error(window, error)
+
+
+def _is_open_project(window: "MainWindow", path: Path) -> bool:
+    """Whether ``path`` names the file of the open project, also when that file is gone."""
+    held = window._project_path
+    if held is None:
+        return False
+    try:
+        return path == held or _same_file(path, held)
+    except OSError:  # one of them cannot be checked
+        return False
+
+
+def _found_no_project(window: "MainWindow", error: BaseException) -> bool:
+    """Whether ``error`` tells that what has the name of the project file is no readable project.
+
+    Two errors about a size can be about a project that was to be written, not about the file.
+    """
+    if isinstance(error, AnalysisTooLargeToStoreError):
+        return False
+    if isinstance(error, ArchiveTooLargeError):
+        return _project_file_is_too_large(window, error)
+    if isinstance(error, ProjectFileError):
+        return True
+    # The reader names a folder; the exports report it as a missing file. The path of the error
+    # can be another one, such as the report file.
+    return isinstance(error, (IsADirectoryError, FileNotFoundError)) and _is_no_file(window)
+
+
+def _project_file_is_too_large(window: "MainWindow", error: ArchiveTooLargeError) -> bool:
+    """Whether the project file itself is over the size limit of ``error``."""
+    path = window._project_path
+    if path is None or error.limit_bytes is None:
+        return False
+    try:
+        with zipfile.ZipFile(path) as archive:
+            return sum(entry.file_size for entry in archive.infolist()) > error.limit_bytes
+    except (OSError, ValueError, NotImplementedError, zipfile.BadZipFile):
+        return False
+
+
+def _is_no_file(window: "MainWindow") -> bool:
+    """Whether something else than a file, such as a folder, has the name of the project file."""
+    path = window._project_path
+    if path is None:
+        return False
+    try:
+        return path_exists(path) and not path_is_file(path)
+    except OSError:
+        return False
 
 
 def _project_file_is_gone(window: "MainWindow") -> bool:
@@ -106,7 +196,7 @@ def _project_file_is_gone(window: "MainWindow") -> bool:
     if path is None:
         return False
     try:
-        return not path_is_file(path)
+        return not path_exists(path)
     except OSError:
         return False
 
@@ -140,9 +230,23 @@ def with_earlier_analyses_note(window: "MainWindow", question: str) -> str:
     return f"{question}\n\n{note}"
 
 
-def other_model_question(window: "MainWindow", path: Path) -> str:
-    """Return the question about saving when the file ``path`` holds another casting model."""
-    if only_analyses_in_doubt(window):
+def save_as_question(window: "MainWindow", path: Path) -> str:
+    """Return the question about saving when a save to the file ``path`` would be refused."""
+    if window._file_is_no_project:
+        if only_analyses_in_doubt(window):
+            text = QCoreApplication.translate(
+                "MainWindow",
+                "The project file {name} can no longer be read as a project, so perhaps only this "
+                "window still holds the analyses it lists. Save the project under another name to "
+                "keep them?",
+            )
+        else:
+            text = QCoreApplication.translate(
+                "MainWindow",
+                "The project {name} has unsaved changes, and its file can no longer be read as a "
+                "project. Save the project under another name to keep the changes?",
+            )
+    elif only_analyses_in_doubt(window):
         text = QCoreApplication.translate(
             "MainWindow",
             "The project file {name} now holds another casting model, so only this window still "
@@ -163,17 +267,16 @@ def save_as_button_text() -> str:
 
 
 def ask_save_as(window: "MainWindow", path: Path) -> QMessageBox.StandardButton:
-    """Ask "Unsaved changes" when the file ``path`` holds another casting model.
+    """Ask "Unsaved changes" when a save to the file ``path`` would be refused.
 
-    File > Save would be refused, so ``Save`` means here to go on with File > Save as, and the
-    button says so.
+    ``Save`` means here to go on with File > Save as, and the button says so.
     """
     box = QMessageBox(window)
     box.setIcon(QMessageBox.Icon.Question)
     # A file name may contain "<": never read it as rich text.
     box.setTextFormat(Qt.TextFormat.PlainText)
     box.setWindowTitle(QCoreApplication.translate("MainWindow", "Unsaved changes"))
-    box.setText(other_model_question(window, path))
+    box.setText(save_as_question(window, path))
     save_button = box.addButton(QMessageBox.StandardButton.Save)
     save_button.setText(save_as_button_text())
     discard_button = box.addButton(QMessageBox.StandardButton.Discard)
