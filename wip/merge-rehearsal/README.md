@@ -17,7 +17,7 @@ because it sees the same change on both sides. The result has to be the same.
 | 5 | #3204 `feat/one-warning-per-thin-neck` | 57054551 | none | `FEEDING_METHOD_VERSION` to **7** (the branch says 6, **git shows no conflict**) |
 | 6 | `feat/variant-c-with-m0` | 4751a052 | 2 test files | `ANALYSIS_VERSION` 6 to 7, `GENERATOR_VERSION` 24 to 26 (done; 25 is not used) |
 | 7 | `feat/gap-between-bodies-asks-for-no-finer-grid` | 2f660b4e | none | `GENERATOR_VERSION` to 27 (done) |
-| 8 | `feat/true-metal-in-surface-cells` | a6cd0f38 | 5 files | `SOLVER_VERSION` 4 to 6 (done: two steps, #2408 and the longer time steps) |
+| 8 | `feat/true-metal-in-surface-cells` | a6cd0f38, later 1245fe0b (same conflicts) | 5 files | `SOLVER_VERSION` 4 to 6 (done: two steps, #2408 and the longer time steps) |
 
 If the order changes, the numbers 19 to 21 follow the order of merging. Each needs its sentence in the
 docstring of `MODULUS_METHOD_VERSION` and the number in
