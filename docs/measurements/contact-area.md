@@ -112,9 +112,10 @@ program, h = 300:
 
 ## How much the pose still matters
 
-The same casting should freeze in the same time however it lies in the grid. Two invented castings were computed in up
-to six poses: a bracket with ribs and a boss, and a round housing. h is 500, the sand is 60 mm thick. Errors in percent,
-`before -> after`, against the casting as drawn on a grid of 1 mm with the factors (bracket 249.7 s, housing 206.0 s).
+The same casting should freeze in the same time however it lies in the grid. Three invented castings were computed in up
+to six poses: a bracket with ribs and a boss, a round housing, and a wheel with a riser. h is 500, the sand is 60 mm thick. Errors in percent,
+`before -> after`, against the casting as drawn on a grid of 1 mm with the factors (bracket 249.7 s, housing 206.0 s,
+wheel 302.9 s).
 In brackets: how far the volume of the metal cells is from the true one.
 
 | Bracket | 5 mm | 2.5 mm | 1.67 mm |
@@ -135,7 +136,15 @@ In brackets: how far the volume of the metal cells is from the true one.
 | 30 about x, 20 about z | -2.9 -> +3.3 (-0.1) | -3.3 -> +2.6 (-0.1) |
 | 77 about (1, 2, 3) | -3.3 -> +2.7 (-0.1) | -4.0 -> +1.9 (-0.1) |
 
-- **The gain at these voxel sizes is small.** In the 22 runs at 2.5 and 1.67 mm the typical error (root mean square)
+| Wheel with a riser | 2.5 mm |
+| --- | ---: |
+| as drawn | -6.2 -> -3.7 |
+| 10 about z | -6.2 -> -3.6 |
+| 45 about z | -6.0 -> -3.4 |
+| 30 about x, 20 about z | -0.1 -> +5.2 |
+| 77 about (1, 2, 3) | -2.4 -> +3.0 |
+
+- **The gain at these voxel sizes is small.** In the 22 runs of the bracket and the housing at 2.5 and 1.67 mm the typical error (root mean square)
   falls from 3.1 to 2.6 %, and the mean error goes from -2.0 to +1.5 %. In 8 of them the error gets larger. The error of
   the metal in the grid stays, and before it was hidden in part by the error of the area.
 - **The reason for the factors is another one: without them a finer grid does not help.** The bracket turned 30 degrees
@@ -155,7 +164,10 @@ In brackets: how far the volume of the metal cells is from the true one.
   metal is right there, and the error falls with the voxel size. Its cause is not known.
 - **The smaller errors "before" in the other poses are chance**: a wall that is too thick or a coarse grid hides the area
   error.
+- **The wheel** freezes last in its riser, a cylinder with a diameter of 72 mm. Its typical error falls from 4.9 to 3.8 %,
+  and in both oblique poses it gets larger. In the pose 30 about x, 20 about z the time was right by chance before.
 - The reference has an error of its own, since its walls lie along the grid at 1 mm. The bracket gives 249.3 s at 2 mm.
+  The wheel gives 1.4 % more at 2 mm than at 1 mm, so its reference is good to about 1 % only.
 
 Metal cells that know how much metal they hold would remove most of this spread (issue #3131). The solver does not have
 them.
