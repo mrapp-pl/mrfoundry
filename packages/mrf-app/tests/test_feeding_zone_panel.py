@@ -1691,7 +1691,7 @@ def test_a_zone_without_a_modulus_for_a_riser_has_the_warning_sign(window: MainW
     fins = [((0.06, y, 0.0), (0.16, y + 0.003, 0.06)) for y in (0.0085, 0.0185, 0.0285, 0.0385)]
     fins += [((-0.1, y, 0.0), (0.0, y + 0.003, 0.06)) for y in (0.0085, 0.0185, 0.0285, 0.0385)]
     panel = _zones_of(window, (block, *fins), 10.0)
-    item = panel.zone_table.item(0, 5)
+    item = panel.zone_table.item(0, 6)
     assert item is not None
     assert item.text().endswith(" \u26a0")
     assert "Size no riser on this voxel grid" in item.toolTip()
@@ -1702,12 +1702,12 @@ def test_a_modulus_that_is_too_small_for_a_riser_has_the_warning_sign(window: Ma
     block = ((0.0, 0.0, 0.0), (0.05, 0.06, 0.06))
     fin = ((0.05, 0.0, 0.0306), (0.06, 0.06, 0.0316))
     panel = _zones_of(window, (block, fin), 5.0)
-    item = panel.zone_table.item(0, 5)
+    item = panel.zone_table.item(0, 6)
     assert item is not None
     assert item.text().endswith(" \u26a0")
     assert "Size a riser from " in item.toolTip()
     panel = _zones_of(window, (block,), 5.0)
-    item = panel.zone_table.item(0, 5)
+    item = panel.zone_table.item(0, 6)
     assert item is not None
     assert "\u26a0" not in item.text()
 
