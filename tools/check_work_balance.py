@@ -3,7 +3,8 @@
 Counts the Conventional Commits of each author on the first-parent history and prints the
 share of ``feat``. The exit code is 1 when an author with enough commits is below the limit,
 so that an agent that chooses its next task can see that it should be a step of the plan.
-It reads commit titles only: it cannot tell whether a commit marked ``feat`` deserves it.
+The exit code is 2 in a shallow clone, whose history is cut off, so that the counts would be too
+low. The tool reads commit titles only: it cannot tell whether a commit marked ``feat`` deserves it.
 
 Usage: python3 tools/check_work_balance.py [--days 7] [--ref origin/main]
 """
@@ -43,11 +44,29 @@ def below_limit(kinds: Counter[str]) -> bool:
     return total >= MIN_COMMITS and 100 * kinds["feat"] < MIN_FEATURE_PERCENT * total
 
 
+def is_shallow() -> bool:
+    """Whether the clone in the current directory lacks a part of its history."""
+    answer = subprocess.run(
+        ["git", "rev-parse", "--is-shallow-repository"],
+        check=True,
+        capture_output=True,
+        encoding="utf-8",
+    ).stdout
+    return answer.strip() == "true"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Share of new function in the recent commits.")
     parser.add_argument("--days", type=int, default=7)
     parser.add_argument("--ref", default="origin/main")
     args = parser.parse_args(argv)
+    if is_shallow():
+        print(
+            "This clone does not hold the whole history, so the counts would be too low. "
+            "Run: git fetch --unshallow",
+            file=sys.stderr,
+        )
+        return 2
     log = subprocess.run(
         [
             "git",

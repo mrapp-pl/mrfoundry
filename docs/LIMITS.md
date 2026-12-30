@@ -10,6 +10,7 @@ Start a fix only when at least one of these is true:
 
 - The program crashes, loses data or has a security hole.
 - A result is wrong by more than the acceptance limit of its milestone, the program says nothing about it, and the shape occurs in real castings.
+- The program shows a result of another model, another run or older inputs as if it were current.
 - The next step of the plan cannot be built without it.
 
 Everything else is **left for later**: one line in the pull request that found it. Do not open an issue, a branch or a study for it.
