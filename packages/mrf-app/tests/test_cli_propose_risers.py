@@ -117,6 +117,7 @@ def test_the_printed_risers_are_those_of_the_function(
         ):
             assert line in lines
     assert "zones without feed: none\n" in captured.out
+    assert captured.out.count("  needed because of: neck between zones 1 and 2, modulus as a") == 1
     assert captured.out.count(f"note: {FEEDING_DISTANCE_NOTE}") == 1
     assert captured.err == ""
     assert dumbbell.read_bytes() == before
@@ -134,7 +135,7 @@ def test_given_riser_zones(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -
     assert _main(_argv(dumbbell, VALUES, SOURCES, {"--riser-zone": "2"})) == cli.EXIT_OK
     captured = capsys.readouterr()
     assert "risers: 1 (zones chosen by --riser-zone)\n" in captured.out
-    assert "zones without feed: 1\n" in captured.out
+    assert "zones without feed: 1\n  zone 1 is not fed: neck between zones 2 and 1," in captured.out
     assert "warning: zone 1 has no riser of its own" in captured.err
 
     assert _main(_argv(dumbbell, VALUES, {"--riser-zone": "3"})) == cli.EXIT_USAGE
@@ -198,6 +199,27 @@ def test_an_analysis_of_an_older_method_is_refused(
     save_project(loaded.project.model_copy(update={"analyses": [old]}), path, files=loaded.files)
     assert _main(_argv(path, VALUES)) == cli.EXIT_ERROR
     assert "run 'mrf analyze' first" in capsys.readouterr().err
+
+
+def test_a_fed_zone_names_its_neck(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    boxes = [
+        ((0.0, 0.0, 0.0), (0.12, 0.12, 0.12)),
+        ((0.12, 0.024, 0.024), (0.18, 0.096, 0.096)),
+        ((0.18, 0.02, 0.02), (0.26, 0.1, 0.1)),
+    ]
+    boxes_union_mesh(boxes).export(tmp_path / "bar.stl")
+    path = tmp_path / "bar.mrcast"
+    model = str(tmp_path / "bar.stl")
+    assert cli.main(["import", model, "--unit", "m", "-o", str(path)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(path), "--spacing-mm", "2"]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert _main(_argv(path, VALUES, SOURCES)) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert (
+        "  feeds zones: 1, 2\n  zone 2 is fed through: neck between zones 1 and 2," in captured.out
+    )
+    assert "needed because of" not in captured.out
+    assert "warning: zone 2 has no riser of its own" in captured.err
 
 
 def _section() -> str:

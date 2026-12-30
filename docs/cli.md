@@ -1337,9 +1337,13 @@ options:
 
 - **When a riser feeds a zone.** Every neck between the zone and the riser must solidify after the metal
   behind it: the modulus of the neck has to be at least the largest modulus of the zones behind it. The
-  neck counts as a long round bar, whose modulus is half its radius. A flat neck has up to twice that
-  modulus, and between flat walls the radius on the voxel grid is up to half a voxel too small, so the
-  command can propose a riser that is not needed. A riser does not feed across a gap between bodies.
+  neck counts as a long round bar, whose modulus is half its radius, with the smallest radius that the
+  voxel grid allows. **This compares moduli with an assumption about the shape of the neck; it is not a
+  rule from the literature.** A flat neck has up to twice that modulus, so the command can propose a riser
+  that is not needed. `needed because of:` names the neck that caused a further riser, and
+  `is fed through:` the neck that comes closest to blocking a fed zone, each with the two moduli that were
+  compared. When such a neck is flat, judge it yourself and give the zones with `--riser-zone`. A riser
+  does not feed across a gap between bodies.
 - **Which zones get a riser.** The zone with the largest modulus gets the first one. Then the thickest zone
   that no riser feeds gets one, until every zone is fed. `--riser-zone` gives the zones instead; the
   command then lists what they do not feed after `zones without feed:`. A zone without a modulus is
@@ -1367,7 +1371,7 @@ options:
   one.
 
 Example: cubes of 100 mm and 60 mm joined by a bar of 20 x 20 x 100 mm, analyzed with
-`--spacing-mm 2.5`. The bar has a modulus of about 5 mm and cannot feed either cube, so there are two
+`--spacing-mm 2.5`. The bar has a modulus of 5 mm (less on the grid) and cannot feed either cube, so there are two
 risers. The numbers and the keys are made up; do not copy them.
 
 ```text
@@ -1399,6 +1403,7 @@ riser on zone 1: hot spot at (51.25, 48.75, 48.75) mm
   feed volume required: 93.6721 cm3
   minimum riser volume: 340 cm3
 riser on zone 2: hot spot at (228.7, 48.75, 48.75) mm
+  needed because of: neck between zones 1 and 2, modulus as a round bar 4.23896 mm, less than the 9.36508 mm of zone 2
   feeds zones: 2
   zone modulus: 9.36508 mm (zone 2)
   fed volume: 236 cm3

@@ -57,7 +57,7 @@ from mrfoundry.core.units import mm_to_m
 from mrfoundry.project import LoadedProject, load_project
 
 if TYPE_CHECKING:
-    from mrfoundry.workflow import ImportResult, ProposedRiser, RiserInputs
+    from mrfoundry.workflow import ImportResult, NeckModuli, ProposedRiser, RiserInputs
 
 _CURRENT: Final = (
     "has a distance field and was made from the present model by this version of the program"
@@ -155,9 +155,18 @@ def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> in
         *(
             line
             for riser in proposals.risers
-            for line in _proposal_lines(riser, hot_spot_position_text(riser.position_m, spacing_m))
+            for line in _proposal_lines(
+                riser,
+                hot_spot_position_text(riser.position_m, spacing_m),
+                proposals.blocked_by.get(riser.zone),
+            )
         ),
         f"zones without feed: {_labels(proposals.unfed_zones) or 'none'}",
+        *(
+            f"  zone {zone} is not fed: {_blocked_text(proposals.blocked_by[zone])}"
+            for zone in proposals.unfed_zones
+            if zone in proposals.blocked_by
+        ),
         source_keys_text(key for riser in proposals.risers for key in riser.source_keys),
         f"note: {FEEDING_DISTANCE_NOTE}",
     ]
@@ -236,10 +245,29 @@ def _inputs(args: argparse.Namespace) -> RiserInputs:
     )
 
 
-def _proposal_lines(riser: ProposedRiser, position: str) -> list[str]:
+def _moduli_text(neck: NeckModuli) -> str:
+    return (
+        f"neck between zones {neck.near_zone} and {neck.far_zone}, modulus as a round bar "
+        f"{mm_text(neck.neck_modulus_m)}"
+    )
+
+
+def _blocked_text(neck: NeckModuli) -> str:
+    return f"{_moduli_text(neck)}, less than the {mm_text(neck.zone_modulus_m)} of zone {neck.zone}"
+
+
+def _proposal_lines(
+    riser: ProposedRiser, position: str, blocked_by: NeckModuli | None
+) -> list[str]:
     """The lines of one riser; those below the first are indented."""
     texts = [
+        *([] if blocked_by is None else [f"needed because of: {_blocked_text(blocked_by)}"]),
         f"feeds zones: {_labels(riser.fed_zones)}",
+        *(
+            f"zone {zone} is fed through: {_moduli_text(neck)}, at least the "
+            f"{mm_text(neck.zone_modulus_m)} of zone {neck.zone}"
+            for zone, neck in riser.fed_through.items()
+        ),
         f"zone modulus: {mm_text(riser.zone_modulus_m)} (zone {riser.sizing_zone})",
         f"fed volume: {cm3_text(riser.fed_volume_m3)}",
         f"required riser modulus: {mm_text(riser.required_modulus_m)}",

@@ -20,10 +20,13 @@ from the zone to a riser. The riser feeds the zone when
 That a route exists is not enough (:attr:`~mrfoundry.analysis.feeding.FeedingRoute.fed` says only
 that): the thinnest bar between two blocks is a route. The modulus of a neck is that of a long
 round bar with the radius of the neck, ``r / 2``
-(:func:`~mrfoundry.analysis.modulus.shape_factor_modulus_m`). A flat neck has up to twice that, so
-the check can propose a riser that is not needed; the caller can choose the zones instead. The
-radius is the one measured on the voxel grid, which between flat walls is up to half a voxel too
-small; that is on the same side.
+(:func:`~mrfoundry.analysis.modulus.shape_factor_modulus_m`), and ``r`` is the smallest radius that
+the voxel grid allows
+(:attr:`~mrfoundry.analysis.hot_spots.ZoneConnection.neck_radius_uncertainty_m`; 0 when no bound is
+known). This is a comparison of moduli with an assumption about the shape of the neck, not a rule
+from the literature. A flat neck has up to twice the modulus of a round one, so the check can
+propose a riser that is not needed. :class:`NeckModuli` gives the two moduli of every
+decision, and the caller can choose the zones instead.
 
 **Which zones get a riser.** The thickest zone that no riser feeds gets one, the routes are found
 again, and so on until every zone is fed. So the thickest zone of each body has a riser. A zone
@@ -64,6 +67,7 @@ from mrfoundry.workflow.hot_spots import FeedingZone, FeedingZoneAnalysis
 
 __all__ = [
     "FEEDING_DISTANCE_NOTE",
+    "NeckModuli",
     "ProposedRiser",
     "RiserInputs",
     "RiserProposals",
@@ -112,6 +116,31 @@ class RiserInputs:
 
 
 @dataclass(frozen=True)
+class NeckModuli:
+    """The two moduli that decide whether a neck lets a riser feed the zones behind it.
+
+    Attributes:
+        near_zone: The zone on the riser side of the neck.
+        far_zone: The zone on the other side.
+        neck_modulus_m: Modulus of the neck as a round bar of the smallest radius that the voxel
+            grid allows (module docstring).
+        zone: The zone with the largest modulus behind the neck, on the way to the zone in question.
+        zone_modulus_m: The modulus of ``zone``.
+    """
+
+    near_zone: int
+    far_zone: int
+    neck_modulus_m: float
+    zone: int
+    zone_modulus_m: float
+
+    @property
+    def feeds(self) -> bool:
+        """Whether the neck solidifies no earlier than ``zone``."""
+        return self.neck_modulus_m >= self.zone_modulus_m
+
+
+@dataclass(frozen=True)
 class ProposedRiser:
     """One riser with the zones it feeds.
 
@@ -119,6 +148,8 @@ class ProposedRiser:
         zone: Label of the zone that carries the riser.
         position_m: Position of the hot spot of that zone, in meters. Not a place on the surface.
         fed_zones: Labels of the zones it feeds, ``zone`` included, in increasing order.
+        fed_through: For each of ``fed_zones`` without the riser's own, the neck on its route that
+            comes closest to blocking it.
         sizing_zone: The zone of ``fed_zones`` with the largest modulus.
         zone_modulus_m: That modulus (module docstring, "Modulus of a zone").
         fed_volume_m3: Volume of all ``fed_zones``.
@@ -134,6 +165,7 @@ class ProposedRiser:
     zone: int
     position_m: tuple[float, float, float]
     fed_zones: tuple[int, ...]
+    fed_through: Mapping[int, NeckModuli]
     sizing_zone: int
     zone_modulus_m: float
     fed_volume_m3: float
@@ -153,6 +185,9 @@ class RiserProposals:
         risers: One entry per riser, in the order of the zone labels.
         unfed_zones: Labels of the zones that no riser feeds. With zones chosen by the program,
             only those without a modulus.
+        blocked_by: For a zone that the other risers do not feed because of a neck, that neck: for
+            an unfed zone, and for a zone that got its riser because of it. No entry when there is
+            another reason (the first riser of a body, a gap, no modulus, a zone that was given).
         routes: The feeding routes to the riser zones, with their warnings.
         warnings: The warnings of the routes and of the rules, each once. Those of the zones stay
             with the :class:`~mrfoundry.workflow.FeedingZoneAnalysis`.
@@ -160,6 +195,7 @@ class RiserProposals:
 
     risers: tuple[ProposedRiser, ...]
     unfed_zones: tuple[int, ...]
+    blocked_by: Mapping[int, NeckModuli]
     routes: FeedingAnalysis
     warnings: tuple[RuleWarning, ...]
 
@@ -188,7 +224,7 @@ def propose_risers(
     if riser_zones is None:
         if not known:
             raise ValueError("no feeding zone has a modulus, so no riser can be sized")
-        routes, feeder = _chosen_risers(analysis, known)
+        routes, blocked_by = _chosen_risers(analysis, known)
     else:
         given = tuple(riser_zones)
         if not given:
@@ -197,13 +233,21 @@ def propose_risers(
         for zone in routes.riser_zones:
             if zone not in known:
                 raise ValueError(f"zone {zone} has no modulus, so its riser cannot be sized")
-        feeder = _feeders(routes, known)
+        blocked_by = _blocking_necks(routes, known)
+    feeder = _feeders(routes, known)
 
     zones = {zone.zone: zone for zone in analysis.zones}
     risers = tuple(
         _sized_riser(
             zones[riser_zone],
             tuple(zones[zone] for zone in sorted(feeder) if feeder[zone] == riser_zone),
+            {
+                route.zone: min(
+                    _neck_moduli(route, known), key=lambda n: n.neck_modulus_m / n.zone_modulus_m
+                )
+                for route in routes.routes
+                if feeder.get(route.zone) == riser_zone
+            },
             known,
             inputs,
         )
@@ -212,6 +256,7 @@ def propose_risers(
     return RiserProposals(
         risers=risers,
         unfed_zones=tuple(zone for zone in sorted(zones) if zone not in feeder),
+        blocked_by=blocked_by,
         routes=routes,
         warnings=tuple(
             dict.fromkeys((*routes.warnings, *(w for riser in risers for w in riser.warnings)))
@@ -231,45 +276,78 @@ def _sizing_modulus_m(zone: FeedingZone) -> float | None:
 
 def _chosen_risers(
     analysis: FeedingZoneAnalysis, modulus_m: Mapping[int, float]
-) -> tuple[FeedingAnalysis, dict[int, int]]:
-    """The routes to the risers that feed every zone with a modulus, and the feeder of each."""
+) -> tuple[FeedingAnalysis, dict[int, NeckModuli]]:
+    """The routes to risers that feed every zone with a modulus, and the necks that decided them."""
     chosen: list[int] = []
+    blocked_by: dict[int, NeckModuli] = {}
+    blocking: dict[int, NeckModuli] = {}  # with the risers chosen so far
     unfed = set(modulus_m)
     while unfed:
         # The first of equal ones: the zone with the larger inscribed radius.
-        chosen.append(min(unfed, key=lambda zone: (-modulus_m[zone], zone)))
+        zone = min(unfed, key=lambda zone: (-modulus_m[zone], zone))
+        if zone in blocking:
+            blocked_by[zone] = blocking[zone]
+        chosen.append(zone)
         routes = feeding_routes(analysis.hot_spots, chosen)
-        feeder = _feeders(routes, modulus_m)
-        unfed = set(modulus_m) - feeder.keys()
-    return routes, feeder
+        blocking = _blocking_necks(routes, modulus_m)
+        unfed = set(modulus_m) - _feeders(routes, modulus_m).keys()
+    return routes, blocked_by
 
 
 def _feeders(routes: FeedingAnalysis, modulus_m: Mapping[int, float]) -> dict[int, int]:
     """For every zone that is fed, the zone of its riser."""
     feeder = {zone: zone for zone in routes.riser_zones}
     for route in routes.routes:
-        if route.riser_zone is not None and _is_fed(route, modulus_m):
+        if (
+            route.riser_zone is not None
+            and not route.gaps
+            and all(zone in modulus_m for zone in route.zones)
+            and all(neck.feeds for neck in _neck_moduli(route, modulus_m))
+        ):
             feeder[route.zone] = route.riser_zone
     return feeder
 
 
-def _is_fed(route: FeedingRoute, modulus_m: Mapping[int, float]) -> bool:
-    """Whether every neck of ``route`` outlasts the metal behind it (module docstring)."""
-    if not route.fed or route.gaps:
-        return False
-    behind_m = 0.0
+def _blocking_necks(
+    routes: FeedingAnalysis, modulus_m: Mapping[int, float]
+) -> dict[int, NeckModuli]:
+    """For every zone that only a neck keeps from being fed, the first such neck on its way."""
+    blocked: dict[int, NeckModuli] = {}
+    for route in routes.routes:
+        if route.gaps or any(zone not in modulus_m for zone in route.zones):
+            continue
+        for neck in _neck_moduli(route, modulus_m):
+            if not neck.feeds:
+                blocked[route.zone] = neck
+                break
+    return blocked
+
+
+def _neck_moduli(route: FeedingRoute, modulus_m: Mapping[int, float]) -> list[NeckModuli]:
+    """The moduli compared at every neck of ``route``, from its zone to the riser."""
+    necks: list[NeckModuli] = []
+    behind = route.zone
     for zone, neck in zip(route.zones[:-1], route.necks, strict=True):
-        if zone not in modulus_m:
-            return False
-        behind_m = max(behind_m, modulus_m[zone])
-        if shape_factor_modulus_m(neck.neck_radius_m, "cylinder") < behind_m:
-            return False
-    return True
+        if modulus_m[zone] > modulus_m[behind]:
+            behind = zone
+        below_m = neck.neck_radius_uncertainty_m
+        radius_m = 0.0 if below_m is None else max(0.0, neck.neck_radius_m - below_m)
+        necks.append(
+            NeckModuli(
+                near_zone=neck.near_zone,
+                far_zone=neck.far_zone,
+                neck_modulus_m=shape_factor_modulus_m(radius_m, "cylinder"),
+                zone=behind,
+                zone_modulus_m=modulus_m[behind],
+            )
+        )
+    return necks
 
 
 def _sized_riser(
     zone: FeedingZone,
     fed: tuple[FeedingZone, ...],
+    fed_through: Mapping[int, NeckModuli],
     modulus_m: Mapping[int, float],
     inputs: RiserInputs,
 ) -> ProposedRiser:
@@ -295,6 +373,7 @@ def _sized_riser(
         zone=zone.zone,
         position_m=zone.position_m,
         fed_zones=tuple(z.zone for z in fed),
+        fed_through=fed_through,
         sizing_zone=sizing_zone,
         zone_modulus_m=modulus_m[sizing_zone],
         fed_volume_m3=fed_volume_m3,

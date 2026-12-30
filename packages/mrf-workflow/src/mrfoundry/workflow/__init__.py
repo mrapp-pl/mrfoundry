@@ -99,6 +99,7 @@ from mrfoundry.workflow.project_merge import (
 )
 from mrfoundry.workflow.risers import (
     FEEDING_DISTANCE_NOTE,
+    NeckModuli,
     ProposedRiser,
     RiserInputs,
     RiserProposals,
@@ -196,6 +197,7 @@ __all__ = [
     "ModelSide",
     "MoldAssemblyBody",
     "MoldSetting",
+    "NeckModuli",
     "ObserverFailedError",
     "PourTimeInput",
     "PourTimeMethod",

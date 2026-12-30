@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import dataclasses
 import math
+from typing import Any
 
 import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.feeding import FeedingAnalysis, feeding_routes
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
@@ -164,6 +166,12 @@ def test_a_zone_behind_a_thick_neck_is_fed(fed_through_the_bar: FeedingZoneAnaly
     assert proposals.unfed_zones == ()
     assert proposals.warnings == proposals.routes.warnings
     assert len(proposals.warnings) == 1  # the Heuvers criterion compares radii
+    # The half thickness of the bar is 36 mm; the grid can give up to a voxel diagonal less.
+    neck = riser.fed_through[2]
+    assert (neck.near_zone, neck.far_zone, neck.zone) == (1, 2, 2)
+    assert 0.018 - 0.002 * math.sqrt(3.0) / 2.0 <= neck.neck_modulus_m <= 0.018
+    assert neck.zone_modulus_m == small.modulus_m
+    assert proposals.blocked_by == {}
 
 
 def test_a_riser_on_the_smaller_zone_is_sized_by_the_larger_one() -> None:
@@ -201,6 +209,12 @@ def test_two_zones_with_a_thin_neck_need_two_risers(thin_bar: FeedingZoneAnalysi
         assert riser.riser.height_m == pytest.approx(HEIGHT_PER_MODULUS * 1.2 * modulus_m, rel=1e-6)
         assert riser.fed_volume_m3 == zone.volume_m3
         assert riser.position_m == zone.position_m
+        assert riser.fed_through == {}
+    neck = proposals.blocked_by[2]  # the first riser has no such neck
+    assert list(proposals.blocked_by) == [2]
+    assert (neck.near_zone, neck.far_zone, neck.zone) == (1, 2, 2)
+    assert neck.neck_modulus_m <= 0.005  # the round bar in the 20 mm bar
+    assert neck.zone_modulus_m == thin_bar.zones[1].modulus_m
 
 
 def test_separate_bodies_have_a_riser_each() -> None:
@@ -217,6 +231,7 @@ def test_chosen_zones_leave_the_others_without_feed(thin_bar: FeedingZoneAnalysi
     assert [riser.zone for riser in proposals.risers] == [2]
     assert proposals.risers[0].fed_zones == (2,)
     assert proposals.unfed_zones == (1,)
+    assert proposals.blocked_by[1].zone == 1
     assert any("zone 1 has no riser" in warning.message for warning in proposals.warnings)
 
 
@@ -274,3 +289,40 @@ def test_riser_zones_that_are_not_valid(thin_bar: FeedingZoneAnalysis) -> None:
         propose_risers(thin_bar, INPUTS, riser_zones=[])
     with pytest.raises(ValueError, match="3"):
         propose_risers(thin_bar, INPUTS, riser_zones=[3])
+
+
+@pytest.mark.parametrize(
+    ("uncertainty_m", "risers"), [(0.0, 1), (0.0039, 1), (0.0041, 2), (0.036, 2), (None, 2)]
+)
+def test_an_uncertain_neck_counts_with_its_smallest_radius(
+    fed_through_the_bar: FeedingZoneAnalysis,
+    monkeypatch: pytest.MonkeyPatch,
+    uncertainty_m: float | None,
+    risers: int,
+) -> None:
+    """A neck of 36 mm behind which a zone with a modulus of 16 mm lies: 32 mm is the limit."""
+    large, small = fed_through_the_bar.zones
+    zones = dataclasses.replace(
+        fed_through_the_bar, zones=(large, dataclasses.replace(small, modulus_m=0.016))
+    )
+
+    def with_uncertainty(*args: Any, **kwargs: Any) -> FeedingAnalysis:
+        routes = feeding_routes(*args, **kwargs)
+        return dataclasses.replace(
+            routes,
+            routes=tuple(
+                dataclasses.replace(
+                    route,
+                    necks=tuple(
+                        dataclasses.replace(
+                            neck, neck_radius_m=0.036, neck_radius_uncertainty_m=uncertainty_m
+                        )
+                        for neck in route.necks
+                    ),
+                )
+                for route in routes.routes
+            ),
+        )
+
+    monkeypatch.setattr("mrfoundry.workflow.risers.feeding_routes", with_uncertainty)
+    assert len(propose_risers(zones, INPUTS).risers) == risers
