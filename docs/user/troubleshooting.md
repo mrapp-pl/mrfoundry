@@ -553,8 +553,8 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   \<name> can no longer be read as a project, so perhaps only this window still holds the analyses it
   lists. Save the project under another name to keep them?" **Save as...** saves them to a new file,
   Discard drops them, and Cancel changes nothing. The app asks only after it has found the damage, for
-  example when you analyzed, saved or exported; an estimate of the simulation does not count. If the project is not open, restore the file from a
-  copy; analyses made after that copy are lost.
+  example when you analyzed, saved, exported or estimated a simulation. If the project is not open,
+  restore the file from a copy; analyses made after that copy are lost.
 
 ### The project file cannot be read
 
@@ -624,7 +624,8 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   If the file is gone or damaged and you do not save first, the next **Analyze** stops with
   "Analysis failed" and the same reason.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
-  project \<name>, but the project could not be read back", the result is not lost. Do not run the
+  project \<name>, but the project could not be read back", the result is not lost, except when
+  the dialog says that **File > Save** would be refused (see the end of this entry). Do not run the
   analysis again: open the project again to see it. If the window lists earlier analyses, the dialog
   says to save the project first (**File > Save**): another program may have replaced the file by an
   older one, and saving puts back the analyses that it lacks. If you do not save, the app asks
@@ -634,6 +635,11 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   listed in the window, "Export saved version" one without those that the file lacks. If the save
   fails too, for example because the file is in use, choose Cancel when the app asks, remove the
   cause and save again before you open the project.
+
+  If the dialog says that **File > Save** would be refused, the file can no longer be read as a
+  project, for example because it was damaged right after the save. Then use **File > Save as...**
+  with a new file name, as in [The project file is damaged](#the-project-file-is-damaged), and run
+  the analysis again there.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation

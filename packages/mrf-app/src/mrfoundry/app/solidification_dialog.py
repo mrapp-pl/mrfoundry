@@ -138,7 +138,7 @@ from mrfoundry.app.solidification_sheet import SheetFailure, write_solidificatio
 from mrfoundry.app.solidification_texts import progress_text
 from mrfoundry.app.window_placement import fit_to_screen
 from mrfoundry.core.materials import material_files
-from mrfoundry.project import LoadedProject
+from mrfoundry.project import LoadedProject, ProjectFileError
 from mrfoundry.workflow import STAGE_RESULTS_FILE, RunProgress
 
 __all__ = ["SolidificationDialog"]
@@ -179,9 +179,11 @@ class SolidificationDialog(QWidget):
     Sent before :attr:`busy_changed` with the :class:`~mrfoundry.project.LoadedProject` that was
     read, without its files."""
     project_refused = Signal(object)
-    """A job found that the project file is gone or holds another casting model than the open one.
+    """A job found that the project file is gone, holds another casting model than the open one or
+    cannot be read as a project.
 
-    Sent before :attr:`busy_changed` with the error."""
+    Sent before :attr:`busy_changed` with the error. An ``IsADirectoryError`` can also be about
+    another file of the job, so the receiver has to look at the project file."""
     _progress_reported = Signal(object)
     """The progress of the run, sent from the thread of the worker."""
 
@@ -929,7 +931,10 @@ class SolidificationDialog(QWidget):
         self._update_open_form()
         if isinstance(received, SolidificationPreview):
             self.project_read.emit(received.project)
-        elif isinstance(received, (ProjectMissingError, ProjectReplacedError)):
+        elif isinstance(
+            received,
+            (ProjectMissingError, ProjectReplacedError, ProjectFileError, IsADirectoryError),
+        ):
             self.project_refused.emit(received)
         self.busy_changed.emit()
         self.job_ended.emit(isinstance(received, (SolidificationPreview, SolidificationOutcome)))

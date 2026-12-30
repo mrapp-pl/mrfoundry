@@ -517,7 +517,19 @@ def _analysis_failure(window: "MainWindow", error: BaseException) -> AnalysisFai
 
 
 def _stored_not_shown_text(window: "MainWindow") -> str:
-    """Return the text of ``STORED_NOT_SHOWN``, with ``{name}`` and ``{reason}`` to fill in."""
+    """Return the text of ``STORED_NOT_SHOWN``, with ``{name}`` and ``{reason}`` to fill in.
+
+    Call it after ``note_file_error``, which finds out whether File > Save would be refused.
+    """
+    if window._file_is_no_project:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The analysis finished and was stored in the project {name}, but the project "
+            "could not be read back:\n{reason}\n"
+            "File > Save would be refused now, so save the project under another name "
+            "(File > Save as). The new file holds all that this window lists, but not the new "
+            "analysis: run the analysis again there.",
+        )
     if holds_earlier_analyses(window):
         return QCoreApplication.translate(
             "MainWindow",
@@ -578,6 +590,9 @@ def on_analysis_failed(
     window._analysis_failure = failure
     if failure in _FAILURES_WITHOUT_READING_BACK and holds_earlier_analyses(window):
         window._file_may_lack_analyses = True
+    if failure is AnalysisFailure.STORED_NOT_SHOWN:
+        # The job has read and written the file, so what was found before it no longer holds.
+        window._file_holds_another_model = window._file_is_no_project = False
     note_file_error(window, error)
     window.statusBar().showMessage(window.status_text())
     if isinstance(error, AnalysisTooLargeToStoreError):

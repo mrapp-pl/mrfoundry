@@ -312,7 +312,9 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   for example because the file could not be written.
 - **"Cannot show analysis"** (with a project only): the result is stored in the project file, but
   the app could not read the project back. Open the project again to see the result. If the window
-  lists earlier analyses, the dialog says to save the project first (see below); the
+  lists earlier analyses, the dialog says to save the project first (see below). If the file can no
+  longer be read as a project, for example because it is damaged, the dialog says to use
+  **File > Save as...** and to analyze again in the new file; the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
 - **"Analysis may not be stored"** (with a project only): the calculation finished, but the program
@@ -368,13 +370,14 @@ that the project file does not hold them:
   nothing is closed, opened or dropped. Discard drops the analyses.
 - **The file cannot be read as a project,** because it is damaged, was written by a newer version of
   mrFOUNDRY, or a folder now has its name. The app finds this when you analyze, save, export a report
-  or a STEP file, or open the same project again. The question is "The project file \<name> can no
-  longer be read as a project, so perhaps only this window still holds the analyses it lists. Save the
-  project under another name to keep them?" If you also changed a setting, it is "The project \<name>
+  or a STEP file, open the same project again, or estimate or start a
+  [solidification simulation](#solidification-simulation). The question is "The project file \<name>
+  can no longer be read as a project, so perhaps only this window still holds the analyses it lists.
+  Save the project under another name to keep them?" If you also changed a setting, it is "The project \<name>
   has unsaved changes, and its file can no longer be read as a project. Save the project under another
   name to keep the changes?" **Save as...** and Discard work as above. A file that the app only cannot
   reach (no permission, or the network does not answer) says nothing about its content, so it does not
-  lead to this question. Neither does a damaged file that only the window of the simulation reports.
+  lead to this question.
 - **The file is gone.** The app finds this when you analyze, export, open the same project again, or
   estimate or start a solidification simulation. The question is the same as after
   "Cannot show analysis", and Save writes the file again.
