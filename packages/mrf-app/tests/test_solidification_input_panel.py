@@ -1057,8 +1057,10 @@ def test_what_belongs_to_an_open_top_is_noted_without_one(form: SolidificationIn
 
 
 _UP_NOTE = {
-    "en": "This height replaces the sand thickness on the {side}, which must still be above 0.",
-    "pl": "Ta wysokość zastępuje grubość masy po {side}, która i tak musi być większa od 0.",
+    "en": "This height replaces the sand thickness on the {side}. The thickness entered there must "
+    "still be above 0.",
+    "pl": "Ta wysokość zastępuje grubość masy po {side}. Podana tam grubość i tak musi być "
+    "większa od 0.",
 }
 _UNNAMED = {"en": "upper side", "pl": "górnej stronie"}
 _NAMED = {"en": "side {side}", "pl": "stronie {side}"}
@@ -1140,6 +1142,7 @@ def test_a_replaced_thickness_still_says_how_it_was_read_and_what_is_refused(
 def test_a_thickness_of_0_that_a_run_refuses_is_noted(shown: _Window, language: str) -> None:
     shown.set_language(language)
     form = shown.panel.form
+    perhaps = {"en": "If the open top points", "pl": "Jeśli otwarta górna powierzchnia"}[language]
     refused, no_sand, not_cut, upper = {
         "en": ("A run refuses this value.", "At least one", "0 is only for a side", "The open top"),
         "pl": ("Symulacja nie przyjmie", "Przynajmniej po", "0 jest tylko dla", "Otwarta górna"),
@@ -1165,8 +1168,13 @@ def test_a_thickness_of_0_that_a_run_refuses_is_noted(shown: _Window, language: 
     assert upper in top.note
     form.up.set_choice("-z")
     assert top.note == ""
+    # The project gives the direction, so the form cannot tell whether the run refuses it.
     form.up.set_choice(None)
-    assert top.note == ""
+    assert top.note.startswith(perhaps)
+    form.sides[Side.Z_MAX].kind.set_choice(None)
+    assert top.note.startswith(refused)
+    assert not_cut in top.note
+    assert perhaps in top.note
     top.edit.setText("20")
     assert top.note == ""
     assert form.problems() == {}

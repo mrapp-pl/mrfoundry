@@ -679,7 +679,8 @@ class SolidificationInputForm(QWidget):
             yield used[0], refused.format(limit=self.tr("At least one side needs sand."))
         if not by_side:
             return
-        upper = self._upper_side() if self._has_open_top() else None
+        has_open_top = self._has_open_top()
+        upper = self._upper_side() if has_open_top else None
         for side, entry in zip(_BOX_SIDES, self.sand_sides, strict=True):
             if entry.value != 0.0:
                 continue
@@ -690,12 +691,24 @@ class SolidificationInputForm(QWidget):
                     "of the mold above the open top."
                 )
                 yield entry, refused.format(limit=limit)
-            elif self.sides[side].kind.choice != SYMMETRY_PLANE:
+                continue
+            texts = []
+            if self.sides[side].kind.choice != SYMMETRY_PLANE:
                 limit = self.tr(
                     "0 is only for a side where the casting is cut at a plane of symmetry. Choose "
                     "that condition for the side, or enter a thickness above 0."
                 )
-                yield entry, refused.format(limit=limit)
+                texts.append(refused.format(limit=limit))
+            if has_open_top and upper is None:
+                texts.append(
+                    self.tr(
+                        "If the open top points to this side, a run refuses 0 in any case: enter a "
+                        "thickness above 0, and for a mold that ends level with the open top 0 as "
+                        "the height of the mold above it."
+                    )
+                )
+            if texts:
+                yield entry, " ".join(texts)
 
     def _replaced_thickness_notes(self) -> Iterator[tuple[_Entry, str]]:
         """That the mold height above an open top takes the place of a sand thickness."""
@@ -707,16 +720,16 @@ class SolidificationInputForm(QWidget):
             yield (
                 self.mold_above,
                 self.tr(
-                    "This height replaces the sand thickness on the upper side, which must still "
-                    "be above 0."
+                    "This height replaces the sand thickness on the upper side. The thickness "
+                    "entered there must still be above 0."
                 ),
             )
         else:
             yield (
                 self.mold_above,
                 self.tr(
-                    "This height replaces the sand thickness on the side {side}, which must still "
-                    "be above 0."
+                    "This height replaces the sand thickness on the side {side}. The thickness "
+                    "entered there must still be above 0."
                 ).format(side=side.value),
             )
         if not self.sand_by_side.box.isChecked():

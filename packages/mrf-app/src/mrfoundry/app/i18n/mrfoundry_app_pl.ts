@@ -5378,12 +5378,16 @@ wall [mm]</source>
         <translation>0 jest tylko dla strony, po której odlew jest przecięty płaszczyzną symetrii. Wybierz ten warunek dla tej strony albo podaj grubość większą od 0.</translation>
     </message>
     <message>
-        <source>This height replaces the sand thickness on the upper side, which must still be above 0.</source>
-        <translation>Ta wysokość zastępuje grubość masy po górnej stronie, która i tak musi być większa od 0.</translation>
+        <source>If the open top points to this side, a run refuses 0 in any case: enter a thickness above 0, and for a mold that ends level with the open top 0 as the height of the mold above it.</source>
+        <translation>Jeśli otwarta górna powierzchnia jest zwrócona w tę stronę, symulacja i tak nie przyjmie 0: podaj grubość większą od 0, a jeśli forma kończy się równo z tą powierzchnią, podaj 0 jako wysokość formy nad nią.</translation>
     </message>
     <message>
-        <source>This height replaces the sand thickness on the side {side}, which must still be above 0.</source>
-        <translation>Ta wysokość zastępuje grubość masy po stronie {side}, która i tak musi być większa od 0.</translation>
+        <source>This height replaces the sand thickness on the upper side. The thickness entered there must still be above 0.</source>
+        <translation>Ta wysokość zastępuje grubość masy po górnej stronie. Podana tam grubość i tak musi być większa od 0.</translation>
+    </message>
+    <message>
+        <source>This height replaces the sand thickness on the side {side}. The thickness entered there must still be above 0.</source>
+        <translation>Ta wysokość zastępuje grubość masy po stronie {side}. Podana tam grubość i tak musi być większa od 0.</translation>
     </message>
     <message>
         <source>Not used on the upper side: the mold height above the open top replaces it there.</source>
