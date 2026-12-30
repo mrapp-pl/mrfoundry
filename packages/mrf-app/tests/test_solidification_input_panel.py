@@ -670,6 +670,8 @@ def test_what_only_a_run_refuses_is_a_note(shown: _Window, tmp_path: Path) -> No
     for entry in refused:
         assert entry.note.startswith("A run refuses"), entry.name
         assert entry.editor.accessibleDescription() == entry.note
+    # The direction has length 0 too, but without an open top a run does not use it.
+    assert form.up_vector[0].note == ""
     assert form.pour_temperature.number.edit.text() == "-278.15"
     # With an end time the reader checks the settings, so they keep the file from being saved.
     form.end_time.edit.setText("10")
