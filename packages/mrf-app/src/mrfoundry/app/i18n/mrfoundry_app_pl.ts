@@ -4299,11 +4299,15 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
     <message>
         <source>The solidification simulation is calculating in its own window.</source>
-        <translation>Symulacja krzepnięcia trwa w osobnym oknie.</translation>
+        <translation>Trwają obliczenia w oknie symulacji krzepnięcia.</translation>
     </message>
     <message>
         <source>A solidification simulation is running. Stop or cancel it in its window, then close.</source>
         <translation>Trwa symulacja krzepnięcia. Zatrzymaj ją lub anuluj w jej oknie, a potem zamknij program.</translation>
+    </message>
+    <message>
+        <source>An estimate of the solidification simulation is running. Cancel it in its window, then close.</source>
+        <translation>Trwa szacowanie symulacji krzepnięcia. Anuluj je w oknie symulacji, a potem zamknij program.</translation>
     </message>
     <message>
         <source>&amp;Open solidification results...</source>
@@ -5049,6 +5053,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Zatrzymaj lub anuluj obliczenia, zanim zamkniesz to okno.</translation>
     </message>
     <message>
+        <source>Cancel the estimate before you close this window.</source>
+        <translation>Anuluj szacowanie, zanim zamkniesz to okno.</translation>
+    </message>
+    <message>
         <source>No sheet of this simulation could be made. The reason is below.</source>
         <translation>Nie udało się utworzyć karty tej symulacji. Powód jest poniżej.</translation>
     </message>
@@ -5077,8 +5085,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Symulacja krzepnięcia</translation>
     </message>
     <message>
-        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: the result is only in the results file.</source>
-        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: wynik jest tylko w pliku wyników.</translation>
+        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: save the results file or the sheet to keep the result.</source>
+        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: aby zachować wynik, zapisz plik wyników lub kartę.</translation>
     </message>
     <message>
         <source>Project:</source>
@@ -5361,8 +5369,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>{value}, z profilu odlewni</translation>
     </message>
     <message>
-        <source>{coefficient} W/(m2*K), environment {temperature}, {source}</source>
-        <translation>{coefficient} W/(m2*K), otoczenie {temperature}, {source}</translation>
+        <source>{coefficient} W/(m²·K), environment {temperature}, {source}</source>
+        <translation>{coefficient} W/(m²·K), otoczenie {temperature}, {source}</translation>
     </message>
     <message>
         <source>plane of symmetry</source>
