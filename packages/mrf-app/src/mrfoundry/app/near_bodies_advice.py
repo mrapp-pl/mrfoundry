@@ -46,5 +46,6 @@ def gap_spacing_exceeds_cell_limit(message: str, grid: VoxelGrid) -> bool:
         min((pair.gap_mm for pair in read.listed), key=float),
         np.stack([low_m, high_m]),
         DEFAULT_ALIGNMENT,
+        padding_voxels=grid.padding_voxels,
         max_cells=MAX_CELLS,
     )

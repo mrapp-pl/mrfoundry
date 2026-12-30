@@ -178,6 +178,14 @@ def test_a_spacing_that_is_advised_is_not_refused() -> None:
     assert generate_voxel_grid(mesh, 0.985 * accepted).grid.cell_count <= MAX_CELLS
 
 
+@pytest.mark.parametrize(("padding_voxels", "exceeds"), [(1, False), (10, True)])
+def test_the_margin_is_that_of_the_grid(padding_voxels: int, exceeds: bool) -> None:
+    bounds_m = np.array([[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]])
+    layout = layout_voxel_grid(bounds_m, 0.004, DEFAULT_ALIGNMENT, padding_voxels=padding_voxels)
+    grid = VoxelGrid.from_layout(layout, np.ones(layout.shape, dtype=bool))
+    assert gap_spacing_exceeds_cell_limit(_message(222e-6), grid) is exceeds
+
+
 def test_the_narrowest_of_the_gaps_decides() -> None:
     grid = _grid_of(np.array([[0.0, 0.0, 0.0], [0.24, 0.12, 0.1]]), 0.004)
     assert not gap_spacing_exceeds_cell_limit(_message(0.002, 0.003), grid)

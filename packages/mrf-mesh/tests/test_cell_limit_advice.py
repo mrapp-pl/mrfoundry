@@ -11,7 +11,8 @@ import pytest
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh import generate_voxel_grid, layout_voxel_grid
+from mrfoundry.mesh.alignment import Alignment, ReferencePlane
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import (
     FINER_INPUT_ADVICE,
@@ -23,11 +24,12 @@ from mrfoundry.mesh.fill_check import (
     fill_check_warnings,
     thin_section_warnings,
 )
-from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, DEFAULT_ALIGNMENT, WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.near_bodies import (
     GAP_SPACING_NOT_POSSIBLE,
     NEAR_BODIES_QUANTITY,
+    gap_spacing_exceeds_limit,
     read_near_bodies_message,
 )
 from mrfoundry.mesh.resolution import (
@@ -141,6 +143,60 @@ def test_no_spacing_below_a_gap_is_advised_that_the_limit_refuses(wall_m: float 
     with pytest.raises(CellLimitError):
         generate_voxel_grid(GAP, spacing_m=0.985 * 2e-4, max_cells=10_000_000)
     assert generate_voxel_grid(GAP, spacing_m=0.985 * 2e-4, max_cells=20_000_000).grid.mask.any()
+
+
+def _with_risers(*gaps_m: float) -> SurfaceMesh:
+    risers = (
+        (((0.03 * i, 0.0, 0.03 + gap_m), (0.03 * i + 0.02, 0.04, 0.06)),)
+        for i, gap_m in enumerate(gaps_m)
+    )
+    return _mesh((BLOCK,), *risers)
+
+
+@pytest.mark.parametrize(
+    ("gaps_m", "counted_m", "alignment", "padding_voxels"),
+    [
+        ((2e-4,), 2e-4, DEFAULT_ALIGNMENT, 1),
+        ((2e-4,), 2e-4, DEFAULT_ALIGNMENT, 4),
+        ((2e-4,), 2e-4, Alignment.none(), 1),
+        ((4e-4, 2e-4), 2e-4, DEFAULT_ALIGNMENT, 1),
+        # The message gives this gap as 0.2 mm, and the app counts from the message.
+        ((2.004e-4,), 2e-4, DEFAULT_ALIGNMENT, 1),
+    ],
+)
+def test_the_cells_are_those_of_the_grid_asked_for(
+    gaps_m: tuple[float, ...], counted_m: float, alignment: Alignment, padding_voxels: int
+) -> None:
+    """The narrowest gap as the message gives it, with the alignment and the margin of the grid."""
+    mesh = _with_risers(*gaps_m)
+    spacing_m = 0.985 * counted_m
+    cells = layout_voxel_grid(
+        mesh.bounds_m, spacing_m, alignment, padding_voxels=padding_voxels
+    ).cell_count
+
+    def advised(max_cells: int) -> bool:
+        warnings = generate_voxel_grid(
+            mesh, 0.004, alignment=alignment, padding_voxels=padding_voxels, max_cells=max_cells
+        ).warnings
+        (text,) = (w.message for w in warnings if w.quantity == NEAR_BODIES_QUANTITY)
+        assert (GAP_SPACING_NOT_POSSIBLE in text) != ("voxel edges smaller than" in text)
+        return "voxel edges smaller than" in text
+
+    assert advised(cells)
+    assert not advised(cells - 1)
+
+
+def test_a_reference_plane_that_does_not_fit_is_no_cell_limit() -> None:
+    """The plane fits no spacing just below the gap, but the grid of the analysis is finer."""
+    alignment = Alignment.with_bounding_box(ReferencePlane("p", "x", 0.007))
+    mesh = _with_risers(0.00228)
+    with pytest.raises(ValueError, match="reference plane"):
+        layout_voxel_grid(mesh.bounds_m, 0.985 * 0.00228, alignment)
+    warnings = generate_voxel_grid(mesh, 0.0019, alignment=alignment).warnings
+    (text,) = (w.message for w in warnings if w.quantity == NEAR_BODIES_QUANTITY)
+    assert GAP_SPACING_NOT_POSSIBLE not in text
+    assert gap_spacing_exceeds_limit("2.28", mesh.bounds_m, alignment, max_cells=5_000)
+    assert gap_spacing_exceeds_limit("0", mesh.bounds_m, alignment, max_cells=MAX_CELLS)
 
 
 def test_the_other_warnings_of_the_fill_check_say_that_the_limit_allows_no_finer_grid() -> None:

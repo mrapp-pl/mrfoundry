@@ -709,8 +709,13 @@ def gap_spacing_exceeds_limit(
     spacing_m = _BELOW_GAP * mm_to_m(float(gap_mm))
     try:
         layout = layout_voxel_grid(bounds_m, spacing_m, alignment, padding_voxels=padding_voxels)
-    except ValueError:  # a gap of 0, or too many cells to count
-        return True
+    except ValueError:
+        # A gap of 0, too many cells to count, or a reference plane that does not fit this spacing
+        # but may fit one a little smaller: the number of cells without the alignment decides.
+        if spacing_m <= 0.0:
+            return True
+        extents_m = np.asarray(bounds_m[1]) - np.asarray(bounds_m[0])
+        return math.prod(float(e) / spacing_m + 2 * padding_voxels for e in extents_m) > max_cells
     return layout.cell_count > max_cells
 
 
