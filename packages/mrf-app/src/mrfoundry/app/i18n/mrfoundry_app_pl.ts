@@ -1335,6 +1335,18 @@
         <translation>{share} % powierzchni oddawania ciepła leży w szczelinach węższych niż woksel między bryłami, które siatka wokselowa łączy. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest poprawny. Jeśli bryły stykają się w tym miejscu, jest on za mały: bez tej powierzchni wynosi {joined} mm, przy czym szersze części szczelin nadal się liczą. Połącz bryły w jedną w programie CAD albo narysuj jedną z nich tak, żeby wchodziła w drugą, bez otworu na nią. Mniejszy rozmiar woksela tego nie poprawi.</translation>
     </message>
     <message>
+        <source>An older modulus method warned of cooling area in closed gaps between bodies of this model. Gaps no wider than the error of its facets count as contact now. Run the analysis again to see whether wider ones are left: if the bodies touch there, the solidification modulus is too small.</source>
+        <translation>Starsza metoda modułu ostrzegała o powierzchni oddawania ciepła w zamkniętych szczelinach między bryłami tego modelu. Szczeliny nie szersze niż błąd jego siatki trójkątów liczą się teraz jako styk. Uruchom analizę ponownie, aby sprawdzić, czy zostały szersze: jeśli bryły się w nich stykają, moduł krzepnięcia jest za mały.</translation>
+    </message>
+    <message>
+        <source>All of the surface here lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so there is no cooling area and no modulus. If the gaps are real, the solidification modulus is {with_gaps} mm. Join bodies that touch into one in the CAD program.</source>
+        <translation>Cała powierzchnia w tym miejscu leży w szczelinach między bryłami, nie szerszych niż błąd siatki trójkątów tego modelu. Liczą się one jako styk, więc nie ma powierzchni oddawania ciepła ani modułu. Jeśli szczeliny są prawdziwe, moduł krzepnięcia wynosi {with_gaps} mm. Bryły, które się stykają, połącz w jedną w programie CAD.</translation>
+    </message>
+    <message>
+        <source>{share} % of the surface lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so this surface is not in the cooling area. If the gaps are real, the solidification modulus of {modulus} mm is too large: with that surface it is {with_gaps} mm. Join bodies that touch into one in the CAD program.</source>
+        <translation>{share} % powierzchni leży w szczelinach między bryłami, nie szerszych niż błąd siatki trójkątów tego modelu. Liczą się one jako styk, więc ta powierzchnia nie wchodzi do powierzchni oddawania ciepła. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest za duży: z tą powierzchnią wynosi {with_gaps} mm. Bryły, które się stykają, połącz w jedną w programie CAD.</translation>
+    </message>
+    <message>
         <source>A finer voxel spacing may help with a gap, but not with a notch.</source>
         <translation>Mniejszy rozmiar woksela może pomóc przy szczelinie, ale nie przy karbie.</translation>
     </message>
@@ -1599,6 +1611,14 @@
         <translation>Moduły wielu stref zasilania są większe niż promienie ich największych kul wpisanych. Największy z tych modułów to {modulus} mm, przy promieniu najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj taki moduł, a także moduł grubej części, jeśli jest podany, z modułami sąsiednich stref. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
+        <source>Surface of many feeding zones lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so this surface is not in the cooling area. If the gaps are real, the moduli of these zones are too large: with that surface each is lower by its share, by up to {share} %. A zone without other surface has no modulus. Join bodies that touch into one in the CAD program. The last column of the zone table shows the text for each zone when you point at it.</source>
+        <translation>Powierzchnia wielu stref zasilania leży w szczelinach między bryłami, nie szerszych niż błąd siatki trójkątów tego modelu. Liczą się one jako styk, więc ta powierzchnia nie wchodzi do powierzchni oddawania ciepła. Jeśli szczeliny są prawdziwe, moduły tych stref są za duże: z tą powierzchnią każdy jest mniejszy o jej udział, nawet o {share} %. Strefa bez innej powierzchni nie ma modułu. Bryły, które się stykają, połącz w jedną w programie CAD. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
+    </message>
+    <message>
+        <source>All of the surface of many feeding zones lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so these zones have no cooling area and no modulus. Join bodies that touch into one in the CAD program. The last column of the zone table shows the text for each zone when you point at it.</source>
+        <translation>Cała powierzchnia wielu stref zasilania leży w szczelinach między bryłami, nie szerszych niż błąd siatki trójkątów tego modelu. Liczą się one jako styk, więc te strefy nie mają powierzchni oddawania ciepła ani modułu. Bryły, które się stykają, połącz w jedną w programie CAD. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
+    </message>
+    <message>
         <source>Up to {share} % of the volume of many feeding zones could as well belong to other zones: the grid cannot tell to which one it is joined best. Equal parts of the casting can get different zones, so do not rely on the volume and the modulus of these zones. A finer voxel spacing may not change that.</source>
         <translation>Nawet {share} % objętości wielu stref zasilania mogłoby równie dobrze należeć do innych stref: siatka nie rozstrzyga, z którą jest najlepiej połączona. Jednakowe części odlewu mogą dostać różne strefy, więc nie polegaj na objętości i module tych stref. Mniejszy rozmiar woksela może tego nie zmienić.</translation>
     </message>
@@ -1695,8 +1715,12 @@
         <translation>Bryły z różnych materiałów formy nachodzą na siebie i żadna reguła nie mówi, która ma pierwszeństwo (liczba wokseli: {count}). Zachowuje je bryła podana wcześniej. Popraw bryły tak, aby na siebie nie nachodziły.</translation>
     </message>
     <message>
-        <source>The triangles of a body are not consistently oriented, so overlapping parts of it cancel out. If it is a metal body, the surface of the metal towards the mold is not known either. Repair the model.</source>
-        <translation>Trójkąty bryły nie są zgodnie zorientowane, więc jej nachodzące na siebie części się znoszą. Jeśli jest to bryła metalu, nie jest znana także powierzchnia metalu od strony formy. Napraw model.</translation>
+        <source>The triangles of a body are not consistently oriented, so overlapping parts of it cancel out. If it is a metal body, the surface of the metal towards the mold is not known either, and the solidification times of curved and oblique walls can be too short. Repair the model.</source>
+        <translation>Trójkąty bryły nie są zgodnie zorientowane, więc jej nachodzące na siebie części się znoszą. Jeśli jest to bryła metalu, nie jest znana także powierzchnia metalu od strony formy, a czasy krzepnięcia ścian zakrzywionych i skośnych mogą być za krótkie. Napraw model.</translation>
+    </message>
+    <message>
+        <source>The voxel faces between the metal and the mold have {ratio} times the area of the metal surface, also after the correction for curved and oblique walls. A solidification simulation takes the heat transfer coefficient there wrong by this factor. Give a finer voxel spacing.</source>
+        <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, także po poprawce dla ścian zakrzywionych i ukośnych. Symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>The voxel faces between the metal and the mold have {ratio} times the area of the metal surface, so a solidification simulation takes the heat transfer coefficient there wrong by this factor. A finer voxel spacing does not change the factor for an oblique or curved surface.</source>
@@ -2809,6 +2833,10 @@ prędkości</translation>
         <translation>Brak tej strony podręcznika użytkownika: {address}</translation>
     </message>
     <message>
+        <source>This page of the user guide cannot be read: {address}</source>
+        <translation>Nie można odczytać tej strony podręcznika użytkownika: {address}</translation>
+    </message>
+    <message>
         <source>User guide</source>
         <translation>Podręcznik użytkownika</translation>
     </message>
@@ -3688,6 +3716,14 @@ To get them into the report, use File &gt; Save, which stores them again, and th
         <translation>Raport nie zawiera tych analiz, które są wymienione w oknie, ale nie są pokazane, bo nie ma ich już w pliku:
 {analyses}
 Aby znalazły się w raporcie, użyj Plik &gt; Zapisz, co zapisze je ponownie, a potem wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The project file {name} can no longer be read as a project, so perhaps only this window still holds the analyses it lists. Save the project under another name to keep them?</source>
+        <translation>Pliku projektu {name} nie da się już odczytać jako projektu, więc być może wymienione tu analizy są już tylko w tym oknie. Czy zapisać projekt pod inną nazwą, aby je zachować?</translation>
+    </message>
+    <message>
+        <source>The project {name} has unsaved changes, and its file can no longer be read as a project. Save the project under another name to keep the changes?</source>
+        <translation>Projekt {name} ma niezapisane zmiany, a jego pliku nie da się już odczytać jako projektu. Czy zapisać projekt pod inną nazwą, aby zachować zmiany?</translation>
     </message>
     <message>
         <source>The project file {name} now holds another casting model, so only this window still holds the analyses it lists. Save the project under another name to keep them?</source>
@@ -4923,6 +4959,14 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>The results file of the last simulation was not written, and its sheet is not saved. The sheet cannot be made later. Go on without it?</source>
         <translation>Pliku wyników ostatniej symulacji nie zapisano, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
+    </message>
+    <message>
+        <source>Results file changed</source>
+        <translation>Plik wyników zmieniony</translation>
+    </message>
+    <message>
+        <source>The results file {name} was changed after this simulation. It may hold another simulation than the one that this window shows. Open it anyway?</source>
+        <translation>Plik wyników {name} został zmieniony po tej symulacji. Może zawierać inną symulację niż ta, którą pokazuje to okno. Otworzyć go mimo to?</translation>
     </message>
     <message>
         <source>The input file was changed after this simulation. The result is for the inputs as they were before.</source>
@@ -6212,6 +6256,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>{file} - Solidification results</source>
         <translation>{file} - Wyniki krzepnięcia</translation>
+    </message>
+    <message>
+        <source>File: {file}, written {time}</source>
+        <translation>Plik: {file}, zapisany {time}</translation>
     </message>
     <message>
         <source>File: {file}</source>

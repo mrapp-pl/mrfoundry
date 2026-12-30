@@ -94,7 +94,7 @@ method, not of the data.
 * **Cells near the surface.** Next to a face held at a temperature, where the profile is steepest,
   the outermost cell was often 20 to 70 % too low, with little superheat up to 90 %, on any grid,
   and too high where the freezing zone is not resolved. A curved or oblique wall is a staircase of
-  cell faces in this model, and cells that should have one value scatter: from 19 % below to 24 %
+  cell faces in this model, and cells that should have one value scatter: from 19 % below to 26 %
   above the mean of their ring in the outermost layer of a cylinder in sand, and up to 10 % to
   either side in the third and fourth. A finer grid makes the layer thinner, not better.
   :attr:`NiyamaResult.surface_layer` marks these cells, so that a display can leave them out, and
@@ -575,7 +575,7 @@ class Niyama:
             f"of the metal lies in the {SURFACE_LAYER_COUNT} cell layers at the surface, where "
             "the Niyama value is uncertain: the outermost cell at a flat face was often 20 to 70 % "
             "too low, or too high where the grid does not resolve the freezing zone, and along a "
-            "curved wall cells of one ring lay from 19 % below to 24 % above "
+            "curved wall cells of one ring lay from 19 % below to 26 % above "
             "their mean. Smaller cells make this layer thinner, not better",
         )
         warnings += self._volume_warning(

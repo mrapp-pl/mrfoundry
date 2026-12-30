@@ -8,7 +8,9 @@ label exactly when they bound the same piece:
 1. **Shells that meet.** Two shells whose surfaces cross or touch, at a face, an edge or a
    point, are one body. Surfaces closer than the contact tolerance
    (:func:`~mrfoundry.geometry.surface_mesh.contact_tolerance_m`)
-   count as touching, as in :mod:`.material_surface`.
+   count as touching, as in :mod:`.material_surface`. The caller can give a larger width, that of
+   the gaps which the tessellation of a STEP file leaves between bodies that touch
+   (:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`).
 2. **Shells inside each other.** The groups of step 1 do not touch, so each lies wholly inside
    or wholly outside every shell of another group. A group with material around it belongs to
    the innermost group that encloses it: the wall of a cavity to the body it is a cavity of. A
@@ -57,6 +59,7 @@ def separate_bodies(
     mesh: SurfaceMesh,
     structure: ShellStructure | None = None,
     *,
+    contact_gap_m: float = 0.0,
     check_cancelled: Callable[[], None] | None = None,
 ) -> NDArray[np.int64]:
     """Label (0, 1, ...) of the connected body of every triangle (module docstring).
@@ -65,6 +68,8 @@ def separate_bodies(
         mesh: A watertight surface mesh. On an open one the result means nothing.
         structure: Its shells, from :func:`~mrfoundry.geometry.shells.find_shells`, when the
             caller has them already.
+        contact_gap_m: Shells at most this far apart count as touching, when it is more than the
+            contact tolerance.
         check_cancelled: Called before every shell, every pair of near shells and every block
             of triangle pairs; raises to stop. It does not change the result.
 
@@ -80,7 +85,7 @@ def separate_bodies(
         return np.zeros(len(mesh.faces), dtype=np.int64)
     triangles = mesh.triangles_m
     diagonal_m = mesh.diagonal_m
-    contact_m = mesh.contact_tolerance_m
+    contact_m = max(mesh.contact_tolerance_m, contact_gap_m)
     shells = [
         _ShellGeometry(
             mesh.vertices_m,
@@ -168,6 +173,7 @@ def metal_bodies(
     mesh: SurfaceMesh,
     *,
     overlapping: Collection[int] = (),
+    contact_gap_m: float = 0.0,
     check_cancelled: Callable[[], None] | None = None,
 ) -> tuple[MetalBody, ...]:
     """The connected bodies of a surface mesh that holds more than one, else an empty tuple.
@@ -180,6 +186,7 @@ def metal_bodies(
             empty, because its bodies cannot be told apart reliably.
         overlapping: Indices of the shells that overlap, from
             :func:`~mrfoundry.geometry.shells.overlapping_shells`, for :attr:`MetalBody.overlaps`.
+        contact_gap_m: As for :func:`separate_bodies`.
         check_cancelled: As for :func:`separate_bodies`.
 
     Returns:
@@ -201,7 +208,9 @@ def metal_bodies(
         overlaps = overlaps[is_metal]
         mesh = SurfaceMesh(mesh.vertices_m, mesh.faces[is_metal[structure.face_shell]])
         structure = find_shells(mesh)
-    label = separate_bodies(mesh, structure, check_cancelled=check_cancelled)
+    label = separate_bodies(
+        mesh, structure, contact_gap_m=contact_gap_m, check_cancelled=check_cancelled
+    )
     count = int(label.max()) + 1
     if count < 2:
         return ()

@@ -174,7 +174,8 @@ ConductionStep::ConductionStep(const std::array<std::size_t, 3>& grid_shape,
                                const std::array<double, 3>& spacing,
                                const std::vector<MaterialCurves>& materials,
                                std::vector<double> contact_resistance, std::size_t contact_size,
-                               const std::vector<OuterFaceGroup>& outer_faces)
+                               const std::vector<OuterFaceGroup>& outer_faces,
+                               const std::array<OwnContacts, 3>& own_contacts)
     : shape_(grid_shape),
       plane_cells_(grid_shape[1] * grid_shape[2]),
       cells_(grid_shape[0] * plane_cells_),
@@ -208,6 +209,9 @@ ConductionStep::ConductionStep(const std::array<std::size_t, 3>& grid_shape,
     }
     add_rows(material_ids);
     add_outer_faces(outer_faces);
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        add_own_contacts(axis, own_contacts[axis]);
+    }
 }
 
 void ConductionStep::add_rows(const std::uint8_t* material_ids) {
@@ -333,6 +337,38 @@ void ConductionStep::add_outer_faces(const std::vector<OuterFaceGroup>& groups) 
     }
 }
 
+void ConductionStep::add_own_contacts(std::size_t axis, const OwnContacts& contacts) {
+    const std::size_t count = contacts.cells.size();
+    require(contacts.resistance.size() == count,
+            "every face with a contact resistance of its own needs one cell and one resistance");
+    if (count == 0) {
+        return;
+    }
+    const std::size_t nz = shape_[2];
+    const std::array<std::size_t, 3> stride{plane_cells_, nz, 1};
+    std::vector<OwnContact>& faces = own_contacts_[axis];
+    std::vector<std::size_t>& row_first = row_first_contact_[axis];
+    faces.reserve(count);
+    row_first.reserve(cells_ / nz + 1);
+    for (std::size_t i = 0; i < count; ++i) {
+        // A negative index becomes a very large one.
+        const auto cell = static_cast<std::size_t>(contacts.cells[i]);
+        require(cell < cells_ && (i == 0 || contacts.cells[i] > contacts.cells[i - 1]),
+                "the cells of the contact resistances must be ascending and in the grid");
+        require(cell / stride[axis] % shape_[axis] + 1 < shape_[axis] &&
+                    material_id_at(cell) != 0 && material_id_at(cell + stride[axis]) != 0,
+                "a face with a contact resistance of its own must lie between two cells of the "
+                "domain");
+        require(contacts.resistance[i] >= 0.0 && std::isfinite(contacts.resistance[i]),
+                "a contact resistance of a face must be finite and not negative");
+        while (row_first.size() <= cell / nz) {
+            row_first.push_back(i);
+        }
+        faces.push_back({cell % nz, contacts.resistance[i]});
+    }
+    row_first.resize(cells_ / nz + 1, count);
+}
+
 ConductionStep::Workspace ConductionStep::make_workspace() const {
     const std::vector<double> half_cells(half_widths_.size() * plane_cells_);
     const std::vector<double> plane(plane_cells_);
@@ -425,6 +461,23 @@ void ConductionStep::heat_between_rows(const CellRow& lower, const CellRow& uppe
     }
 }
 
+// Computes the heat again for the faces between the cells of `row`, which are `lower`, and `upper`
+// that have a contact resistance of their own.
+void ConductionStep::heat_through_own_contacts(std::size_t row, std::size_t axis,
+                                               const CellRow& lower, const CellRow& upper,
+                                               double* heat) const {
+    const std::vector<std::size_t>& row_first = row_first_contact_[axis];
+    if (row_first.empty()) {
+        return;
+    }
+    for (std::size_t i = row_first[row]; i < row_first[row + 1]; ++i) {
+        const OwnContact& face = own_contacts_[axis][i];
+        heat_through(1, area_[axis], face.resistance, lower.half_resistance + face.z,
+                     upper.half_resistance + face.z, lower.temperature + face.z,
+                     upper.temperature + face.z, heat + face.z);
+    }
+}
+
 // Heat in W through the faces between the cells of a row: heat[z] from cell z + 1 into cell z.
 void ConductionStep::heat_within_row(const CellRow& row, double* heat) const {
     const auto through = [&](std::size_t begin, std::size_t end, double resistance) {
@@ -511,9 +564,11 @@ std::size_t ConductionStep::advance_planes(std::size_t begin, std::size_t end,
         std::swap(work.half_here, work.half_next);
         half_resistances(begin, before.temperature, work.half_next.data());
         for (std::size_t y = 0; y < ny; ++y) {
-            heat_between_rows(cells_at(begin - 1, y, 0, work.half_here),
-                              cells_at(begin, y, 0, work.half_next), 0,
-                              work.x_heat.data() + y * nz);
+            const CellRow lower = cells_at(begin - 1, y, 0, work.half_here);
+            const CellRow upper = cells_at(begin, y, 0, work.half_next);
+            double* heat = work.x_heat.data() + y * nz;
+            heat_between_rows(lower, upper, 0, heat);
+            heat_through_own_contacts((begin - 1) * ny + y, 0, lower, upper, heat);
         }
     }
 
@@ -535,22 +590,30 @@ std::size_t ConductionStep::advance_planes(std::size_t begin, std::size_t end,
             double* __restrict x_lower = work.x_heat.data() + y * nz;
             double* __restrict x_upper = work.x_heat_upper.data();
             if (x + 1 < nx) {
-                heat_between_rows(cells_at(x, y, 0, work.half_here),
-                                  cells_at(x + 1, y, 0, work.half_next), 0, x_upper);
+                const CellRow lower = cells_at(x, y, 0, work.half_here);
+                const CellRow upper = cells_at(x + 1, y, 0, work.half_next);
+                heat_between_rows(lower, upper, 0, x_upper);
+                heat_through_own_contacts(row, 0, lower, upper, x_upper);
             } else {
                 std::fill_n(x_upper, nz, 0.0);
             }
             const double* __restrict y_lower = work.y_heat_lower.data();
             double* __restrict y_upper = work.y_heat_upper.data();
             if (y + 1 < ny) {
-                heat_between_rows(cells_at(x, y, 1, work.half_here),
-                                  cells_at(x, y + 1, 1, work.half_here), 1, y_upper);
+                const CellRow lower = cells_at(x, y, 1, work.half_here);
+                const CellRow upper = cells_at(x, y + 1, 1, work.half_here);
+                heat_between_rows(lower, upper, 1, y_upper);
+                heat_through_own_contacts(row, 1, lower, upper, y_upper);
             } else {
                 std::fill_n(y_upper, nz, 0.0);
             }
             // z_heat[z] is the heat through the lower face of cell z. Its two ends stay zero.
             double* __restrict z_heat = work.z_heat.data();
-            heat_within_row(cells_at(x, y, 2, work.half_here), z_heat + 1);
+            const CellRow along_z = cells_at(x, y, 2, work.half_here);
+            const CellRow one_up{along_z.runs, along_z.half_resistance + 1,
+                                 along_z.temperature + 1};
+            heat_within_row(along_z, z_heat + 1);
+            heat_through_own_contacts(row, 2, along_z, one_up, z_heat + 1);
 
             double* __restrict rate = work.heat_rate.data();
             for (std::size_t z = 0; z < nz; ++z) {

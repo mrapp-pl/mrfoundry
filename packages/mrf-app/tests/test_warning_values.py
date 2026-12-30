@@ -19,6 +19,7 @@ from mrfoundry.analysis.zone_radius import (
     ZONES_ABOVE_RADIUS_QUANTITY,
 )
 from mrfoundry.mesh.material_domain import (
+    CONTACT_AREA_RATIO_QUANTITY,
     CUT_BODY_QUANTITY,
     DISPUTED_CELLS_QUANTITY,
     INTERFACE_AREA_RATIO_QUANTITY,
@@ -51,6 +52,7 @@ _CASES = (
     _Case(ZONE_BLOCK_MODULUS_QUANTITY, 0.0235, "23.5 mm", "has a modulus of about {}. A riser"),
     _Case(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, 0.125, "12.5 %", "{} of the volume of a feeding"),
     _Case(INTERFACE_RATIO_UNCERTAINTY_QUANTITY, 0.034, "3.4 %", "is known only to {}, so the"),
+    _Case(CONTACT_AREA_RATIO_QUANTITY, 1.13, "1.13", "the mold have {} times the area of"),
     _Case(INTERFACE_AREA_RATIO_QUANTITY, 1.27, "1.27", "the mold have {} times the area of"),
     _Case(OPEN_TOP_AREA_RATIO_QUANTITY, 1.38, "1.38", "casting top have {} times its area"),
     _Case(CUT_BODY_QUANTITY, 41.0, "41", "a chill or a sleeve (voxels: {})."),

@@ -98,6 +98,11 @@ button replaces what is in these fields, also a value that you typed.
 - **Filters.** The profile gives the filter data. Enter the number of filters yourself.
 - **Changes by hand.** When you change a number that came from the profile, its source key is removed,
   because the number is no longer that of the profile.
+- **A changed profile.** The app reads the profile again when you open the panel with **Analysis > Gating
+  inputs** or the **View** menu. If somebody changed the profile while the panel is open, choose **Analysis >
+  Gating inputs** again to be offered the new values. [Foundry profile](../desktop-app.md#foundry-profile)
+  lists every time at which it is read. Values that are already in the fields stay, with the source key
+  of the revision they came from.
 
 Without a profile the panel says so, and you enter every value yourself.
 

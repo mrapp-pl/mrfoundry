@@ -164,7 +164,7 @@ from mrfoundry.core.units import m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import metal_bodies
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_gap_m
 from mrfoundry.mesh import (
     DomainBody,
     GeneratedMaterialDomain,
@@ -359,9 +359,11 @@ AUTO_SPACING_CELL_BUDGET: Final = 500_000
 fewer.
 
 A software parameter, not a physical constant: a compromise between error and run time, chosen from
-runs of 11 castings with invented materials. Four voxels across the thinnest wall alone gave a last
-solidification time that was up to 27 % too long on small compact castings, after less than a
-second. With this many cells it was 2 to 4 % for the same ones, in about a minute. It is a
+runs of 11 castings with invented materials: the ten of the table in #3057, and a T with a thin rib.
+Four voxels across the thinnest wall alone gave a last solidification time that was up to 27 % too
+long on small compact castings, after less than a second. (The table gives 22 %: there the grid has
+somewhat more than four voxels, because a whole number of them spans the casting.) With this many
+cells it was 2 to 4 % for the same ones, in about a minute. It is a
 number of cells and not a time, so that the same input gives the same result on every computer.
 """
 
@@ -2585,7 +2587,9 @@ def _separate_bodies_warnings(
 
     A gating system often has several bodies, so it gives no warning (#2699, #3007). Neither does a
     surface that is not consistently oriented, because its bodies cannot be told apart reliably, or
-    a stray sheet without metal (:func:`~mrfoundry.geometry.separate_bodies.metal_bodies`).
+    a stray sheet without metal (:func:`~mrfoundry.geometry.separate_bodies.metal_bodies`). A gap
+    that the tessellation of a STEP file can leave between bodies that touch does not separate them
+    (:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`).
     """
     warnings = []
     for body in bodies:
@@ -2593,7 +2597,10 @@ def _separate_bodies_warnings(
             continue
         if check_cancelled is not None:
             check_cancelled()
-        count = len(metal_bodies(body.surface_mesh, check_cancelled=check_cancelled))
+        mesh = body.surface_mesh
+        count = len(
+            metal_bodies(mesh, contact_gap_m=contact_gap_m(mesh), check_cancelled=check_cancelled)
+        )
         if count < 2:
             continue
         if body.role is BodyRole.CASTING:

@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping
 from functools import partial
 from importlib import metadata
+from multiprocessing import spawn
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,8 @@ from mrfoundry.app.solver_process import (
     JobCrashedError,
     RemoteTraceback,
 )
+from mrfoundry.cad import make_box_with_cylinder, read_step, step_read_process, write_step
+from mrfoundry.core import current_folder
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.project import LoadedProject, load_project
 from mrfoundry.workflow import (
@@ -359,6 +362,147 @@ def test_the_job_worker_of_the_window_runs_a_child_job(shown: ShownAnalysis) -> 
 
     assert stages[0] == STAGE_HOT_SPOTS
     assert len(results[0].zones) == 2
+
+
+# --- the current folder -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def deleted_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The current folder is one that was deleted (#2802)."""
+    if sys.platform == "win32":
+        pytest.skip("Windows does not delete the current folder of a program")
+    folder = tmp_path / "started here"
+    folder.mkdir()
+    monkeypatch.chdir(folder)
+    folder.rmdir()
+
+
+@pytest.mark.parametrize("kind", ["stl", "step"])
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_project_is_analyzed_when_the_current_folder_was_deleted(
+    stored_projects: dict[str, Path], tmp_path: Path, kind: str
+) -> None:
+    project = _copy(stored_projects[kind], tmp_path / "work")
+
+    project_analysis_job(project, load_project(project), COARSE)(_no_stage)
+
+    assert len(load_project(project).project.analyses) == 1
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_the_jobs_without_a_project_run_when_the_current_folder_was_deleted(
+    shown: ShownAnalysis,
+) -> None:
+    analysis = model_analysis_job(DUMBBELL, COARSE)(_no_stage)
+    assert analysis.result.analysis.field.surface_mesh is DUMBBELL
+    assert len(shown_feeding_zones_job(shown, DUMBBELL, 0.004)(_no_stage).zones) == 2
+    convergence = hot_spot_convergence_job(shown, DUMBBELL, None)(_no_stage)
+    _assert_same(run_hot_spot_convergence(shown, DUMBBELL, None, _no_stage), convergence)
+
+
+@pytest.mark.usefixtures("deleted_folder")
+@pytest.mark.parametrize("first", ["analysis", "step-import"])
+def test_an_analysis_and_a_step_import_that_start_together_do_not_disturb_each_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    """The first start is held where ``spawn`` asks for the current folder.
+
+    With a lock of its own, the second one would start in the folder that the first one uses for a
+    moment, and lose it when the first one goes back.
+    """
+    if sys.platform == "win32":  # the fixture has skipped the test; this is for mypy
+        return
+    step_file = tmp_path / "box.step"
+    write_step(make_box_with_cylinder(), step_file)
+    monkeypatch.setattr(step_read_process, "_idle_step_readers", [])  # the import starts a reader
+    starts: dict[str, Callable[[], object]] = {
+        "analysis": lambda: model_analysis_job(DUMBBELL, COARSE)(_no_stage),
+        "step-import": lambda: read_step(step_file),
+    }
+    second = next(name for name in starts if name != first)
+    asked = {name: threading.Event() for name in starts}
+    back = threading.Event()  # the first start has left the folder of its moment
+    prepare = spawn.get_preparation_data
+    go_to = os.fchdir
+    order: list[str] = []
+
+    def held_preparation(name: str) -> dict[str, Any]:
+        this = threading.current_thread().name
+        order.append(this)
+        asked[this].set()
+        if this == first:
+            asked[second].wait(0.5)  # in vain with one lock
+        else:
+            assert back.wait(WAIT_LIMIT_S)
+        return prepare(name)
+
+    def noted_fchdir(descriptor: int) -> None:
+        go_to(descriptor)
+        if threading.current_thread().name == first:
+            back.set()
+
+    monkeypatch.setattr(spawn, "get_preparation_data", held_preparation)
+    monkeypatch.setattr(os, "fchdir", noted_fchdir)
+    outcomes: dict[str, object] = {}
+
+    def run(name: str) -> None:
+        try:
+            outcomes[name] = starts[name]()
+        except Exception as error:
+            outcomes[name] = error
+
+    threads = {
+        name: threading.Thread(target=run, args=(name,), name=name, daemon=True) for name in starts
+    }
+    threads[first].start()
+    assert asked[first].wait(WAIT_LIMIT_S)
+    threads[second].start()
+    for thread in threads.values():
+        thread.join(WAIT_LIMIT_S)
+        assert not thread.is_alive()
+    for reader in step_read_process._idle_step_readers:
+        reader.close()
+
+    assert order == [first, second]
+    failed = {name: error for name, error in outcomes.items() if isinstance(error, Exception)}
+    assert failed == {}
+    with pytest.raises(FileNotFoundError):
+        os.getcwd()  # still in the deleted folder
+
+
+@pytest.mark.usefixtures("deleted_folder")
+def test_a_relative_path_in_a_deleted_folder_does_not_name_another_project(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A project of the same name and model in the folder that the child gets instead.
+    monkeypatch.setattr(current_folder, "_FALLBACK_FOLDER", str(project.parent))
+    before = _snapshot(project.parent)
+    job = project_analysis_job(Path(project.name), load_project(project), COARSE)
+
+    with pytest.raises(FileNotFoundError) as caught:
+        job(_no_stage)
+
+    assert caught.value.filename == project.name
+    assert _snapshot(project.parent) == before
+
+
+def test_a_relative_path_names_the_project_in_the_folder_where_the_job_was_made(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = _copy(project, tmp_path / "other")
+    before = other.read_bytes()
+    held = load_project(project)
+    monkeypatch.chdir(project.parent)
+    job = project_analysis_job(Path(project.name), held, COARSE)
+    monkeypatch.chdir(other.parent)
+
+    result = job(_no_stage)
+
+    assert os.path.samefile(result.run.project_path, project)
+    assert len(result.loaded.project.analyses) == 1
+    assert len(load_project(project).project.analyses) == 1
+    assert other.read_bytes() == before
 
 
 # --- cancel -------------------------------------------------------------------------------------
