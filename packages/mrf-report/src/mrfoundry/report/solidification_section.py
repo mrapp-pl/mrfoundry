@@ -352,8 +352,11 @@ def _casting_table(run: SolidificationRun, model_volume_m3: float | None) -> str
     """The size and the volume of the voxels of the casting, next to the volume of its model."""
     (casting,) = (body for body in run.bodies if body.name == CASTING_BODY_NAME)
     volume_m3 = casting.volume_m3
-    if model_volume_m3 is None or not model_volume_m3 > 0.0:
+    if model_volume_m3 is None:
         model = difference = "<strong>not known</strong>"
+    elif not model_volume_m3 > 0.0:  # such as that of a surface with its inside out
+        model = "<strong>not known: the surface of the model gives no positive volume</strong>"
+        difference = "<strong>not known</strong>"
     else:
         model = _volume(model_volume_m3)
         difference = _difference((volume_m3 - model_volume_m3) / model_volume_m3)
@@ -376,7 +379,7 @@ def _casting_table(run: SolidificationRun, model_volume_m3: float | None) -> str
 def _voxels_size_m(run: SolidificationRun, casting: BodyTimes) -> list[float]:
     """The box around the voxels of the casting, as ``casting_size_m`` of ``mrf-app`` gives it.
 
-    The casting is the only body of its category.
+    The input file and the window allow no other body of this category.
     """
     grid = run.result.domain
     voxels = grid.mask_of(casting.category)

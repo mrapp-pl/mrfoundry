@@ -412,7 +412,8 @@ def test_a_riser_is_named_when_the_casting_was_not_solid_at_the_end(
 ) -> None:
     inputs, run = full
     out = html.unescape(render_solidification_section(inputs, _with_times(run, None, 3.0)))
-    assert "before the casting (part of it not solid at the end of the run, " in out
+    line = re.findall(r"part of it not solid at the end of the run, (\S+) s\)", out)
+    assert [float(end_s) for end_s in line] == [float(f"{run.result.end_time_s:.4g}")]
 
 
 def test_a_riser_that_was_not_solid_before_the_casting_is_not_named(
@@ -455,12 +456,23 @@ def test_the_casting_on_the_grid_is_compared_with_its_model(
         assert f'data-si="{(volume_m3 - model_m3) / model_m3!r}"' in out
 
 
+def test_the_size_of_separate_castings_has_the_gap_between_them() -> None:
+    first, second = ((0.0, 0.0, 0.0), (0.02, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.1, 0.04, 0.04))
+    mesh = t0.boxes_union_mesh([first, second])
+    castings = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    inputs = _inputs(settings=RunSettings(end_time_s=1.0))
+    out = render_solidification_section(inputs, run_solidification(castings, inputs, now=NOW))
+    assert _row(out, "Size of its voxels") == ["x 100 mm, y 40 mm, z 40 mm"]
+    assert _row(out, "Volume of its voxels") == ["96 cm3"]
+
+
 @pytest.mark.parametrize("model_m3", [None, 0.0, -1e-6, math.nan])
 def test_a_model_volume_that_is_not_known_is_named(
     simple: tuple[SolidificationInputs, SolidificationRun], model_m3: float | None
 ) -> None:
     out = _page(*simple, model_volume_m3=model_m3)
-    assert _row(out, "Volume of the model") == ["not known"]
+    reason = "" if model_m3 is None else ": the surface of the model gives no positive volume"
+    assert _row(out, "Volume of the model") == [f"not known{reason}"]
     assert _row(out, "Difference from the volume of the model") == ["not known"]
     assert _row(out, "Volume of its voxels") == ["64 cm3"]
 
@@ -470,14 +482,16 @@ def test_a_thermocouple_has_its_highest_and_its_last_temperature(
 ) -> None:
     inputs, run = full
     (record,) = run.result.thermocouples
-    # A curve that is highest in the middle, so that its first value cannot pass for the highest.
+    # The highest and the lowest value are inside the curve, so that neither end can pass for them.
     curve = record.temperature_k.copy()
-    curve[1] = 1010.5
+    curve[1], curve[2] = 1010.5, 290.0
     changed = dataclasses.replace(record, temperature_k=curve)
     run = dataclasses.replace(run, result=dataclasses.replace(run.result, thermocouples=(changed,)))
     last_k = float(curve[-1])
     assert last_k < 1000.0
     out = render_solidification_section(inputs, run)
+    headers = _row(out, "Thermocouple")
+    assert headers[3:] == ["Highest temperature", "Temperature at the end of the run"]
     assert _row(out, "middle")[3:] == ["737.35 degC", f"{last_k - 273.15:.6g} degC"]
     assert 'data-si="1010.5 K"' in out
     assert f'data-si="{last_k!r} K"' in out
