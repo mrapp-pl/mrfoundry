@@ -163,10 +163,10 @@ artifacts.
 
 Limitations: only ridges count as walls, so a fillet is not reported, nor is the thin end of a
 taper whose faces open too widely for a wall ("Waists"). On a bare grid neither is a wall shorter
-than about ``D + m h`` that ends in a thicker section (it is reported as a hidden ridge instead). A narrow place between two round
-surfaces, such as two spherical voids, is a saddle of the distance field and no ridge; the grid
-generator looks for it on the surface mesh. Walls thinner than about one voxel may not be
-seen at all.
+than about ``D + m h`` that ends in a thicker section (it is reported as a hidden ridge instead). A
+narrow place between two round surfaces, such as two spherical voids, is a saddle of the distance
+field and no ridge; the grid generator looks for it on the surface mesh. Walls thinner than about
+one voxel may not be seen at all.
 """
 
 from __future__ import annotations
