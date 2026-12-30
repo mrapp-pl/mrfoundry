@@ -189,6 +189,16 @@ class ConductionProblem:
         dx, dy, dz = self.spacing_m
         return dx * dy * dz
 
+    def volume_of_m3(self, cells: NDArray[np.integer]) -> float:
+        """Volume of the material in the cells with these flat indices.
+
+        A volume of metal counts the contents of its cells; a number of cells counts voxels.
+        """
+        count: float = cells.size
+        if self.metal_contents is not None:
+            count += float(np.sum(self.metal_contents.at(cells) - 1.0))
+        return count * self.cell_volume_m3
+
     def face_area_m2(self, axis: int) -> float:
         """Area of a cell face normal to ``axis``."""
         return self.cell_volume_m3 / self.spacing_m[axis]

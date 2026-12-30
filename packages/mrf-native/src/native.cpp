@@ -324,7 +324,10 @@ ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& s
     }
     CellContents own_contents;
     if (!contents.is_none()) {
-        const nb::tuple entry = tuple_argument(contents, 2, "contents");
+        if (!nb::isinstance<nb::tuple>(contents) || nb::len(contents) != 2) {
+            throw nb::type_error("contents must be a tuple of the cells and their contents");
+        }
+        const auto entry = nb::borrow<nb::tuple>(contents);
         own_contents = {copy_values<std::int64_t>(entry[0], "the cells of contents", "int64"),
                         copy_doubles(entry[1], "the values of contents")};
     }

@@ -18,12 +18,15 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
 )
 from mrfoundry.mesh.material_domain import (
+    METAL_ADDED_QUANTITY,
     METAL_CONTENTS_UNKNOWN_QUANTITY,
+    METAL_UNDECIDED_QUANTITY,
     METAL_WITHOUT_CELL_QUANTITY,
 )
 from mrfoundry.mesh.metal_contents import MIN_STEP_SHARE, MetalContents
 
 VOXEL_M = 0.0025
+RISER = (MaterialCategory.RISER, "alloy")
 
 
 def box(low: tuple[float, float, float], high: tuple[float, float, float]) -> SurfaceMesh:
@@ -45,12 +48,15 @@ def turned(mesh: SurfaceMesh, *degrees: float) -> SurfaceMesh:
     return SurfaceMesh.from_arrays(points, mesh.faces)
 
 
-def domain(*bodies: DomainBody, sand_thickness_m: object = 0.01) -> GeneratedMaterialDomain:
+def domain(
+    *bodies: DomainBody, sand_thickness_m: object = 0.01, max_cells: int = 10_000_000
+) -> GeneratedMaterialDomain:
     return generate_material_domain(
         bodies,
         generate_voxel_grid(bodies[0].surface_mesh, VOXEL_M, alignment=Alignment.none()).grid,
         sand_thickness_m=sand_thickness_m,  # type: ignore[arg-type]
         sand_material="sand",
+        max_cells=max_cells,
         with_metal_contents=True,
     )
 
@@ -99,7 +105,65 @@ def test_overlapping_bodies_count_once() -> None:
     made = domain(casting(plate), casting(riser, "riser"))
     shared = 0.0405 * 0.0405 * (0.0212 - 0.011)
     expected = plate.volume_m3 + riser.volume_m3 - shared
-    assert metal_m3(made) == pytest.approx(expected, rel=1e-3)
+    assert made.metal_contents is not None
+    open_m3 = made.metal_contents.undecided_m3
+    assert 0.0 < open_m3 < 0.03 * expected
+    assert abs(metal_m3(made) - expected) <= open_m3
+
+
+@pytest.mark.parametrize("overlap_m", [0.0, 0.0001, 0.0005])
+def test_a_riser_drawn_a_little_into_the_casting_loses_no_metal(overlap_m: float) -> None:
+    """Both faces pass through the same voxels, and the two bodies together fit the grid."""
+    middle = 0.01125  # half way through a voxel
+    low = box((0, 0, 0), (0.04, 0.04, middle + overlap_m / 2))
+    high = box((0, 0, middle - overlap_m / 2), (0.04, 0.04, 0.02))
+    made = domain(casting(low), casting(high, "riser"))
+    assert metal_m3(made) == pytest.approx(0.04 * 0.04 * 0.02, rel=1e-9)
+    warned = METAL_UNDECIDED_QUANTITY in {warning.quantity for warning in made.warnings}
+    assert warned == (overlap_m > 0.0)
+
+
+def test_metal_added_to_a_thin_sheet_is_named_with_its_volume() -> None:
+    sheet = box((0.0, 0.0, 0.0), (0.02, 0.02, 0.0002))
+    block = box((0.0, 0.0, -0.05), (0.02, 0.02, -0.03))
+    # A cell center lies in the sheet.
+    points = np.asarray(sheet.vertices_m) + np.array([0.0, 0.0, 0.00115])
+    made = domain(casting(block), casting(SurfaceMesh.from_arrays(points, sheet.faces), "riser"))
+    assert made.metal_contents is not None
+    (warning,) = [w for w in made.warnings if w.quantity == METAL_ADDED_QUANTITY]
+    assert warning.value == made.metal_contents.added_m3
+    true_m3 = block.volume_m3 + sheet.volume_m3
+    assert metal_m3(made) - made.metal_contents.added_m3 == pytest.approx(true_m3, rel=1e-9)
+
+
+def test_a_part_without_a_cell_far_away_stops_no_domain() -> None:
+    block = box((0, 0, 0), (0.02, 0.02, 0.02))
+    sheet = box((2.0, 2.0, 2.0014), (2.02, 2.02, 2.0016))
+    made = domain(casting(block), casting(sheet, "riser"), max_cells=1_000_000)
+    assert made.metal_contents is None
+    assert METAL_CONTENTS_UNKNOWN_QUANTITY in {warning.quantity for warning in made.warnings}
+
+
+def test_a_mirrored_body_has_the_mirrored_contents() -> None:
+    mesh = turned(box((0, 0, 0), (0.0185, 0.0312, 0.0237)), 20, 30, 10)
+    points = np.asarray(mesh.vertices_m)
+    size = VOXEL_M * np.ceil(np.ptp(points, axis=0) / VOXEL_M)
+    points = points - points.min(axis=0)
+    # A second part spans whole voxels, so that the grid has a mirror plane.
+    frame = box((-0.01, -0.01, -0.01), (0.0, 0.0, 0.0))
+    ends = box(tuple(size), tuple(size + 0.01))
+    mirrored = SurfaceMesh.from_arrays(
+        np.column_stack([size[0] - points[:, 0], points[:, 1:]]), np.asarray(mesh.faces)[:, ::-1]
+    )
+    held = []
+    for body in (SurfaceMesh.from_arrays(points, mesh.faces), mirrored):
+        made = domain(casting(frame), casting(body, "riser"), DomainBody("r2", *RISER, ends))
+        assert made.metal_contents is not None
+        dense = np.ones(made.domain.shape)
+        dense.flat[made.metal_contents.cells] = made.metal_contents.contents
+        # The frame bodies fit the grid and hold no contents of their own away from the part.
+        held.append(dense)
+    assert np.sort(held[0].reshape(-1)) == pytest.approx(np.sort(held[1].reshape(-1)), abs=1e-9)
 
 
 def test_metal_without_a_cell_is_named_with_its_volume() -> None:

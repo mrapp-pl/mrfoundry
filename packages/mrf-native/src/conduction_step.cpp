@@ -853,7 +853,7 @@ std::size_t ConductionStep::advance_planes(std::size_t begin, std::size_t end,
     return first_outside;
 }
 
-// Adds the heat that left the box to the cells of the row at (x, y) beyond its sides.
+// The content of cell z of a row, in cell volumes.
 double ConductionStep::content_at(std::size_t row, std::size_t z) const {
     if (row_first_content_.empty()) {
         return 1.0;
@@ -866,6 +866,7 @@ double ConductionStep::content_at(std::size_t row, std::size_t z) const {
     return found != end && found->z == z ? found->content : 1.0;
 }
 
+// Adds the heat that left the box to the cells of the row at (x, y) beyond its sides.
 void ConductionStep::add_box_heat(const Part& part, std::size_t x, std::size_t y,
                                   double* enthalpy) const {
     const CellBox& box = part.box;

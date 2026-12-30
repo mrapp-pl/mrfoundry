@@ -11,7 +11,14 @@ from types import ModuleType
 import numpy as np
 import pytest
 
-from mrfoundry.solid import NumpyUpdateStep
+from mrfoundry.solid import (
+    InstantFill,
+    LiquidRegions,
+    NumpyUpdateStep,
+    RunSettings,
+    simulate_solidification,
+)
+from mrfoundry.workflow.solidification import _body_times, _region_times
 
 TOOLS = Path(__file__).resolve().parents[1]
 
@@ -85,3 +92,27 @@ def test_the_native_run_has_the_bits_of_the_numpy_run() -> None:
     ours = tool.run(domain, 300.0, end_time_s=60.0)
     theirs = tool.run(domain, 300.0, end_time_s=60.0, update_step=NumpyUpdateStep)
     np.testing.assert_array_equal(ours.outputs[-1].temperature_k, theirs.outputs[-1].temperature_k)
+
+
+def test_every_volume_of_the_run_is_that_of_the_model() -> None:
+    mesh = tool.contact.turned(tool.contact.mixed_mesh(), 20, 30, 10)
+    domain = tool.domain_of(mesh, 0.005)
+    regions = LiquidRegions()
+    result = simulate_solidification(
+        domain,
+        tool.study.solver_materials(tool.study.METAL, tool.study.SAND, 300.0),
+        initial=InstantFill(tool.study.POUR_K, tool.study.MOLD_K),
+        settings=RunSettings(20.0),
+        observers=[regions],
+    )
+    volumes_m3 = [
+        regions.result.regions[0].start_volume_m3,
+        *(region.volume_m3 for region in _region_times(result, domain.metal_contents)),
+        *(body.volume_m3 for body in _body_times(result, domain)),
+    ]
+    assert volumes_m3 == pytest.approx([mesh.volume_m3] * 3, rel=1e-9)
+    (warning,) = [w for w in result.warnings if w.quantity == "metal_not_solid_volume_m3"]
+    (body,) = _body_times(result, domain)
+    (region,) = _region_times(result, domain.metal_contents)
+    assert body.unfinished_volume_m3 == pytest.approx(warning.value, rel=1e-12)
+    assert region.unfinished_volume_m3 == pytest.approx(warning.value, rel=1e-12)

@@ -186,6 +186,7 @@ from mrfoundry.mesh.generate import (
     finer_spacing_possible,
 )
 from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID, fitting_spacing_m
+from mrfoundry.mesh.metal_contents import MetalContents
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
@@ -1088,7 +1089,7 @@ class PreparedSolidification:
         keys = (*self._pour.source_keys, *self._mold.source_keys, *result.source_keys)
         run = SolidificationRun(
             result=result,
-            regions=_region_times(result),
+            regions=_region_times(result, self.domain.metal_contents),
             bodies=_body_times(result, self.domain),
             domain=self.domain,
             estimate=self.estimate,
@@ -2439,22 +2440,34 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSetting
 # --- the result -----------------------------------------------------------------------------
 
 
-def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
+def _region_times(
+    result: SolidificationResult, contents: MetalContents | None
+) -> tuple[RegionTimes, ...]:
     domain = result.domain
     regions = []
     for category in MaterialCategory:
         if not category.is_metal:
             continue
-        times = result.solidification_time_s[domain.mask_of(category)]
+        mask = domain.mask_of(category)
+        times = result.solidification_time_s[mask]
         if not times.size:
             continue
-        unfinished = int(np.count_nonzero(np.isnan(times)))
+        still_open = np.isnan(times)
+        unfinished = int(np.count_nonzero(still_open))
+        volume_m3 = times.size * domain.cell_volume_m3
+        unfinished_m3 = unfinished * domain.cell_volume_m3
+        if contents is not None:
+            own = mask.reshape(-1)[contents.cells]
+            more = (contents.contents - 1.0)[own]
+            left = np.isnan(result.solidification_time_s.reshape(-1)[contents.cells[own]])
+            volume_m3 += float(np.sum(more)) * domain.cell_volume_m3
+            unfinished_m3 += float(np.sum(more[left])) * domain.cell_volume_m3
         regions.append(
             RegionTimes(
                 category=category,
-                volume_m3=times.size * domain.cell_volume_m3,
+                volume_m3=volume_m3,
                 last_solidification_time_s=None if unfinished else float(np.max(times)),
-                unfinished_volume_m3=unfinished * domain.cell_volume_m3,
+                unfinished_volume_m3=unfinished_m3,
             )
         )
     return tuple(regions)
@@ -2483,16 +2496,24 @@ def _body_times(
         cells += np.bincount(numbers, minlength=cells.size)
         unfinished += np.bincount(numbers[still_open], minlength=cells.size)
         np.maximum.at(last_s, numbers[~still_open], given_s[~still_open])
+    volumes, open_volumes = cells.astype(np.float64), unfinished.astype(np.float64)
+    contents = generated.metal_contents
+    if contents is not None:
+        at = np.unravel_index(contents.cells, domain.shape)
+        numbers = body_ids[at[0] - x, at[1] - y, at[2] - z].astype(np.int64)
+        volumes += contents.sums(numbers, cells.size)
+        still_open = np.isnan(result.solidification_time_s[at])
+        open_volumes += contents.sums(np.where(still_open, numbers, 0), cells.size)
     material_ids = {body.name: body.material_id for body in generated.bodies}
     return tuple(
         BodyTimes(
             name=name,
             category=domain.table[material_ids[name]].category,
-            volume_m3=int(cells[number]) * domain.cell_volume_m3,
+            volume_m3=float(volumes[number]) * domain.cell_volume_m3,
             last_solidification_time_s=(
                 float(last_s[number]) if cells[number] and not unfinished[number] else None
             ),
-            unfinished_volume_m3=int(unfinished[number]) * domain.cell_volume_m3,
+            unfinished_volume_m3=float(open_volumes[number]) * domain.cell_volume_m3,
         )
         for number, name in enumerate(names, start=1)
     )

@@ -416,8 +416,6 @@ INTERFACE_RATIO_UNCERTAINTY_QUANTITY: Final = "voxel_interface_area_ratio_uncert
 """Quantity of a warning that stored results of solver version 4 and older can have: the two areas
 of a metal region cannot be compared."""
 
-CONTACT_AREA_RATIO_QUANTITY: Final = "contact_area_ratio"
-
 METAL_WITHOUT_CELL_QUANTITY: Final = "metal_without_cell_volume_m3"
 """Quantity of the warning that metal lies where no cell can hold it."""
 
@@ -427,6 +425,17 @@ MAX_METAL_WITHOUT_CELL: Final = 1e-6
 METAL_CONTENTS_UNKNOWN_QUANTITY: Final = "metal_contents"
 """Quantity of the warning that the contents of the metal cells are not known."""
 
+METAL_ADDED_QUANTITY: Final = "metal_added_volume_m3"
+"""Quantity of the warning that nearly empty cells hold more metal than the model."""
+
+METAL_UNDECIDED_QUANTITY: Final = "metal_undecided_volume_m3"
+"""Quantity of the warning that overlapping bodies leave the metal of some cells open."""
+
+MAX_METAL_UNDECIDED: Final = 0.01
+"""Share of the metal that may be open in such cells without a warning. A numerical parameter:
+about the error that whole voxels have at common voxel sizes."""
+
+CONTACT_AREA_RATIO_QUANTITY: Final = "contact_area_ratio"
 """Quantity of the warning that the voxel faces differ from the metal surface also with the factors
 of the contact area."""
 
@@ -1648,15 +1657,16 @@ def generate_material_domain(
         ]
         below = begin - corner
         box_shape = [int(n) for n in end - begin]
-        _check_cell_limit(box_shape, max_cells, "the box of the model", "a coarser grid")
-        contents = metal_contents(
-            np.pad(around_metal, around) if any(map(any, around)) else around_metal,
-            table.metal_ids,
-            grid.layout([int(a) for a in begin], box_shape),
-            surface,
-            box_low=(int(below[0]), int(below[1]), int(below[2])),
-            shape=layout.shape,
-        )
+        # A thin part far away could make the box too large to go through.
+        if math.prod(box_shape) <= max_cells + around_metal.size:
+            contents = metal_contents(
+                np.pad(around_metal, around) if any(map(any, around)) else around_metal,
+                table.metal_ids,
+                grid.layout([int(a) for a in begin], box_shape),
+                surface,
+                box_low=(int(below[0]), int(below[1]), int(below[2])),
+                shape=layout.shape,
+            )
     interfaces = _metal_interfaces(domain, attribution, border, contact_area)
     domain_warnings = _contact_area_warnings(interfaces, finer_possible)
     if with_metal_contents:
@@ -2793,30 +2803,48 @@ def _metal_contents_warnings(
                 code=WarningCode.LOW_CONFIDENCE,
                 quantity=METAL_CONTENTS_UNKNOWN_QUANTITY,
                 message=(
-                    "how much metal the cells at the surface hold is not known, because the "
-                    "triangles of a body are not consistently oriented. Every metal cell counts as "
-                    "full: a wall that does not fit the grid freezes too early or too late"
+                    "how much metal the cells at the surface hold is not known: the triangles of a "
+                    "body are not consistently oriented, a body encloses itself twice, or a part "
+                    "without a metal cell lies too far away. Every metal cell counts as full: a wall that does not fit the grid freezes too early or too late"
                 ),
             )
         ]
     metal_m3 = domain.cell_volume_m3 * sum(map(domain.cells_of, domain.table.metal_ids))
-    lost_m3 = contents.without_cell_m3
-    if lost_m3 <= MAX_METAL_WITHOUT_CELL * metal_m3:
-        return []
-    message = (
-        f"{1e6 * lost_m3:.3g} cm3 of the metal lie in parts so thin that no cell there is metal. "
-        "The run leaves this metal and its heat out"
-    )
-    if finer_possible:
-        message += ". Use a finer grid"
-    return [
-        RuleWarning(
-            code=WarningCode.OUT_OF_RANGE,
-            quantity=METAL_WITHOUT_CELL_QUANTITY,
-            value=lost_m3,
-            message=message,
-        )
-    ]
+    finer = ". Use a finer grid" if finer_possible else ""
+    warnings = []
+    for quantity, volume_m3, allowed, text in (
+        (
+            METAL_WITHOUT_CELL_QUANTITY,
+            contents.without_cell_m3,
+            MAX_METAL_WITHOUT_CELL,
+            "of the metal lie in parts so thin that no cell there is metal. The run leaves this "
+            "metal and its heat out",
+        ),
+        (
+            METAL_ADDED_QUANTITY,
+            contents.added_m3,
+            MAX_METAL_WITHOUT_CELL,
+            "of metal were added in parts much thinner than a voxel, because a nearly empty cell "
+            "would need too short a time step. These parts freeze too late",
+        ),
+        (
+            METAL_UNDECIDED_QUANTITY,
+            contents.undecided_m3,
+            MAX_METAL_UNDECIDED,
+            "is how far the metal can be off where the surfaces of overlapping bodies pass "
+            "through the same voxels, which count as whole voxels",
+        ),
+    ):
+        if volume_m3 > allowed * metal_m3:
+            warnings.append(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=quantity,
+                    value=volume_m3,
+                    message=f"{1e6 * volume_m3:.3g} cm3 {text}{finer}",
+                )
+            )
+    return warnings
 
 
 def _open_top_warning(top: OpenTop, finer_possible: bool) -> RuleWarning:

@@ -92,6 +92,7 @@ from mrfoundry.core.materials import ResolvedMaterial, ScalarProperty, TableProp
 from mrfoundry.core.units import cm3_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import GeneratedMaterialDomain, MaterialDomain
+from mrfoundry.mesh.metal_contents import MetalContents
 from mrfoundry.solid.conditions import (
     DEFAULT_SAFETY_FACTOR,
     Convection,
@@ -325,7 +326,7 @@ def simulate_solidification(
     reports = dict(zip(observer_names, finished, strict=True))
 
     warnings = [*_domain_warnings(domain), *observed.input_warnings]
-    warnings += _box_warnings(run, initial, _heat_per_cooling_area_j_per_m2(grid, setup))
+    warnings += _box_warnings(run, initial, _heat_per_cooling_area_j_per_m2(grid, setup, contents))
     warnings += _stopped_warnings(run)
     if run.is_solid:
         last_solid_s = float(np.nanmax(run.solidus.time_s))
@@ -665,11 +666,7 @@ class _Run:
     @property
     def unfinished_volume_m3(self) -> float:
         """Volume of the metal cells that are not fully solid now."""
-        left = ~self.solidus.reached
-        contents = self._problem.metal_contents
-        if contents is None:
-            return float(np.count_nonzero(left)) * self._problem.cell_volume_m3
-        return float(np.sum(contents.at(self.metal_cells[left]))) * self._problem.cell_volume_m3
+        return self._problem.volume_of_m3(self.metal_cells[~self.solidus.reached])
 
     def execute(self, stop_requested: Callable[[], bool] | None) -> None:
         """Take the steps up to the end time, or until all metal is solid or the caller stops."""
@@ -854,16 +851,20 @@ class _Run:
         flat = state.enthalpy_j_per_m3.reshape(-1)
         initial = self._setup.initial_enthalpy_j_per_m3
         changes: list[float] = []
-        contents = self._problem.metal_contents
         for number, cells in self._problem.cells_of.items():
             change = flat[cells]
             change -= initial[number]  # in place: this is the peak of the memory of a run
-            if contents is not None:
-                # A sum of the difference: the full cells keep every bit.
-                own = contents.at(cells) - 1.0
-                changes.append(float(np.sum(change * own)))
             changes.append(float(np.sum(change)))
             del change  # before the next material takes its own
+        contents = self._problem.metal_contents
+        if contents is not None:  # only the difference, so the full cells keep every bit
+            starts = np.zeros(int(self._problem.material_ids.max()) + 1)
+            for number, value in initial.items():
+                if number < starts.size:
+                    starts[number] = value
+            change = flat[contents.cells]
+            change -= starts[self._problem.material_ids.reshape(-1)[contents.cells]]
+            changes.append(float(np.sum(change * (contents.contents - 1.0))))
         return math.fsum(changes) * self._problem.cell_volume_m3
 
     def on_grid(self, metal_values: FloatArray) -> FloatArray:
@@ -960,7 +961,9 @@ def _mold_end(
     return side if isinstance(condition, Convection) else None
 
 
-def _heat_per_cooling_area_j_per_m2(domain: MaterialDomain, setup: RunSetup) -> float:
+def _heat_per_cooling_area_j_per_m2(
+    domain: MaterialDomain, setup: RunSetup, contents: MetalContents | None = None
+) -> float:
     """What the metal gives off until it is solid, per area of its faces toward the mold; infinite
     without such faces, so that no heat through the mold counts then."""
     solid = setup.metal_table.fully_solid_enthalpy_j_per_m3
@@ -970,8 +973,12 @@ def _heat_per_cooling_area_j_per_m2(domain: MaterialDomain, setup: RunSetup) -> 
     area_m2 = math.fsum(
         domain.face_area_m2(one.material_id, other.material_id) for one in metal for other in mold
     )
+    extra = np.zeros(max(domain.table.metal_ids) + 1)
+    if contents is not None:
+        numbers = domain.material_ids.reshape(-1)[contents.cells]
+        extra = contents.sums(numbers, extra.size)
     heat_j = domain.cell_volume_m3 * math.fsum(
-        domain.cells_of(entry.material_id)
+        (domain.cells_of(entry.material_id) + float(extra[entry.material_id]))
         * (setup.initial_enthalpy_j_per_m3[entry.material_id] - solid)
         for entry in metal
         if domain.cells_of(entry.material_id)

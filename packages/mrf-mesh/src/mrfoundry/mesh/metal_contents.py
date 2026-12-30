@@ -14,6 +14,15 @@ to them, in equal parts: across a face, else across an edge, else across a corne
 together are the metal of the bodies. Metal with no metal cell around it, in a part thinner than a
 voxel, has no place to go: :attr:`MetalContents.without_cell_m3`, with a warning.
 
+The metal between two walls less than a voxel apart goes to the cells on both sides, whichever wall
+it belongs to: the sum is right, the share of each wall is not.
+
+Where the surfaces of two overlapping bodies pass through one cell, their fractions leave the
+fraction of the union open (:mod:`mrfoundry.mesh.volume_fractions`). Such a cell counts as a whole
+voxel, like in :mod:`mrfoundry.mesh.volume_attribution`: full if it is metal, else empty.
+:attr:`MetalContents.undecided_m3` is the largest error that this can make. Issue #1070 brings a
+better value.
+
 Where bodies overlap, metal counts before chills, sleeves and sand, as in the domain. Only metal
 gets contents: the cells of chills and sleeves stay full.
 
@@ -81,6 +90,8 @@ class MetalContents:
         contents: their metal, in cell volumes; above 0.
         without_cell_m3: metal of the bodies with no metal cell around it.
         added_m3: metal added to nearly empty cells for the time step.
+        undecided_m3: how far the metal can be off where the surfaces of overlapping bodies pass
+            through one cell.
     """
 
     shape: tuple[int, int, int]
@@ -88,6 +99,7 @@ class MetalContents:
     contents: FloatArray
     without_cell_m3: float = 0.0
     added_m3: float = 0.0
+    undecided_m3: float = 0.0
 
     def __post_init__(self) -> None:
         cells, contents = self.cells, self.contents
@@ -119,6 +131,13 @@ class MetalContents:
             result[found] = self.contents[place[found]]
         return result
 
+    def sums(self, labels: NDArray[np.integer[Any]], count: int) -> FloatArray:
+        """What to add to the number of cells of each of ``count`` labels for their content.
+
+        ``labels`` holds the label of every one of :attr:`cells`.
+        """
+        return np.bincount(labels, weights=self.contents - 1.0, minlength=count).astype(np.float64)
+
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable summary."""
         return {
@@ -129,6 +148,7 @@ class MetalContents:
             "largest": float(self.contents.max(initial=1.0)),
             "without_cell_m3": self.without_cell_m3,
             "added_m3": self.added_m3,
+            "undecided_m3": self.undecided_m3,
         }
 
 
@@ -141,8 +161,9 @@ def metal_contents(
     box_low: tuple[int, int, int],
     shape: tuple[int, int, int],
     min_step_share: float = MIN_STEP_SHARE,
-) -> MetalContents:
-    """The contents of the metal cells (module docstring).
+) -> MetalContents | None:
+    """The contents of the metal cells (module docstring), or ``None`` where a body encloses a part
+    of the grid twice or inside out: its fractions mean nothing.
 
     Args:
         around_metal: material IDs of a box with all metal cells, one layer around them and the
@@ -161,10 +182,20 @@ def metal_contents(
     given_metal: list[FloatArray] = []
     own_cells: list[IndexArray] = []
     own_metal: list[FloatArray] = []
+    undecided = 0.0
     for tile in cut_cell_fraction_tiles(surface.triangles_m, box, shells, overlapping):
+        if tile.result.count_out_of_range:
+            return None
         fractions = tile.result.fractions
         along_x, along_y = tile.columns
         is_metal = grid.metal[along_x, along_y]
+        open_cells = tile.result.undetermined_cells
+        if len(open_cells):
+            fractions = fractions.copy()
+            low, high = fractions.flat[open_cells], tile.result.undetermined_upper
+            full = is_metal.reshape(-1)[open_cells]
+            fractions.flat[open_cells] = full.astype(np.float64)
+            undecided += float(np.sum(np.where(full, 1.0 - low, high)))
         for cell_list, metal_list, wanted in (
             (own_cells, own_metal, is_metal & (fractions != 1.0)),
             (given_cells, given_metal, ~is_metal & (fractions > 0.0)),
@@ -190,6 +221,7 @@ def metal_contents(
         contents[changed],
         without_cell_m3=left * cell_m3,
         added_m3=added * cell_m3,
+        undecided_m3=undecided * cell_m3,
     )
 
 
