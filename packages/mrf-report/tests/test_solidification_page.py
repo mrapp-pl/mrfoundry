@@ -346,6 +346,29 @@ def test_a_run_that_ended_too_early_says_so_everywhere(
     assert "can still melt again later" not in render_solidification_section(*simple)
 
 
+def test_a_casting_that_is_solid_before_its_riser_does_not_make_all_metal_solid(
+    full: tuple[SolidificationInputs, SolidificationRun],
+) -> None:
+    casting_s, riser_s = (body.last_solidification_time_s for body in full[1].bodies)
+    assert casting_s is not None
+    assert riser_s is not None
+    settings = RunSettings(end_time_s=(casting_s + riser_s) / 2)
+    inputs = _inputs(**_assembly(), settings=settings)
+    run = run_solidification(CUBE, inputs, now=NOW)
+    casting, riser = run.bodies
+    assert casting.last_solidification_time_s is not None
+    assert riser.last_solidification_time_s is None
+    out = render_solidification_section(inputs, run)
+    unknown = "not known: not all of it was solid at the end of the run"
+    assert _row(out, "All metal solid at the end of the run") == [
+        "no: the run ended before all metal was solid"
+    ]
+    assert _row(out, "Last metal solid after") == [unknown]
+    assert _row(out, "Last place to freeze") == [unknown]
+    assert _rows(out, "casting")[0][2] == f"{casting.last_solidification_time_s:.6g} s"
+    assert _rows(out, "feeder")[0][2] == unknown
+
+
 def test_a_stopped_run_says_so() -> None:
     inputs = _inputs()
     run = run_solidification(CUBE, inputs, stop_requested=lambda: True, now=NOW)
@@ -485,14 +508,18 @@ def test_a_thermocouple_has_its_highest_and_its_last_temperature(
     # The highest and the lowest value are inside the curve, so that neither end can pass for them.
     curve = record.temperature_k.copy()
     curve[1], curve[2] = 1010.5, 290.0
-    changed = dataclasses.replace(record, temperature_k=curve)
+    changed = dataclasses.replace(record, temperature_k=curve, interpolated=False)
     run = dataclasses.replace(run, result=dataclasses.replace(run.result, thermocouples=(changed,)))
     last_k = float(curve[-1])
     assert last_k < 1000.0
     out = render_solidification_section(inputs, run)
     headers = _row(out, "Thermocouple")
     assert headers[3:] == ["Highest temperature", "Temperature at the end of the run"]
-    assert _row(out, "middle")[3:] == ["737.35 degC", f"{last_k - 273.15:.6g} degC"]
+    assert _row(out, "middle")[2:] == [
+        "from whole voxels, because another material is near",
+        "737.35 degC",
+        f"{last_k - 273.15:.6g} degC",
+    ]
     assert 'data-si="1010.5 K"' in out
     assert f'data-si="{last_k!r} K"' in out
 
@@ -608,7 +635,11 @@ def test_every_input_is_shown_with_its_source(
     assert _row(out, "open metal surfaces")[1] == (
         f"coefficient: Fake air 2000; temperature: {GIVEN}"
     )
-    assert _row(out, "middle")[:2] == ["x 1 mm, y 2 mm, z 3 mm", ALLOY]
+    assert _row(out, "mold beside the shaft above an open top") == [
+        "not given: no heat passes",
+        "the default of the program",
+    ]
+    assert _row(out, "middle")[:3] == ["x 1 mm, y 2 mm, z 3 mm", ALLOY, "between voxel centers"]
 
 
 def test_an_input_that_was_not_given_is_named(
@@ -627,6 +658,7 @@ def test_an_input_that_was_not_given_is_named(
         assert _row(out, label)[0].startswith("not "), label
     assert "No thermocouple was given." in out
     assert _row(out, "open metal surfaces")[0] == "not given"
+    assert _rows(out, "mold beside the shaft above an open top") == []
     assert "besides the casting are not known" not in out
 
 
@@ -786,8 +818,8 @@ def test_a_cut_casting_is_named_and_the_settings_are_shown(
     out = render_solidification_section(inputs, run)
     whole = render_solidification_section(*simple)
     for note in (
-        "the volumes are those of the part",
-        "the size and the volumes are those of the part",
+        "plane of symmetry: the volumes are those of the part",
+        "plane of symmetry: the size and the volumes are those of the part",
     ):
         assert note in out
         assert note not in whole
@@ -890,9 +922,30 @@ def test_the_grid_and_the_time_step_are_those_of_the_run(
         f"{step.time_step_s:.6g} s; the last one can be shorter",
     ]
     assert f'data-si="{step.limit_s!r} s"' in out
+    assert _row(out, "Time step over the step limit") == [f"{step.safety_factor:.6g}"]
     assert _row(out, "Steps taken") == [str(step.step_count)]
     for sentence in run.result.assumptions:
         assert html.escape(sentence, quote=True) in out
+
+
+def test_an_estimated_wall_has_its_uncertainty(
+    simple: tuple[SolidificationInputs, SolidificationRun],
+) -> None:
+    inputs, run = simple
+    for uncertainty_m, shown in (
+        (0.002, "40.0 mm \N{PLUS-MINUS SIGN} 2.0 mm (estimated)"),
+        (None, "40 mm (estimated, uncertainty not known)"),
+    ):
+        generation = {
+            **run.provenance["grid"]["generation"],
+            "thinnest_wall_m": 0.04,
+            "thinnest_wall_source": "estimated",
+            "thinnest_wall_uncertainty_m": uncertainty_m,
+        }
+        provenance = {**run.provenance, "grid": {"generation": generation}}
+        out = render_solidification_section(inputs, dataclasses.replace(run, provenance=provenance))
+        assert _row(out, "Thinnest wall of the casting") == [shown]
+        assert ('data-si="0.002 m"' in out) == (uncertainty_m is not None)
 
 
 def test_a_wall_that_was_not_found_and_a_step_without_a_limit_are_named(
@@ -918,6 +971,7 @@ def test_a_wall_that_was_not_found_and_a_step_without_a_limit_are_named(
     assert _row(out, "Voxels across the thinnest wall") == ["not known"]
     assert _row(out, "Metal voxels") == ["not known"]
     assert _row(out, "Step limit") == ["none: no heat can flow"]
+    assert _row(out, "Time step over the step limit") == ["not applicable"]
     assert _row(out, "Material that sets the step limit") == ["none"]
     assert "inf s" not in out
 
@@ -928,7 +982,7 @@ def test_a_wall_that_was_not_found_and_a_step_without_a_limit_are_named(
         ({"alloy_id": "other"}, "alloy_id"),
         ({"sand_material": "other"}, "sand_material"),
         ({"sand_thickness_m": 0.03}, "sand_thickness_m"),
-        ({"pour_temperature_k": SourcedValue(1001.0, ())}, "pour_temperature_k"),
+        ({"pour_temperature_k": SourcedValue(1001.0, ("FakePour2000",))}, "pour_temperature_k"),
         ({"mold_temperature_k": None}, "mold_temperature_k"),
         ({"spacing_m": None}, "spacing_m"),
         ({"materials": None}, "materials"),
@@ -1027,6 +1081,9 @@ def test_a_model_file_that_nobody_knows_is_named_as_not_known(
     )
     assert _row(page, "Model file SHA-256") == ["a" * 64]
     assert _row(page, "Input length unit") == ["cm (scale to meters 0.01 m per original unit)"]
+    for assumed, words in ((True, "cm, assumed"), (False, "cm")):
+        page = _page(*simple, model_length_unit="cm", model_unit_assumed=assumed)
+        assert _row(page, "Input length unit") == [f"{words} (scale to meters not known)"]
 
 
 def test_hostile_text_is_escaped() -> None:
