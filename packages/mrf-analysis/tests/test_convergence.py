@@ -3,7 +3,8 @@
 The largest value at a voxel center never exceeds the radius of the largest sphere inside the
 surface mesh and lies up to half a voxel diagonal below it, depending on where the voxel centers
 fall. The radius of the analysis is searched between them and is exact on every grid, so ADR 0015
-states the criterion for it (issue #1068). The volume is counted in whole voxels.
+states the criterion for it (issue #1068). The volume is summed from
+the part of every voxel that is metal and is exact as well.
 """
 
 import functools
@@ -17,6 +18,7 @@ import trimesh
 
 from mrfoundry.analysis import convergence, distance_analysis
 from mrfoundry.analysis.convergence import (
+    VOLUME_COUNTED_QUANTITY,
     ZERO_ERROR_RTOL,
     ConvergenceQuantity,
     convergence_study,
@@ -66,7 +68,7 @@ def test_h_and_h_over_2_on_t0(case: tuple[t0.T0Solid, Alignment], spacing_m: flo
         spacing_m,
         alignment=alignment,
         reference_max_distance_m=radius_m,
-        reference_volume_m3=solid.volume_m3,
+        reference_volume_m3=solid.mesh.volume_m3,
     )
     largest, volume = study.max_distance, study.volume
     assert largest.reference_kind == "given"
@@ -86,9 +88,13 @@ def test_h_and_h_over_2_on_t0(case: tuple[t0.T0Solid, Alignment], spacing_m: flo
     assert largest.fine_error_is_zero
     assert largest.error_decreased is True
     assert largest.observed_order is None
-    # The voxel volume: exact for boxes on voxel faces, otherwise strictly smaller.
+    # The volume is that of the surface mesh on both grids, up to rounding.
+    assert volume.coarse_error <= 1e-12
+    assert volume.fine_error is not None
+    assert volume.fine_error <= 1e-12
     assert volume.error_decreased is True
-    # The volume stays within one voxel layer over the surface at both spacings.
+    assert study.comparison_warnings == ()
+    # Counted in whole voxels it is within one voxel layer over the surface.
     for analysis in (study.coarse, study.fine):
         h = analysis.grid.max_spacing_m
         assert abs(analysis.grid.volume_m3 - solid.volume_m3) <= solid.area_m2 * h
@@ -105,7 +111,7 @@ def test_comparison_with_the_finer_grid() -> None:
         assert quantity.observed_order is None
         assert quantity.coarse_error == pytest.approx(quantity.relative_change)
     assert study.volume.relative_change == pytest.approx(
-        abs(study.coarse.grid.volume_m3 - study.fine.grid.volume_m3) / study.fine.grid.volume_m3
+        abs(study.volume.coarse - study.volume.fine) / study.volume.fine, abs=1e-15
     )
 
 
@@ -346,6 +352,26 @@ def test_a_radius_with_a_wide_bound_is_not_counted_as_exact(
         assert analysis.inscribed is not None
         assert analysis.inscribed.warnings
         assert rtol <= 1e-6
+
+
+def test_the_volume_is_counted_where_the_fractions_are_not_known() -> None:
+    # Two overlapping cylinders whose surfaces pass through the same voxels (issue #1070).
+    first = trimesh.creation.cylinder(radius=0.02, height=0.08, sections=32)
+    second = trimesh.creation.cylinder(radius=0.02, height=0.08, sections=32)
+    second.vertices = second.vertices[:, [1, 2, 0]]  # lying
+    crossed = SurfaceMesh.from_arrays(
+        np.vstack((first.vertices, second.vertices)),
+        np.vstack((first.faces, second.faces + len(first.vertices))),
+    )
+    study = convergence_study(crossed, 0.004)
+    assert study.volume.coarse == study.coarse.grid.volume_m3
+    assert study.volume.fine == study.fine.grid.volume_m3
+    assert VOLUME_COUNTED_QUANTITY in [w.quantity for w in study.comparison_warnings]
+    assert study.to_provenance()["warnings"]
+    # Not a warning for a caller that asked for the count.
+    asked = convergence_study(crossed, 0.004, volume_fractions=False)
+    assert VOLUME_COUNTED_QUANTITY not in [w.quantity for w in asked.warnings]
+    assert asked.volume == study.volume
 
 
 def test_the_volume_of_boxes_on_voxel_faces_is_exact() -> None:

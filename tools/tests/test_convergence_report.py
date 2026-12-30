@@ -35,9 +35,9 @@ def test_t0_report_prints_markdown_tables(
     assert status == 0
     text = capsys.readouterr().out
     assert "### Radius of the largest inscribed sphere" in text
-    assert "### Voxel volume" in text
+    assert "### Volume" in text
     assert "### Resolution and timing" in text
-    assert "| T0 cube | 7.692 | 4 | analytic | 50 | 50 | 50 |" in text
+    assert "| T0 cube | 7.692 | 4 | surface mesh | 50 | 50 | 50 |" in text
     # The 20 mm plate at h = 8 mm has fewer than 4 voxels across: the warning is shown.
     plate_h = next(line for line in text.splitlines() if line.startswith("| T0 plate | h |"))
     assert "at least 4 are needed" in plate_h
@@ -144,8 +144,8 @@ def test_check_passes_when_both_grids_are_exact(capsys: pytest.CaptureFixture[st
     assert tool.main(["--t0-solids", "cube", "plate", "--voxel-mm", "5", "--check"]) == 0
     captured = capsys.readouterr()
     assert "error did not decrease" not in captured.err
-    assert "| T0 cube | 4.762 | 2.439 | analytic | 50 | 50 | 50 |" in captured.out
-    assert "| analytic | 10 | 10 | 10 |" in captured.out
+    assert "| T0 cube | 4.762 | 2.439 | surface mesh | 50 | 50 | 50 |" in captured.out
+    assert "| surface mesh | 10 | 10 | 10 |" in captured.out
     assert "**no**" not in captured.out
 
 

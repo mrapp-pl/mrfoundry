@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
 from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
-from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
+from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY, VOLUME_COUNTED_QUANTITY
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_ACROSS_GAP_QUANTITY,
@@ -1300,6 +1300,11 @@ class FieldPanel(QDockWidget):
                 "the difference between the grids comes from that and not from the voxel size. "
                 "Use a voxel spacing at which neither grid warns that the distances can be too "
                 "large."
+            )
+        if warning.quantity == VOLUME_COUNTED_QUANTITY:
+            return self.tr(
+                "The volume at h and h/2 is counted in whole voxels, so its error depends on where "
+                "the faces lie between the voxels and need not decrease."
             )
         if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
             text = self.tr(

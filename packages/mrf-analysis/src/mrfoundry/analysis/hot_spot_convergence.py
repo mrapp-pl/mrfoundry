@@ -1291,7 +1291,9 @@ def hot_spot_convergence(
         alignment=alignment,
         min_voxels_across_wall=min_voxels_across_wall,
         parallel=parallel,
-        search_radius=False,  # hot spots come from the values at the voxel centers
+        # Hot spots come from the values at the voxel centers alone.
+        search_radius=False,
+        volume_fractions=False,
         check_cancelled=check_cancelled,
     )
     if check_cancelled is not None:

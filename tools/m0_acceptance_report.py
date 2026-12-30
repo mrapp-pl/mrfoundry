@@ -118,16 +118,7 @@ STL_RTOL = 1e-6
 """Relative tolerance of the volume and the bounds of an STL round trip: binary STL stores
 single-precision coordinates. A numerical tolerance, not a physical constant."""
 
-PENDING_DECISIONS: dict[tuple[str, str], str] = {
-    ("5-default", "sphere"): (
-        "issue #91 (pending decision, default placement): the error of the voxel volume, small at "
-        "h by cancellation, is larger at h/2"
-    ),
-    ("5-default", "x_junction"): (
-        "issue #91 (pending decision, default placement): the inner wall faces are off the "
-        "voxel faces at h and h/2, so the error of the voxel volume is the same on both grids"
-    ),
-}
+PENDING_DECISIONS: dict[tuple[str, str], str] = {}
 """Known gaps, keyed by (criterion, T0 solid): they wait for a decision of the owner or for the
 issue named in the reason, and are strict xfails in the test suite. A gap that passes is a
 failure, so this list cannot go stale."""
@@ -518,7 +509,7 @@ def _convergence_check(criterion: str, case: T0Case, study: ConvergenceStudy) ->
         measured=(
             f"h = {_mm(edt.coarse_spacing_m)}: {describe('max', edt)}; {describe('V', volume)}"
         ),
-        required="error of the maximum and of the voxel volume decreases from h to h/2",
+        required="error of the maximum and of the volume decreases from h to h/2",
         details={
             "coarse_s": study.coarse.total_time_s,
             "fine_s": study.fine.total_time_s,

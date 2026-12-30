@@ -191,18 +191,19 @@ def test_every_pending_decision_names_a_known_check_and_solid() -> None:
         assert name in tool.T0_NAMES
 
 
-@pytest.mark.parametrize("name", [n for c, n in tool.PENDING_DECISIONS if c == "5-default"])
-def test_the_radius_converges_where_only_the_volume_is_pending(name: str) -> None:
-    """A gap of the counted volume must not hide a radius that stops converging."""
-    measured = tool.check_convergence_default(name).measured
-    assert measured.split("; V ")[0].endswith("(decreased)"), measured
+def test_no_criterion_waits_for_a_decision() -> None:
+    """The gaps of issue #91 are closed: the radius is searched between the voxel centers and the
+    volume is summed from the volume fractions (ADR 0015)."""
+    assert tool.PENDING_DECISIONS == {}
 
 
-def test_every_default_path_convergence_gap_cites_issue_91() -> None:
-    """Criterion 5 on the default grid is tracked in issue #91."""
-    reasons = {n: r for (c, n), r in tool.PENDING_DECISIONS.items() if c == "5-default"}
-    assert sorted(reasons) == ["sphere", "x_junction"]
-    assert all("issue #91" in reason for reason in reasons.values())
+@pytest.mark.parametrize("name", tool.T0_NAMES)
+def test_the_volume_is_that_of_the_mesh_on_both_default_grids(name: str) -> None:
+    volume = tool.default_study(name).volume
+    assert volume.reference == tool.t0_case(name).solid.mesh.volume_m3
+    assert volume.coarse_error <= 1e-12
+    assert volume.fine_error is not None
+    assert volume.fine_error <= 1e-12
 
 
 @pytest.mark.parametrize("name", tool.T0_NAMES)
@@ -230,9 +231,16 @@ def test_the_radius_is_that_of_the_mesh_on_both_default_grids(name: str) -> None
         (None, False, "MEASURED", False),
     ],
 )
-def test_status_of_a_check(passed: bool | None, pending: bool, status: str, failure: bool) -> None:
-    criterion, case = next(iter(tool.PENDING_DECISIONS)) if pending else ("3", "cube")
-    check = tool.Check(criterion=criterion, case=case, passed=passed, measured="", required="")
+def test_status_of_a_check(
+    monkeypatch: pytest.MonkeyPatch,
+    passed: bool | None,
+    pending: bool,
+    status: str,
+    failure: bool,
+) -> None:
+    if pending:
+        monkeypatch.setitem(tool.PENDING_DECISIONS, ("3", "cube"), "issue #1: a gap")
+    check = tool.Check(criterion="3", case="cube", passed=passed, measured="", required="")
     assert check.status is tool.Status[status]
     assert check.is_failure is failure
 
@@ -246,18 +254,21 @@ def _fake_check(criterion: str, case: str, passed: bool | None) -> Callable[...,
 
 
 def test_report_lists_pending_decisions_and_exits_zero(
-    capsys: pytest.CaptureFixture[str], tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
+    gap = ("5-default", "x_junction")
+    monkeypatch.setitem(tool.PENDING_DECISIONS, gap, "issue #1: a gap")
+    monkeypatch.setattr(tool, "check_convergence_default", _fake_check(*gap, False))
     out = tmp_path / "m0.md"
-    status = tool.main(["--solids", "cube", "x_junction", "--out", str(out)])
+    status = tool.main(["--solids", "x_junction", "--out", str(out)])
     text = capsys.readouterr().out
     assert status == 0
     assert out.read_text(encoding="utf-8").strip() in text
     assert "| criterion | T0 solid | status | measured | required |" in text
     assert "| 5 convergence h vs h/2 (default path) | x_junction | pending decision |" in text
-    assert "| 2 max distance = r +- 0.001 voxel | cube | pass |" in text
+    assert "| 2 max distance = r +- 0.001 voxel | x_junction | pass |" in text
     assert "### Pending decisions" in text
-    assert "issue #91" in text
+    assert "issue #1: a gap" in text
     assert "### Analysis time" in text
     assert "FAIL" not in text
 

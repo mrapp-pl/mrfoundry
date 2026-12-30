@@ -8,7 +8,8 @@ Usage::
 For every input the tool runs :func:`mrfoundry.analysis.convergence.convergence_study` at
 the voxel spacing h (``--voxel-mm``) and h/2 and prints Markdown tables:
 
-* the radius of the largest sphere inside the casting and the voxel volume at h and h/2, their
+* the radius of the largest sphere inside the casting and the volume at h and h/2, summed from
+  the part of every voxel that is metal, their
   relative errors against the reference, the observed order of convergence and whether the error
   decreased;
 * per grid: shape, voxels inside, the thinnest wall in millimeters and in voxels (the one
@@ -20,10 +21,10 @@ Inputs:
 
 * ``--t0`` (the default when no mesh file is given): the generated T0 solids with a
   characteristic size ``--t0-size-mm`` and a wall ``--t0-wall-mm``. The references are the
-  radius of the largest sphere inside the surface mesh, in closed form (ADR 0015), and the
-  analytic volume. The grids are placed with the flat faces on voxel
+  radius of the largest sphere inside the surface mesh, in closed form, and the volume it
+  encloses (ADR 0015). The grids are placed with the flat faces on voxel
   faces and the symmetry planes through the center of the inscribed sphere on voxel
-  centers, the controlled placement under which the error is expected to decrease.
+  centers, the controlled placement of ADR 0007.
   ``--t0-solids``, ``--t0-size-mm`` and ``--t0-wall-mm`` imply ``--t0`` only when no mesh
   file is given. Given together with a mesh file but without ``--t0`` they are a usage
   error (exit code 2), so they never go unused without notice.
@@ -109,7 +110,7 @@ def _centered(**planes: float) -> Any:
 
 
 def t0_cases(names: Sequence[str], size_m: float, wall_m: float) -> list[Case]:
-    """T0 solids with analytic references and their symmetric grid placement."""
+    """T0 solids with the references of their surface mesh and their symmetric grid placement."""
     from mrfoundry.geometry import t0
 
     if wall_m >= size_m:
@@ -135,8 +136,8 @@ def t0_cases(names: Sequence[str], size_m: float, wall_m: float) -> list[Case]:
                 mesh=solid.mesh,
                 alignment=_centered(**planes),
                 reference_max_distance_m=solid.mesh_inscribed_radius_m,
-                reference_volume_m3=solid.volume_m3,
-                reference_label="analytic",
+                reference_volume_m3=solid.mesh.volume_m3,
+                reference_label="surface mesh",
             )
         )
     return cases
@@ -250,7 +251,7 @@ def format_report(results: Sequence[tuple[Case, Any]]) -> str:
         "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     volume_lines = [
-        "### Voxel volume",
+        "### Volume",
         "",
         "| case | h [mm] | h/2 [mm] | reference | V at h [cm^3] | V at h/2 [cm^3] "
         "| reference [cm^3] | error at h | error at h/2 | change | order | error decreased |",

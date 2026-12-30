@@ -1283,6 +1283,10 @@
         <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega, że odległości mogą być za duże.</translation>
     </message>
     <message>
+        <source>The volume at h and h/2 is counted in whole voxels, so its error depends on where the faces lie between the voxels and need not decrease.</source>
+        <translation>Objętość przy h i h/2 jest liczona w całych wokselach, więc jej błąd zależy od położenia ścian między wokselami i nie musi maleć.</translation>
+    </message>
+    <message>
         <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable.</source>
         <translation>{share} % powierzchni leży na przekrojach, w poprzek których jest mniej wokseli niż wymagane, więc pole odległości w nich i szacunek najcieńszej ścianki są niepewne.</translation>
     </message>

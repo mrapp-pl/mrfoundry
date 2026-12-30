@@ -62,7 +62,7 @@ wall of 20 mm.
 | 2 | Maximum distance = inscribed sphere radius ± 0.001 voxel | `mrfoundry.workflow.analyze_casting_model` on the default grid; the maximum distance (the radius of the largest sphere, searched between the voxel centers) is compared with the closed-form radius for the surface mesh (ADR 0015, test 1b). |
 | 3 | Modulus after conversion matches V/A | The whole-casting modulus of the same analysis against V/A of the meshed solid, with the criterion of `packages/mrf-analysis/tests/test_modulus.py`: within 8 % and within one voxel edge, without warnings. |
 | 4 | 4 to 8 voxels across the wall | On the default grid the true thinnest wall and the generator's estimate must both span 4 to 8 voxels, the estimate must lie within its stated uncertainty of the true wall, and there must be no resolution warning. A grid with 3 voxels across the wall must give the resolution warning (rule 11). |
-| 5 | Convergence h vs h/2 | `mrfoundry.analysis.convergence.convergence_study` with the inscribed radius and the volume of the meshed solid as references; the error of both must decrease from h to h/2. An error of the radius within 0.001 voxel counts as zero. Checked on the default path (h = the automatic spacing, default alignment) and with the controlled placement of ADR 0007 (symmetry planes through voxel centers) at h = 5 mm, as in the nightly convergence report. |
+| 5 | Convergence h vs h/2 | `mrfoundry.analysis.convergence.convergence_study` with the inscribed radius and the volume of the meshed solid as references; the error of both must decrease from h to h/2. An error of the radius within 0.001 voxel counts as zero, and so does one of the volume within the float64 rounding (1e-9 of the volume). Checked on the default path (h = the automatic spacing, default alignment) and with the controlled placement of ADR 0007 (symmetry planes through voxel centers) at h = 5 mm, as in the nightly convergence report. |
 | 6 | Analysis time | Wall-clock time of the import and of each analysis stage (grid generation, distance field, search for the largest sphere, modulus) on the default path. M0 sets no limit, so this row is only measured. |
 
 ### Measured rows and margins
@@ -95,21 +95,19 @@ tolerance, a negative one outside.
 - `FAIL (unexpected pass)`: a listed gap now passes; remove it from `PENDING_DECISIONS`.
 - `measured`: the analysis time and the measured rows above; never a failure.
 
-The known gaps at the time of writing:
+There is no known gap at the time of writing.
 
-- Criterion 5 on the default path, sphere and X junction (issue #91, the default grid placement or
-  the scope of the criterion is pending a decision): only the volume counted in whole voxels does
-  not converge. On the sphere its error is small at h by cancellation (0.12 %) and larger at h/2
-  (2.67 %). The default bounding-box alignment keeps the inner wall faces of the X junction off the
-  voxel faces at h and at h/2, so its error stays the same (6.29 %). The modulus does not use this
-  volume.
+The distance field has one value per voxel center, and the largest of them is up to half a voxel
+diagonal below the radius of the largest sphere. Since issue #1068 the analysis searches between the
+voxel centers and gives the radius for the surface mesh within 0.001 voxel, on any placement of the
+grid. When the search ends early, a warning gives the possible error. The reference is the radius
+for the surface mesh too (ADR 0015): the triangles of the round solids cut into them, so it is
+0.01 % (cylinder) and 0.11 % (sphere) smaller than that of the ideal solid.
 
-The radius has no gap. The distance field has one value per voxel center, and the largest of them is
-up to half a voxel diagonal below the radius of the largest sphere. Since issue #1068 the analysis
-searches between the voxel centers and gives the radius for the surface mesh within 0.001 voxel, on
-any placement of the grid. When the search ends early, a warning gives the possible error. The reference is the radius for the surface mesh too (ADR 0015): the
-triangles of the round solids cut into them, so it is 0.01 % (cylinder) and 0.11 % (sphere) smaller
-than that of the ideal solid.
+The volume of criterion 5 is summed from the part of every voxel that is metal (ADR 0015), as for
+the modulus, and equals that of the surface mesh up to float64 rounding (below 1e-14) on every grid.
+Counted in whole voxels it did not converge on the default path for the sphere (0.12 % at h, 2.67 %
+at h/2) and the X junction (6.29 % on both), which was the gap of issue #91.
 
 ## Updating the suite
 
