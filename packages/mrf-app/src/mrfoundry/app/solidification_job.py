@@ -426,7 +426,9 @@ def _run_job(
     run = prepared.run(report_stage=report, report_progress=report, stop_requested=end.poll)
     # This job has read the models of the bodies, so the run does not know their warnings.
     run = replace(run, warnings=(*read.bodies.warnings, *run.warnings))
-    sheet = make_solidification_sheet(read.project, inputs, run)
+    sheet = make_solidification_sheet(
+        read.project, inputs, run, model_volume_m3=prepared.model_volume_m3
+    )
     outcome = SolidificationOutcome(
         solidification_rows(run, decimal_point),
         run.warnings,

@@ -343,28 +343,34 @@ page = render_solidification_page(
     build_commit=build_commit,
     app_version=app_version,
     model_unit_assumed=False,
+    model_volume_m3=prepared.model_volume_m3,  # of the PreparedSolidification; None: not known
 )
 ```
 
 - It has the styles of the report, with no script and nothing from the network. `for_print=True`
   gives the variant for a PDF, with the exact SI values in the text.
 - It shows every warning, the result (whether all metal was solid at the end, whether the run was
-  stopped, the time of the last solid of each body, the last place to freeze), the inputs and the
+  stopped, the time of the last solid of each body, the last place to freeze, each riser that was
+  solid before the casting), the size and the volume of the casting on the voxel grid with the
+  volume of the model and the difference in percent, the highest temperature of each thermocouple
+  and the one at the end of the run, the size of the models of the other bodies, the inputs and the
   values of the materials with their sources, the grid, the time step, the assumptions of the model,
   the model file with its SHA-256 and length unit, and the build. It says that the results have not
   been compared with measured castings.
-- Nothing is recomputed. Lengths are in millimeters, volumes in cm3, temperatures in degC and times
-  in seconds, from one minute on also in minutes. The temperatures in the tables of a material stay
-  in K.
+- Nothing is simulated again. A run does not record the volume of the casting model, so the caller
+  passes it; without it the page says that it is not known. Lengths are in millimeters, volumes in
+  cm3, temperatures in degC and times in seconds, from one minute on also in minutes. The
+  temperatures in the tables of a material stay in K.
 - A value without a source reads `TODO(source)`. What is not known is named as not known, for example
   the last place to freeze when not all metal was solid, or the model file of a run that was made
   from a surface mesh.
 - A run does not know the warnings of reading the models of the risers, chills and other bodies. Put
   them into `run.warnings` first, as `mrf solidify` does.
 - Inputs that contradict the record of the run are refused. The surfaces of the bodies and the values
-  of the materials are not compared: the page shows those that the run recorded.
-- For a casting that is cut at a plane of symmetry, the page says that the volumes are those of the
-  part that was simulated.
+  of the materials are not compared: the page shows those that the run recorded, and the sizes of the
+  models of the other bodies from the inputs.
+- For a casting that is cut at a plane of symmetry, the page says that the size and the volumes
+  are those of the part that was simulated.
 - The page can name the foundry profile, the project and the bodies. Look at it before you pass it on.
 
 ## PDF (draft)
