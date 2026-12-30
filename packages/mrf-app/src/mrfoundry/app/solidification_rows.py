@@ -215,7 +215,11 @@ class EstimateRows:
 
 @dataclass(frozen=True)
 class ProgressRow:
-    """The display texts of the progress; ``remaining`` is the longest time the run still takes."""
+    """The display texts of the progress.
+
+    ``remaining`` is a projection: the time for all steps that are left, at the mean speed so far.
+    A run that stops when the metal is solid usually ends earlier; one that slows down takes longer.
+    """
 
     time: TimeCell
     end: TimeCell

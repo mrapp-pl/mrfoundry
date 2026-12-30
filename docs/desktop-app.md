@@ -614,7 +614,7 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   [file has them again](#replacing-files) or a save works. This also holds when the same file was chosen through
   another path or a link. A form that shows another file does not change.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
-  but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
+  but is locked: "A calculation is running. Until it has finished, the inputs cannot be changed, and
   this window does not close with unsaved changes."
 - **Closing** the form, the window of the simulation or the main window asks about unsaved changes: "The
   inputs have unsaved changes. Save them?" Cancel keeps all of them open. While a value is missing or

@@ -19,8 +19,9 @@ need both sides:
 - **No unsaved input is lost.** The form of the input file is a child of the dialog, which Qt does
   not ask either, so the main window closes it first (:func:`close_input_form`).
 - **The user is asked about a sheet** that is all that is left of a run, because the results file
-  was not written. The main window asks before it closes (:func:`close_input_form`), before it
-  takes another project (:func:`may_drop_result`) or foundry profile (:func:`may_take_profile`).
+  was not written, or was changed, moved or deleted since. The main window asks before it closes
+  (:func:`close_input_form`), before it takes another project (:func:`may_drop_result`) or foundry
+  profile (:func:`may_take_profile`).
   File > Save as keeps the result (:func:`project_saved_as`).
 - **No analysis is lost** when the dialog finds that the project file is gone or holds another
   casting model: the main window notes it as after its own jobs
