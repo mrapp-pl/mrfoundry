@@ -80,6 +80,44 @@ def test_a_slot_within_one_body_still_asks_for_a_finer_grid() -> None:
     assert CELL_LIMIT_QUANTITY in _messages(generate_voxel_grid(slot, max_cells=MAX_CELLS))
 
 
+def test_a_slot_still_asks_for_a_finer_grid_next_to_a_second_body() -> None:
+    """Both gaps are closed: that of the riser is accepted, that of the slot is not."""
+    points, faces = _union(
+        ((0, 0, 0), (60, 40, 31)), ((0, 0, 31), (10, 40, 31.05)), ((0, 0, 31.05), (60, 40, 60))
+    )
+    riser = _boxes(((10, 5, 60.05), (50, 35, 100)))
+    both = SurfaceMesh.from_arrays(
+        np.concatenate([points, riser.vertices_m]),
+        np.concatenate([faces, np.asarray(riser.faces) + len(points)]),
+    )
+    messages = _messages(generate_voxel_grid(both, max_cells=MAX_CELLS))
+    assert CELL_LIMIT_QUANTITY in messages
+    assert UNRESOLVED_GAP_QUANTITY in messages
+
+
+def test_triangles_without_a_known_material_side_are_searched_to_the_end() -> None:
+    """No search on the mesh can find the hidden plate there, so the gap is not accepted."""
+    hidden = _boxes(((0, 0, 0), (60, 60, 8)), ((0, 0, 8.2), (60, 60, 38.2)))
+    faces = np.array(hidden.faces)
+    faces[13] = faces[13][::-1]
+    generated = generate_voxel_grid(
+        SurfaceMesh.from_arrays(hidden.vertices_m, faces), max_cells=MAX_CELLS
+    )
+    assert CELL_LIMIT_QUANTITY in _messages(generated)
+    assert generated.thinnest_wall_m is None or generated.thinnest_wall_m < 0.010
+
+
+def test_the_located_check_has_the_same_share_of_closed_gaps() -> None:
+    generated = generate_voxel_grid(_with_riser(0.05), max_cells=MAX_CELLS, locate_quality=True)
+    fill, located = generated.fill_check, generated.located_fill_check
+    assert fill is not None
+    assert located is not None
+    assert fill.unresolved_gap_fraction > 0.01
+    assert located.unresolved_gap_fraction == fill.unresolved_gap_fraction
+    assert fill.accepted_gap_fraction == fill.unresolved_gap_fraction
+    assert fill.resolved
+
+
 def _union(*boxes_mm: tuple[Corner, Corner]) -> tuple[np.ndarray, np.ndarray]:
     from mrfoundry.geometry import t0
 
