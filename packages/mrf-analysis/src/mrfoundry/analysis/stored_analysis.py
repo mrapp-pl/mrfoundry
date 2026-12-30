@@ -21,9 +21,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final
 
+from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.modulus import (
     CASTING_NAME,
     CASTING_REGION,
+    MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -44,14 +46,17 @@ from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
 __all__ = [
+    "FIRST_CONTACT_GAP_MODULUS_VERSION",
     "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
     "IMPORT_QUANTITY",
+    "OLDER_CLOSED_GAPS_QUANTITY",
     "OtherSize",
     "grid_of_another_size",
     "predates_grid_checks",
     "predates_triangle_repair",
     "turned_since_stored",
     "with_casting_named",
+    "with_closed_gaps_of_today",
     "without_unturned_triangles",
 ]
 
@@ -61,6 +66,20 @@ from a surface with the triangles turned at import, also where bodies share an e
 version 17 did not turn those) or touch in an STL file (issue #2681; version 20 left some of those
 as they were). A grid of version 17 to 23 whose triangles still cannot be turned is reported as
 well: a new analysis usually gives it the same result, and ends the notice."""
+
+FIRST_CONTACT_GAP_MODULUS_VERSION: Final = "19"
+"""The first modulus method that counts narrow gaps between the bodies of a STEP import as contact
+(issue #2673)."""
+
+OLDER_CLOSED_GAPS_QUANTITY: Final = "modulus_closed_gaps_of_older_method"
+"""Quantity of the warning that takes the place of one of an older modulus method about closed gaps
+(:func:`with_closed_gaps_of_today`). It has no value."""
+
+_OLDER_CLOSED_GAPS_MESSAGE: Final = (
+    "an older modulus method warned of cooling area in closed gaps between bodies of this model; "
+    "gaps no wider than the error of its facets count as contact now, and a new analysis tells "
+    "whether wider ones are left: if the bodies touch there, the modulus is too small"
+)
 
 IMPORT_QUANTITY: Final = "import"
 """Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
@@ -267,6 +286,37 @@ def with_casting_named(stored: Iterable[AnalysisWarning]) -> tuple[AnalysisWarni
         if w.quantity in _CASTING_NAME_QUANTITIES
         else w
         for w in stored
+    )
+
+
+def with_closed_gaps_of_today(
+    stored: Iterable[AnalysisWarning],
+    record: AnalysisRecord | None,
+    found: Iterable[AnalysisWarning],
+) -> tuple[AnalysisWarning, ...]:
+    """``stored`` without the values of an older warning about gaps that count as contact today.
+
+    ``stored`` are the warnings of ``record`` and ``found`` those of the zones that the hot spot
+    step finds on its field. A modulus method before :data:`FIRST_CONTACT_GAP_MODULUS_VERSION`
+    counted every gap as cooling surface, and its warning says that this modulus holds if the gaps
+    are real. The zones have the modulus of today. Where one of them warns that gaps count as
+    contact, the two warnings would contradict each other. The old one can also be about wider
+    gaps, which still count and of which no zone warns, so a warning without its values takes its
+    place. Elsewhere it stays as it is.
+    """
+    warnings = tuple(stored)
+    modulus = None if record is None else record.modulus
+    if modulus is None or not modulus.is_older_than(FIRST_CONTACT_GAP_MODULUS_VERSION):
+        return warnings
+    if not any(w.quantity == MODULUS_CONTACT_GAPS_QUANTITY for w in found):
+        return warnings
+    return tuple(
+        AnalysisWarning(
+            code=w.code, quantity=OLDER_CLOSED_GAPS_QUANTITY, message=_OLDER_CLOSED_GAPS_MESSAGE
+        )
+        if w.quantity == MODULUS_CLOSED_GAPS_QUANTITY
+        else w
+        for w in warnings
     )
 
 

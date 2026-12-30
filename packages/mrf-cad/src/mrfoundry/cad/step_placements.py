@@ -367,9 +367,8 @@ def _operator_problems(operator: StepGeom_CartesianTransformationOperator3d) -> 
     problems: list[str] = []
     origin = operator.LocalOrigin()
     if origin is None or origin.NbCoordinates() != 3:
-        kind = (
-            _kind(None) if origin is None else f"a point with {origin.NbCoordinates()} coordinates"
-        )
+        # OCCT counts 2 coordinates for a point that has none, one or two in the file.
+        kind = _kind(None) if origin is None else "a point with fewer than 3 coordinates"
         problems.append(
             f"the origin of the transformation is {kind}, not a 3D point, so OCCT leaves the "
             f"transformation out"
