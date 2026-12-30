@@ -104,11 +104,15 @@ From an estimate on a grid with largest voxel edge ``h`` the next spacing is
 the cell limit allows for most castings, so the search ended at the limit with a wall that had
 settled long before (issue #3156: 100 million cells instead of 3 million). From
 :data:`BODY_GAP_SEARCH_CELLS` cells on, a closed gap between two separate bodies therefore asks for
-no finer grid. The grid joins the bodies, and :mod:`mrfoundry.mesh.near_bodies` names every such
-pair. A closed slot within one body still asks. Two bodies that the grid joins can hide a wall: a
-thin plate under a thick block counts as a part of the block. When the grid joins bodies and the
-surface of the model shows a place thinner than the estimate allows, the search is therefore made
-again with these gaps, as for any other gap. A given spacing or wall is not concerned.
+no finer grid. The grid joins the bodies, and the warning of :mod:`mrfoundry.mesh.near_bodies`
+counts every such pair and names those with the narrowest gaps. A closed slot within one body still
+asks. Two bodies that the grid joins can hide a wall: a thin plate under a thick block counts as a
+part of the block. When the grid joins bodies and the surface of the model shows a place thinner
+than the estimate allows, the search is therefore made again with these gaps, as for any other gap.
+That place can lie anywhere: a pointed hole far from the riser repeats the search too, because the
+mesh search names only the narrowest place and a hidden wall can be a second one. The triangles
+must be consistently oriented; without that the mesh search cannot look, and every gap asks for a
+finer grid. A given spacing or wall is not concerned.
 
 A pass is accepted when (1) its estimate differs by at most
 :data:`ESTIMATE_STABILITY_VOXELS` voxels of the coarser grid from the reference estimate,
@@ -977,7 +981,8 @@ class _FillSource:
         )
 
     def check(self, filled: MaterialFill, thin_section_m: float | None) -> FillCheck:
-        """The fill check; ``thin_section_m`` as in :func:`check_fill`."""
+        """The fill check; ``thin_section_m`` as in :func:`check_fill`. It accepts the closed gaps
+        between bodies as :attr:`ignore_body_gaps_from_cells` says."""
         fill = self._check(filled, thin_section_m)
         grid, least = filled.grid, self.ignore_body_gaps_from_cells
         if least is None or grid.cell_count < least or fill.gaps_resolved or not grid.mask.any():
@@ -987,7 +992,9 @@ class _FillSource:
         within = closed_gap_share_within_bodies(
             self.surface_mesh, grid, self.body_of_face, self.on_boundary
         )
-        return dataclasses.replace(fill, unresolved_gap_fraction=within)
+        return dataclasses.replace(
+            fill, accepted_gap_fraction=fill.unresolved_gap_fraction - within
+        )
 
     def joined_bodies_hide_a_wall(
         self, grid: VoxelGrid, estimate: WallEstimate, parallel: int
@@ -1625,9 +1632,11 @@ def generate_voxel_grid(
         # More voxels are one step from the settled grid, below: the search does not aim at them.
         search_voxels = min(min_voxels_across_wall, MIN_VOXELS_ACROSS_WALL)
         every_gap = fill_source
-        fill_source = dataclasses.replace(
-            every_gap, ignore_body_gaps_from_cells=BODY_GAP_SEARCH_CELLS
-        )
+        # Without the material side of the triangles no search on the mesh can tell a hidden wall.
+        if every_gap.inward_normals is not None:
+            fill_source = dataclasses.replace(
+                every_gap, ignore_body_gaps_from_cells=BODY_GAP_SEARCH_CELLS
+            )
 
         def search(source: _FillSource) -> _Refinement:
             return _auto_spacing(
@@ -1637,7 +1646,8 @@ def generate_voxel_grid(
         refinement = search(fill_source)
         selected = refinement.selected
         if (
-            selected.estimate is not None
+            fill_source is not every_gap
+            and selected.estimate is not None
             and selected.grid.cell_count >= BODY_GAP_SEARCH_CELLS
             and fill_source.joined_bodies_hide_a_wall(selected.grid, selected.estimate, parallel)
         ):
@@ -1818,7 +1828,9 @@ def generate_voxel_grid(
             within = closed_gap_share_within_bodies(
                 surface_mesh, grid, body_of_face, fill_source.on_boundary, parallel=parallel
             )
-            warned = dataclasses.replace(fill, unresolved_gap_fraction=within)
+            warned = dataclasses.replace(
+                fill, unresolved_gap_fraction=within, accepted_gap_fraction=0.0
+            )
         warnings.extend(fill_check_warnings(warned, finer_possible=finer_possible))
         # A section thinner than the required voxels that the estimate did not see; when
         # the estimate itself has too few voxels, its own warning already says so.

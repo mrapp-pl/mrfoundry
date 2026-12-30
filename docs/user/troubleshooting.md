@@ -836,9 +836,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 
   Without a given spacing, the program does not refine a grid of 1 million cells or more only to
   open such a gap. So it usually joins a riser that stands 0.2 mm above its casting, and this
-  warning says so. The modulus still counts both sides of the gap as cooling area. Only when the
-  joint hides a thinner wall, as with a thin plate under a block, does the program refine the grid
-  up to the cell limit.
+  warning says so. The modulus still counts both sides of the gap as cooling area. The joint can
+  hide a thin wall, such as a thin plate under a block. So when bodies are joined and the model has a
+  place thinner than the estimated wall, anywhere, the program refines the grid as for a slot, up to
+  the cell limit if needed. It also does so when the triangles are not consistently oriented.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill

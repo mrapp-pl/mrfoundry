@@ -255,6 +255,9 @@ class FillCheck:
             3 x 3 x 3 neighborhood of its voxel.
         unresolved_gap_fraction: Share of the surface area with no outside voxel in that
             neighborhood (a gap closed on the grid).
+        accepted_gap_fraction: The part of that share in gaps between separate bodies that the
+            automatic grid closes on purpose ("Gaps between separate bodies" in
+            :mod:`mrfoundry.mesh.generate`). It does not count against the grid.
         thin_section_m: Thickness below which a section has fewer voxels across it than
             required, or ``None`` when the thin-section measure was not taken.
         thin_section_fraction: Share of the surface area on sections thinner than
@@ -278,6 +281,7 @@ class FillCheck:
     thin_section_fraction: float | None = None
     thin_section_target_m: float | None = None
     thin_section_skipped: bool = False
+    accepted_gap_fraction: float = 0.0
 
     @property
     def volume_deviation(self) -> float | None:
@@ -302,8 +306,10 @@ class FillCheck:
 
     @property
     def gaps_resolved(self) -> bool:
-        """Whether the share of surface in closed gaps is within the tolerance."""
-        return self.unresolved_gap_fraction <= UNRESOLVED_SURFACE_TOLERANCE
+        """Whether the share of surface in closed gaps, without the accepted ones, is within the
+        tolerance."""
+        counted = self.unresolved_gap_fraction - self.accepted_gap_fraction
+        return counted <= UNRESOLVED_SURFACE_TOLERANCE
 
     @property
     def resolved(self) -> bool:
@@ -327,6 +333,7 @@ class FillCheck:
             "volume_deviation": self.volume_deviation,
             "unresolved_surface_fraction": self.unresolved_surface_fraction,
             "unresolved_gap_fraction": self.unresolved_gap_fraction,
+            "accepted_gap_fraction": self.accepted_gap_fraction,
             "thin_section_m": self.thin_section_m,
             "thin_section_fraction": self.thin_section_fraction,
             "thin_section_target_m": self.thin_section_target_m,
