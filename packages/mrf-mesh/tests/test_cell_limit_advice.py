@@ -11,7 +11,9 @@ import pytest
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh import generate_voxel_grid, layout_voxel_grid
+from mrfoundry.mesh.alignment import Alignment, ReferencePlane
+from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import (
     FINER_INPUT_ADVICE,
     FINER_NOT_POSSIBLE,
@@ -22,8 +24,14 @@ from mrfoundry.mesh.fill_check import (
     fill_check_warnings,
     thin_section_warnings,
 )
-from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
-from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, DEFAULT_ALIGNMENT, WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
+from mrfoundry.mesh.near_bodies import (
+    GAP_SPACING_NOT_POSSIBLE,
+    NEAR_BODIES_QUANTITY,
+    gap_spacing_exceeds_limit,
+    read_near_bodies_message,
+)
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
@@ -112,6 +120,85 @@ def test_the_pairs_of_near_bodies_are_still_read_from_the_message() -> None:
     assert read.diagonal_mm is not None
 
 
+@pytest.mark.parametrize("wall_m", [None, 0.02])
+def test_no_spacing_below_a_gap_is_advised_that_the_limit_refuses(wall_m: float | None) -> None:
+    """The gap of 0.2 mm needs 14 million cells: the limit decides, not the grid of the analysis."""
+
+    def message(max_cells: int) -> str:
+        made = generate_voxel_grid(
+            GAP, spacing_m=0.004, thinnest_wall_m=wall_m, max_cells=max_cells
+        )
+        return next(w.message for w in made.warnings if w.quantity == NEAR_BODIES_QUANTITY)
+
+    narrow, wide = message(10_000_000), message(20_000_000)
+    assert GAP_SPACING_NOT_POSSIBLE in narrow
+    assert FINER_NOT_POSSIBLE not in narrow
+    assert "voxel edges smaller than" not in narrow
+    assert GAP_SPACING_NOT_POSSIBLE not in wide
+    assert "voxel edges smaller than the narrowest one keep the bodies apart" in wide
+    # Everything else is the same, and the pairs are still read.
+    assert narrow.split("; if the gaps")[0] == wide.split("; if the gaps")[0]
+    assert read_near_bodies_message(narrow) == read_near_bodies_message(wide)
+    # The generator refuses or takes the spacing as the text says.
+    with pytest.raises(CellLimitError):
+        generate_voxel_grid(GAP, spacing_m=0.985 * 2e-4, max_cells=10_000_000)
+    assert generate_voxel_grid(GAP, spacing_m=0.985 * 2e-4, max_cells=20_000_000).grid.mask.any()
+
+
+def _with_risers(*gaps_m: float) -> SurfaceMesh:
+    risers = (
+        (((0.03 * i, 0.0, 0.03 + gap_m), (0.03 * i + 0.02, 0.04, 0.06)),)
+        for i, gap_m in enumerate(gaps_m)
+    )
+    return _mesh((BLOCK,), *risers)
+
+
+@pytest.mark.parametrize(
+    ("gaps_m", "counted_m", "alignment", "padding_voxels"),
+    [
+        ((2e-4,), 2e-4, DEFAULT_ALIGNMENT, 1),
+        ((2e-4,), 2e-4, DEFAULT_ALIGNMENT, 4),
+        ((2e-4,), 2e-4, Alignment.with_bounding_box(ReferencePlane("p", "z", 0.01)), 1),
+        ((4e-4, 2e-4), 2e-4, DEFAULT_ALIGNMENT, 1),
+        # The message gives this gap as 0.2 mm, and the app counts from the message.
+        ((2.004e-4,), 2e-4, DEFAULT_ALIGNMENT, 1),
+    ],
+)
+def test_the_cells_are_those_of_the_grid_asked_for(
+    gaps_m: tuple[float, ...], counted_m: float, alignment: Alignment, padding_voxels: int
+) -> None:
+    """The narrowest gap as the message gives it, with the alignment and the margin of the grid."""
+    mesh = _with_risers(*gaps_m)
+    spacing_m = 0.985 * counted_m
+    cells = layout_voxel_grid(
+        mesh.bounds_m, spacing_m, alignment, padding_voxels=padding_voxels
+    ).cell_count
+
+    def advised(max_cells: int) -> bool:
+        warnings = generate_voxel_grid(
+            mesh, 0.004, alignment=alignment, padding_voxels=padding_voxels, max_cells=max_cells
+        ).warnings
+        (text,) = (w.message for w in warnings if w.quantity == NEAR_BODIES_QUANTITY)
+        assert (GAP_SPACING_NOT_POSSIBLE in text) != ("voxel edges smaller than" in text)
+        return "voxel edges smaller than" in text
+
+    assert advised(cells)
+    assert not advised(cells - 1)
+
+
+def test_a_reference_plane_that_does_not_fit_is_no_cell_limit() -> None:
+    """The plane fits no spacing just below the gap, but the grid of the analysis is finer."""
+    alignment = Alignment.with_bounding_box(ReferencePlane("p", "x", 0.007))
+    mesh = _with_risers(0.00228)
+    with pytest.raises(ValueError, match="reference plane"):
+        layout_voxel_grid(mesh.bounds_m, 0.985 * 0.00228, alignment)
+    warnings = generate_voxel_grid(mesh, 0.0019, alignment=alignment).warnings
+    (text,) = (w.message for w in warnings if w.quantity == NEAR_BODIES_QUANTITY)
+    assert GAP_SPACING_NOT_POSSIBLE not in text
+    assert gap_spacing_exceeds_limit("2.28", mesh.bounds_m, alignment, max_cells=5_000)
+    assert gap_spacing_exceeds_limit("0", mesh.bounds_m, alignment, max_cells=MAX_CELLS)
+
+
 def test_the_other_warnings_of_the_fill_check_say_that_the_limit_allows_no_finer_grid() -> None:
     fill = generate_voxel_grid(FIN, spacing_m=0.002).fill_check
     assert fill is not None
@@ -161,8 +248,17 @@ def test_the_warnings_about_the_estimate_name_the_spacing_only_when_it_can_be_fi
 
 
 # A low boss on a block has a ridge that is not counted, a short web between two flanges has none.
+# The faces of the tapered boss lean too much for a narrow place on the surface.
 LOW_BOSS = _mesh(
     (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.07, 0.06, 0.08))),
+)
+TAPERED_BOSS = SurfaceMesh.from_arrays(
+    np.where(
+        LOW_BOSS.vertices_m[:, 2:] > 0.079,
+        (0.05, 0.04, 0.0) + LOW_BOSS.vertices_m * (0.6, 0.6, 1.0) - (0.03, 0.024, 0.0),
+        LOW_BOSS.vertices_m,
+    ),
+    LOW_BOSS.faces,
 )
 SHORT_WEB = _mesh(
     (
@@ -174,16 +270,23 @@ SHORT_WEB = _mesh(
 
 
 @pytest.mark.parametrize(
-    ("mesh", "max_cells", "share"), [(LOW_BOSS, 50_000, False), (SHORT_WEB, 10_000, True)]
+    ("mesh", "max_cells", "quantity"),
+    [
+        (TAPERED_BOSS, 50_000, HIDDEN_SECTION_QUANTITY),
+        (LOW_BOSS, 50_000, NARROW_PLACE_QUANTITY),
+        (SHORT_WEB, 10_000, NARROW_PLACE_QUANTITY),
+    ],
 )
 def test_a_section_that_is_not_counted_at_the_cell_limit_does_not_ask_for_a_finer_grid(
-    mesh: SurfaceMesh, max_cells: int, share: bool
+    mesh: SurfaceMesh, max_cells: int, quantity: str
 ) -> None:
     limited = generate_voxel_grid(mesh, max_cells=max_cells)
-    warnings = {w.quantity: w for w in limited.warnings}
-    assert set(warnings) == {CELL_LIMIT_QUANTITY, HIDDEN_SECTION_QUANTITY}
-    hidden = warnings[HIDDEN_SECTION_QUANTITY]
-    assert ("% of the surface" in hidden.message) == share
-    # 16 and 5 voxels across the section, so the warning asks for nothing (issue #3044).
-    assert hidden.message.endswith(SECTION_RESOLVED)
-    assert EXPLICIT_INPUT_ADVICE not in hidden.message
+    messages = {w.quantity: w.message for w in limited.warnings}
+    assert set(messages) == {CELL_LIMIT_QUANTITY, quantity}
+    advice = {
+        # At least 5 voxels across them, so the warnings ask for nothing (issue #3044).
+        HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED,
+        NARROW_PLACE_QUANTITY: PLACE_RESOLVED,
+    }
+    assert messages[quantity].endswith(advice[quantity])
+    assert _advises_finer(limited.warnings) == set()

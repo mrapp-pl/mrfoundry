@@ -41,6 +41,7 @@ from mrfoundry.app.analysis_version_text import (
     analyzed_in_another_size,
     grid_checks_warnings,
     listed_warnings,
+    newer_distance_analysis_warnings,
     old_distance_analysis_warnings,
     other_size_warnings,
     surface_turned_since_stored,
@@ -50,6 +51,7 @@ from mrfoundry.app.error_texts import describe_error, log_error, show_error_dial
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
     STAGE_HOT_SPOT_CONVERGENCE,
+    convergence_cell_limit_error,
     run_compared_feeding_routes,
     run_feeding_routes,
 )
@@ -143,7 +145,7 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
         result = without_other_size_results(result)
     window.feeding_zone_panel.set_analysis(
         result,
-        (*old_version, *stored),
+        (*old_version, *newer_distance_analysis_warnings(record), *stored),
         shown.record,
         surface_turned=surface_turned_since_stored(shown.record, imported),
     )
@@ -188,8 +190,9 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
     (:func:`~mrfoundry.app.hot_spot_cost.convergence_check_cost`, measured for the check
     itself from the counts at h). When the panel holds feeding routes, they are compared with
     those at h/2 as well. Nothing is stored. Returns ``False`` when there are no
-    zones, a job runs or the user declines, and with a message when the analysis was calculated
-    with the model in another size.
+    zones, a job runs or the user declines, and with a message instead of the question when the
+    analysis was calculated with the model in another size, or the grid at h/2 is over the cell
+    limit.
     """
     window.parting_plane_panel.commit_pending_input()
     shown, mesh = window._shown, window._surface_mesh
@@ -202,6 +205,10 @@ def check_hot_spot_convergence(window: "MainWindow") -> bool:
             QCoreApplication.translate("MainWindow", "Convergence check failed"),
             _other_size_reason(window),
         )
+        return False
+    limit_error = convergence_cell_limit_error(mesh, shown.spacing_m)
+    if limit_error is not None:
+        _on_convergence_failed(window, limit_error)
         return False
     panel = window.feeding_zone_panel
     cost = convergence_check_cost(

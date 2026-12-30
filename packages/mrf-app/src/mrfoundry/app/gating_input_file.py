@@ -113,7 +113,6 @@ file is written as a whole: comments and the order of the keys of a file it repl
 from __future__ import annotations
 
 import itertools
-import json
 import math
 import tomllib
 from collections.abc import Mapping, Sequence
@@ -122,6 +121,7 @@ from pathlib import Path
 from typing import Final, cast, get_args
 
 from mrfoundry.app.toml_table import TomlFileError, TomlTable
+from mrfoundry.app.toml_text import toml_value
 from mrfoundry.core.profile import (
     POUR_TIME_UNIT,
     EffectiveHeadMethod,
@@ -309,7 +309,10 @@ def write_gating_input_file(content: GatingInputFile) -> None:
     from mrfoundry.app.report_export import write_report_bytes
 
     path = content.path
-    text = _text(content)
+    try:
+        text = _text(content)
+    except (OverflowError, TypeError, ValueError) as error:  # an int that is too large
+        raise GatingInputFileError(path, f"a value cannot be written: {error}") from error
     if _content(path, tomllib.loads(text)) != content:
         raise GatingInputFileError(path, "a value would not be read back as it is")
     try:
@@ -331,7 +334,7 @@ def _text(content: GatingInputFile) -> str:
         lines.append(f"mold_top = {_numbers(content.mold_top.up)}")
     lines += [
         f"gating_mass_kg = {_number(content.gating_mass_kg)}",
-        f"mold_class = {_string(content.mold_class)}",
+        f"mold_class = {toml_value(content.mold_class)}",
     ]
     if content.riser_volumes_m3:
         lines.append(f"riser_volumes_m3 = {_numbers(content.riser_volumes_m3)}")
@@ -349,7 +352,7 @@ def _text(content: GatingInputFile) -> str:
         low, high = _number(mu.valid_range.min), _number(mu.valid_range.max)
         lines.append(f"valid_range = {{ min = {low}, max = {high} }}")
     if mu.effective_head_method is not None:
-        lines.append(f"effective_head_method = {_string(mu.effective_head_method)}")
+        lines.append(f"effective_head_method = {toml_value(mu.effective_head_method)}")
 
     lines += ["", *_pour_time_lines(content.pour_time)]
     ratio = content.gating_ratio
@@ -357,12 +360,12 @@ def _text(content: GatingInputFile) -> str:
         "",
         "[gating_ratio]",
         f"ratio = {_numbers(ratio.ratio)}",
-        f"system_type = {_string(ratio.system_type)}",
+        f"system_type = {toml_value(ratio.system_type)}",
         _source_line(ratio),
         "",
         "[velocity_limit]",
         f"velocity_limit_m_per_s = {_sourced(content.velocity_limit.velocity_limit_m_per_s)}",
-        f"verified = {'true' if content.velocity_limit.verified else 'false'}",
+        f"verified = {toml_value(bool(content.velocity_limit.verified))}",
     ]
     for ingate in content.ingates:
         lines += ["", "[[ingates]]", f"point_m = {_numbers(ingate.point_m)}"]
@@ -370,7 +373,7 @@ def _text(content: GatingInputFile) -> str:
             lines.append(f"area_m2 = {_number(ingate.area_m2)}")
     filters = content.filters
     if filters is not None:
-        lines += ["", "[filters]", f"count = {filters.count}"]
+        lines += ["", "[filters]", f"count = {toml_value(filters.count)}"]
         if filters.capacity_kg_per_m2 is not None:
             lines.append(f"capacity_kg_per_m2 = {_sourced(filters.capacity_kg_per_m2)}")
         if filters.filter_to_choke_ratio is not None:
@@ -384,14 +387,14 @@ def _pour_time_lines(pour_time: PourTimeInput) -> list[str]:
             return [
                 f"[pour_time.{PourTimeMethod.SQRT_MASS}]",
                 f"coefficient_s_per_sqrt_kg = {_sourced(pour_time.coefficient_s_per_sqrt_kg)}",
-                f"mass_basis = {_string(pour_time.mass_basis)}",
+                f"mass_basis = {toml_value(pour_time.mass_basis)}",
             ]
         case ChartPourTime():
             return [
                 f"[pour_time.{PourTimeMethod.CHART}]",
                 f"mass_kg = {_numbers(pour_time.chart.x)}",
                 f"pour_time_s = {_numbers(pour_time.chart.y)}",
-                f"mass_basis = {_string(pour_time.mass_basis)}",
+                f"mass_basis = {toml_value(pour_time.mass_basis)}",
                 _source_line(pour_time),
             ]
         case ManualPourTime():
@@ -402,30 +405,20 @@ def _pour_time_lines(pour_time: PourTimeInput) -> list[str]:
 
 
 def _number(value: float) -> str:
-    """The shortest text that reads back to the same float (``nan`` and ``inf`` are TOML too)."""
-    return repr(float(value))
+    """This format writes every number but the filter count as a float: 2 as ``2.0``."""
+    return toml_value(float(value))
 
 
 def _numbers(values: Sequence[float]) -> str:
-    return f"[{', '.join(_number(value) for value in values)}]"
-
-
-def _string(text: str) -> str:
-    """A TOML basic string: the escapes of JSON, and DEL, which only TOML does not allow as is."""
-    return json.dumps(str(text), ensure_ascii=False).replace("\x7f", "\\u007f")
-
-
-def _strings(texts: Sequence[str]) -> str:
-    return f"[{', '.join(_string(text) for text in texts)}]"
-
-
-def _source_line(value: LossCoefficientInput | ChartPourTime | GatingRatioInput) -> str:
-    return f"source_keys = {_strings(value.source_keys)}"
+    return toml_value([float(value) for value in values])
 
 
 def _sourced(value: SourcedValue) -> str:
-    keys = _strings(value.source_keys)
-    return f"{{ value = {_number(value.value)}, source_keys = {keys} }}"
+    return toml_value(SourcedValue(float(value.value), value.source_keys))
+
+
+def _source_line(value: LossCoefficientInput | ChartPourTime | GatingRatioInput) -> str:
+    return f"source_keys = {toml_value(value.source_keys)}"
 
 
 # ---------------------------------------------------------------------------

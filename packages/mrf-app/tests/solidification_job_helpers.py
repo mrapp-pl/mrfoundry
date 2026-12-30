@@ -14,7 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from mrfoundry.app import solidification_input_file, solidification_job
+from mrfoundry.app import solidification_input_file, solidification_job, solidification_sheet
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.solver_process import JobReport
 from mrfoundry.solid.results_file import ResultsFileTooLargeError
@@ -105,6 +105,57 @@ def fail_in_the_save(report: JobReport, job: Callable[..., Any], kind: str, *arg
         if kind == "too large":  # does not pickle by itself
             raise ResultsFileTooLargeError("too large", size_bytes=2, limit_bytes=1)
         raise OSError(errno.ENOSPC, "No space left on device", str(path))
+
+    setattr(solidification_job, "save_solidification_run", fail)  # noqa: B010
+    return job(report, *args)
+
+
+def fail_in_the_sheet(
+    report: JobReport, job: Callable[..., Any], also_in_the_save: bool, *args: Any
+) -> Any:
+    """Fail while the page of the run is made, and if asked for in the save after it, too."""
+
+    def fail(*_args: object, **_kwargs: object) -> str:
+        raise ValueError("no page today")
+
+    setattr(solidification_sheet, "render_solidification_page", fail)  # noqa: B010
+    if also_in_the_save:
+        return fail_in_the_save(report, job, "disk", *args)
+    return job(report, *args)
+
+
+def refuse_new_folders(error_number: int, *, after: str | None = None) -> Callable[..., None]:
+    """A ``Path.mkdir`` for which no folder of a save can be made.
+
+    So a folder looks whose permission is missing or whose disk is read-only, also for root and on
+    Windows. With ``after`` it is so only once that file exists.
+    """
+    mkdir = Path.mkdir
+
+    def refuse(path: Path, *args: Any, **kwargs: Any) -> None:
+        if path.name.startswith(".mrf-") and (after is None or os.path.exists(after)):
+            raise OSError(error_number, os.strerror(error_number), str(path))
+        mkdir(path, *args, **kwargs)
+
+    return refuse
+
+
+def with_refused_folders(
+    report: JobReport, job: Callable[..., Any], error_number: int, after: str | None, *args: Any
+) -> Any:
+    setattr(Path, "mkdir", refuse_new_folders(error_number, after=after))  # noqa: B010
+    return job(report, *args)
+
+
+def refuse_the_save(
+    report: JobReport, job: Callable[..., Any], error_number: int, folder_too: bool, *args: Any
+) -> Any:
+    """Fail an overwriting save, and if asked for refuse the folder from then on, too."""
+
+    def fail(run: Any, path: Any) -> None:
+        if folder_too:
+            setattr(Path, "mkdir", refuse_new_folders(error_number))  # noqa: B010
+        raise OSError(error_number, os.strerror(error_number), str(path))
 
     setattr(solidification_job, "save_solidification_run", fail)  # noqa: B010
     return job(report, *args)

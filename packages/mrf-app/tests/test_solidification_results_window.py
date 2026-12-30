@@ -11,6 +11,7 @@ import ast
 import dataclasses
 import importlib
 import inspect
+import logging
 import os
 import shutil
 import sys
@@ -19,6 +20,7 @@ import time
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import h5py
@@ -55,6 +57,7 @@ from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.solid import (
     RESULTS_FORMAT_VERSION,
+    ResultsFileError,
     ResultsFileTooLargeError,
     RunSettings,
     SolidificationResult,
@@ -72,6 +75,7 @@ from mrfoundry.workflow import (
 )
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
@@ -198,6 +202,32 @@ def switcher(qapp: QApplication) -> Iterator[LanguageSwitcher]:
 
 
 @pytest.fixture
+def make_parent(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> Iterator[Callable[[QRect], QWidget]]:
+    """Makes a window on a screen with a given available area; request it before make_window."""
+    from PySide6.QtWidgets import QWidget
+
+    class Parent(QWidget):
+        def __init__(self, available: QRect) -> None:
+            super().__init__()
+            self.available = available
+
+        def screen(self) -> Any:
+            return SimpleNamespace(availableGeometry=lambda: self.available)
+
+    parents: list[QWidget] = []
+
+    def make(available: QRect) -> QWidget:
+        parents.append(Parent(available))
+        return parents[-1]
+
+    yield make
+    for parent in parents:
+        dispose_window(qapp, parent)
+
+
+@pytest.fixture
 def make_window(
     qapp: QApplication,
     switcher: LanguageSwitcher,
@@ -207,10 +237,14 @@ def make_window(
 
     windows: list[SolidificationResultsWindow] = []
 
-    def make(*, view_3d: bool = False) -> SolidificationResultsWindow:
+    def make(
+        *, view_3d: bool = False, parent: QWidget | None = None
+    ) -> SolidificationResultsWindow:
         windows.append(
             SolidificationResultsWindow(
-                view_3d=view_3d, decimal_point=lambda: language_decimal_point(switcher.language)
+                parent,
+                view_3d=view_3d,
+                decimal_point=lambda: language_decimal_point(switcher.language),
             )
         )
         return windows[-1]
@@ -470,6 +504,22 @@ def test_an_alloy_without_a_solid_fraction_offers_only_the_temperature(
     assert window.player.legend_title() == "Temperature [°C]"
 
 
+def test_another_file_keeps_the_chosen_quantity(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    window.quantity_combo.setCurrentIndex(1)
+    assert _open(qapp, window, stopped)
+    assert window.path == stopped
+    assert window.quantity_combo.currentText() == "Solid fraction"
+    assert window.player is not None
+    assert window.player.legend_title() == "Solid fraction [%]"
+
+
 def test_a_stopped_run_says_so(
     qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], stopped: Path
 ) -> None:
@@ -699,6 +749,47 @@ def test_the_name_is_beside_the_button_whenever_it_fits_there(
     assert not beside()
 
 
+@pytest.mark.parametrize(
+    ("available_px", "opens_at_px"),
+    [
+        ((1920, 1040), (900, 760)),
+        ((1280, 680), (900, 640)),  # 1920 x 1080 at 150 %, less a task bar of 40
+        ((853, 440), (837, 400)),  # 1280 x 720 at 150 %, less a task bar of 40
+    ],
+)
+def test_the_window_opens_no_larger_than_its_screen(
+    make_parent: Callable[[QRect], QWidget],
+    make_window: Callable[..., SolidificationResultsWindow],
+    available_px: tuple[int, int],
+    opens_at_px: tuple[int, int],
+) -> None:
+    from PySide6.QtCore import QRect, QSize
+
+    available = QRect(0, 0, *available_px)
+    window = make_window(parent=make_parent(available))
+    # Before it is shown: a small real screen (a Windows CI runner) can limit the size then.
+    assert window.size().toTuple() == opens_at_px
+    assert available.contains(QRect(window.pos(), window.size() + QSize(16, 40)))
+
+
+def test_the_window_keeps_its_least_height_on_a_lower_screen(
+    qapp: QApplication,
+    make_parent: Callable[[QRect], QWidget],
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+) -> None:
+    from PySide6.QtCore import QRect
+
+    window = make_window(parent=make_parent(QRect(0, 0, 600, 240)))
+    assert window.size().toTuple() == (584, 200)
+    window.show()
+    assert _open(qapp, window, results)
+    for _ in range(5):
+        qapp.processEvents()
+    assert window.height() == window.minimumHeight() > 200
+    _assert_texts_are_whole(window)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the 3D view has no size to measure")
 @pytest.mark.parametrize("language", ["en", "pl"])
 @pytest.mark.parametrize("case", ["finished", "stopped", "message"])
@@ -734,6 +825,47 @@ def test_a_low_window_cuts_off_no_number_of_the_color_bar(
             label.GetBoundingBox(plotter.renderer, box)
             _x, y = label.GetPositionCoordinate().GetComputedDisplayValue(plotter.renderer)
             assert y + box[2] >= 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the 3D view has no size to measure")
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_color_bar_has_a_background_and_leaves_the_camera_alone(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+    language: str,
+) -> None:
+    """The casting can lie behind the texts; test_time_series_view.py measures their contrast."""
+    switcher.set_language(language)
+    window = make_window(view_3d=True)
+    window.show()
+    assert _open(qapp, window, results)
+    plotter = window.plotter
+    assert plotter is not None
+
+    def assert_background() -> None:
+        assert window.player is not None
+        (bar,) = plotter.scalar_bars.values()
+        labels = window.player._legend_label_actors
+        assert labels
+        for text in (bar.GetTitleTextProperty(), *(label.GetTextProperty() for label in labels)):
+            assert text.GetBackgroundOpacity() >= 0.8
+            assert text.GetBackgroundColor() == pytest.approx((1.0, 1.0, 1.0))
+
+    default_size = window.width(), window.height()
+    plotter.renderer.GetActiveCamera().Azimuth(30.0)
+    plotter.renderer.GetActiveCamera().Dolly(1.5)
+    moved = _camera(window)
+    for quantity in (0, 1):
+        window.quantity_combo.setCurrentIndex(quantity)
+        assert window.player is not None
+        for size in (default_size, (1, 1)):
+            _resize(qapp, window, *size)
+            for frame in range(window.player.source.frame_count):
+                window.player.set_frame(frame)
+                assert_background()
+                assert _same_pose(_camera(window), moved)
 
 
 # -- files that cannot be shown ------------------------------------------------------------
@@ -922,6 +1054,26 @@ def test_without_h5py_the_window_says_what_is_missing(
     )
 
 
+@pytest.mark.parametrize("error", [ResultsFileError("made up"), ImportError("made up")])
+def test_the_worker_does_not_log_what_the_window_logs(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    def fail(_path: Path) -> SolidificationPlayback:
+        raise error
+
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.load_playback", fail)
+    window = make_window()
+    with caplog.at_level(logging.WARNING, logger="mrfoundry"):
+        assert not _open(qapp, window, results)
+    (record,) = caplog.records
+    assert record.name == "mrfoundry.app.solidification_results_window"
+
+
 # -- reading and closing -------------------------------------------------------------------
 
 
@@ -1072,7 +1224,9 @@ def test_tab_goes_down_the_window(
     def expected() -> list[QWidget]:
         player = window.player
         assert player is not None
-        view = [] if window.plotter is None else [window.plotter]
+        view: list[QWidget] = [window.tabs]
+        if window.plotter is not None:
+            view.append(window.plotter)
         controls: list[QWidget] = [
             player.slider,
             player.frame_values_label,

@@ -298,7 +298,7 @@ def _analyze(
     parallel: int,
 ) -> DistanceAnalysis:
     start = time.perf_counter()
-    generated = generate_voxel_grid(surface_mesh, spacing_m, alignment=alignment)
+    generated = generate_voxel_grid(surface_mesh, spacing_m, alignment=alignment, parallel=parallel)
     elapsed = time.perf_counter() - start
     return analyze_distance_field(
         generated,
@@ -333,8 +333,10 @@ def convergence_study(
             with the finer grid. Converted as ``reference_max_distance_m``.
         min_voxels_across_wall: Required voxels across the thinnest wall (see
             :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field`).
-        parallel: Number of threads of the exact distance to the surface, at least 1. The
-            distance transform does not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        parallel: Number of threads of the exact distance to the surface and, in making the grids,
+            of the checks of narrow gaps and the search for thin places, at least 1. The result
+            does not depend on it. The distance transform does not use it
+            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         check_cancelled: Called before each of the two grids; raises to stop.
 
     Returns:

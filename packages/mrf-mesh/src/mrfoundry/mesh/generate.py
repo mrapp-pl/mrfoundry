@@ -133,6 +133,9 @@ the surface lies on sections thinner than ``t - u``
 (:func:`~mrfoundry.mesh.fill_check.sections_thinner_than`): such a section has no ridge at
 all, so no refinement shows it to the estimate (a 12 mm web 6 mm tall between two 30 mm
 flanges, or the 20 mm back wall of a C section where it joins the arms beside a slot).
+A place that is narrow only at a point or along a line, or between small faces, is searched on the
+mesh (:mod:`mrfoundry.mesh.narrow_places`). Where one is thinner than ``t - 2 h``, a warning names
+it and the estimate states no uncertainty.
 
 Measured accuracy with the default parameters, each number checked by the tests of
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
@@ -258,9 +261,18 @@ from mrfoundry.mesh.fill_check import (
     thin_section_warnings,
 )
 from mrfoundry.mesh.medial_growth import SurfaceContacts
+from mrfoundry.mesh.narrow_places import (
+    BALL_TOLERANCE,
+    NarrowPlace,
+    narrow_place_warning,
+    narrowest_low_place,
+    narrowest_place,
+)
 from mrfoundry.mesh.near_bodies import (
     NearBodies,
     closed_gap_share_within_bodies,
+    gap_spacing_exceeds_limit,
+    narrowest_gap_mm,
     near_bodies,
     near_bodies_warning,
 )
@@ -272,6 +284,7 @@ from mrfoundry.mesh.resolution import (
     HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
     VOXELS_ACROSS_WALL_QUANTITY,
+    WALL_ESTIMATE_UNCERTAINTY_VOXELS,
     WallEstimate,
     estimate_thinnest_wall,
     given_wall_exceeds_extent,
@@ -764,6 +777,7 @@ class _FillSource:
     inward_normals: NDArray[np.float64] | None
     on_boundary: BoundaryTest | None
     structure: ShellStructure
+    surface_mesh: SurfaceMesh
     between_voids: BoundaryTest | None = None
     has_material: BoundaryTest | None = None
     check_cell_count: Callable[[int], None] | None = None
@@ -810,6 +824,7 @@ class _FillSource:
             inward,
             on_boundary,
             structure,
+            surface_mesh,
             between_voids,
             has_material,
         )
@@ -858,6 +873,35 @@ class _FillSource:
             has_material=self.has_material,
             thin_section_m=thin_section_m,
         )
+
+    def narrow_places(
+        self, estimate: WallEstimate, spacing_m: tuple[float, float, float], threads: int
+    ) -> tuple[NarrowPlace | None, NarrowPlace | None]:
+        """A place of the mesh that is thinner than the estimate allows, and a thinner pin or rib
+        that is narrow only at its foot (:mod:`mrfoundry.mesh.narrow_places`). The limit of an
+        estimate without a stated uncertainty is that of one with it."""
+        if self.inward_normals is None:
+            return None, None
+        limit_m = estimate.thickness_m - WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
+        place = narrowest_place(
+            self.surface_mesh,
+            limit_m,
+            self.inward_normals,
+            on_boundary=self.on_boundary,
+            threads=threads,
+        )
+        if place is not None:
+            # Within the tolerance of the ball it would be the same place, or one just as narrow.
+            limit_m = (1.0 - BALL_TOLERANCE) * place.thickness_m
+        low = narrowest_low_place(
+            self.surface_mesh,
+            limit_m,
+            self.inward_normals,
+            spacing_m,
+            on_boundary=self.on_boundary,
+            threads=threads,
+        )
+        return place, low
 
     def finer_grid_helps(self, grid: VoxelGrid, fill: FillCheck) -> bool:
         """Whether the grid lost part of the solid or a gap that a finer grid can bring back."""
@@ -1418,6 +1462,36 @@ def generate_voxel_grid(
                             finer_possible=finer_possible,
                         )
                     )
+            place, low = fill_source.narrow_places(estimate, grid.spacing_m, parallel)
+            for narrow in (place, low):
+                if narrow is None:
+                    continue
+                # A section of the same thickness is the same place: the warning that also says
+                # where it is replaces the other one. Any other section keeps its warning. Beside a
+                # low pin that is too small for the grid, the thickness has to agree more closely:
+                # within the error of the grid there could be any other section.
+                same_m = WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
+                if (
+                    narrow is low
+                    and narrow.thickness_m < min_voxels_across_wall * estimate.spacing_m
+                ):
+                    same_m = 2.0 * BALL_TOLERANCE * narrow.thickness_m  # each can be off by it
+                warnings = [
+                    w
+                    for w in warnings
+                    if w.quantity != HIDDEN_SECTION_QUANTITY
+                    or w.value is None
+                    or abs(w.value - narrow.thickness_m) > same_m
+                ]
+                warnings.append(
+                    narrow_place_warning(
+                        narrow,
+                        estimate.thickness_m,
+                        grid.max_spacing_m,
+                        min_voxels=min_voxels_across_wall,
+                    )
+                )
+                uncertainty = None
     count: float | None = None
     band_voxels = wall_count_band_voxels(grid)
     wall_too_coarse = False
@@ -1501,7 +1575,19 @@ def generate_voxel_grid(
             )
         )
 
-    near_warning = near_bodies_warning(near, grid.spacing_m, finer_possible=finer_possible)
+    near_warning = near_bodies_warning(
+        near,
+        grid.spacing_m,
+        finer_possible=finer_possible,
+        gap_spacing_possible=not near
+        or not gap_spacing_exceeds_limit(
+            narrowest_gap_mm(near),
+            bounds,
+            alignment,
+            padding_voxels=padding_voxels,
+            max_cells=max_cells,
+        ),
+    )
     if near_warning is not None:
         warnings.append(near_warning)
 

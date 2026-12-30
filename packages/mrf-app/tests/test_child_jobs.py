@@ -26,7 +26,12 @@ import numpy as np
 import pytest
 from pydantic import BaseModel
 
-from mrfoundry.app import child_jobs, solver_process
+from mrfoundry.app import (
+    child_jobs,
+    solidification_job,
+    solidification_preview,
+    solver_process,
+)
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.analysis_worker import (
     ProjectAnalysis,
@@ -230,6 +235,8 @@ def test_the_analysis_of_a_project_is_the_same(
         import_result=dataclasses.replace(child.run.import_result, source_path=source_path),
     )
     _assert_same(thread.run, same_paths)
+    assert child.flat_walls is not None
+    assert child.flat_walls == thread.flat_walls
     # The project read back: its analysis with the stored field, byte for byte.
     _assert_same(thread.loaded, child.loaded)
     assert len(child.loaded.project.analyses) == 1
@@ -245,10 +252,14 @@ def test_the_analysis_of_a_model_without_a_project_is_the_same() -> None:
         partial(analyze_model, DUMBBELL, COARSE), model_analysis_job(DUMBBELL, COARSE)
     )
 
-    _assert_same(thread, child)
+    _assert_same(thread.result, child.result)
     # The mesh of the window, not a copy of it.
-    assert child.analysis.field.surface_mesh is DUMBBELL
-    assert child.analysis.generated.surface_mesh is DUMBBELL
+    assert child.result.analysis.field.surface_mesh is DUMBBELL
+    assert child.result.analysis.generated.surface_mesh is DUMBBELL
+    # A dumbbell of boxes: its walls are flat.
+    assert child.flat_walls is not None
+    assert child.flat_walls.share_percent is not None
+    assert child.flat_walls == thread.flat_walls
 
 
 @pytest.mark.parametrize("with_mesh", [True, False], ids=["computed", "stored"])
@@ -844,3 +855,40 @@ def test_child_jobs_can_be_imported_without_qt() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
     )
     assert completed.stdout.strip() == "[]"
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+def test_the_fixture_runs_a_job_in_this_process() -> None:
+    assert ChildJob(helpers.process_id, (), int)(_no_stage) == os.getpid()
+
+
+@pytest.mark.real_child_process
+@pytest.mark.usefixtures("child_jobs_in_thread")
+def test_the_marker_keeps_the_child_process() -> None:
+    assert ChildJob(helpers.process_id, (), int)(_no_stage) != os.getpid()
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+def test_a_job_in_this_process_cannot_be_canceled_once_it_runs() -> None:
+    """So a test that cancels one fails until it is marked ``real_child_process``."""
+    canceled: list[bool] = []
+    job = ChildJob(helpers.report_a_stage, (), int)
+    job(lambda _stage: canceled.append(job.cancel()))
+    assert canceled == [False]
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+def test_a_job_in_this_process_leaves_no_trace_in_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    hooks: list[object] = []
+    monkeypatch.setattr(sys, "addaudithook", hooks.append)
+    for module in (child_jobs, solidification_job, solidification_preview):
+        module._name_temporary_paths(None, tmp_path / "part.mrcast")
+    assert hooks == []
+
+    folder = tempfile.tempdir
+    ChildJob(helpers.other_temporary_folder, (str(tmp_path),), str)(_no_stage)
+    assert tempfile.tempdir == str(tmp_path)
+    monkeypatch.undo()  # what the fixture does after the test
+    assert tempfile.tempdir == folder

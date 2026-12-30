@@ -616,9 +616,11 @@ def _press(viewer: "HelpViewer", focus: "QWidget", key: "Qt.Key", alt: bool = Fa
         # A native window of the CI runner may not become active, and window shortcuts only
         # work in the active window; the shortcuts themselves are checked on every platform.
         pytest.skip("the test window may not become active on Windows CI")
-    viewer.activateWindow()
-    focus.setFocus(Qt.FocusReason.OtherFocusReason)
     QApplication.processEvents()
+    # No events from here to the key: with them another window could become the active one.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(viewer)
+    focus.setFocus(Qt.FocusReason.OtherFocusReason)
     assert QApplication.activeWindow() is viewer
     assert QApplication.focusWidget() is focus
     modifier = Qt.KeyboardModifier.AltModifier if alt else Qt.KeyboardModifier.NoModifier

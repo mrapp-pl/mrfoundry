@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QCoreApplication, QTranslator
 
@@ -15,10 +16,14 @@ from mrfoundry.app.parting_plane_panel import PartingPlanePanel
 from mrfoundry.app.project_panel import ProjectPanel
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.mesh.generate import generate_voxel_grid
+from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh.fill_check import sections_thinner_than
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import (
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
+    WallEstimate,
+    thinner_section_warning,
 )
 from mrfoundry.project import (
     AnalysisWarning,
@@ -206,7 +211,21 @@ def test_the_share_of_the_surface_is_read_from_the_real_warning(
     mesh = boxes_union_mesh(
         [((0.0, 0.0, 0.0), (0.08, 0.08, flange)), web, ((0.0, 0.0, 0.036), (0.08, 0.08, 0.066))]
     )
-    (found,) = generate_voxel_grid(SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)).warnings
+    corners = mesh.triangles
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    inward = -normals / np.linalg.norm(normals, axis=1)[:, None]
+    # What the grid of the program asks here: it warns about the narrow place instead, with its
+    # position, but a section that is found only by its share still gets this message.
+    share = sections_thinner_than(corners, inward, 0.02593, (0.0065,) * 3, for_warning=True)
+    assert share.section_m is not None
+    estimate = WallEstimate(
+        max_distance_m=0.015,
+        spacing_m=0.0023,
+        thickness_m=0.0306,
+        hidden_max_distance_m=None,
+        hidden_thickness_m=None,
+    )
+    found = thinner_section_warning(share.section_m, estimate, share_text=share.limit_text)
     assert found.valid_range is not None
     warning = AnalysisWarning(
         code=found.code.value,
@@ -228,3 +247,39 @@ def test_the_share_of_the_surface_is_read_from_the_real_warning(
         assert "%" not in panel.warning_message(old)
     finally:
         QCoreApplication.removeTranslator(translator)
+
+
+@pytest.mark.parametrize(
+    ("language", "texts"),
+    [
+        ("en", ("about 10 mm thick at (85; 85; ", "about 6 mm thick at (3")),
+        ("pl", ("około 10 mm grubości w punkcie (85; 85; ", "około 6 mm grubości w punkcie (3")),
+    ],
+)
+def test_two_narrow_places_of_one_casting_have_a_text_each(
+    qapp: "QApplication", language: str, texts: tuple[str, str]
+) -> None:
+    """A fictitious block with a tall pin of 10 mm and a low one of 6 mm (issue #3143)."""
+    block = ((0.0, 0.0, 0.0), (0.12, 0.12, 0.05))
+    tall, low = (
+        ((0.08, 0.08, 0.05), (0.09, 0.09, 0.062)),
+        ((0.03, 0.03, 0.05), (0.036, 0.036, 0.0545)),
+    )
+    mesh = boxes_union_mesh([block, tall, low])
+    model = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
+    places = [
+        AnalysisWarning(code=w.code.value, message=w.message, quantity=w.quantity, value=w.value)
+        for w in generate_voxel_grid(model, 0.008).warnings
+        if w.quantity == NARROW_PLACE_QUANTITY
+    ]
+    translator = QTranslator()
+    if language == "pl":
+        assert translator.load(str(translation_binary("pl")))
+        assert QCoreApplication.installTranslator(translator)
+    try:
+        messages = [FieldPanel().warning_message(place) for place in places]
+    finally:
+        QCoreApplication.removeTranslator(translator)
+    assert len(messages) == len(texts)
+    for message, text in zip(messages, texts, strict=True):
+        assert text in message

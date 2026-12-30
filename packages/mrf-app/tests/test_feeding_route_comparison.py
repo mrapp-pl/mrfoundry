@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _WAIT_TIMEOUT_S = 120.0
 _Boxes = tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...]
@@ -196,6 +196,7 @@ def _command_lines(row: list[str]) -> list[str]:
             "Result: the feeding depends on the grid (zones: 4).",
             "Wynik: zasilanie zależy od siatki (strefy: 4).",
             id="the route changes",
+            marks=pytest.mark.real_child_process,
         ),
         pytest.param(
             _WEBS,
@@ -280,6 +281,7 @@ def test_the_app_compares_the_routes_as_the_command_does(
     assert _cells(panel.route_comparison_table) == shown
 
 
+@pytest.mark.real_child_process
 def test_equal_routes_are_not_confirmed_when_a_grid_has_a_warning(
     window: MainWindow, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -383,14 +385,26 @@ def test_the_warning_of_a_changed_route_names_its_cause(
             "obu siatkach: 1 i 4 tylko przy h, 3 i 4 tylko przy h/2.",
         ),
     )
-    for language, start, past in (
-        ("en", "The route changed", " The larger deficit comes from hot spot 1 on the way,"),
-        ("pl", "Droga zmieniła się", " Większy niedobór pochodzi od gorącego węzła 1 po drodze,"),
+    for language, start, guess, past in (
+        (
+            "en",
+            "The route changed",
+            " This can happen when two ways to a riser are nearly equally wide.",
+            " The larger deficit comes from hot spot 1 on the way,",
+        ),
+        (
+            "pl",
+            "Droga zmieniła się",
+            " Może tak być, gdy dwie drogi do nadlewu są prawie równie szerokie.",
+            " Większy niedobór pochodzi od gorącego węzła 1 po drodze,",
+        ),
     ):
         window.set_language(language)
         plain = line(None)
         assert start not in plain
-        before, after = plain.split(past)
+        # The guess at a cause stands only where the panel does not name the cause.
+        assert plain.count(guess) == 1
+        before, after = plain.replace(guess, "").split(past)
         for change, english, polish in cases:
             sentence = english if language == "en" else polish
             assert line(change) == f"{before} {sentence}{past}{after}"
@@ -462,7 +476,6 @@ def test_risers_chosen_during_a_check_do_not_get_the_results_of_others(
     assert panel.route_comparison is None
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 @pytest.mark.parametrize("check_first", [True, False])
 def test_the_comparison_does_not_run_in_the_thread_of_the_window(
     window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check_first: bool
