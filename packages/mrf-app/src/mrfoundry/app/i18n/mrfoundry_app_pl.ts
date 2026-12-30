@@ -1059,6 +1059,10 @@
         <translation>Oś p&amp;rzekroju:</translation>
     </message>
     <message>
+        <source>Thinnest wall: not determined (separate bodies nearly touch)</source>
+        <translation>Najcieńsza ścianka: nie wyznaczono (osobne bryły prawie się stykają)</translation>
+    </message>
+    <message>
         <source>Thinnest wall: not determined (part of the solid is not resolved)</source>
         <translation>Najcieńsza ścianka: nie wyznaczono (część bryły nie jest odwzorowana)</translation>
     </message>

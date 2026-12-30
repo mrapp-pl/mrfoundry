@@ -21,9 +21,12 @@ from mrfoundry.app.mesh_figures import (
     mesh_figures,
 )
 from mrfoundry.core.units import mm_to_m
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import GeneratedVoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_QUANTITY
 from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL, WallSource
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 
 _Q = MeshQuantity
 _SOLID = t0.plate(mm_to_m(20.0), mm_to_m(100.0), mm_to_m(100.0)).mesh
@@ -164,6 +167,25 @@ def test_a_wall_that_is_not_determined(
     lines = _lines(generated)
     assert lines["thinnest wall"] == line
     assert lines["voxels across the thinnest wall"] == "not determined (at least 4 needed)"
+
+
+def test_a_wall_that_near_bodies_leave_undetermined(given_spacing: GeneratedVoxelGrid) -> None:
+    near = RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=NEAR_BODIES_QUANTITY, message="x")
+    lost = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE, quantity=UNRESOLVED_SURFACE_QUANTITY, message="x"
+    )
+    generated = dataclasses.replace(
+        given_spacing,
+        thinnest_wall_m=None,
+        thinnest_wall_source="estimated",
+        thinnest_wall_uncertainty_m=None,
+        voxels_across_thinnest_wall=None,
+        warnings=(near,),
+    )
+    assert _figures(generated)[_Q.THINNEST_WALL].state is MeshState.BODIES_NEARLY_TOUCH
+    assert _lines(generated)["thinnest wall"] == "not determined (separate bodies nearly touch)"
+    both = dataclasses.replace(generated, warnings=(near, lost))
+    assert _figures(both)[_Q.THINNEST_WALL].state is MeshState.SOLID_NOT_RESOLVED
 
 
 def test_figures_of_an_explicit_spacing(given_spacing: GeneratedVoxelGrid) -> None:

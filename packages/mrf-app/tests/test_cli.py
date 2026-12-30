@@ -4,6 +4,7 @@ STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
 import json
+import math
 import os
 import re
 import shutil
@@ -868,6 +869,33 @@ def _open_housing_stl(path: Path) -> Path:
         path, file_type="stl"
     )
     return path
+
+
+def test_the_reason_for_no_thinnest_wall_is_the_gap_between_two_bodies(tmp_path: Path) -> None:
+    # Two 40 mm cubes with a gap of 1 mm, turned by 30 degrees so that no grid plane lies in the
+    # gap: voxels of 4 mm join them. No wall is lost, and the only warning names the two bodies.
+    cubes = trimesh.util.concatenate(
+        [trimesh.creation.box(bounds=[(x, 0.0, 0.0), (x + 40.0, 40.0, 40.0)]) for x in (0.0, 41.0)]
+    )
+    assert isinstance(cubes, trimesh.Trimesh)
+    cos, sin = math.cos(math.radians(30.0)), math.sin(math.radians(30.0))
+    turn = np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]])
+    model, project = tmp_path / "cubes.stl", tmp_path / "cubes.mrcast"
+    trimesh.Trimesh(np.asarray(cubes.vertices) @ turn, cubes.faces, process=False).export(
+        model, file_type="stl"
+    )
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "4", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    line = "thinnest wall: not determined (separate bodies nearly touch)"
+    assert _line(analyzed.stdout, "thinnest wall: ") == line
+    assert _line(analyzed.stdout, "warnings: ") == "warnings: 1"
+    assert "warning: separate bodies of the casting model nearly touch, 1 pair" in analyzed.stderr
+    assert "not resolved" not in analyzed.stdout + analyzed.stderr
+    assert f"  {line}" in _mrf("info", project).stdout.splitlines()
+    assert line in _mrf("mesh", project, "--spacing-mm", "4").stdout.splitlines()
 
 
 def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Path) -> None:
