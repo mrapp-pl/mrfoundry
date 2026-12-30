@@ -30,9 +30,9 @@ of the 26 voxels around it, or where none of them is in the mask, the nearest on
 * The surface rule stops at the voxels around a point, and reports what is farther away as
   unattributed. Here the search goes on, so that no volume is lost: in the tip of a sharp edge
   and in a wall thinner than a voxel there can be metal with no voxel of the mask next to it.
-  The surface there stays unattributed (issue #2528), so a modulus is then too large; the modulus
-  warns about unattributed surface above a tolerance. (Which of several equally near voxels is
-  taken there follows from the search tree. The same input gives the same result.)
+  The surface there goes to the same region as the metal (``far_area_by_label_m2`` in
+  :mod:`mrfoundry.mesh.surface_attribution`). (Which of several equally near voxels is taken there
+  follows from the search tree. The same input gives the same result.)
 * The nearest voxel is looked for in the whole mask, not only among labeled voxels. If it has no
   label itself (label 0, a part of the casting that belongs to no region), the volume is
   *unattributed*. Otherwise a region would get metal from the skin of its neighbor.
@@ -109,7 +109,7 @@ Memory
 A tile has about a million cells, or one column of the grid, so the memory does not grow with
 the grid: a few arrays of one tile, the block of (triangle, column) pairs, and the triangles in
 voxel units (:mod:`mrfoundry.mesh.volume_fractions`, "Memory"). Metal far from every voxel of the
-mask is collected until there are ``_FAR_VOXELS`` such voxels, and then given to its regions; the
+mask is collected until there are ``FAR_VOXELS`` such voxels, and then given to its regions; the
 border voxels of the mask are searched about a million at a time.
 Only telling separate bodies apart takes memory that grows with the grid: one byte per cell, and
 one per cell of the box around every body.
@@ -133,7 +133,7 @@ All quantities are SI. Nothing here is a physical constant.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Final
@@ -145,6 +145,7 @@ from mrfoundry.geometry.shells import ShellStructure, find_shells, overlapping_s
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.alignment import MAX_COORDINATE_BAND_VOXELS, GridLayout
 from mrfoundry.mesh.body_parts import BodyPart, body_parts, divides_the_casting
+from mrfoundry.mesh.nearest_voxel import FAR_VOXELS, nearest_labels, slabs
 from mrfoundry.mesh.overlap_sampling import KnownFractions, sample_overlaps
 from mrfoundry.mesh.surface_attribution import checked_labels, checked_triangles, joined_surface
 from mrfoundry.mesh.volume_fractions import CutCellFractions, cut_cell_fraction_tiles
@@ -162,14 +163,6 @@ __all__ = [
 # Largest label up to which the volumes are summed in one bin per label; above it only the
 # labels that occur get one. A software parameter.
 _MAX_BINS: Final = 1 << 20
-# Grid cells per slab when the voxels of the mask at its border are looked for. A software
-# parameter for memory.
-_SLAB_CELLS: Final = 1 << 20
-# Voxels of the mask in one search tree. A software parameter for memory.
-_TREE_VOXELS: Final = 1 << 20
-# Voxels far from the mask that are collected before their regions are looked up. A software
-# parameter for memory: each lookup builds the search trees again.
-_FAR_VOXELS: Final = 1 << 18
 
 
 class VolumeMethod(StrEnum):
@@ -315,6 +308,8 @@ def _body_parts(
     joined = joined_surface(given)
     if not arrays or joined is None or _reaches_out_of(grid, joined[0]):
         return ()
+    # Bodies with a gap that counts as contact for the cooling area stay apart here: each keeps
+    # its own metal in the voxels that they share.
     return body_parts(grid, arrays, joined[0])
 
 
@@ -368,7 +363,7 @@ def _attribute(
             open_cells.add(columns, result, grid.shape)
         overlap += result.overlap_cells
         far_count += len(far[-1][0])
-        if far_count >= _FAR_VOXELS:
+        if far_count >= FAR_VOXELS:
             for cells, labels in zip(sums, arrays, strict=True):
                 _add_far(cells, grid, labels, far)
             far, far_count = [], 0
@@ -400,7 +395,7 @@ def count_volume(grid: VoxelGrid, labels: ArrayLike, reason: VolumeFallback) -> 
     """The volume of the regions as the number of their voxels, for the ``reason`` given."""
     label_array = checked_labels(grid, labels)
     cells = _Cells.of_labels(label_array)
-    for planes in _slabs(grid.shape):
+    for planes in slabs(grid.shape):
         inside = grid.mask[planes]
         cells.add(label_array[planes][inside], np.ones(int(np.count_nonzero(inside))))
     return cells.attribution(VolumeMethod.VOXEL_COUNT, reason, None, grid.voxel_volume_m3)
@@ -565,7 +560,7 @@ def _add_far(
     """Add the volume of the voxels far from the mask that :func:`_add_tile` left."""
     voxels = np.concatenate([part for part, _ in far])
     fractions = np.concatenate([part for _, part in far])
-    cells.add(_nearest_labels(grid, labels, voxels), fractions)
+    cells.add(nearest_labels(grid, labels, voxels), fractions)
 
 
 def _regions_of(
@@ -589,7 +584,7 @@ def _regions_of(
         regions[outside[found]] = labels[tuple(neighbor[found].T)]
         left, outside = left[~found], outside[~found]
     if len(left):
-        regions[outside] = _nearest_labels(grid, labels, left)
+        regions[outside] = nearest_labels(grid, labels, left)
     return regions
 
 
@@ -638,57 +633,3 @@ def _offsets_by_distance(spacing_m: tuple[float, float, float]) -> NDArray[np.in
     squares = np.sort((offsets * edges) ** 2, axis=1).sum(axis=1)
     nearest_first: NDArray[np.int64] = offsets[np.argsort(squares, kind="stable")]
     return nearest_first
-
-
-def _nearest_labels(
-    grid: VoxelGrid, labels: NDArray[np.integer[Any]], voxels: NDArray[np.int64]
-) -> NDArray[np.integer[Any]]:
-    """Label of the voxel of the mask nearest to each of ``voxels``, at any distance.
-
-    0 when the mask is empty. Only the voxels of the mask with a neighbor outside it are
-    searched: from any other one, a step towards the point ends in a nearer voxel of the mask.
-    They are searched ``_TREE_VOXELS`` at a time, so that the search trees stay small on a large
-    grid with thin walls, where most voxels of the mask lie at its border.
-    """
-    from scipy.spatial import cKDTree  # heavy: keep it off the import path of the CLI
-
-    found = np.zeros(len(voxels), dtype=labels.dtype)
-    nearest = np.full(len(voxels), np.inf)
-    edges = np.asarray(grid.spacing_m) / max(grid.spacing_m)
-    points = voxels * edges
-    for planes in _slabs(grid.shape):
-        border = _border_voxels(grid.mask, planes)
-        for start in range(0, len(border), _TREE_VOXELS):
-            part = border[start : start + _TREE_VOXELS]
-            # Neither balanced nor compact: faster to build, and there are few points to look up.
-            tree = cKDTree(part * edges, compact_nodes=False, balanced_tree=False)
-            distances, index = tree.query(points)
-            nearer = distances < nearest
-            nearest[nearer] = distances[nearer]
-            found[nearer] = labels[tuple(part[index[nearer]].T)]
-    return found
-
-
-def _border_voxels(mask: NDArray[np.bool_], planes: slice) -> NDArray[np.int64]:
-    """The voxels of the mask in ``planes`` with a voxel of the grid outside it next to them."""
-    low = max(planes.start - 1, 0)
-    block = mask[low : planes.stop + 1]
-    border = np.zeros(block.shape, dtype=bool)
-    for axis in range(3):
-        differs = np.diff(block, axis=axis)
-        first = tuple(slice(None, -1) if a == axis else slice(None) for a in range(3))
-        second = tuple(slice(1, None) if a == axis else slice(None) for a in range(3))
-        border[first] |= differs
-        border[second] |= differs
-    border &= block
-    own = border[planes.start - low : planes.stop - low]
-    voxels = np.stack(np.nonzero(own), axis=1).astype(np.int64)
-    voxels[:, 0] += planes.start
-    return voxels
-
-
-def _slabs(shape: tuple[int, int, int]) -> Iterator[slice]:
-    """Consecutive x planes of about ``_SLAB_CELLS`` cells, at least one plane each."""
-    step = max(_SLAB_CELLS // (shape[1] * shape[2]), 1)
-    for start in range(0, shape[0], step):
-        yield slice(start, min(start + step, shape[0]))

@@ -137,8 +137,9 @@ The program gives 9.64 mm and 9.86 mm. Before modulus method version 8 it counte
 or not at all and gave 10.20 mm and 9.59 mm: up to 6 % off, and the smaller cube had the larger
 modulus.
 
-Separate bodies of a model, with mold between them, keep their own metal and their own surface, also
-where the gap is so narrow that one voxel holds metal of both. Before modulus method version 9 the
+Separate bodies of a model, with mold between them, keep their own metal and their own surface (in a
+STEP model without the surface in gaps no wider than the error of its facets, which count as contact:
+see [troubleshooting](troubleshooting.md)), also where the gap is so narrow that one voxel holds metal of both. Before modulus method version 9 the
 metal in such a voxel went to one zone: two equal 60 mm cubes with a gap of 0.5 mm had zone moduli
 of 10.73 mm and 9.27 mm instead of 10 mm each. A gap that the grid loses can still join two bodies
 into one zone, or put the border of two zones inside a body. The warning "Separate bodies of the
@@ -175,10 +176,13 @@ Before modulus method version 14 the surface of one void inside the other counte
 radius drawn twice in a cube of 100 mm, one copy turned by 90°, gave a cooling area that was 16 % too
 large and a modulus that was too small.
 
-The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
-between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
-surface has no voxel near it and is missing from the cooling area, so the modulus is too large. The
-warning about surface without a zone (see [Warnings](#warnings)) says by how much at most.
+A wall thinner than a voxel can lie between the voxel centers. If it is part of a thicker body, its
+metal and its surface go to the zone of the nearest voxel, so the modulus counts the wall. Do not size
+a riser from that modulus: the thick part beside the wall freezes later than V/A says. The program
+warns when more than 1 % of the cooling surface lies on such walls, and a zone then gets a larger
+modulus for its riser (see [Warnings](#warnings)). Before modulus method version 16
+the surface of such a wall was missing from the cooling area, and the modulus was too large, in our
+test cases up to about eight times. With a volume counted in whole voxels (below) it is still missing.
 
 **Models drawn as several bodies that overlap have an estimated part.** Where the surfaces of two
 bodies pass through the same voxel, for example at a riser drawn into the casting, the metal in that
@@ -413,6 +417,25 @@ stored."; the new analysis that the first warning asks for is then enough. A fin
 makes the error smaller but does not remove it. See [How the volume is
 taken](#how-the-volume-is-taken).
 
+**Walls that the grid does not resolve.** "Size a riser from N mm or more, not from the solidification
+modulus V/A = M mm: more than 1 % of the cooling surface is on walls that the voxel grid does not
+resolve, and a thick part beside them freezes later than V/A says. Beside many such walls the first
+value can be less than half of the right one. Give a finer voxel spacing, or none: the program then
+chooses it from the thinnest wall." M counts the metal and the surface of these walls. N is the
+largest of three values: the modulus without that surface, the modulus of the thick part of the zone,
+and a third of the inscribed radius of the hot spot, which is the least that a compact thick part can
+have. N is still a value from a coarse grid. For the thick parts of our test castings with a few thin
+walls it was at most 16 % too small. For a cube and two plates full of thin ribs it was nearly always more than 10 % too
+small, often by more than a quarter and at worst by two thirds: do not use it there. Beside a thin
+sheet it was up to 28 % too large. A finer voxel spacing gives a better value. If you enter no
+spacing, the program looks for the thinnest wall and chooses the spacing itself. The modulus of the
+whole casting has the same warning without N, because it is an average of thick and thin parts.
+
+"Size no riser on this voxel grid, also not from the solidification modulus: N % of the metal has no
+voxel ..." So much of the zone lies in walls thinner than a voxel that this grid cannot tell the
+modulus of the thick part; a value from it could be several times too large or much too small. Give a
+finer voxel spacing, or none.
+
 **The volume is estimated in part.** "The solidification modulus is typically right within N %, not
 exact: bodies of the model overlap, and the volume where their surfaces meet is estimated. Join the
 bodies into one in the CAD program for the exact volume." N is an estimate and not a proven limit. A
@@ -421,7 +444,9 @@ plane.
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.
-Give a finer voxel spacing." The program cannot tell to which zone such surface belongs, so N is
+Give a finer voxel spacing." It comes with a volume counted in whole voxels, for a separate body so
+thin that no voxel lies in it (its metal is then in no zone either), and from analyses stored
+before modulus method version 16. The program cannot tell to which zone such surface belongs, so N is
 calculated for every zone as if all of it belonged to that zone. A zone far from the thin wall can
 therefore get the warning too, and a small zone gets a larger N than a big one. The warning appears
 above 1 %. If the triangles of the model are not consistently oriented, the message is different:

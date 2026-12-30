@@ -897,6 +897,13 @@ reliable. Each text names the remedy, except the one about the maximum distance 
   reference volume. Repair the model." The modulus is shown, but nothing tells how far the voxel
   volume in it is from the volume of the model. The import could not repair the orientation. Fix it
   in CAD, see [Other import warnings](#other-import-warnings); a finer spacing does not help.
+- "Size a riser from N mm or more, not from the solidification modulus V/A = M mm ..." or "Size no
+  riser from the solidification modulus: more than 1 % of the cooling surface is on walls that the
+  voxel grid does not resolve ..." Walls thinner than a voxel are in the modulus with their metal and
+  their surface, and a thick part beside them freezes later than that modulus says. Size the riser
+  from the N of its zone or more, or give a finer spacing.
+- "Size no riser on this voxel grid, also not from the solidification modulus: N % of the metal has no
+  voxel ..." The grid is too coarse to tell the modulus of the thick part. Give a finer spacing.
 - "The solidification modulus may be too large: up to N % of its cooling surface has no voxel of the
   casting nearby ..." Walls thinner than a voxel are missing from the cooling area. The modulus can
   be up to N % lower than the value shown. Give a finer spacing.
@@ -923,6 +930,15 @@ reliable. Each text names the remedy, except the one about the maximum distance 
   most places there is no warning, so its absence does not prove that the bodies are joined. The
   modulus of a feeding zone next to such a gap is too small in the same way, without a warning of
   its own.
+- "N % of the surface lies in gaps between bodies that are no wider than the error of
+  the facets of this model. ..." Only for STEP models. Two bodies that touch along a curved face get
+  facets that do not fit exactly, with gaps up to a thousandth of the diagonal of the model between
+  them. The program takes gaps that narrow for contact, so their surface does not cool. If a gap is
+  real, the modulus shown is too large, and the warning gives the one with that surface. The
+  warning comes when that surface is more than 1 % of the whole. The distance field and the
+  feeding routes do not follow this rule: bodies that touch nowhere stay separate there, and the
+  warning that they nearly touch can appear as well. Join bodies that belong together into one in
+  the CAD program.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason,
   for example voids that overlap: join them into one in the CAD program. In an analysis from before

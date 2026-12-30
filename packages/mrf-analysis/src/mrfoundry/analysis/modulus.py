@@ -20,7 +20,8 @@ ADR 0005 proposes two ways to get a modulus from the voxel analysis:
      surface (by up to a factor of ``sqrt(3)``), however fine the grid. A point of the
      surface belongs to the region of the nearest labeled voxel center in the 3 x 3 x 3
      voxel neighborhood of the voxel that contains it, among those of the same separate
-     body (see "Surface attribution" below).
+     body (see "Surface attribution" below). Surface with no labeled voxel there, that of a wall
+     thinner than a voxel, belongs to the region that has its metal (issue #2528).
    * Only surface on the **boundary of the material** enters ``A``. Where separate bodies
      of the model touch (a riser standing on a face of the casting, a plate split into two
      bodies) or overlap, the faces that lie against or inside another body are surface of
@@ -79,7 +80,17 @@ The part of the casting surface that belongs to a region is found by
 sample points, each with its share of the area, and each point goes to the region of the
 nearest labeled voxel center of the same separate body around it. The areas add up to the
 area of the surface mesh exactly, so a region that owns the whole surface gets exactly the
-mesh area. The method is described in :mod:`mrfoundry.mesh.surface_attribution`; the names
+mesh area.
+
+A wall thinner than a voxel can lie between the voxel centers, so that no labeled voxel is near
+its surface. When ``V`` comes from the volume fractions, its metal is in ``V``, and its surface goes
+to the same region: that of the nearest voxel of the casting, at any distance
+(``SurfaceAttribution.far_area_by_label_m2``). Both the modulus of the whole casting and, up to the
+place of the border between two zones, that of a zone are then those of the model. When the volume
+is counted in voxels, the metal of such a wall is not in ``V``, or the mesh does not belong to the
+grid (another unit, a shifted model); its surface then stays unattributed and gives a warning.
+
+The method is described in :mod:`mrfoundry.mesh.surface_attribution`; the names
 of it used here can also be imported from this module.
 
 Internal surface
@@ -94,6 +105,11 @@ high, as a second body: ``A`` is 800 cm2, as for the fused 100 x 100 x 150 mm bl
 bodies included, is described in :mod:`mrfoundry.mesh.surface_attribution`, "Internal
 surface".
 
+Two bodies that touch along a curved face get facets that do not match, and slits stay open between
+them. For a model from a STEP file the error of the facets is known, and gaps up to
+:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m` wide count as contact (issue #2673). For
+other models no gap does, and :mod:`mrfoundry.analysis.closed_gaps` gives a warning.
+
 Warnings (rule 11)
 ------------------
 
@@ -107,7 +123,8 @@ Warnings (rule 11)
   reason and what to do about it.
 * The bodies of the model overlap, and the volume of the region can be off by more than
   :data:`MODULUS_VOLUME_SAMPLED_TOLERANCE` (:data:`MODULUS_VOLUME_SAMPLED_QUANTITY`).
-* Casting surface that has no labeled voxel near it (``unattributed_area_m2``, ``U``) is
+* Casting surface that belongs to no region (``unattributed_area_m2``, ``U``; with a volume
+  counted in voxels also all surface that has no labeled voxel near it) is
   missing from the cooling areas, and it could matter for this region. Nothing says how much of
   ``U`` belongs to the region, so its modulus lies between ``V/(A + U)`` and ``V/A``, and the
   warning gives both ends when ``V`` comes from the volume fractions. It is given when the lower
@@ -124,8 +141,23 @@ Warnings (rule 11)
   its own gives the surface without metal
   (:data:`MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY`, issue #2751). Each comes only when its own
   share is above the tolerance.
+* More than the same tolerance of the cooling area is on walls without a voxel near them
+  (:data:`MODULUS_UNRESOLVED_WALLS_QUANTITY`). ``V/A`` is right, but it is no safe basis of a riser:
+  the thick part beside such a wall freezes later, and the zones and their thick parts
+  (:mod:`mrfoundry.analysis.zone_block`) are found without the wall. The warning names the
+  modulus without the surface of these walls first and then ``V/A``. That of the whole casting
+  names none: it is an average, and the zones give the moduli for risers. A zone with too much
+  metal that has no voxel gets another warning in its place, without a modulus for a riser
+  (:data:`MODULUS_FOR_RISER_UNKNOWN_QUANTITY`).
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
+* The region has surface in gaps between two bodies that count as contact (see "Internal
+  surface"), and with it the modulus would be lower by more than the tolerance
+  :data:`~mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE`. The warning gives the area and
+  that modulus (:data:`MODULUS_CONTACT_GAPS_QUANTITY`), also where no other surface is left and
+  the modulus is undefined. Surface in such a gap with no voxel near it is part of that area only
+  where its metal is part of the volume: not with a volume counted in voxels, and not for a body
+  without a voxel. There the modulus with the gaps can be lower still, and no warning says so.
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
   cooling surface (:func:`mrfoundry.mesh.surface_attribution.unknown_bodies_warning`).
 * The region has no voxel, or touches no casting surface: the modulus is undefined
@@ -166,14 +198,9 @@ relative deviation of the volume, sign included:
 * **From the volume fractions** both vanish up to rounding, at every spacing. Measured on the T0
   solids of ``tests/test_modulus.py`` (100 mm cube, cylinder and sphere; 20 mm plate and L, T
   and X junctions) from 25 mm to 2.5 mm voxels and on the default grids:
-  modulus error at most 2e-12 wherever the whole surface was attributed. A coarse grid leaves
-  an error only through surface that no region owns: ``A`` misses it, while ``V`` has all the
-  metal. For the whole casting ``V/(A + U)`` is then the modulus of the model, up to rounding,
-  and a warning gives it above a tolerance. Measured on the T junction
-  at 25 mm voxels, wider than its 20 mm walls: 35 % of the surface unattributed, modulus +54 %,
-  with that warning. Where most walls are lost the error is larger than with a voxel count,
-  which misses their metal too: a housing with 6 mm walls and a solid boss at 15 mm voxels, 84 %
-  of the surface unattributed, gives 31.2 mm against 4.93 mm, and 13.4 mm counted.
+  modulus error at most 2e-12. Surface far from every voxel is in ``A`` as well: a housing with
+  6 mm walls and a solid boss has 3.409 mm at 15 mm voxels, where 88 % of its surface is far from
+  every voxel, as at 3 mm.
 * **Counted in voxels** the modulus carries the full voxel-volume error. Measured on the same
   solids with the default (bounding-box) alignment, modulus error in percent: at 16.67 mm (6
   voxels across 100 mm) sphere +20.51, cylinder +13.19, T junction +23.46, X junction +54.32; at
@@ -222,7 +249,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, Literal
 
 import numpy as np
@@ -230,11 +257,15 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.core.limit_text import percent_above_limit_text
-from mrfoundry.core.units import format_significant, m_to_mm
+from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_gap_m
 from mrfoundry.mesh import VoxelGrid
-from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE, UNRESOLVED_SURFACE_TOLERANCE
+from mrfoundry.mesh.fill_check import (
+    FINER_NOT_POSSIBLE,
+    UNRESOLVED_SURFACE_TOLERANCE,
+    VOLUME_DEVIATION_RTOL,
+)
 from mrfoundry.mesh.surface_attribution import (
     MAX_SURFACE_SAMPLES,
     SURFACE_SAMPLES_PER_VOXEL_EDGE,
@@ -256,6 +287,8 @@ __all__ = [
     "CASTING_NAME",
     "CASTING_REGION",
     "MAX_SURFACE_SAMPLES",
+    "MODULUS_CONTACT_GAPS_QUANTITY",
+    "MODULUS_FOR_RISER_UNKNOWN_QUANTITY",
     "MODULUS_METHOD",
     "MODULUS_METHOD_VERSION",
     "MODULUS_REFERENCE_VOLUME_QUANTITY",
@@ -263,6 +296,7 @@ __all__ = [
     "MODULUS_UNATTRIBUTED_SURFACE_QUANTITY",
     "MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY",
     "MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY",
+    "MODULUS_UNRESOLVED_WALLS_QUANTITY",
     "MODULUS_VOLUME_COUNTED_QUANTITIES",
     "MODULUS_VOLUME_DEVIATION_QUANTITY",
     "MODULUS_VOLUME_DEVIATION_RTOL",
@@ -285,8 +319,11 @@ __all__ = [
     "region_modulus",
     "region_reference_volume_m3",
     "shape_factor_modulus_m",
+    "surface_contact_gap_m",
     "union_reference_volume_m3",
     "volume_deviation_warning",
+    "with_least_riser_modulus",
+    "without_riser_modulus",
 ]
 
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
@@ -366,6 +403,25 @@ MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: Final = "modulus_unattributed_surfa
 turned inside out, a face of a second body in two voids that overlap, or a void that reaches the
 outside of its body. The value is the share of that surface alone; a finer grid does not change it.
 """
+
+MODULUS_UNRESOLVED_WALLS_QUANTITY: Final = "modulus_unresolved_walls"
+"""Quantity of the warning that the modulus counts walls that the voxel grid does not resolve. Its
+value is the modulus without the surface of these walls, the safer one for a riser, in meters (for
+a feeding zone at least that of its thick part,
+:func:`mrfoundry.analysis.zone_block.with_riser_moduli`), and its range ends at the modulus
+``V/A``. That of the whole casting has no value (module docstring, "Warnings")."""
+
+MODULUS_FOR_RISER_UNKNOWN_QUANTITY: Final = "modulus_for_riser_unknown"
+"""Quantity of the warning that takes the place of :data:`MODULUS_UNRESOLVED_WALLS_QUANTITY` for a
+feeding zone with too much metal that has no voxel (:func:`without_riser_modulus`). Its value is
+the share of that metal, and its range ends at
+:data:`~mrfoundry.mesh.fill_check.VOLUME_DEVIATION_RTOL`."""
+
+MODULUS_CONTACT_GAPS_QUANTITY: Final = "modulus_with_contact_gaps"
+"""Quantity of the warning that surface in gaps between two bodies counts as contact, because the
+gaps are no wider than the error of the tessellation. Its value is the modulus with that surface,
+which holds when the gaps are real, and the lower end of its range is the modulus of the result (no
+range where that is undefined, because the region has no other surface)."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
@@ -555,6 +611,7 @@ def region_modulus(
     volumes: VolumeAttribution | None = None,
     finer_possible: bool = True,
     name: str | None = None,
+    whole_casting: bool = False,
 ) -> RegionModulus:
     """Modulus ``V/A`` of one region of the voxel grid (ADR 0005, option 1).
 
@@ -578,6 +635,8 @@ def region_modulus(
             limit set the spacing of the grid.
         name: What the warnings call the region, e.g. ``"zone 2"``; ``None`` for its label,
             ``"region 2"``.
+        whole_casting: The region is the whole casting (:func:`casting_modulus`): its modulus is an
+            average, so its warning about unresolved walls names no modulus for a riser.
 
     Returns:
         The modulus with its volume, cooling area, contact area and warnings.
@@ -590,7 +649,9 @@ def region_modulus(
     _check_reference_volume(reference_volume_m3)
     label_array = checked_labels(grid, labels)
     if attribution is None:
-        attribution = attribute_labels(grid, label_array, surface)
+        attribution = attribute_labels(
+            grid, label_array, surface, contact_gap_m=surface_contact_gap_m(surface)
+        )
     if volumes is None:
         volumes = attribute_volume(grid, label_array, surface)
     count = int(np.count_nonzero(label_array == region))
@@ -604,6 +665,7 @@ def region_modulus(
         reference_volume_m3,
         finer_possible,
         name,
+        whole_casting=whole_casting,
     )
 
 
@@ -631,9 +693,11 @@ def _region_moduli(
     *,
     finer_possible: bool = True,
     names: Sequence[str] | None = None,
+    with_far_surface: bool = True,
 ) -> tuple[RegionModulus, ...]:
     """:func:`region_modulus` of each of ``regions`` (no reference volume), in their order.
 
+    ``with_far_surface`` false leaves the surface far from every voxel out of the cooling area.
     ``names`` are what the warnings call the regions, in the same order (``None``: by label).
 
     The results equal those of :func:`region_modulus` with shared attributions, but the
@@ -652,7 +716,9 @@ def _region_moduli(
     numbers = [_region_number(region) for region in regions]
     label_array = checked_labels(grid, labels)
     if attribution is None:
-        attribution = attribute_labels(grid, label_array, surface)
+        attribution = attribute_labels(
+            grid, label_array, surface, contact_gap_m=surface_contact_gap_m(surface)
+        )
     if not numbers:
         return ()
     if volumes is None:
@@ -663,6 +729,7 @@ def _region_moduli(
     results = []
     if names is None:
         names = [_region_name(region) for region in numbers]
+    complete = attribution.with_far_surface()
     for region, name in zip(numbers, names, strict=True):
         # The same sum, in the same order, as _contact_area_m2.
         contact = 0.0
@@ -678,6 +745,8 @@ def _region_moduli(
                 None,
                 finer_possible,
                 name,
+                with_far_surface=with_far_surface,
+                complete=complete,
             )
         )
     return tuple(results)
@@ -734,10 +803,15 @@ def _region_result(
     reference_volume_m3: float | None,
     finer_possible: bool = True,
     name: str | None = None,
+    *,
+    with_far_surface: bool = True,
+    whole_casting: bool = False,
+    complete: SurfaceAttribution | None = None,
 ) -> RegionModulus:
     """The :class:`RegionModulus` of a region of ``count`` voxels, with its warnings.
 
-    The warnings call the region ``name`` (``None``: by its label).
+    The warnings call the region ``name`` (``None``: by its label). ``complete`` is
+    ``attribution.with_far_surface()``, for a caller with many regions.
 
     Raises:
         ValueError: If the volume of the region is not finite (issue #1600).
@@ -745,6 +819,11 @@ def _region_result(
     if name is None:
         name = _region_name(region)
     volume = volumes.region_volume_m3(region)
+    # The surface far from every voxel goes to a region where its metal does (module docstring).
+    far = 0.0
+    if with_far_surface and volumes.method is VolumeMethod.CUT_CELL_FRACTIONS:
+        far = attribution.far_area_by_label_m2.get(region, 0.0)
+        attribution = attribution.with_far_surface() if complete is None else complete
     cooling = attribution.area_by_label_m2.get(region, 0.0)
 
     warnings: list[RuleWarning] = []
@@ -788,6 +867,9 @@ def _region_result(
     for warning in (coarse_samples_warning(attribution), unknown_bodies_warning(attribution)):
         if warning is not None:
             warnings.append(warning)
+    gap_warning = _contact_gap_warning(name, volume, cooling, attribution, region)
+    if count > 0 and gap_warning is not None:
+        warnings.append(gap_warning)
     if volumes.fallback is not None:
         warnings.append(_counted_volume_warning(volumes.fallback))
     uncertain_share = volumes.region_uncertain_share(region)
@@ -796,6 +878,13 @@ def _region_result(
     warnings.extend(
         _unattributed_surface_warnings(name, modulus, cooling, attribution, volumes, finer_possible)
     )
+    if modulus is not None and far > UNRESOLVED_SURFACE_TOLERANCE * cooling:
+        share = far / cooling
+        warnings.append(
+            _unresolved_walls_of_casting_warning(share, finer_possible)
+            if whole_casting
+            else _unresolved_walls_warning(name, modulus, share, finer_possible)
+        )
     return RegionModulus(
         region=region,
         modulus_m=modulus,
@@ -814,8 +903,61 @@ def _region_result(
     )
 
 
+def surface_contact_gap_m(surface: SurfaceMesh | ArrayLike) -> float:
+    """Width up to which a gap between two bodies of ``surface`` counts as contact for the modulus:
+    :func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`, and 0 for bare triangles."""
+    return contact_gap_m(surface) if isinstance(surface, SurfaceMesh) else 0.0
+
+
+def _contact_gap_warning(
+    name: str, volume_m3: float, cooling_m2: float, attribution: SurfaceAttribution, region: int
+) -> RuleWarning | None:
+    """The warning that surface in narrow gaps counts as contact (rule 11), or ``None``."""
+    gap_m2 = attribution.contact_gap_area_by_label_m2.get(region, 0.0)
+    if gap_m2 <= 0.0 or gap_m2 / (cooling_m2 + gap_m2) <= UNRESOLVED_SURFACE_TOLERANCE:
+        return None
+    open_m = volume_m3 / (cooling_m2 + gap_m2)
+    with_gaps = format_significant(m_to_mm(open_m), 4)
+    valid_range = None
+    result = (
+        f"it has no other surface, so its modulus is undefined; if the gaps are real, it is "
+        f"{with_gaps} mm"
+    )
+    if cooling_m2 > 0.0:
+        given_m = volume_m3 / cooling_m2
+        valid_range = ValidityRange(min=given_m, max=math.inf, unit="m")
+        given = format_significant(m_to_mm(given_m), 4)
+        result = (
+            f"if the gaps are real, the modulus of {given} mm is too large: with that surface it "
+            f"is {with_gaps} mm"
+        )
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=MODULUS_CONTACT_GAPS_QUANTITY,
+        value=open_m,
+        valid_range=valid_range,
+        message=(
+            f"{format_significant(m2_to_cm2(gap_m2), 3)} cm2 of the surface of {name} lies in gaps "
+            f"at most {format_significant(m_to_mm(attribution.contact_gap_m), 2)} mm wide between "
+            f"bodies, no wider than the error of the facets of this model; they count as contact, "
+            f"so this surface is not in the cooling area; {result}; bodies that touch are better "
+            f"joined into one in the CAD program"
+        ),
+    )
+
+
 def _finer_advice(finer_possible: bool) -> str:
     return "give a finer voxel spacing" if finer_possible else FINER_NOT_POSSIBLE
+
+
+def _finer_or_automatic(finer_possible: bool) -> str:
+    """The advice for walls without a voxel, where no figure for a finer spacing is known: without a
+    given spacing the program looks for the thinnest wall and chooses one."""
+    if not finer_possible:
+        return FINER_NOT_POSSIBLE
+    return (
+        "give a finer voxel spacing, or none, so that the program chooses it from the thinnest wall"
+    )
 
 
 def _counted_volume_warning(reason: VolumeFallback) -> RuleWarning:
@@ -930,6 +1072,114 @@ def _unattributed_surface_warnings(
         message=f"{text}; {_finer_advice(finer_possible)}",
     )
     return [lost, *warnings]
+
+
+def _unresolved_walls_warning(
+    name: str, modulus_m: float, share: float, finer_possible: bool
+) -> RuleWarning:
+    """The warning that ``share`` of the cooling surface is far from every voxel. The first
+    number is the one for a riser, so that nobody who reads only that one is on the unsafe side.
+
+    The whole casting (:data:`CASTING_REGION` named :data:`CASTING_NAME` by :func:`casting_modulus`)
+    gets no number, :func:`_unresolved_walls_of_casting_warning`.
+    """
+    with_walls = f"V/A = {format_significant(m_to_mm(modulus_m), 4)} mm"
+    without_m = modulus_m / (1.0 - share) if share < 1.0 else math.inf
+    known = math.isfinite(without_m)
+    advice = (
+        f"size a riser for {name} from {format_significant(m_to_mm(without_m), 4)} mm or more, "
+        f"not from its modulus {with_walls}"
+        if known
+        else f"size no riser for {name} from its modulus {with_walls}"
+    )
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE if known else WarningCode.LOW_CONFIDENCE,
+        quantity=MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        value=without_m if known else None,
+        valid_range=ValidityRange(min=0.0, max=modulus_m, unit="m") if known else None,
+        message=(
+            f"{advice}: {_walls_text(share)}; beside many such walls the first value can be less "
+            f"than half of the right one; {_finer_or_automatic(finer_possible)}"
+        )
+        if known
+        else f"{advice}: {_walls_text(share)}; {_finer_advice(finer_possible)}",
+    )
+
+
+def _unresolved_walls_of_casting_warning(share: float, finer_possible: bool) -> RuleWarning:
+    """The same for the whole casting. Without a value: a modulus of the whole casting is an average
+    over thick and thin parts, and also without the surface of the walls it can be far below that of
+    the thickest part (40 % in a test model of a block with a large plate)."""
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        message=(
+            f"size no riser from the modulus of {CASTING_NAME}: {_walls_text(share)}; the feeding "
+            f"zones give a modulus for each riser where the grid allows it; "
+            f"{_finer_advice(finer_possible)}"
+        ),
+    )
+
+
+def _walls_text(share: float) -> str:
+    return (
+        f"{percent_above_limit_text(share, UNRESOLVED_SURFACE_TOLERANCE)} of its cooling surface "
+        f"is on walls that the voxel grid does not resolve (at most "
+        f"{UNRESOLVED_SURFACE_TOLERANCE:.0%} allowed), and a thick part beside them freezes later "
+        "than V/A says"
+    )
+
+
+def with_least_riser_modulus(modulus: RegionModulus, least_m: float) -> RegionModulus:
+    """``modulus`` with at least ``least_m`` as the modulus for a riser in the warning about
+    unresolved walls.
+
+    The modulus without the surface of the walls still counts their metal and the part of them near
+    the voxels, so it can be below that of the thick part. The feeding zones know more
+    (:func:`mrfoundry.analysis.zone_block.with_riser_moduli`). Unchanged without that warning, or
+    when its value is as large already.
+    """
+
+    def raised(warning: RuleWarning) -> RuleWarning:
+        value = warning.value
+        if warning.quantity != MODULUS_UNRESOLVED_WALLS_QUANTITY or value is None:
+            return warning
+        if least_m <= value:
+            return warning
+        old, new = (f" from {format_significant(m_to_mm(v), 4)} mm" for v in (value, least_m))
+        message = warning.message.replace(old, new, 1)
+        return warning.model_copy(update={"value": least_m, "message": message})
+
+    return replace(modulus, warnings=tuple(raised(w) for w in modulus.warnings))
+
+
+def without_riser_modulus(
+    modulus: RegionModulus, lost_share: float, name: str, *, finer_possible: bool = True
+) -> RegionModulus:
+    """``modulus`` with a warning that the grid gives no modulus for a riser in the place of the one
+    about unresolved walls, because ``lost_share`` of the metal of the region has no voxel."""
+    modulus_m = modulus.modulus_m
+    with_walls = "" if modulus_m is None else format_significant(m_to_mm(modulus_m), 4)
+    lost_text = percent_above_limit_text(lost_share, VOLUME_DEVIATION_RTOL)
+    unknown = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+        value=lost_share,
+        valid_range=ValidityRange(min=0.0, max=VOLUME_DEVIATION_RTOL, unit="1"),
+        message=(
+            f"size no riser for {name} on this voxel grid, also not from its modulus "
+            f"V/A = {with_walls} mm: {lost_text} of its metal has no voxel (at most "
+            f"{VOLUME_DEVIATION_RTOL:.0%} allowed), so the grid cannot tell the modulus of its "
+            f"thick part; {_finer_or_automatic(finer_possible)}"
+        ),
+    )
+    return replace(
+        modulus,
+        warnings=tuple(
+            unknown if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY else w
+            for w in modulus.warnings
+        ),
+    )
 
 
 def _without_metal_warning(name: str, modulus_m: float | None, share: float) -> RuleWarning:
@@ -1116,4 +1366,5 @@ def casting_modulus(
         volumes=volumes,
         finer_possible=finer_possible,
         name=CASTING_NAME,
+        whole_casting=True,
     )

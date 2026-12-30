@@ -49,6 +49,7 @@ from mrfoundry.app.field_panel import (
 )
 from mrfoundry.app.modulus_text import (
     current_modulus_version,
+    has_unresolved_walls,
     modulus_texts,
     outdated_modulus_version,
 )
@@ -540,8 +541,8 @@ class ProjectPanel(QDockWidget):
     def modulus_notices(self, record: AnalysisRecord) -> list[str]:
         """Why the stored modulus is not to be used, and what to do; empty when it can be used.
 
-        It was computed with the model in another size, with an older method, or from triangles that
-        the import turns today
+        It counts walls that the voxel grid does not resolve, or it was computed with the model in
+        another size, with an older method, or from triangles that the import turns today
         (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`). The notices ask for
         a new analysis, or the last one names the current analysis (:meth:`set_current_analysis`).
         """
@@ -572,7 +573,17 @@ class ProjectPanel(QDockWidget):
                     "the modulus can be wrong. Run the analysis again."
                 )
             )
-        if notices and instead:
+        asks = bool(notices)  # the rest ask for a new analysis
+        if size is None and has_unresolved_walls(record.warnings):
+            notices.insert(
+                0,
+                self.tr(
+                    "Size no riser from this modulus: it counts walls that the voxel grid does not "
+                    "resolve, and a thick part beside them freezes later. The feeding zones give a "
+                    "modulus for each riser where the grid allows it."
+                ),
+            )
+        if asks and instead:
             notices.append(instead)
         return notices
 

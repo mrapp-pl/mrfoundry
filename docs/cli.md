@@ -159,7 +159,8 @@ separate bodies: 2, of 320 cm3 and 0.027 cm3
 
 It is not a warning, because several castings in one file are allowed. But a small fragment that was
 forgotten beside the casting, as in this example, makes the voxels of the automatic grid so small that
-the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one. With
+the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one, and
+so do bodies of a STEP model whose gap is no wider than the error of its facets. With
 `at most` before a volume the body consists of overlapping parts, and the overlap is counted more
 than once. With more than four bodies the line has only the largest and the smallest volume. A closed
 sheet without a thickness holds no metal and is not counted. The line gives no volumes when a body runs through itself. There is no line when the surface is not watertight or
@@ -252,11 +253,13 @@ how the volume was taken
 ([How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)):
 
 - `exact, from the part of every voxel that is metal`. Where bodies overlap, this is also said of a
-  volume with an estimated error of at most 0.1 %. Walls thinner than a voxel can still be
-  missing from the cooling area. A `modulus interval:` line then gives the two ends between which
-  the modulus lies, and how much of the surface is missing.
+  volume with an estimated error of at most 0.1 %. If more than 1 % of the cooling surface is on
+  walls that the grid does not resolve, the `modulus:` line ends with `not for a riser, see the
+  warning`: a riser sized from it can be too small. `mrf hot-spots` gives a modulus for each riser
+  where the grid allows it. An analysis stored before modulus method version 16 has a
+  `modulus interval:` line instead, with the two ends between which the modulus lies.
 - `from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)`.
-  A warning gives the accuracy.
+  A warning gives the accuracy. Walls that the grid does not resolve are treated as above.
 - `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
   line then gives the difference from the volume of the model, an error that the modulus carries. A
   warning says what to do.
@@ -968,9 +971,12 @@ another surface, the line says that the uncertainty is not known. A value that i
 as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when they cannot be
 determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
 that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
-its riser. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the
-share of its volume that could as well belong to those zones
-([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
+its riser. A zone with walls that the grid does not resolve has `M for a riser >= ... mm` when that
+is larger: size the riser from that value and not from `M`. `M not for a riser (see the warning)`
+means that the grid is too coarse for any such value: use a finer voxel spacing. A zone that warns
+about undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that
+could as well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
+`--convergence`, `undecided:` lines
 give the same for the zones at h/2 when one warning stands for more than four of them. The
 `volumes:` line says whether the volumes are exact, estimated in part or counted in whole voxels,
 as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the

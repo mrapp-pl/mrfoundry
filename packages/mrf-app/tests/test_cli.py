@@ -915,24 +915,23 @@ def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Pa
     assert _line(analyzed.stdout, "thinnest wall: ") == not_determined
     assert "voxels across" not in analyzed.stdout.replace(str(tmp_path), "")
     # The warnings are kept, with the hint at a finer spacing. The modulus of the whole
-    # casting is computed on the same grid, so it warns too (rule 11): much of the casting
+    # casting is computed on the same grid, so it warns too (rule 11): much of the cooling
     # surface has no voxel near it. Its volume comes from the volume fractions, which have the
     # metal of the lost walls too, so there is no warning about the volume.
     assert _line(analyzed.stdout, "warnings: ") == "warnings: 3"
     assert analyzed.stderr.count("warning: part of the solid is not resolved") == 2
     assert "warning: the modulus is unreliable" not in analyzed.stderr
-    # So no deviation is printed, which would read as if the modulus were right. The interval
-    # starts at the modulus of the model.
+    # So no deviation is printed. The modulus is that of the model (issue #2528), and the
+    # line says that no riser is to be sized from it.
     assert "modulus voxel volume deviation" not in analyzed.stdout
     assert "carries this error" not in analyzed.stdout + analyzed.stderr
     mesh = trimesh.load_mesh(model, process=False)
     exact = f"{mesh.volume / mesh.area:.4g} mm"  # the file is in millimeters
-    modulus = _line(analyzed.stdout, "modulus: ").removeprefix("modulus: ").split(" (")[0]
-    interval = _line(analyzed.stdout, "modulus interval: ")
-    assert interval.startswith(f"modulus interval: {exact} to {modulus} (")
-    assert interval.endswith("% of the casting surface has no voxel near it and is missing from A)")
-    assert "warning: the modulus may be too large" in analyzed.stderr
-    assert f"lies between V/(A+U) = {exact} and V/A = {modulus}" in analyzed.stderr
+    line = _line(analyzed.stdout, "modulus: ")
+    assert line.startswith(f"modulus: {exact} (V = ")
+    assert line.endswith("; not for a riser, see the warning")
+    assert "modulus interval: " not in analyzed.stdout
+    assert "warning: size no riser from the modulus of the casting: " in analyzed.stderr
     assert "hint: part of the solid is missing from the voxel grid" in analyzed.stderr
     info = _mrf("info", project)
     assert info.returncode == 0, info.stderr
