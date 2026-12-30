@@ -594,6 +594,37 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     assert "The grid at h has warnings: 1." in text
 
 
+def test_a_warning_about_the_estimate_alone_is_listed_for_one_grid(window: MainWindow) -> None:
+    # Issue #3248: a block with a slot, so that 10 mm of metal are left below it. The command lists
+    # the same (test_cli_hot_spots.py).
+    slotted = (
+        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.01)),
+        ((0.0, 0.0, 0.01), (0.047, 0.06, 0.04)),
+        ((0.053, 0.0, 0.01), (0.1, 0.06, 0.04)),
+    )
+
+    def lines(spacing_mm: float) -> tuple[list[str], list[str]]:
+        panel = _zones_of(window, slotted, spacing_mm)
+        _wait_for_job(window, window.check_hot_spot_convergence())
+        text = panel.convergence_text().splitlines()
+        return (
+            [line for line in text if "The metal is only about 10 mm thick at" in line],
+            [line for line in text if line.startswith("The grid at h has warnings")],
+        )
+
+    (place,), counted = lines(2.0)
+    assert "Grid at h:" in place
+    assert "nothing has to be done for the grid" in place
+    assert counted == []
+
+    (coarse, fine), counted = lines(4.0)
+    assert "Grid at h:" in coarse
+    assert "If that place matters, give its thickness" in coarse
+    assert "Grid at h/2:" in fine
+    assert "nothing has to be done for the grid" in fine
+    assert counted == ["The grid at h has warnings: 2."]
+
+
 _GAP_BOXES = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0403, 0.0, 0.0), (0.0803, 0.04, 0.04)))
 """Issue #2950: two separate cubes of 40 mm, 0.3 mm apart."""
 
@@ -621,7 +652,7 @@ def test_the_finer_spacing_is_not_advised_when_it_joins_two_bodies(window: MainW
     assert "finer voxel spacing" not in text
     window.set_language("pl")
     text = panel.convergence_text()
-    assert "\nSiatka przy h/2 łączy osobne bryły, między którymi w modelu jest szczelina" in text
+    assert "\nSiatka przy h/2 łączy oddzielne bryły, między którymi w modelu jest szczelina" in text
     assert "Liczba gorących węzłów zmienia się" in text
     assert "Użyj mniejszego rozmiaru woksela" not in text
 
@@ -640,7 +671,7 @@ def test_an_agreement_on_joined_bodies_says_so_next_to_the_result(window: MainWi
     window.set_language("pl")
     text = panel.convergence_text()
     assert "\nWynik: nie znaleziono różnicy, ale nie jest to potwierdzone" in text
-    assert "\nObie siatki łączą osobne bryły, między którymi w modelu jest szczelina" in text
+    assert "\nObie siatki łączą oddzielne bryły, między którymi w modelu jest szczelina" in text
     window.set_language("en")
     # Joined at h only: the result is confirmed, and the note stands next to it all the same.
     fine = replace(
@@ -1046,30 +1077,30 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     if sys.platform == "win32":
         return  # the window is not shown there (see the fixture), so it has no focus
     panel.zone_table.setCurrentCell(0, 0)
-    analyzed.activateWindow()
     panel.zone_table.setFocus(Qt.FocusReason.OtherFocusReason)
     QApplication.processEvents()
-    assert panel.zone_table.hasFocus()
+    # The focus inside the window, which does not change when another window becomes active.
+    assert analyzed.focusWidget() is panel.zone_table
 
     QTest.keyClick(panel.zone_table, Qt.Key.Key_Tab)
     QApplication.processEvents()
 
     # Focus leaves the zone table instead of moving to its next cell. It reaches the text of
     # the necks label first (Tab reaches the panel labels, #1246), then the neck table.
-    assert QApplication.focusWidget() is panel.necks_label
+    assert analyzed.focusWidget() is panel.necks_label
     assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
     QTest.keyClick(panel.necks_label, Qt.Key.Key_Tab)
     QApplication.processEvents()
-    assert QApplication.focusWidget() is panel.neck_table
+    assert analyzed.focusWidget() is panel.neck_table
 
     # Further Tabs still reach the enabled buttons below the tables.
     reached = []
     for _ in range(len(panel.findChildren(QWidget))):
-        focused = QApplication.focusWidget()
+        focused = analyzed.focusWidget()
         assert focused is not None
         QTest.keyClick(focused, Qt.Key.Key_Tab)
         QApplication.processEvents()
-        reached.append(QApplication.focusWidget())
+        reached.append(analyzed.focusWidget())
     buttons = [b for b in (panel.convergence_button, panel.routes_button) if b.isEnabled()]
     assert buttons
     assert all(button in reached for button in buttons)
@@ -1431,7 +1462,7 @@ def test_the_panel_says_the_same_about_an_inversion_as_the_command(
         "voxel grid to tell which is thicker (limit 3.36 mm). If it is thicker, padding the necks "
         "alone is not enough.",
         "Strefa 1, dalsza od nadlewu, jest w pomiarze grubsza o 2,00 mm niż strefa 2, a to za "
-        "mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica 3,36 mm). Jeśli "
+        "mało, żeby ta siatka wokselowa rozstrzygnęła, która jest grubsza (granica 3,36 mm). Jeśli "
         "jest grubsza, samo pogrubienie przewężeń nie wystarczy.",
     )
     # Zone 3 of the chain is fed through zone 1; the route of zone 4 has no inversion.
@@ -1462,10 +1493,10 @@ def test_the_panel_says_the_same_about_an_inversion_as_the_command(
                 assert "farther" not in en
                 assert "or put a chill on it. Because of the voxel grid" in en
                 assert "dalsza" not in pl
-                assert "albo zastosuj ochładzalnik. Z powodu siatki wokseli" in pl
+                assert "albo zastosuj ochładzalnik. Z powodu siatki wokselowej" in pl
             else:
                 assert f"or put a chill on it. {texts[0]} Because of the voxel grid" in en
-                assert f"albo zastosuj ochładzalnik. {texts[1]} Z powodu siatki wokseli" in pl
+                assert f"albo zastosuj ochładzalnik. {texts[1]} Z powodu siatki wokselowej" in pl
 
 
 def test_an_undecided_inversion_that_reads_zero_is_not_named(window: MainWindow) -> None:
@@ -1732,7 +1763,7 @@ def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWind
         ),
         (
             "pl",
-            "Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
+            "Oddzielne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
             "(par brył: 1)",
             "1 mm",
         ),
@@ -2231,13 +2262,11 @@ def _type_height(window: MainWindow, text: str) -> None:
     """Type ``text`` into the height of the parting plane and leave it unconfirmed."""
     from PySide6.QtTest import QTest
 
-    # The window may no longer be active: spin.hasFocus() was once False here on Windows CI,
-    # probably because of another window. The focus and the shortcuts need the active window.
-    window.activateWindow()
-    assert QTest.qWaitForWindowActive(window), "the keys need an active window"
     spin = window.parting_plane_panel.offset_spin
     spin.setFocus()
-    assert spin.hasFocus()
+    # Not hasFocus(), which also needs the window to be active: it was once False here on Windows
+    # CI, probably because of another window.
+    assert window.focusWidget() is spin
     spin.selectAll()
     QTest.keyClicks(spin, text)
     assert window.parting_plane is not None
@@ -2261,6 +2290,10 @@ def _press_in_height_field(
 
     finished: list[str] = []
     window.job_finished.connect(lambda kind, _succeeded: finished.append(kind))
+    # Shortcuts work only in the active window. Another window can take its place, but Qt hears of
+    # that only when it processes events.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(window)
     QTest.keyClick(window.parting_plane_panel.offset_spin, key, modifier)
     # Qt keeps the modifier of the last key event as pressed, also for later tests: a row
     # selected with Shift "held" is not the same selection.

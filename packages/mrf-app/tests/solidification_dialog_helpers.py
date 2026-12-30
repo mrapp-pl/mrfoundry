@@ -5,6 +5,7 @@ of the dialog and those of the main window share it.
 """
 
 import importlib
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -43,6 +44,14 @@ unit = "mm"
 material = "{fake.CHILL}"
 """
 INPUTS: str = fake.INPUTS + BODIES
+
+
+_EARLY = re.compile(
+    r"note on body (?P<name>.+): riser '(?P=name)' was solid after (?P<time>\S+) s, before the "
+    r"casting \((?:(?P<casting>\S+) s|part of it not solid at the end of the run, (?P<end>\S+) s)"
+    r"\): from then on it feeds nothing(?P<more>\. The casting model holds separate bodies, .+)?"
+)
+"""The note of ``mrf solidify`` on a riser that was solid before the casting, all of it."""
 
 
 class Bench:
@@ -101,3 +110,38 @@ def wait_until(qapp: "QApplication", done: Callable[[], object]) -> None:
         assert time.monotonic() < deadline
         qapp.processEvents()
         time.sleep(0.001)
+
+
+def notes_of(lines: list[str], language: str) -> list[str]:
+    """The notes that the window should have for the ones that the command printed in ``lines``."""
+    notes = []
+    for line in lines:
+        if not line.startswith("note on body "):
+            continue
+        note = _EARLY.fullmatch(line)
+        assert note is not None, line
+        name, time_s, casting_s, end_s, more = note.group("name", "time", "casting", "end", "more")
+        if language == "en":
+            first = casting_s and f"{casting_s} s"
+            first = first or f"part of it not solid at the end of the run, {end_s} s"
+            text = (
+                f"Riser ({name}) was solid after {time_s} s, before the casting ({first}): from "
+                f"then on it feeds nothing{more or ''}."
+            )
+        else:
+            time_s, casting_s, end_s = (
+                value and value.replace(".", ",") for value in (time_s, casting_s, end_s)
+            )
+            first = casting_s and f"{casting_s} s"
+            first = first or f"część odlewu nie zakrzepła do końca symulacji, {end_s} s"
+            text = (
+                f"Nadlew ({name}) zakrzepł po {time_s} s, przed odlewem ({first}): od tej chwili "
+                "niczego nie zasila."
+            )
+            if more:
+                text += (
+                    " Model odlewu zawiera oddzielne bryły, a nadlew porównano ze wszystkimi "
+                    "razem: odlew, który ten nadlew zasila, mógł zakrzepnąć wcześniej."
+                )
+        notes.append(text)
+    return notes

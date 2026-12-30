@@ -47,6 +47,7 @@ __all__ = [
     "check_profile_setting",
     "clear_profile_dir",
     "load_profile_dir",
+    "profile_dir_to_store",
     "save_profile_dir",
 ]
 
@@ -106,6 +107,12 @@ def load_profile_dir(settings: QSettings) -> Path | None:
     if not isinstance(value, str) or not value.strip():
         return None
     return Path(value).absolute()
+
+
+def profile_dir_to_store(path: Path) -> Path | None:
+    """Return what :func:`save_profile_dir` stores for ``path``; ``None`` if it cannot be stored."""
+    stored = _resolved(path)
+    return stored if is_storable_path(stored) else None
 
 
 def save_profile_dir(settings: QSettings, path: Path) -> Path | None:

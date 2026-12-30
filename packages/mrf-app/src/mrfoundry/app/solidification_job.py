@@ -26,8 +26,9 @@ one, with its warning.
 **The results file.** The child asks for the go-ahead before the stage ``STAGE_RESULTS_FILE``; from
 then on a cancel is refused. Without ``overwrite`` no file is ever replaced: one that is there
 before the run is an error, and next to one that another program made meanwhile the result gets a
-number in its name. A place that cannot be written is refused before the run. When the save fails
-all the same, :class:`ResultsNotSavedError` still has the texts and warnings of the run. After any
+number in its name. A place that cannot be written is refused before the run, with
+:class:`ResultsFolderNotWritableError` when the folder takes no new file. When the save fails all
+the same, :class:`ResultsNotSavedError` still has the texts and warnings of the run. After any
 other error with ``job.save_allowed``, such as a child that was killed during the save, the file can
 be there although ``job.stored`` is ``False``.
 
@@ -40,6 +41,11 @@ which has no log of its own.
 **The same inputs.** The run compares the project, the input file, the models that it names and the
 content of the profile with those of the estimate, and raises :class:`InputsChangedError` when one
 is another: the user agreed to the estimate of the old ones. The public materials are not compared.
+
+**The open project.** With :attr:`SolidificationRequest.held`, both jobs compare the casting model
+in the file with that of the project the window shows, on the content that they then use, and raise
+:class:`~mrfoundry.app.report_export.ProjectReplacedError` when another program has put another one
+there. Other analyses and settings in the file are no reason to refuse it.
 
 No physical value has a default here. The errors are those of the workflow and the readers, with
 their own texts. This module loads neither Qt nor PyVista, which the child does not need.
@@ -56,14 +62,19 @@ import secrets
 import shutil
 import tempfile
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Any
 
-from mrfoundry.app.child_jobs import ChildJob, _name_temporary_paths, _temporary_folder
+from mrfoundry.app.child_jobs import (
+    ChildJob,
+    _name_temporary_paths,
+    _temporary_folder,
+    require_same_model,
+)
 from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.cli_solidify import (
@@ -119,6 +130,7 @@ __all__ = [
     "InputsChangedError",
     "ProjectMissingError",
     "ResultsFolderMissingError",
+    "ResultsFolderNotWritableError",
     "ResultsNotSavedError",
     "SolidificationEstimate",
     "SolidificationOutcome",
@@ -129,6 +141,9 @@ __all__ = [
 ]
 
 _log = logging.getLogger(__name__)
+
+_NOT_WRITABLE_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
+"""Errors of a folder without write permission and of a disk that is mounted read-only."""
 
 STAGE_BODY_IMPORT = "body_import"
 """Stage key: read the models of the bodies besides the casting, such as risers and cores."""
@@ -154,6 +169,10 @@ class ResultsFolderMissingError(FileNotFoundError):
     """The folder for the results file does not exist; ``filename`` is that folder."""
 
 
+class ResultsFolderNotWritableError(OSError):
+    """The folder for the results file takes no new file; ``filename`` is that folder."""
+
+
 @dataclass(frozen=True)
 class SolidificationRequest:
     """What to simulate. Relative paths are taken from the current folder of this moment.
@@ -165,6 +184,8 @@ class SolidificationRequest:
         public_materials: folder of the public materials; ``None`` for that of the source checkout,
             which an installed program does not have.
         threads: processor threads of the run. They do not change the result.
+        held: the project that the window shows; the file must hold its casting model. Of its files
+            only the model is kept. ``None`` takes whatever model the file holds.
     """
 
     project: Path
@@ -172,12 +193,21 @@ class SolidificationRequest:
     profile: Path | None = None
     public_materials: Path | None = None
     threads: int = 1
+    held: LoadedProject | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         for name in ("project", "inputs", "profile", "public_materials"):
             path = getattr(self, name)
             if path is not None:
                 object.__setattr__(self, name, Path(path).absolute())
+        if self.held is not None:  # it goes to the child and back, without its stored fields
+            model = self.held.project.casting_model
+            files = {
+                name: content
+                for name, content in self.held.files.items()
+                if model is not None and name == model.path
+            }
+            object.__setattr__(self, "held", replace(self.held, files=files))
 
 
 @dataclass(frozen=True)
@@ -274,7 +304,10 @@ class SolidificationRunJob(ChildJob[SolidificationOutcome]):
             InputsChangedError: a file is not that of the estimate any more.
             FileExistsError: the results file exists already.
             ProjectMissingError: the project file is gone.
+            ProjectReplacedError: it holds another casting model than ``held`` of the request.
             ResultsFolderMissingError: the folder for the results file is gone.
+            ResultsFolderNotWritableError: that folder has no write permission, or its disk is
+                read-only.
             ResultsNotSavedError: the simulation is done, but the file could not be written.
         """
 
@@ -411,7 +444,9 @@ def _run_job(
     _name_temporary_paths(report, results)
 
     request = estimate.request
-    _require_results_place(report, request, results, overwrite=overwrite)
+    # What is left of the files of the estimate are the models of the bodies.
+    models = tuple(path for path, _ in estimate.hashes)
+    _require_results_place(report, request, results, models, overwrite=overwrite)
     read = _read(request, report)
     _require_same_inputs(estimate.hashes, read.hashes)
     for body in read.given.bodies:
@@ -442,8 +477,8 @@ def _run_job(
     try:
         written = _save(report, run, results, overwrite=overwrite)
     except Exception as error:  # whatever it is, the run can have taken hours
-        missing = _missing_folder(results) if isinstance(error, OSError) else None
-        raise ResultsNotSavedError(results, outcome, missing or error) from error
+        reason = _folder_error(report, results) if isinstance(error, OSError) else None
+        raise ResultsNotSavedError(results, outcome, reason or error) from error
     return replace(outcome, results=written)
 
 
@@ -460,7 +495,10 @@ class _Read:
 
 
 def _read(request: SolidificationRequest, report_stage: StageReporter) -> _Read:
-    """Read all files of ``request``; the hashes are those of the content that was read."""
+    """Read all files of ``request``; the hashes are those of the content that was read.
+
+    The project must hold the casting model of ``request.held``.
+    """
     registry = build_reader_registry()
     if not path_exists(request.project):
         raise ProjectMissingError(errno.ENOENT, "project file not found", str(request.project))
@@ -469,6 +507,8 @@ def _read(request: SolidificationRequest, report_stage: StageReporter) -> _Read:
     ):  # opening a named pipe would wait forever; the reader names a folder itself
         raise OSError(errno.EINVAL, "not a regular file", str(request.project))
     project, project_hash = read_project_once(request.project)
+    if request.held is not None:
+        require_same_model(project, request.held)
     hashes: list[tuple[Path, str | None]] = [(request.project, project_hash)]
     # The readers take a path, so the content is hashed before and after they read it.
     before = [(request.inputs, _file_hash(request.inputs))]
@@ -546,11 +586,27 @@ def _prepare(
 
 
 def _require_results_place(
-    report: JobReport, request: SolidificationRequest, results: Path, *, overwrite: bool
+    report: JobReport,
+    request: SolidificationRequest,
+    results: Path,
+    models: tuple[Path, ...],
+    *,
+    overwrite: bool,
 ) -> None:
-    """Refuse, before the run, a place where the file could not or must not be written."""
+    """Refuse, before the run, a place where the file could not or must not be written.
+
+    ``models`` are the files of the bodies that the estimate read. A question about replacing one
+    would be wrong, so without ``overwrite`` the error says what the file is.
+    """
     results_file._require_h5py()
-    if path_is_dir(results):
+    try:
+        is_folder = path_is_dir(results)
+    except OSError as error:  # a folder that must not even be searched
+        refused = _not_writable(results, error)
+        if refused is None:
+            raise
+        raise refused from error
+    if is_folder:
         raise ValueError(f"the results file cannot be a folder: {results}")
     for name, path in (("project", request.project), ("input", request.inputs)):
         if _same_file(results, path):
@@ -569,15 +625,62 @@ def _require_results_place(
         if not path_is_file(target):  # a device: writing would replace it by a file
             raise ValueError(f"the results file cannot replace what is not a file: {results}")
         if not overwrite:
+            if any(_same_file(results, model) for model in models):
+                raise ValueError(
+                    f"the results file must differ from the model of a body: {results}"
+                )
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(results))
         if os.name == "nt" and not os.access(target, os.W_OK):  # Windows replaces no such file
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(results))
     for folder in (request.profile, request.public_materials):
         if folder is not None and target.is_relative_to(os.path.realpath(folder)):
             raise ValueError(f"the results file cannot be in a folder with materials: {results}")
-    # As in the save, whose paths are longer than that of the results file.
-    with _work_folder(report, target.parent) as work:
-        (work / _LONGEST_WORK_FILE).touch()
+    _require_writable_folder(report, results)
+
+
+def _require_writable_folder(report: JobReport, results: Path) -> None:
+    """Write an empty file as the save does, whose paths are longer than that of the results."""
+    try:
+        with _work_folder(report, Path(os.path.realpath(results)).parent) as work:
+            (work / _LONGEST_WORK_FILE).touch()
+    except OSError as error:
+        refused = _not_writable(results, error)
+        if refused is None:
+            raise
+        raise refused from error
+
+
+def _not_writable(results: Path, error: OSError) -> ResultsFolderNotWritableError | None:
+    """``error`` as one that names the folder, or ``None`` when it has another reason.
+
+    The folder is that of :func:`_missing_folder`.
+    """
+    if error.errno not in _NOT_WRITABLE_ERRNOS:
+        return None
+    folder = results.parent
+    if os.path.islink(results):
+        with contextlib.suppress(OSError):  # some network errors
+            folder = Path(os.path.realpath(results)).parent
+    reason = error.strerror or os.strerror(error.errno)
+    return ResultsFolderNotWritableError(error.errno, reason, str(folder))
+
+
+def _folder_error(report: JobReport, results: Path) -> OSError | None:
+    """What is wrong with the folder after a failed save; ``None`` when it is not the reason.
+
+    The error of the save does not tell: a file that another program has open is refused as a
+    folder without permission is.
+    """
+    missing = _missing_folder(results)
+    if missing is not None:
+        return missing
+    try:
+        _require_writable_folder(report, results)
+    except ResultsFolderNotWritableError as error:
+        return error
+    except OSError:  # the error of the save says more
+        pass
+    return None
 
 
 def _missing_folder(results: Path) -> ResultsFolderMissingError | None:

@@ -319,8 +319,8 @@ def test_the_warning_about_separate_risers_names_the_riser_in_both_languages() -
     assert QCoreApplication.installTranslator(translator)
     try:
         left, right = (panel.warning_message(warning) for warning in warnings[:2])
-        assert left.startswith("Model nadlewu 'left' zawiera osobne bryły (2). ")
-        assert right.startswith("Model nadlewu 'right' zawiera osobne bryły (2). ")
+        assert left.startswith("Model nadlewu 'left' zawiera oddzielne bryły (2). ")
+        assert right.startswith("Model nadlewu 'right' zawiera oddzielne bryły (2). ")
         assert panel.warning_message(unnamed).startswith("Model jednego nadlewu zawiera")
     finally:
         QCoreApplication.removeTranslator(translator)
@@ -497,16 +497,16 @@ def test_the_near_bodies_are_listed_with_gap_place_and_state() -> None:
     finally:
         QCoreApplication.removeTranslator(translator)
     assert polish == (
-        "Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina (par brył: "
-        "2). Szczeliny: 0,5 mm w punkcie (12,5; -30; 0) mm: bryły połączone przez siatkę | 0,6 mm "
-        "w punkcie (12,5; -30; 0) mm: bryły rozdzielone. Bryły połączone przez siatkę są "
+        "Oddzielne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina (par "
+        "brył: 2). Szczeliny: 0,5 mm w punkcie (12,5; -30; 0) mm: bryły połączone przez siatkę | "
+        "0,6 mm w punkcie (12,5; -30; 0) mm: bryły rozdzielone. Bryły połączone przez siatkę są "
         "traktowane jak jeden odlew: przewężenie lub droga zasilania między nimi może przebiegać "
         "przez formę, a wyznaczenie najcieńszej ścianki może być niemożliwe. Bryły rozdzielone nie "
         "zasilają się nawzajem. Gdy dwie bryły leżą naprzeciw siebie w odległości mniejszej "
         "niż jedna przekątna woksela (3,464 mm), odległości w całym odlewie mogą być za duże "
         "nawet o mniej więcej tę wartość, a "
         "obok szczeliny jeszcze bardziej. Jeśli bryły stanowią całość, na przykład nadlew i "
-        "odlew, zlikwiduj szczelinę i połącz je w CAD. Jeśli szczeliny są zamierzone, "
+        "odlew, zlikwiduj szczelinę i połącz je w programie CAD. Jeśli szczeliny są zamierzone, "
         "podaj rozmiar woksela mniejszy niż najwęższa z nich: siatka rozdzieli wtedy bryły."
     )
 

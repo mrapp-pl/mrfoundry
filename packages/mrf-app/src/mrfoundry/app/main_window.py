@@ -54,6 +54,9 @@ meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts i
 - :mod:`mrfoundry.app.main_window_report`: the report export;
 - :mod:`mrfoundry.app.main_window_step`: the STEP export.
 
+What only the window holds, and the project file lacks, is in
+:mod:`mrfoundry.app.main_window_unsaved`.
+
 The solidification simulation has a window and jobs of its own
 (:mod:`mrfoundry.app.main_window_solidification`); while one runs or a results file is read, this
 window counts as busy.
@@ -119,6 +122,7 @@ from mrfoundry.app import (
     main_window_solidification,
     main_window_step,
     main_window_texts,
+    main_window_unsaved,
     main_window_zones,
     side_panel,
 )
@@ -447,9 +451,12 @@ class MainWindow(QMainWindow):
         self._saved_project: LoadedProject | None = None
         self._modified = False
         # The file may lack analyses that the window lists: the project was not read back after an
-        # analysis (see main_window_analysis.on_analysis_failed). Unlike _analysis_failure, only
-        # reading, saving or replacing the project clears it.
+        # analysis (see main_window_analysis.on_analysis_failed), or a job found that the file
+        # lacks them (see main_window_unsaved). Unlike _analysis_failure, only reading, saving or
+        # replacing the project clears it.
         self._file_may_lack_analyses = False
+        # A job found that the file holds another casting model, so File > Save is refused.
+        self._file_holds_another_model = False
         # Called after the running save job has succeeded (see save_current_project).
         self._after_save: Callable[[], object] | None = None
         # Starts the failed job again, with the user's answer to a question its failure handler
@@ -698,8 +705,8 @@ class MainWindow(QMainWindow):
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
             self.tr(
-                "Choose how many processor threads the distance field and the solidification "
-                "simulation use"
+                "Choose how many processor threads the distance field, the narrow gap checks and "
+                "the solidification simulation use"
             )
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
@@ -1065,6 +1072,19 @@ class MainWindow(QMainWindow):
         """Ask for a new project file and save the project or the opened model to it."""
         return main_window_save_as.save_as_dialog(self)
 
+    def _save_as_then(self, then: Callable[[], object]) -> bool:
+        """Ask for a new project file, save to it and call ``then`` once that has succeeded."""
+        return main_window_save_as.save_as_dialog(self, then)
+
+    def _save_to_go_on(self, then: Callable[[], object]) -> bool:
+        """Save as the question "Unsaved changes" offers, and call ``then`` once that succeeded.
+
+        A file that holds another casting model is not overwritten: then this is File > Save as.
+        """
+        if self._file_holds_another_model:
+            return self._save_as_then(then)
+        return self.save_current_project(then=then)
+
     def save_project_as(self, target: Path) -> bool:
         """Save the open project, or the model opened without a project, to ``target``."""
         return main_window_save_as.save_project_as(self, target)
@@ -1125,10 +1145,15 @@ class MainWindow(QMainWindow):
         Saving runs as a background job (:meth:`save_current_project`) and ``then`` is called only
         after it has succeeded; when it fails, the error dialog shows and nothing goes on. Discard
         calls ``then`` at once. Returns whether ``then`` was called or will be after the save:
-        ``False`` when the user cancels or the save cannot start.
+        ``False`` when the user cancels or the save cannot start. When the file holds another
+        casting model, the save is File > Save as; cancelling its file dialog cancels here too.
 
-        Unsaved gating inputs, which are in no project, are offered for saving before that.
+        Unsaved gating inputs, which are in no project, are offered for saving before that. The
+        first question is about the sheet of a simulation whose results file was not written: a user
+        who goes back to save it must not have saved or discarded anything yet.
         """
+        if not main_window_solidification.may_drop_result(self):
+            return False
         if not self.gating_input_panel.maybe_save_changes():
             return False
         self.parting_plane_panel.commit_pending_input()
@@ -1137,7 +1162,7 @@ class MainWindow(QMainWindow):
             return True
         answer = self._ask_save_changes(self._project_path)
         if answer == QMessageBox.StandardButton.Save:
-            return self.save_current_project(then=then)
+            return self._save_to_go_on(then)
         if answer == QMessageBox.StandardButton.Discard:
             then()
             return True
@@ -1148,14 +1173,16 @@ class MainWindow(QMainWindow):
 
         That is the unsaved changes, earlier analyses that the file may lack, or both.
         """
-        if not main_window_report.only_analyses_in_doubt(self):
+        if self._file_holds_another_model:
+            return main_window_unsaved.ask_save_as(self, path)
+        if not main_window_unsaved.only_analyses_in_doubt(self):
             text = self.tr("The project {name} has unsaved changes. Save them?")
         else:
             text = self.tr(
                 "The project file {name} may no longer hold all earlier analyses listed in this "
                 "window. Save the project to keep them?"
             )
-        text = main_window_report.with_earlier_analyses_note(self, text.format(name=path.name))
+        text = main_window_unsaved.with_earlier_analyses_note(self, text.format(name=path.name))
         buttons = (
             QMessageBox.StandardButton.Save
             | QMessageBox.StandardButton.Discard
@@ -1321,6 +1348,7 @@ class MainWindow(QMainWindow):
         self._saved_project = loaded
         self._modified = False
         self._file_may_lack_analyses = False
+        self._file_holds_another_model = False
         # _show_import sets their heights, once the model of the project is known.
         self._project_panels_appeared = loaded is not None and self._left_panel_heights.any_hidden()
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
@@ -1376,7 +1404,11 @@ class MainWindow(QMainWindow):
         else:
             title = self.tr("Cannot open project")
             text = self.tr("The project {name} could not be opened:\n{reason}")
-        reason = describe_error(error, opening_project=not saving)
+        reason = describe_error(
+            error,
+            opening_project=not saving,
+            window_holds_analyses=saving and main_window_unsaved.holds_earlier_analyses(self),
+        )
         log_error(_log, f"project {path.name}", error)
         show_error_dialog(self, title, text.format(name=path.name, reason=reason), error)
 
@@ -1825,9 +1857,9 @@ class MainWindow(QMainWindow):
 
         Without a job, unsaved changes of the project (or earlier analyses that its file may
         lack) are offered for saving first. When the user saves, the window closes once the save
-        has succeeded; when it fails, the window stays open. Unsaved gating inputs and those of
-        the solidification simulation are asked about last, so that closing again after the save
-        does not ask twice.
+        has succeeded; when it fails, the window stays open. Unsaved gating inputs, the sheet of a
+        solidification simulation whose results file was not written, and unsaved inputs of the
+        simulation are asked about last, so that closing again after the save does not ask twice.
 
         The windows of the solidification simulation are children of this one. Qt does not ask
         them when their parent closes, so a job of theirs is asked about here.
@@ -1846,7 +1878,7 @@ class MainWindow(QMainWindow):
             answer = self._ask_save_changes(self._project_path)
             if answer == QMessageBox.StandardButton.Save:
                 event.ignore()
-                self.save_current_project(then=self.close)
+                self._save_to_go_on(self.close)
                 return
             if answer != QMessageBox.StandardButton.Discard:
                 event.ignore()

@@ -28,6 +28,9 @@ Terms follow the [glossary](../GLOSSARY.md).
 
 ## Step 1: make the project
 
+Type the commands of this page in a terminal. In the Windows installation, first
+[make PowerShell find `mrf`](getting-started.md#call-mrf-in-powershell-on-windows).
+
 ```text
 mrf import casting.stl -o casting.mrcast --unit mm
 mrf set-alloy casting.mrcast --alloy ALLOY_ID --profile PROFILE_DIR
@@ -279,8 +282,10 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    The foundry profile is the one of the app; you can choose another one for this window.
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
-   [step 3](#step-3-look-at-the-estimate). With an open top, check the line "Direction that is up" too: it
-   says whether the direction comes from the input file or is the mold top of the project.
+   [step 3](#step-3-look-at-the-estimate). The line "Casting volume in voxels" is the line
+   `casting volume on the voxel grid:` of that step. Without `spacing_m`, the line "Voxel size" says whether
+   the size comes from the thinnest wall, the cell budget or the cell limit. With an open top, check the line
+   "Direction that is up" too: it says whether the direction comes from the input file or is the mold top of the project.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
    begins, which can take some seconds.
    The estimate and the run use the number of threads of **Analysis > Computation settings**, by default all
@@ -290,12 +295,20 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
 5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
    Ctrl-C in the terminal. **Cancel without a result** writes nothing.
 6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
-   them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
-   of the run only, unless the input file asks for more times with `output_times_s`.
+   them. A riser that was solid before the casting has a line of its own there, which says that it feeds
+   nothing from then on; it is the line `note on body ...:` of the command. **View results** plays the
+   temperature and the solid fraction of the metal in 3D. It shows the end of the run only, unless the input file asks for more times with `output_times_s`.
    The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
    at the time shown. It also works on a computer that cannot show the 3D view.
    The 3D view has keys that move the camera, see
    [The solidification results window](keyboard-shortcuts.md#the-solidification-results-window).
+7. **Save sheet...** writes the inputs and the result of the run to one page, as HTML or as a draft PDF, in
+   English. **Do this before you go on:** the sheet cannot be made later, because the results file does not
+   hold all that the page shows. A new estimate or run, another input file, profile or project, and the end
+   of the app drop it; **File > Save as** keeps it. You can also save it after a run that you ended early, and
+   after one whose results file could not be written. When the results file
+   could not be written, the app asks before it drops the sheet. If the project or the input file was changed after the run, the sheet is still that
+   of the run.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare

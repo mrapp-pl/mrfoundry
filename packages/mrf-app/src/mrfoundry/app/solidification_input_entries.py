@@ -9,12 +9,16 @@ box, and the rows of a list whose fields are of different kinds.
 of the foundry, and a line edit cannot show every text. As long as a field shows the text that
 stands for its loaded value, it gives that value itself and not the one the text would read as.
 
+**What was typed is saved as a person would write it.** A length and a temperature are converted
+in decimal arithmetic: 4.9 mm is 0.0049 m and not 0.004900000000000001 m.
+
 The fields hold no user-visible text of their own: the form sets every one.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
+from decimal import Decimal
 from pathlib import Path
 from typing import Final
 
@@ -34,12 +38,10 @@ from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.units import (
-    degc_to_k,
+    CELSIUS_ZERO_K,
     display_zero,
     format_significant,
-    k_to_degc,
     m_to_mm,
-    mm_to_m,
 )
 from mrfoundry.solid import Adiabatic, Convection, SymmetryPlane
 from mrfoundry.workflow import SourcedValue
@@ -69,25 +71,42 @@ _LIST_SEPARATOR: Final = ";"
 """What separates two numbers of a list: a comma is a decimal separator."""
 
 
+def _typed(number: float) -> Decimal:
+    """The number that was typed: the shortest one that reads as the float ``number``."""
+    return Decimal(repr(number))
+
+
+_MM_PER_M: Final = _typed(m_to_mm(1.0))
+_CELSIUS_ZERO_K: Final = _typed(CELSIUS_ZERO_K)
+
+
+def _to_meters(length_mm: float) -> float:
+    """As :func:`mrfoundry.core.units.mm_to_m`, without the rounding of the typed number."""
+    return float(_typed(length_mm) / _MM_PER_M)
+
+
 def _to_kelvin(temperature_degc: float) -> float:
-    """As :func:`degc_to_k`, and a negative number below absolute zero, which the form names."""
-    try:
-        return degc_to_k(temperature_degc)
-    except ValueError:
-        return temperature_degc + degc_to_k(0.0)
+    """As :func:`mrfoundry.core.units.degc_to_k`, without the rounding of the typed number.
+
+    Below absolute zero the result is negative, which the form names.
+    """
+    return float(_typed(temperature_degc) + _CELSIUS_ZERO_K)
 
 
 def _to_celsius(temperature_k: float) -> float:
-    """As :func:`k_to_degc`, also for a negative number, which a file can hold."""
-    try:
-        return k_to_degc(temperature_k)
-    except ValueError:
-        return temperature_k + k_to_degc(0.0)
+    """As :func:`mrfoundry.core.units.k_to_degc`, also for a negative number from a file.
+
+    It starts from the digits of the value in K that a field would show. The digits after them are
+    rounding, which near 0 degC would show: 273.34999999999997 K is 0.2 degC.
+    """
+    return float(Decimal(f"{temperature_k:.{_SHOWN_DIGITS}g}") - _CELSIUS_ZERO_K)
 
 
 def length_entry(parent: QWidget, allowed: _Allowed, *, required: bool = False) -> _NumberEntry:
     """A length that is entered in mm."""
-    return _NumberEntry(parent, to_si=mm_to_m, from_si=m_to_mm, allowed=allowed, required=required)
+    return _NumberEntry(
+        parent, to_si=_to_meters, from_si=m_to_mm, allowed=allowed, required=required
+    )
 
 
 def temperature_entry(parent: QWidget, *, required: bool = False) -> _NumberEntry:
@@ -282,6 +301,11 @@ class FileEntry(_Entry):
         super().set_messages(problem, note, beside)
         self.button.setAccessibleDescription(self.editor.accessibleDescription())
 
+    def set_locked(self, locked: bool) -> None:
+        super().set_locked(locked)
+        self.edit.setReadOnly(True)  # also when it is not locked: the button chooses the file
+        self.button.setEnabled(not locked)
+
     @property
     def is_blank(self) -> bool:
         return self._path is None
@@ -385,6 +409,12 @@ class ItemRow(QWidget):
         for entry in entries:
             self._layout.addWidget(entry)
 
+    def set_locked(self, locked: bool) -> None:
+        """As :meth:`Entry.set_locked` for every field; the row cannot be removed either."""
+        self.remove_button.setEnabled(not locked)
+        for entry in self.entries:
+            entry.set_locked(locked)
+
 
 class ItemList[RowT: ItemRow](QWidget):
     """The rows of a list, which can be empty, with a button to add one."""
@@ -414,6 +444,12 @@ class ItemList[RowT: ItemRow](QWidget):
             for entry in row.entries:
                 entry.changed.connect(self.changed)
             row.remove_button.clicked.connect(lambda _=False, row=row: self._remove_by_user(row))
+
+    def set_locked(self, locked: bool) -> None:
+        """Forbid the user to add, change or remove a row, or allow it again."""
+        self.add_button.setEnabled(not locked)
+        for row in self.rows:
+            row.set_locked(locked)
 
     def _remove(self, row: RowT) -> None:
         self.rows.remove(row)

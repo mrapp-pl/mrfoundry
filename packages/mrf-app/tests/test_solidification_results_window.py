@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import h5py
@@ -74,6 +75,7 @@ from mrfoundry.workflow import (
 )
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
@@ -200,6 +202,32 @@ def switcher(qapp: QApplication) -> Iterator[LanguageSwitcher]:
 
 
 @pytest.fixture
+def make_parent(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> Iterator[Callable[[QRect], QWidget]]:
+    """Makes a window on a screen with a given available area; request it before make_window."""
+    from PySide6.QtWidgets import QWidget
+
+    class Parent(QWidget):
+        def __init__(self, available: QRect) -> None:
+            super().__init__()
+            self.available = available
+
+        def screen(self) -> Any:
+            return SimpleNamespace(availableGeometry=lambda: self.available)
+
+    parents: list[QWidget] = []
+
+    def make(available: QRect) -> QWidget:
+        parents.append(Parent(available))
+        return parents[-1]
+
+    yield make
+    for parent in parents:
+        dispose_window(qapp, parent)
+
+
+@pytest.fixture
 def make_window(
     qapp: QApplication,
     switcher: LanguageSwitcher,
@@ -209,10 +237,14 @@ def make_window(
 
     windows: list[SolidificationResultsWindow] = []
 
-    def make(*, view_3d: bool = False) -> SolidificationResultsWindow:
+    def make(
+        *, view_3d: bool = False, parent: QWidget | None = None
+    ) -> SolidificationResultsWindow:
         windows.append(
             SolidificationResultsWindow(
-                view_3d=view_3d, decimal_point=lambda: language_decimal_point(switcher.language)
+                parent,
+                view_3d=view_3d,
+                decimal_point=lambda: language_decimal_point(switcher.language),
             )
         )
         return windows[-1]
@@ -472,6 +504,22 @@ def test_an_alloy_without_a_solid_fraction_offers_only_the_temperature(
     assert window.player.legend_title() == "Temperature [°C]"
 
 
+def test_another_file_keeps_the_chosen_quantity(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    window.quantity_combo.setCurrentIndex(1)
+    assert _open(qapp, window, stopped)
+    assert window.path == stopped
+    assert window.quantity_combo.currentText() == "Solid fraction"
+    assert window.player is not None
+    assert window.player.legend_title() == "Solid fraction [%]"
+
+
 def test_a_stopped_run_says_so(
     qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], stopped: Path
 ) -> None:
@@ -699,6 +747,47 @@ def test_the_name_is_beside_the_button_whenever_it_fits_there(
     for _ in range(5):
         qapp.processEvents()
     assert not beside()
+
+
+@pytest.mark.parametrize(
+    ("available_px", "opens_at_px"),
+    [
+        ((1920, 1040), (900, 760)),
+        ((1280, 680), (900, 640)),  # 1920 x 1080 at 150 %, less a task bar of 40
+        ((853, 440), (837, 400)),  # 1280 x 720 at 150 %, less a task bar of 40
+    ],
+)
+def test_the_window_opens_no_larger_than_its_screen(
+    make_parent: Callable[[QRect], QWidget],
+    make_window: Callable[..., SolidificationResultsWindow],
+    available_px: tuple[int, int],
+    opens_at_px: tuple[int, int],
+) -> None:
+    from PySide6.QtCore import QRect, QSize
+
+    available = QRect(0, 0, *available_px)
+    window = make_window(parent=make_parent(available))
+    # Before it is shown: a small real screen (a Windows CI runner) can limit the size then.
+    assert window.size().toTuple() == opens_at_px
+    assert available.contains(QRect(window.pos(), window.size() + QSize(16, 40)))
+
+
+def test_the_window_keeps_its_least_height_on_a_lower_screen(
+    qapp: QApplication,
+    make_parent: Callable[[QRect], QWidget],
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+) -> None:
+    from PySide6.QtCore import QRect
+
+    window = make_window(parent=make_parent(QRect(0, 0, 600, 240)))
+    assert window.size().toTuple() == (584, 200)
+    window.show()
+    assert _open(qapp, window, results)
+    for _ in range(5):
+        qapp.processEvents()
+    assert window.height() == window.minimumHeight() > 200
+    _assert_texts_are_whole(window)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the 3D view has no size to measure")

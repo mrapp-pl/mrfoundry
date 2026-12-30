@@ -508,11 +508,19 @@ def _neighborhood_flags(
     cells = np.stack(np.unravel_index(unique, grid.shape), axis=1)
     inside = np.zeros(len(unique), dtype=bool)
     outside = np.zeros(len(unique), dtype=bool)
-    for offset in np.ndindex(3, 3, 3):
-        neighbor = np.clip(cells + np.asarray(offset) - 1, 0, shape - 1)
-        value = grid.mask[neighbor[:, 0], neighbor[:, 1], neighbor[:, 2]]
-        inside |= value
-        outside |= ~value
+    mask = grid.mask.reshape(-1)
+    # The flat index of the neighbor on each axis, which stays in the grid.
+    steps = [
+        [np.clip(cells[:, axis] + step, 0, shape[axis] - 1) * stride for step in (-1, 0, 1)]
+        for axis, stride in enumerate((shape[1] * shape[2], shape[2], 1))
+    ]
+    for x in steps[0]:
+        for y in steps[1]:
+            row = x + y
+            for z in steps[2]:
+                value = mask[row + z]
+                inside |= value
+                outside |= ~value
     # Only the points without an outside voxel nearby can lie in a closed gap: the boundary
     # test, which is costly where there are several shells, is taken on those alone.
     candidates = np.flatnonzero(~outside[inverse])

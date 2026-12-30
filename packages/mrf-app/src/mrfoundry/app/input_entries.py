@@ -9,6 +9,9 @@ them. What only one of the two forms needs stays in its own module.
 display unit. As long as its text is the one that stands for the value it was given, it gives that
 value itself, not the one the text would read as.
 
+**A locked entry** stays readable: its texts keep the colors of normal text, although nothing in it
+can be changed (:meth:`Entry.set_locked`).
+
 The fields hold no user-visible text of their own: the form sets every one, so its class is the
 context of the translation.
 """
@@ -21,7 +24,7 @@ from enum import Enum, auto
 from typing import Final
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QPalette, QWheelEvent
 from PySide6.QtWidgets import QComboBox, QLabel, QLayout, QLineEdit, QVBoxLayout, QWidget
 
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
@@ -133,6 +136,7 @@ class Entry(QWidget):
     """One input: its label, the widget to enter it, and below it a problem or a note."""
 
     changed = Signal()
+    _is_locked = False
 
     def __init__(self, parent: QWidget, editor: QWidget) -> None:
         super().__init__(parent)
@@ -194,6 +198,40 @@ class Entry(QWidget):
             self.editor.setAccessibleDescription(description)
         self.problem_label.setVisible(bool(problem))
         self.note_label.setVisible(bool(note))
+
+    def set_locked(self, locked: bool) -> None:
+        """Forbid the user every change of the input, which stays readable, or allow it again.
+
+        The text of a locked line edit can still be selected with the mouse and copied; Tab passes
+        it by like a disabled widget.
+        """
+        self._is_locked = locked
+        if isinstance(self.editor, QLineEdit):
+            self.editor.setReadOnly(locked)
+            policy = Qt.FocusPolicy.ClickFocus if locked else Qt.FocusPolicy.StrongFocus
+            self.editor.setFocusPolicy(policy)
+        else:
+            self.editor.setEnabled(not locked)
+        self._show_lock()
+
+    def _show_lock(self) -> None:
+        """Give the editor its colors: if it is locked, normal text on the color of the window."""
+        colors = QPalette()  # without a color of its own the editor has those of the application
+        if self._is_locked:
+            normal, roles = self.palette(), QPalette.ColorRole
+            active, disabled = QPalette.ColorGroup.Active, QPalette.ColorGroup.Disabled
+            if isinstance(self.editor, QLineEdit):
+                colors.setColor(roles.Base, normal.color(active, roles.Window))
+                colors.setColor(roles.Text, normal.color(active, roles.WindowText))
+            else:
+                for role in (roles.WindowText, roles.Text, roles.ButtonText):
+                    colors.setColor(disabled, role, normal.color(active, role))
+        self.editor.setPalette(colors)
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange and self._is_locked:
+            self._show_lock()
 
     @property
     def is_blank(self) -> bool:
