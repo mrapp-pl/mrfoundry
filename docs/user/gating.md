@@ -51,7 +51,7 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 | "Gating ratio" | The relative areas of the sprue bottom, of the runner and of all ingates in total, and the system type. |
 | "Ingate velocity" | The velocity limit, and whether its source is verified for this alloy family. |
 | "Ingates" | One point per ingate, and optionally its area and its fraction of the flow. |
-| "Risers" | The volume of each riser, if there are any. |
+| "Risers" | The volume of each riser, if there are any, typed or taken from the list of risers. See [The riser volumes](#the-riser-volumes). |
 | "Filters" | The filter data, if the gating system has a filter. |
 
 A value that is missing or wrong is named below its field, and a line of the panel counts them. A
@@ -118,6 +118,27 @@ Without a profile the panel says so, and you enter every value yourself.
 
 Take the mass from the source of the coefficient or of the chart. The other one gives another pour
 time, and so other areas, and no warning says that the choice is wrong.
+
+### The riser volumes
+
+The risers are part of the poured mass, so their volumes change the yield. Type the volume of each one, or
+take them from the [list of risers](risers.md): "Fill in from the panel Risers" puts one volume for each
+riser of the panel "Risers" into the section "Risers", in the same order. Nothing is filled in before that.
+
+- **How the volume is counted.** It is the volume of the body and of the neck, both as full cylinders. The
+  metal is counted as if the riser were full: a shrinkage cavity or a riser that is not filled to its top is
+  not taken off. Where the riser reaches into the casting, or into another riser, the metal of the overlap is
+  counted twice.
+- **Volumes that are there already** are replaced only after a question, also those that you typed.
+- **An incomplete list** fills in nothing. If a riser has a missing or wrong value, a message gives its
+  number. An empty list gives a message too.
+- **When the list changes later,** the volumes stay as they are. If it now gives other volumes, a note says:
+  "The volumes were taken from an earlier list: the panel Risers has changed since. They stay as they are
+  until you fill them in again." A riser that is only moved or renamed keeps its volume, so there is no note.
+  A new riser counts as a change once it is complete.
+- **The note is not saved.** Filled in, the volumes are inputs like typed ones: the file of the gating inputs
+  holds them, and you are asked about unsaved changes. The file does not say that they came from the list, so
+  after loading it the program does not compare them with the list.
 
 ### The gating ratio and the system type
 

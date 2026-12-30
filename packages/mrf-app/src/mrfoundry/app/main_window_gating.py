@@ -64,6 +64,14 @@ The rows of the input panel are the one list of ingates. An
 numbers and hands back the points that the user places, moves or deletes in the 3D view. A picker
 belongs to one drawn model, so a new one is made when the model is drawn anew.
 
+The risers
+----------
+
+The button in the section "Risers" of the input panel fills in the volumes of the risers in the
+panel "Risers" (:func:`fill_riser_volumes`). Nothing else does. When that list changes, the input
+panel is told its volumes and says that its own are those of an earlier list
+(:func:`show_listed_riser_volumes`).
+
 The inputs belong to a casting: when the window shows another one, they are emptied. The user was
 asked about unsaved inputs before (``MainWindow.maybe_save_changes``), and cannot enter new ones
 until the other casting is there.
@@ -99,6 +107,7 @@ from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT, JOB_IMPORT, JO
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.recent_projects import read_setting
 from mrfoundry.app.riser_panel import RiserPanel
+from mrfoundry.app.riser_rows import riser_volume_m3
 from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY
 from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant, m_to_mm
 from mrfoundry.core.validity import Result
@@ -121,6 +130,7 @@ __all__ = [
     "add_gating_panels",
     "calculate",
     "close_gating",
+    "fill_riser_volumes",
     "gating_error_text",
     "is_loading",
     "model_replaced",
@@ -132,6 +142,7 @@ __all__ = [
     "retranslate_gating_actions",
     "show_gating_inputs",
     "show_gating_result",
+    "show_listed_riser_volumes",
     "show_tab",
     "stop_placing_without_panel",
     "update_gating",
@@ -218,6 +229,8 @@ def add_gating_panels(window: MainWindow) -> None:
     window.gating_input_panel.inputs_changed.connect(window._update_gating)
     window.gating_input_panel.calculation_requested.connect(window.calculate_gating)
     window.gating_input_panel.placing_requested.connect(window._place_ingates)
+    window.gating_input_panel.riser_volumes_requested.connect(lambda: fill_riser_volumes(window))
+    window.riser_panel.risers_changed.connect(lambda: show_listed_riser_volumes(window))
     window.gating_input_panel.toggleViewAction().triggered.connect(window._on_gating_inputs_toggled)
     window.gating_result_panel.toggleViewAction().triggered.connect(
         window._on_gating_result_toggled
@@ -873,6 +886,41 @@ def _range_text(_found: dict[str, str], _decimal_point: str) -> str:
         "An input is far too large or too small to calculate with. Check the numbers and their "
         "units.",
     )
+
+
+# -- volumes of the risers ---------------------------------------------------------------
+
+
+def _listed_riser_volumes_m3(window: MainWindow) -> tuple[float, ...]:
+    return tuple(map(riser_volume_m3, window.riser_panel.riser_specs()))
+
+
+def show_listed_riser_volumes(window: MainWindow) -> None:
+    """Tell the input panel the volumes of the list of risers; its fields stay as they are."""
+    if not window._closed:
+        window.gating_input_panel.set_listed_riser_volumes(_listed_riser_volumes_m3(window))
+
+
+def fill_riser_volumes(window: MainWindow) -> None:
+    """Fill the riser volumes of the input panel from the list of risers.
+
+    Nothing is filled in when the list is empty or a riser of it is not complete, which a message
+    says, or when the user does not want to replace the volumes that are there.
+    """
+    panel, risers = window.gating_input_panel, window.riser_panel
+    if not risers.is_complete:
+        panel.show_no_riser_volumes(risers.status_text())  # which names the risers
+        return
+    volumes_m3 = _listed_riser_volumes_m3(window)
+    if not volumes_m3:
+        panel.show_no_riser_volumes()
+        return
+    if not panel.may_replace_riser_volumes(volumes_m3):
+        return
+    # A job may have brought another casting, with an empty list, while the question was open.
+    if is_loading(window) or _listed_riser_volumes_m3(window) != volumes_m3:
+        return
+    panel.take_riser_volumes(volumes_m3)
 
 
 # -- ingates in the 3D view ------------------------------------------------------------

@@ -19,9 +19,12 @@ from mrfoundry.app.riser_rows import (
     RiserRow,
     RiserRowMessage,
     duplicate_id_messages,
+    riser_volume_m3,
     row_from_spec,
     spec_from_row,
 )
+from mrfoundry.cad import volume_m3
+from mrfoundry.cad.risers import CylinderRiserGeometry
 from mrfoundry.core.constants import SourceRef
 from mrfoundry.core.risers import RiserDimensions, RiserNeck, RiserPlacement, RiserSpec
 
@@ -273,3 +276,27 @@ def test_importing_the_module_does_not_load_qt() -> None:
         [sys.executable, "-c", probe], capture_output=True, text=True, check=True, timeout=120
     )
     assert run.stdout.strip() == ""
+
+
+def test_the_volume_is_that_of_the_body_and_the_neck() -> None:
+    # By hand, in cm: pi/4 * 10**2 * 15 = 375 pi for the body, pi/4 * 5**2 * 2 = 12.5 pi for the
+    # neck; 1 cm3 is 1e-6 m3.
+    assert riser_volume_m3(_spec(neck=False)) == pytest.approx(375.0e-6 * math.pi, rel=1e-12)
+    assert riser_volume_m3(_spec(neck=True)) == pytest.approx(387.5e-6 * math.pi, rel=1e-12)
+
+
+@pytest.mark.parametrize("neck", [True, False])
+@pytest.mark.parametrize("kind", ["open", "blind"])
+def test_the_volume_is_that_of_the_solid(neck: bool, kind: str) -> None:
+    placement = RiserPlacement(base_m=(0.1, -0.2, 0.3), axis=(1.0, 2.0, 2.0))
+    spec = _spec(neck=neck, kind=kind, placement=placement)
+    size = spec.dimensions
+    solid = CylinderRiserGeometry(
+        d_m=size.body_d_m,
+        h_m=size.body_h_m,
+        neck_d_m=size.body_d_m if size.neck is None else size.neck.d_m,
+        neck_h_m=0.0 if size.neck is None else size.neck.h_m,
+        position_m=placement.base_m,
+        axis=placement.axis,
+    ).solid()
+    assert riser_volume_m3(spec) == pytest.approx(volume_m3(solid), rel=1e-9)
