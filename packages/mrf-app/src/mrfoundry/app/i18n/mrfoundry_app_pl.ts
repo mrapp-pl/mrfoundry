@@ -344,6 +344,10 @@
         <translation>Przewężenia między stykającymi się strefami</translation>
     </message>
     <message>
+        <source>Necks at h and h/2</source>
+        <translation>Przewężenia przy h i h/2</translation>
+    </message>
+    <message>
         <source>Show mar&amp;kers in the 3D view</source>
         <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
     </message>
@@ -398,6 +402,18 @@
     <message>
         <source>Necks between touching zones (the neck radius is the highest pass between the hot spots, in mm):</source>
         <translation>Przewężenia między stykającymi się strefami (promień przewężenia to najwyższa przełęcz między gorącymi węzłami, w mm):</translation>
+    </message>
+    <message>
+        <source>Uncertainty of r not known: the distances were not measured to the surface.</source>
+        <translation>Niepewność r nie jest znana: odległości nie zmierzono do powierzchni.</translation>
+    </message>
+    <message>
+        <source>Uncertainty of r not known for this analysis: it was stored by another version of mrFOUNDRY, or with another surface or size of the model.</source>
+        <translation>Niepewność r nie jest znana dla tej analizy: zapisano ją w innej wersji mrFOUNDRY albo z inną powierzchnią lub innym rozmiarem modelu.</translation>
+    </message>
+    <message>
+        <source>Necks at h and h/2 (a change within its limit does not show that a radius is accurate):</source>
+        <translation>Przewężenia przy h i h/2 (zmiana w swojej granicy nie dowodzi, że promień jest dokładny):</translation>
     </message>
     <message>
         <source>No warnings.</source>
@@ -724,6 +740,10 @@
         <translation>Promień największej kuli wpisanej w gorącym węźle</translation>
     </message>
     <message>
+        <source>How much larger than r the true radius can be because of the voxel grid; empty when it is not known</source>
+        <translation>O ile prawdziwy promień może być większy od r z powodu siatki wokseli; puste, gdy nie jest to znane</translation>
+    </message>
+    <message>
         <source>Prominence (mm)</source>
         <translation>Wysokość maksimum (mm)</translation>
     </message>
@@ -918,6 +938,62 @@
     <message>
         <source>not checked</source>
         <translation>nie sprawdzono</translation>
+    </message>
+    <message>
+        <source>Zones at h</source>
+        <translation>Strefy przy h</translation>
+    </message>
+    <message>
+        <source>The check finds the zones at h again, so for an analysis that another version stored the numbers can differ from those of the zone table</source>
+        <translation>Sprawdzenie wyznacza strefy przy h ponownie, więc dla analizy zapisanej w innej wersji numery mogą się różnić od numerów w tabeli stref</translation>
+    </message>
+    <message>
+        <source>Zones at h/2</source>
+        <translation>Strefy przy h/2</translation>
+    </message>
+    <message>
+        <source>The numbers of the same zones on the grid with half the voxel spacing</source>
+        <translation>Numery tych samych stref na siatce o połowę mniejszym rozmiarze woksela</translation>
+    </message>
+    <message>
+        <source>Neck radius at h (mm)</source>
+        <translation>Promień przewężenia przy h (mm)</translation>
+    </message>
+    <message>
+        <source>Neck radius at h/2 (mm)</source>
+        <translation>Promień przewężenia przy h/2 (mm)</translation>
+    </message>
+    <message>
+        <source>Empty when the two zones do not touch on this grid</source>
+        <translation>Puste, gdy te dwie strefy nie stykają się na tej siatce</translation>
+    </message>
+    <message>
+        <source>Change (mm)</source>
+        <translation>Zmiana (mm)</translation>
+    </message>
+    <message>
+        <source>The change is that of the widest way between the zones, which can lead through other zones; the note then gives it</source>
+        <translation>Jest to zmiana najszerszej drogi między strefami, która może prowadzić przez inne strefy; podaje ją wtedy uwaga</translation>
+    </message>
+    <message>
+        <source>The largest change that the grids explain; empty when it is not known or only one grid joins the zones</source>
+        <translation>Największa zmiana, którą tłumaczą siatki; puste, gdy nie jest znana albo tylko jedna siatka łączy strefy</translation>
+    </message>
+    <message>
+        <source>Whether both grids join the zones and the change is within its limit</source>
+        <translation>Czy obie siatki łączą strefy i czy zmiana mieści się w swojej granicy</translation>
+    </message>
+    <message>
+        <source>Widest way between the zones: {coarse} mm at h, {fine} mm at h/2.</source>
+        <translation>Najszersza droga między strefami: {coarse} mm przy h, {fine} mm przy h/2.</translation>
+    </message>
+    <message>
+        <source>Joined on one grid only.</source>
+        <translation>Połączone tylko na jednej siatce.</translation>
+    </message>
+    <message>
+        <source>No limit is known.</source>
+        <translation>Granica nie jest znana.</translation>
     </message>
     <message>
         <source>unfed</source>
