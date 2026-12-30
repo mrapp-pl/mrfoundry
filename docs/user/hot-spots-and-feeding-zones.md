@@ -379,7 +379,7 @@ calculate the modulus of the thick part by hand. No warning is no proof that the
 out evenly: equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
 
 **Many zones with the same warning.** When more than four zones have one of the last two warnings,
-the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
+or the one about [walls that the grid does not resolve](#warnings), the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
 7, 8 and 375 more)") and the largest value in the text. Nothing is lost: every zone still counts its warning
 in the last column of the zone table, and the text for that zone appears when you point at the
 number. [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence
@@ -424,7 +424,8 @@ value can be less than half of the right one. Give a finer voxel spacing, or non
 chooses it from the thinnest wall." M counts the metal and the surface of these walls. N is the
 largest of three values: the modulus without that surface, the modulus of the thick part of the zone,
 and a third of the inscribed radius of the hot spot, which is the least that a compact thick part can
-have. N is still a value from a coarse grid. For the thick parts of our test castings with a few thin
+have. A zone with this warning has none about its thick part: the two would give one riser two
+different advices. N is still a value from a coarse grid. For the thick parts of our test castings with a few thin
 walls it was at most 16 % too small. For a cube and two plates full of thin ribs it was nearly always more than 10 % too
 small, often by more than a quarter and at worst by two thirds: do not use it there. Beside a thin
 sheet it was up to 28 % too large. A finer voxel spacing gives a better value. If you enter no

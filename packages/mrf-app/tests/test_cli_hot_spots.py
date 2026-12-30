@@ -1224,7 +1224,9 @@ def test_a_zone_with_a_lost_wall_has_the_modulus_for_a_riser_beside_its_own(
     # Issue #2528: a block of 60 mm with a fin of 4 mm that has no voxel. V/A counts the fin, and a
     # riser sized from it would freeze before the block.
     block = ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06))
-    for fin_m, quantity in ((0.02, "M for a riser >= "), (0.15, "M thick part = ")):
+    # The block is far thicker than V/A says with the long fin, and still there is one advice.
+    quantity = "M for a riser >= "
+    for fin_m in (0.02, 0.15):
         fin = ((0.06, 0.028, 0.0), (0.06 + fin_m, 0.032, 0.06))
         project = _project(tmp_path, [block, fin], f"fin{fin_m}", spacing_mm="10")
         capsys.readouterr()
@@ -1241,6 +1243,7 @@ def test_a_zone_with_a_lost_wall_has_the_modulus_for_a_riser_beside_its_own(
         assert modulus == pytest.approx(both, rel=0.01)
         assert riser > max(modulus, 0.95 * volume / area)
         assert "warning: size a riser for " in err
+        assert "M thick part" not in zone
 
 
 def test_one_zone_with_a_lost_wall_has_one_number_for_a_riser(

@@ -75,8 +75,7 @@ All quantities are SI.
 
 from __future__ import annotations
 
-import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -99,7 +98,9 @@ from mrfoundry.analysis.hot_spots import (
 from mrfoundry.analysis.modulus import (
     MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
     MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
     RegionModulus,
+    _finer_or_automatic,
     _region_moduli,
     shape_factor_modulus_m,
     surface_contact_gap_m,
@@ -109,7 +110,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh.fill_check import VOLUME_DEVIATION_RTOL
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE, VOLUME_DEVIATION_RTOL
 from mrfoundry.mesh.resolution import EDT_THREADS
 from mrfoundry.mesh.surface_attribution import SurfaceAttribution, attribute_label_arrays
 from mrfoundry.mesh.volume_attribution import VolumeAttribution, attribute_volumes
@@ -124,8 +125,9 @@ __all__ = [
     "block_modulus_warning",
     "blocks_modulus_warning",
     "lost_metal_share",
-    "names_larger_riser_modulus",
+    "names_riser_modulus",
     "riser_modulus_unknown",
+    "unresolved_walls_zones_warning",
     "with_riser_moduli",
     "zone_blocks",
 ]
@@ -435,15 +437,14 @@ def with_riser_moduli(
     return tuple(result)
 
 
-def names_larger_riser_modulus(modulus: RegionModulus, block: RegionModulus) -> bool:
-    """Whether the warning of the zone about unresolved walls names a larger modulus for a riser
-    than that of its block, so that the warning about the block would contradict it."""
+def names_riser_modulus(modulus: RegionModulus) -> bool:
+    """Whether the warning of the zone about unresolved walls names a modulus for a riser.
+
+    After :func:`with_riser_moduli` it is not below that of the block. The warning about the block
+    would then repeat it or name a smaller one, and call it usually safe, although it can be far too
+    small beside such walls."""
     return any(
-        w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY
-        and w.value is not None
-        and block.modulus_m is not None
-        and w.value > block.modulus_m
-        and not math.isclose(w.value, block.modulus_m)
+        w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY and w.value is not None
         for w in modulus.warnings
     )
 
@@ -523,5 +524,52 @@ def blocks_modulus_warning(moduli_m: Mapping[int, tuple[float, float]]) -> RuleW
             f"the moduli of {len(excess)} zones ({zone_list_text(list(excess))}) include their "
             "thinner parts (walls, bars or a taper): the thick part alone has a modulus more than "
             f"{limit_text} % higher, up to {more_text} % in zone {worst}, {_RISER_ADVICE}"
+        ),
+    )
+
+
+def unresolved_walls_zones_warning(
+    moduli: Iterable[RegionModulus], *, finer_possible: bool
+) -> RuleWarning:
+    """The one warning for all zones of ``moduli`` that warn about walls that the grid does not
+    resolve.
+
+    It does not list the moduli for the risers; each zone keeps its own warning with its value.
+    """
+    excess: dict[int, float] = {}
+    without: list[int] = []
+    for modulus in moduli:
+        for warning in modulus.warnings:
+            if warning.quantity != MODULUS_UNRESOLVED_WALLS_QUANTITY:
+                continue
+            if warning.value is None or not modulus.modulus_m:
+                without.append(modulus.region)
+            else:
+                excess[modulus.region] = warning.value / modulus.modulus_m - 1.0
+    zones = sorted((*excess, *without))
+    limit = f"{UNRESOLVED_SURFACE_TOLERANCE:.0%}"
+    cause = (
+        f"more than {limit} of the cooling surface of each is on walls that the voxel grid does "
+        "not resolve, and a thick part beside them freezes later than V/A says"
+    )
+    named = f"the moduli V/A of {len(zones)} zones ({zone_list_text(zones)})"
+    advice = _finer_or_automatic(finer_possible)
+    if not excess:
+        return RuleWarning(
+            code=WarningCode.LOW_CONFIDENCE,
+            quantity=MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+            message=f"size no riser from {named}: {cause}; {advice}",
+        )
+    worst = max(excess, key=lambda zone: excess[zone])
+    none = f" (zones without one: {zone_list_text(without)})" if without else ""
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+        value=excess[worst],
+        valid_range=ValidityRange(min=0.0, max=0.0, unit="1"),
+        message=(
+            f"{named} are too small for a riser: {cause}; size each riser from the modulus for a "
+            f"riser of its zone or more{none}, up to {excess[worst]:.0%} above V/A in zone "
+            f"{worst}; beside many such walls it can be less than half of the right one; {advice}"
         ),
     )

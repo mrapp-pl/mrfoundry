@@ -25,6 +25,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -313,19 +314,61 @@ def test_the_first_number_for_a_riser_is_not_below_the_thick_part() -> None:
     )
     result = analyze_hot_spots(analyze_casting_model(mesh, 0.01), mesh)
     raised = 0
-    for zone in result.zones:
+    for zone, block in zip(result.zones, block_moduli(result.hot_spots, mesh), strict=True):
         warnings = {w.quantity: w for w in zone.warnings}
         walls = warnings.get(MODULUS_UNRESOLVED_WALLS_QUANTITY)
-        thick = warnings.get(ZONE_BLOCK_MODULUS_QUANTITY)
+        # One advice for the riser: the warning about the thick part would call the same value
+        # usually safe, and this one says that it can be less than half of the right one.
+        assert ZONE_BLOCK_MODULUS_QUANTITY not in warnings
         assert walls is not None
         assert walls.value is not None
         assert zone.modulus_m is not None
         assert walls.value > zone.modulus_m
-        if thick is not None and thick.value is not None:
+        assert block.modulus_m is not None
+        if block.modulus_m > 1.1 * zone.modulus_m:
             raised += 1
-            assert walls.value >= thick.value
+            assert walls.value >= block.modulus_m
             assert f" from {format_significant(1e3 * walls.value, 4)} mm or more" in walls.message
     assert raised == 2
+    assert ZONE_BLOCK_MODULUS_QUANTITY not in {w.quantity for w in result.warnings}
+
+
+@pytest.mark.parametrize("count", [4, 5])
+def test_more_than_four_zones_with_unresolved_walls_give_the_casting_one_warning(
+    count: int,
+) -> None:
+    # Cubes joined by bars, each with a fin of 2 mm on top that has no voxel.
+    parts = []
+    for n in range(count):
+        bar, left, fin, end, right = (round(0.1 * n + x, 6) for x in (-0.04, 0.0, 0.01, 0.05, 0.06))
+        parts.append(((left, 0.0, 0.0), (right, 0.06, 0.06)))
+        parts.append(((fin, 0.029, 0.06), (end, 0.031, 0.1)))
+        if n:
+            parts.append(((bar, 0.02, 0.02), (left, 0.04, 0.04)))
+    mesh = _boxes(*parts)
+    result = analyze_hot_spots(analyze_casting_model(mesh, 0.01), mesh)
+    assert len(result.zones) == count
+    excess = []
+    for zone in result.zones:
+        (own,) = [w for w in zone.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY]
+        assert own.value is not None
+        assert zone.modulus_m is not None
+        excess.append(own.value / zone.modulus_m - 1.0)
+    kinds = [w.quantity for w in result.warnings]
+    if count == 4:
+        assert kinds.count(MODULUS_UNRESOLVED_WALLS_QUANTITY) == 4
+        assert MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY not in kinds
+        return
+    assert MODULUS_UNRESOLVED_WALLS_QUANTITY not in kinds
+    (warning,) = [
+        w for w in result.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY
+    ]
+    assert warning.value == pytest.approx(max(excess))
+    assert warning.message.startswith(
+        "the moduli V/A of 5 zones (1, 2, 3, 4, 5) are too small for a riser: "
+    )
+    assert f"up to {max(excess):.0%} above V/A in zone " in warning.message
+    assert len(warning.message) < 500  # the assistant cuts a longer stored text
 
 
 def _cube_with_ribs(thick: float) -> SurfaceMesh:

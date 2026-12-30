@@ -69,7 +69,10 @@ modulus. When the thick part of the zone alone has a clearly higher modulus, the
 the quantity :data:`~mrfoundry.analysis.zone_block.ZONE_BLOCK_MODULUS_QUANTITY`
 (:mod:`mrfoundry.analysis.zone_block`). The modulus of the zone itself stays that of the whole.
 When more than :data:`~mrfoundry.analysis.hot_spots.MAX_SEPARATE_ZONE_WARNINGS` zones warn, the
-list of the whole casting has one warning for all of them, and every zone keeps its own.
+list of the whole casting has one warning for all of them, and every zone keeps its own. The same
+holds for walls that the grid does not resolve
+(:data:`~mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY`). A zone with that warning
+and a modulus for its riser has no warning about its thick part: one advice for one riser.
 
 Shape-factor descriptor
 -----------------------
@@ -142,6 +145,7 @@ from mrfoundry.analysis.hot_spots import (
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     RegionModulus,
     VolumeAttribution,
     region_reference_volume_m3,
@@ -152,8 +156,9 @@ from mrfoundry.analysis.zone_block import (
     block_moduli,
     block_modulus_warning,
     blocks_modulus_warning,
-    names_larger_riser_modulus,
+    names_riser_modulus,
     riser_modulus_unknown,
+    unresolved_walls_zones_warning,
     with_riser_moduli,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -407,8 +412,9 @@ def analyze_hot_spots(
     thick_moduli_m: dict[int, tuple[float, float]] = {}
     for modulus, block in zip(moduli, blocks, strict=True):
         zone_m, block_m = modulus.modulus_m, block.modulus_m
-        # One number for a riser per zone: none on a grid that cannot tell it, else the larger one.
-        if riser_modulus_unknown(hot_spots, modulus) or names_larger_riser_modulus(modulus, block):
+        # One number for a riser per zone: none on a grid that cannot tell it, else that of
+        # the warning about unresolved walls, which is not below that of the thick part.
+        if riser_modulus_unknown(hot_spots, modulus) or names_riser_modulus(modulus):
             continue
         warning = block_modulus_warning(modulus.region, zone_m, block_m)
         if warning is not None and zone_m is not None and block_m is not None:
@@ -429,7 +435,11 @@ def analyze_hot_spots(
     unique = dict.fromkeys(
         (
             *hot_spots.warnings,
-            *(w for modulus in moduli for w in modulus.warnings),
+            *with_one_for_all(
+                (w for modulus in moduli for w in modulus.warnings),
+                MODULUS_UNRESOLVED_WALLS_QUANTITY,
+                lambda: unresolved_walls_zones_warning(moduli, finer_possible=field.finer_possible),
+            ),
             *volume_warnings,
             *with_one_for_all(
                 thick_parts.values(),

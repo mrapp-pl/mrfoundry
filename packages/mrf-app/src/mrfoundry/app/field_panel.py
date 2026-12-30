@@ -65,6 +65,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
     MODULUS_VOLUME_SAMPLED_QUANTITY,
@@ -239,6 +240,7 @@ _FINER_SPACING_QUANTITIES = frozenset(
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
         MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
         HOT_SPOT_VOXELS_ACROSS_QUANTITY,
         HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     }
@@ -1554,6 +1556,23 @@ class FieldPanel(QDockWidget):
                 modulus=self.mm(warning.valid_max),
                 limit=self.number(format_significant(100.0 * UNRESOLVED_SURFACE_TOLERANCE)),
             )
+        if (
+            warning.quantity == MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "The moduli V/A of many feeding zones are too small for a riser: more than {limit} "
+                "% of the cooling surface is on walls that the voxel grid does not resolve, and a "
+                "thick part beside them freezes later than V/A says. Size each riser from the "
+                "modulus that the text for its zone names, or more; it is up to {percent} % higher "
+                "than V/A. Beside many such walls it can be less than half of the right one. The "
+                "last column of the zone table shows the text for each zone when you point at it. "
+                "Give a finer voxel spacing, or none: the program then chooses it from the "
+                "thinnest wall."
+            ).format(
+                limit=self.number(format_significant(100.0 * UNRESOLVED_SURFACE_TOLERANCE)),
+                percent=self.number(f"{warning.value * 100.0:.0f}"),
+            )
         if warning.quantity == MODULUS_FOR_RISER_UNKNOWN_QUANTITY and warning.value is not None:
             return self.tr(
                 "Size no riser on this voxel grid, also not from the solidification modulus: "
@@ -1564,7 +1583,10 @@ class FieldPanel(QDockWidget):
                 share=self.number(f"{100.0 * warning.value:.1f}"),
                 limit=self.number(format_significant(100.0 * VOLUME_DEVIATION_RTOL)),
             )
-        if warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY:
+        if warning.quantity in (
+            MODULUS_UNRESOLVED_WALLS_QUANTITY,
+            MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+        ):
             return self.tr(
                 "Size no riser from the solidification modulus: more than {limit} % of the cooling "
                 "surface is on walls that the voxel grid does not resolve, and a thick part beside "

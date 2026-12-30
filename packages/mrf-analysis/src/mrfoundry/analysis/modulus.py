@@ -297,6 +297,7 @@ __all__ = [
     "MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY",
     "MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY",
     "MODULUS_UNRESOLVED_WALLS_QUANTITY",
+    "MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY",
     "MODULUS_VOLUME_COUNTED_QUANTITIES",
     "MODULUS_VOLUME_DEVIATION_QUANTITY",
     "MODULUS_VOLUME_DEVIATION_RTOL",
@@ -410,6 +411,11 @@ value is the modulus without the surface of these walls, the safer one for a ris
 a feeding zone at least that of its thick part,
 :func:`mrfoundry.analysis.zone_block.with_riser_moduli`), and its range ends at the modulus
 ``V/A``. That of the whole casting has no value (module docstring, "Warnings")."""
+
+MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY: Final = "modulus_unresolved_walls_zones"
+"""Quantity of the one warning for the unresolved walls of many zones
+(:data:`~mrfoundry.analysis.hot_spots.MAX_SEPARATE_ZONE_WARNINGS`). Its value is the largest excess
+of the modulus for a riser over ``V/A`` of its zone, as a fraction; none when no zone has one."""
 
 MODULUS_FOR_RISER_UNKNOWN_QUANTITY: Final = "modulus_for_riser_unknown"
 """Quantity of the warning that takes the place of :data:`MODULUS_UNRESOLVED_WALLS_QUANTITY` for a

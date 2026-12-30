@@ -99,6 +99,8 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     is_volume_sampled,
@@ -189,6 +191,7 @@ of the check joins separate bodies."""
 _ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
     HOT_SPOT_UNDECIDED_ZONES_QUANTITY: HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     ZONE_BLOCK_ZONES_QUANTITY: ZONE_BLOCK_MODULUS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY: MODULUS_UNRESOLVED_WALLS_QUANTITY,
 }
 """The one warning for many zones, and the warning that each of these zones keeps."""
 

@@ -12,6 +12,11 @@ from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots, zone_moduli
+from mrfoundry.analysis.modulus import (
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+    RegionModulus,
+)
 from mrfoundry.analysis.zone_block import (
     MAX_BLOCK_MODULUS_RATIO,
     ZONE_BLOCK_MODULUS_QUANTITY,
@@ -20,8 +25,10 @@ from mrfoundry.analysis.zone_block import (
     block_moduli,
     block_modulus_warning,
     blocks_modulus_warning,
+    unresolved_walls_zones_warning,
     zone_blocks,
 )
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
@@ -132,6 +139,50 @@ def test_one_warning_for_many_zones_names_the_worst() -> None:
     assert warning.value == pytest.approx(0.32)
     assert "10 zones (1, 2, 3, 4, 5, 6, 7, 8 and 2 more)" in warning.message
     assert "more than 10 % higher, up to 32 % in zone 10" in warning.message
+
+
+def _walls_modulus(zone: int, riser_m: float | None) -> RegionModulus:
+    """A zone with ``V/A`` = 5 mm that warns about unresolved walls."""
+    warning = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        value=riser_m,
+        message="walls",
+    )
+    return RegionModulus(
+        region=zone,
+        volume_m3=5e-6,
+        voxel_count=1,
+        cooling_area_m2=1e-3,
+        contact_area_m2=0.0,
+        modulus_m=5e-3,
+        reference_volume_m3=None,
+        unattributed_area_m2=0.0,
+        surface_area_m2=1e-3,
+        warnings=(warning,),
+    )
+
+
+@pytest.mark.parametrize("finer", [True, False])
+def test_one_warning_for_the_unresolved_walls_of_many_zones(finer: bool) -> None:
+    moduli = [_walls_modulus(zone, (5.0 + zone / 10) * 1e-3) for zone in range(1, 11)]
+    warning = unresolved_walls_zones_warning(moduli, finer_possible=finer)
+    assert warning.quantity == MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY
+    assert warning.value == pytest.approx(0.2)
+    assert "10 zones (1, 2, 3, 4, 5, 6, 7, 8 and 2 more)" in warning.message
+    assert "up to 20% above V/A in zone 10" in warning.message
+    assert ("give a finer voxel spacing" in warning.message) is finer
+    assert len(warning.message) < 500
+
+
+def test_zones_without_a_modulus_for_a_riser_are_named_apart() -> None:
+    moduli = [_walls_modulus(zone, None if zone == 3 else 6e-3) for zone in range(1, 6)]
+    warning = unresolved_walls_zones_warning(moduli, finer_possible=True)
+    assert "5 zones (1, 2, 3, 4, 5)" in warning.message
+    assert "(zones without one: 3)" in warning.message
+    none = unresolved_walls_zones_warning([moduli[2]], finer_possible=True)
+    assert none.value is None
+    assert none.message.startswith("size no riser from the moduli V/A of 1 zones (3): ")
 
 
 def _by_definition(analysis: HotSpotAnalysis) -> tuple[np.ndarray, np.ndarray]:
