@@ -141,7 +141,7 @@ from mrfoundry.app.side_panel import (
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning
-from mrfoundry.mesh.near_bodies import CONTACT_DIGITS, MAX_LISTED_PAIRS, counts_as_contact
+from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS, counts_as_contact
 from mrfoundry.mesh.surface_attribution import (
     SURFACE_BODIES_QUANTITY,
     SURFACE_BORDER_WIDTH_QUANTITY,
@@ -1400,9 +1400,9 @@ class FeedingZonePanel(QDockWidget):
             return ""
         text = self.tr(
             "Where a gap is at most {width} mm wide, the error of the facets of this model, the "
-            "modulus takes it for contact: no metal flows across it, but it gives off no heat "
-            "either."
-        ).format(width=self.number(format_significant(m_to_mm(width_m), CONTACT_DIGITS)))
+            "modulus takes it for contact: its surface does not count as cooling surface, but no "
+            "metal flows across it."
+        ).format(width=self.number(format_significant(m_to_mm(width_m), GAP_DIGITS)))
         return f" {text}"
 
     def _riser_apart_text(self, route: FeedingRoute, spacing_m: tuple[float, float, float]) -> str:

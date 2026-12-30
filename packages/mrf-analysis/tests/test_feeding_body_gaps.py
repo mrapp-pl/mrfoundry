@@ -420,7 +420,8 @@ def test_every_text_about_a_gap_says_when_it_counts_as_contact(
     zones = [zone if isinstance(zone, int) else _zone_near(analysis, zone) for zone in risers]
     note = (
         "; where a gap is at most 6 mm wide, the error of the facets of this model, the modulus "
-        "takes it for contact: no metal flows across it, but it gives off no heat either"
+        "takes it for contact: its surface does not count as cooling surface, but no metal flows "
+        "across it"
     )
     plain, narrow = (
         next(
@@ -645,6 +646,8 @@ def test_a_route_across_many_gaps_lists_the_first_and_counts_the_rest() -> None:
     assert len(_places_mm(whole)) == MAX_LISTED_PAIRS
     assert "more" not in whole
     text = _across_gap_text((2, 1), gaps, 0.0)
+    assert "takes it for contact" not in text
+    assert "takes it for contact" in _across_gap_text((2, 1), gaps, 1.5e-4)  # the first one only
     assert _places_mm(text) == _places_mm(whole)
     assert "; and 3 more):" in text
     assert f"leads across {MAX_LISTED_PAIRS + 3} gaps" in text

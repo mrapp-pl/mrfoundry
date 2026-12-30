@@ -64,8 +64,9 @@ body so thin that it has no voxel is never joined; it is listed as kept apart.
 
 **Gaps that count as contact.** No metal flows across a gap, so bodies kept apart do not feed each
 other. But the modulus takes a gap no wider than the error of the facets of an imported model for
-contact, whose surface gives off no heat (:mod:`mrfoundry.mesh.contact_gaps`). The warning says both
-where a listed gap is that narrow (:func:`contact_note`).
+contact, whose surface is no cooling surface (:mod:`mrfoundry.mesh.contact_gaps`). The warning says
+both where a listed gap is that narrow (:func:`contact_note`). It speaks of the modulus only: in a
+simulation such a gap cools where the grid leaves it open (:mod:`mrfoundry.mesh.material_domain`).
 """
 
 from __future__ import annotations
@@ -99,7 +100,6 @@ if TYPE_CHECKING:
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
-    "CONTACT_DIGITS",
     "JOINED_BODIES_QUANTITY",
     "MAX_LISTED_PAIRS",
     "NEAR_BODIES_QUANTITY",
@@ -152,9 +152,6 @@ _GAP_DIGITS: Final = 3
 
 _DIAGONAL_DIGITS: Final = 4
 """Significant digits of the voxel diagonal in the message."""
-
-CONTACT_DIGITS: Final = 2
-"""Significant digits of the width in :func:`contact_note`, as in the warning about the modulus."""
 
 _JOINED: Final = "joined by the grid"
 _THROUGH_ANOTHER: Final = f"{_JOINED} through another body"
@@ -694,10 +691,11 @@ def counts_as_contact(gap_m: float, contact_gap_m: float) -> bool:
 
 def contact_note(contact_gap_m: float) -> str:
     """What a gap that counts as contact means, for a message about feeding across it."""
-    width = format_significant(m_to_mm(contact_gap_m), CONTACT_DIGITS)
+    width = format_significant(m_to_mm(contact_gap_m), _GAP_DIGITS)
     return (
         f"where a gap is at most {width} mm wide, the error of the facets of this model, the "
-        "modulus takes it for contact: no metal flows across it, but it gives off no heat either"
+        "modulus takes it for contact: its surface does not count as cooling surface, but no metal "
+        "flows across it"
     )
 
 

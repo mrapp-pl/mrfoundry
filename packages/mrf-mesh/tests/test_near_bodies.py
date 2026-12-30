@@ -510,11 +510,16 @@ def test_a_gap_that_counts_as_contact_says_what_that_means(voxel_faces: int) -> 
     assert warning is not None
     assert (
         "; where a gap is at most 0.26 mm wide, the error of the facets of this model, the modulus "
-        "takes it for contact: no metal flows across it, but it gives off no heat either; "
+        "takes it for contact: its surface does not count as cooling surface, but no metal flows "
+        "across it; "
     ) in warning.message
     read = read_near_bodies_message(warning.message)
     assert read is not None
     assert read.contact_mm == "0.26"
+    # The given gap can be 1 % wider than the true one.
+    true_gap = near_bodies_warning(pairs, (H, H, H), contact_gap_m=1.985e-4)
+    assert true_gap is not None
+    assert "takes it for contact" in true_gap.message
     for width_m in (0.0, 1.9e-4):  # an STL file, and facets finer than both gaps
         plain = near_bodies_warning(pairs, (H, H, H), contact_gap_m=width_m)
         assert plain is not None

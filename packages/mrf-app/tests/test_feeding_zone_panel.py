@@ -1259,6 +1259,23 @@ def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindo
     )
 
 
+def _import_with_facets_off_by(panel: FeedingZonePanel, error_m: float) -> None:
+    """Change the feeding routes of ``panel`` to those of a STEP model with facets of this error."""
+    routes = panel._routes
+    assert routes is not None
+    field = routes.analysis.field
+    assert field.surface_mesh is not None
+    step = ProvenanceStep(
+        name="import",
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        parameters={"reader_linear_deflection_m": error_m},
+    )
+    mesh = field.surface_mesh.with_import("mm", step)
+    panel._routes = replace(
+        routes, analysis=replace(routes.analysis, field=replace(field, surface_mesh=mesh))
+    )
+
+
 @pytest.mark.parametrize(
     ("other", "risers"),
     [
@@ -1280,30 +1297,24 @@ def test_a_gap_that_counts_as_contact_says_so(
     else:
         panel.zone_table.selectAll()
     _wait_for_job(window, window.find_feeding_routes())
-    note = (
-        "modulus takes it for contact: no metal flows across it, but it gives off no heat either."
-    )
+    note = "cooling surface, but no metal flows across it."
     (item,) = _warning_items(panel.routes_warnings_text())
     assert note not in item
-    routes = panel._routes
-    assert routes is not None
-    field = routes.analysis.field
-    assert field.surface_mesh is not None
-    step = ProvenanceStep(
-        name="import",
-        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
-        parameters={"reader_linear_deflection_m": 0.006},
-    )
-    mesh = field.surface_mesh.with_import("mm", step)
-    panel._routes = replace(
-        routes, analysis=replace(routes.analysis, field=replace(field, surface_mesh=mesh))
-    )
+    _import_with_facets_off_by(panel, 0.006)
     (item,) = _warning_items(panel.routes_warnings_text())
     assert item.endswith(note)
     assert "Where a gap is at most 6 mm wide" in item
     window.set_language("pl")
     (item,) = _warning_items(panel.routes_warnings_text())
-    assert item.endswith("metal przez nią nie przepływa, ale też nie oddaje ona ciepła.")
+    assert item.endswith("ale metal przez nią nie przepływa.")
+    # One narrow gap of several is enough.
+    routes = panel._routes
+    assert routes is not None
+    for route in routes.routes:
+        for gap in route.gaps:
+            wide = replace(gap, gap_m=0.01)
+            assert panel._contact_text(routes, replace(route, gaps=(wide, gap)))
+            assert not panel._contact_text(routes, replace(route, gaps=(wide,)))
 
 
 def test_padding_comes_with_the_riser_that_does_not_touch(window: MainWindow) -> None:
@@ -1335,6 +1346,10 @@ def test_padding_comes_with_the_riser_that_does_not_touch(window: MainWindow) ->
         in item
     )
     assert "do not pad a neck: merge them in CAD and repeat the analysis." in item
+    assert "takes it for contact" not in item
+    _import_with_facets_off_by(panel, 0.021)
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert "takes it for contact" in item
     window.set_language("pl")
     assert f"Jednak strefa {riser}, na której stoi nadlew, leży za szczeliną" in (
         panel.routes_warnings_text()

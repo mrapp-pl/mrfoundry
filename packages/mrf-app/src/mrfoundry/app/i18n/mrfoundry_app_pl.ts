@@ -512,8 +512,8 @@
         <translation>Jednak strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami. Jeśli ma zasilać ten odlew, nie pogrubiaj przewężenia: połącz bryły w programie CAD i powtórz analizę.</translation>
     </message>
     <message>
-        <source>Where a gap is at most {width} mm wide, the error of the facets of this model, the modulus takes it for contact: no metal flows across it, but it gives off no heat either.</source>
-        <translation>Tam, gdzie szczelina ma najwyżej {width} mm, czyli nie więcej niż błąd siatki trójkątów tego modelu, moduł krzepnięcia liczy ją jako styk: metal przez nią nie przepływa, ale też nie oddaje ona ciepła.</translation>
+        <source>Where a gap is at most {width} mm wide, the error of the facets of this model, the modulus takes it for contact: its surface does not count as cooling surface, but no metal flows across it.</source>
+        <translation>Tam, gdzie szczelina ma najwyżej {width} mm, czyli nie więcej niż błąd siatki trójkątów tego modelu, moduł krzepnięcia liczy ją jako styk: jej powierzchnia nie wchodzi do powierzchni oddawania ciepła, ale metal przez nią nie przepływa.</translation>
     </message>
     <message>
         <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
@@ -1387,8 +1387,8 @@
         <translation>Bryły rozdzielone nie zasilają się nawzajem.</translation>
     </message>
     <message>
-        <source>Where a gap is at most {width} mm wide, the error of the facets of this model, the modulus takes it for contact: no metal flows across it, but it gives off no heat either.</source>
-        <translation>Tam, gdzie szczelina ma najwyżej {width} mm, czyli nie więcej niż błąd siatki trójkątów tego modelu, moduł krzepnięcia liczy ją jako styk: metal przez nią nie przepływa, ale też nie oddaje ona ciepła.</translation>
+        <source>Where a gap is at most {width} mm wide, the error of the facets of this model, the modulus takes it for contact: its surface does not count as cooling surface, but no metal flows across it.</source>
+        <translation>Tam, gdzie szczelina ma najwyżej {width} mm, czyli nie więcej niż błąd siatki trójkątów tego modelu, moduł krzepnięcia liczy ją jako styk: jej powierzchnia nie wchodzi do powierzchni oddawania ciepła, ale metal przez nią nie przepływa.</translation>
     </message>
     <message>
         <source>Where two bodies face each other across less than one voxel diagonal ({diagonal} mm), the distances in the whole casting can be too large by up to about that, and by more next to the gap.</source>

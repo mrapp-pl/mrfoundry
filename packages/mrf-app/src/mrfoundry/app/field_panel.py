@@ -1159,8 +1159,8 @@ class FieldPanel(QDockWidget):
             parts.append(
                 self.tr(
                     "Where a gap is at most {width} mm wide, the error of the facets of this "
-                    "model, the modulus takes it for contact: no metal flows across it, but it "
-                    "gives off no heat either."
+                    "model, the modulus takes it for contact: its surface does not count as "
+                    "cooling surface, but no metal flows across it."
                 ).format(width=self.number(read.contact_mm))
             )
         if read.diagonal_mm is not None:

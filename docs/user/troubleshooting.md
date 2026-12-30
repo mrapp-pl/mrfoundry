@@ -875,6 +875,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
     A body so thin that no voxel center lies in it is missing from the grid and also counts as
     kept apart.
 
+  In a STEP model the text can add that the modulus takes a narrow gap for contact: see "N % of the
+  surface lies in gaps between bodies" below.
+
   Which of these it is depends on where the voxel centers lie, so it can change with the voxel
   spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
@@ -943,8 +946,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   warning comes when that surface is more than 1 % of the whole. The distance field and the
   feeding routes do not follow this rule: bodies that touch nowhere stay separate there, and the
   warning that they nearly touch can appear as well. That warning and those of the feeding routes
-  then say both: no metal flows across the gap, but the modulus takes it for contact. Join bodies that belong together into one in
-  the CAD program.
+  then say both: no metal flows across the gap, but the modulus takes it for contact. Join
+  bodies that belong together into one in the CAD program.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See
