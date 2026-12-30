@@ -398,6 +398,7 @@ def test_every_input_can_be_entered(
     form.bodies.add_button.click()
     form.thermocouples.add_button.click()
     form.stop_when_solid.box.setChecked(False)
+    form.metal_contents.box.setChecked(False)
     form.sand_by_side.box.setChecked(True)
     form.open_casting_top.box.setChecked(True)
     form.up.set_choice("other")
