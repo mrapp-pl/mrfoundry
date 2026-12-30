@@ -234,6 +234,7 @@ A table under this text names what the calculation was made with:
 | Calculated with model SHA-256 | The hash of the model file. It is always that of "Model import". |
 | Calculated with length unit | The length unit the model was read in and its scale to meters. It is always that of "Model import". |
 | Calculated with mold top | The direction the levels were measured along. The row says so when the project stores another direction or none. |
+| Calculated with gate level from | Where the reference gate level comes from, for example the parting plane of the project when the input file gives no level. |
 
 The rest is that of the page of [`mrf gating`](cli.md#mrf-gating): the warnings in full, the inputs
 with their sources and validity ranges, the method, the heights and the effective head, the masses
@@ -295,7 +296,8 @@ looked up by quantity and a stable method identifier (name and version), not by 
 label.
 
 When the report shows a [gating calculation](#gating-calculation), its source keys follow the table,
-marked as not stored in the project.
+marked as not stored in the project. The validity ranges that its section shows are not stored
+either; the next paragraph is about the stored analyses.
 
 A validity range is shown only where one is stored, and the only stored ranges are those
 attached to the warnings. Per-number source keys and validity ranges are planned for records
@@ -376,6 +378,7 @@ report = render_project_file(
         result=result,  # what calculate_gating returned for them
         input_file="gating.toml",  # None: the open window of the app
         mold_top=mold_top,  # the MoldOrientation it was calculated with
+        gate_level_source="the input file",  # or the parting plane of the project
         model_sha256=imported.sha256,  # of the ImportResult it was calculated with
         model_length_unit=imported.source_unit,
         model_scale_to_m=imported.scale_to_m,

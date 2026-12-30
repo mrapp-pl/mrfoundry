@@ -9,7 +9,6 @@ The example of the print variant in "PDF (draft)" must be the text that variant 
 """
 
 import hashlib
-import inspect
 import re
 from datetime import UTC, datetime
 from html import unescape
@@ -30,7 +29,6 @@ from mrfoundry.project import (
     load_project,
     save_project,
 )
-from mrfoundry.report import html as report_html
 from mrfoundry.report import render_html, render_project_file
 
 REPORT_DOC = Path(__file__).resolve().parents[3] / "docs" / "report.md"
@@ -263,15 +261,6 @@ def test_docs_report_md_names_every_title_of_the_report(tmp_path: Path) -> None:
     doc = REPORT_DOC.read_text(encoding="utf-8")
     missing = sorted(t for t in _titles(_sample_report(tmp_path)) if not _named(t, doc))
     assert not missing, f"docs/report.md does not name: {missing}"
-
-
-def test_docs_report_md_names_the_gating_section_and_its_first_table() -> None:
-    """The rows that the project report adds; ``test_report_gating.py`` renders them."""
-    doc = REPORT_DOC.read_text(encoding="utf-8")
-    source = inspect.getsource(report_html._gating_section)
-    rows = re.findall(r'"(Calculat[^"]*)",', source)
-    assert len(rows) == 4
-    assert not [title for title in ("Gating calculation", *rows) if not _named(title, doc)]
 
 
 # The PDF section's example of a converted number with its stored SI value, and the

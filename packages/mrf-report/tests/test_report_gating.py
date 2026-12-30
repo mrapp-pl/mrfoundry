@@ -46,6 +46,7 @@ from mrfoundry.workflow.gating import (
     calculate_gating,
 )
 
+REPORT_DOC = Path(__file__).resolve().parents[3] / "docs" / "report.md"
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 MODEL_BYTES = b"solid fake\nendsolid fake\n"
 MODEL_SHA = hashlib.sha256(MODEL_BYTES).hexdigest()
@@ -97,6 +98,7 @@ def _gating(inputs: GatingInputs = INPUTS, **changes: Any) -> ReportedGating:
         result=calculate_gating(BOX, UP.up, inputs, layer_count=50),
         input_file="fictitious.toml",
         mold_top=UP,
+        gate_level_source="the parting plane",
         model_sha256=MODEL_SHA,
         model_length_unit="mm",
         model_scale_to_m=0.001,
@@ -233,6 +235,15 @@ def test_the_calculation_changes_nothing_else_in_the_report(project: Path, for_p
     assert plain.count(note) == 1
     report = render_project_file(project, for_print=for_print, gating=_gating())
     assert report.count(note_with_gating) == 1
+    own_note = ' The section "Gating calculation" holds no stored values and has a note of its own.'
+    ranges = "attached to the warnings above."
+    ranges_with_gating = (
+        "attached to the warnings of the analyses above. The section &quot;Gating "
+        "calculation&quot; shows validity ranges of its own, which are not stored."
+    )
+    assert plain.count(ranges) == 1
+    assert report.count(own_note) == report.count(ranges_with_gating) == 1
+    report = report.replace(own_note, "").replace(ranges_with_gating, ranges)
     keys = re.compile(r"<p><strong>Gating calculation</strong> \(not stored.*?</p>")
     assert len(keys.findall(report)) == 1
     rest = keys.sub("", report.replace(_section(report) + "\n", ""))
@@ -253,6 +264,8 @@ def test_the_section_says_where_it_comes_from_and_that_it_is_not_stored(
     assert f"This calculation comes from {source}. It is not stored in the project" in section
     assert _cell(section, "Calculation from") == source
     assert _cell(section, "Calculated with model SHA-256") == f"<code>{MODEL_SHA}</code>"
+    assert _cell(section, "Calculated with gate level from") == "the parting plane"
+    assert "small print of a warning are in SI, unconverted" in section
     assert _cell(section, "Calculated with length unit").startswith("mm (scale to meters ")
 
 
@@ -372,14 +385,28 @@ def test_text_from_the_calculation_is_escaped(project: Path, for_print: bool) ->
     report = render_project_file(
         project,
         gating=dataclasses.replace(
-            gating, input_file=HOSTILE, result=gating.result.with_warnings(warning)
+            gating,
+            input_file=HOSTILE,
+            gate_level_source=HOSTILE,
+            result=gating.result.with_warnings(warning),
         ),
         for_print=for_print,
     )
     assert "<script" not in report
-    # The note and the table name the input file, the warning box has the message.
-    assert report.count(html.escape(HOSTILE, quote=True) + PDF) == 3
+    # The note and the table name the input file, the table has the source of the gate level and the
+    # warning box the message.
+    assert report.count(html.escape(HOSTILE, quote=True) + PDF) == 4
     assert report.count(RLO) == report.count(PDF)
+
+
+def test_docs_report_md_describes_every_row_of_the_first_table(project: Path) -> None:
+    section = _section(render_project_file(project, gating=_gating()))
+    first = section[: section.index("</table>")]
+    rows = re.findall(r"<th[^>]*>(.*?)</th>", first)
+    assert len(rows) == 5
+    doc = REPORT_DOC.read_text(encoding="utf-8")
+    assert "\n### Gating calculation\n" in doc
+    assert not [row for row in rows if f"\n| {row} | " not in doc]
 
 
 def test_a_report_without_a_calculation_does_not_load_the_workflow() -> None:

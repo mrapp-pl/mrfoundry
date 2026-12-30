@@ -59,8 +59,8 @@ from mrfoundry.project import (
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
 from mrfoundry.report.digits import format_with_uncertainty_mm
 
-# The gating section imports the helpers of this module, and the workflow package loads SciPy, so
-# both are imported only when a report has a gating calculation.
+# The gating section imports the helpers of this module, and the workflow package takes time to
+# load, so both are imported only when a report has a gating calculation.
 if TYPE_CHECKING:
     from mrfoundry.core.validity import Result
     from mrfoundry.workflow.gating import GatingCalculation, GatingInputs
@@ -189,6 +189,9 @@ class ReportedGating:
     """The name of the input file the inputs come from; ``None`` for the open window of the app."""
     mold_top: MoldOrientation
     """The mold-top direction the levels were measured along."""
+    gate_level_source: str
+    """Where the reference gate level comes from, as text: it can be the parting plane of the
+    project instead of the input file or the window."""
     model_sha256: str
     """SHA-256 (hex, lower case) of the model file the calculation was made with."""
     model_length_unit: str
@@ -327,6 +330,7 @@ def _render(loaded: LoadedProject, project_sha256: str, gating: ReportedGating |
         "the stored records of the project and are not recomputed"
         f"{'. ' + _NOT_STORED_NOTE if gating is None else _NOT_STORED_NOTE_WITH_GATING} "
         + _units_note()
+        + ("" if gating is None else _STORED_VALUES_NOTE_WITH_GATING)
         + "</p>",
         _summary_section(loaded),
         _import_section(loaded),
@@ -365,6 +369,11 @@ _NOT_STORED_NOTE_WITH_GATING: Final = (
     "from that section the report holds only what the project stores: hot spots, feeding zones, "
     "necks, feeding routes, solidification times and riser sizes are not stored in the project "
     "and are therefore not in this report."
+)
+
+# Follows the note about the units, which speaks of stored values.
+_STORED_VALUES_NOTE_WITH_GATING: Final = (
+    ' The section "Gating calculation" holds no stored values and has a note of its own.'
 )
 
 _DOCUMENT_END: Final = "</body></html>\n"
@@ -1154,7 +1163,7 @@ def _gating_section(gating: ReportedGating, loaded: LoadedProject) -> str:
     intro = (
         f'<p class="note">This calculation comes from {source}. It is not stored in the project: '
         "the report shows it as it was when the report was written. "
-        f"{exact_note}</p>"
+        f"{exact_note} The values in the small print of a warning are in SI, unconverted.</p>"
     ) + _table(
         [
             ("Calculation from", source),
@@ -1164,6 +1173,7 @@ def _gating_section(gating: ReportedGating, loaded: LoadedProject) -> str:
                 _length_unit(gating.model_length_unit, gating.model_scale_to_m, assumed=False),
             ),
             ("Calculated with mold top", mold_top),
+            ("Calculated with gate level from", _e(gating.gate_level_source)),
         ]
     )
     # Other sections of the report can have warnings, so "No warnings." alone would mislead.
@@ -1214,6 +1224,12 @@ def _sources_section(
                 f"<tr><td>{number}</td><td>{_e(quantity)}</td><td>{source}</td>"
                 f"<td>{_e(method)}</td><td>none recorded</td></tr>"
             )
+    ranges = (
+        "attached to the warnings above"
+        if gating is None
+        else "attached to the warnings of the analyses above. The section &quot;Gating "
+        "calculation&quot; shows validity ranges of its own, which are not stored"
+    )
     out = [
         "<h2>Sources and validity ranges</h2>",
         "<p>Volume, area, grid size, spacings and hashes are measured from the stored "
@@ -1222,7 +1238,7 @@ def _sources_section(
         "(<code>TODO(source)</code> where none is recorded); the method and "
         "validation is the method name and version stored in the record. A validity "
         "range is shown only where one is stored; the only stored ranges are those "
-        "attached to the warnings above.</p>",
+        f"{ranges}.</p>",
     ]
     if rows:
         out.append(
