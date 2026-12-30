@@ -3858,6 +3858,14 @@ Wynik przepadł.</translation>
     <message>
         <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
 {reason}
+File &gt; Save would be refused now, so save the project under another name (File &gt; Save as). The new file holds all that this window lists, but not the new analysis: run the analysis again there.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Polecenie Plik &gt; Zapisz zostałoby teraz odrzucone, więc zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako). Nowy plik zawiera wszystko, co jest wymienione w tym oknie, ale bez nowej analizy: uruchom tam analizę jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
 Save the project first, then open it again to see the result. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
         <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
 {reason}
