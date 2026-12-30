@@ -5,8 +5,9 @@ the solid fraction, and plays the metal in a 3D view with
 :class:`~mrfoundry.app.time_series_view.TimeSeriesView`. A third quantity, the solidification time,
 is one still picture of the whole run. It also shows the name of the file and when
 it was written, which tells apart two windows of files with one name, all warnings in it, that the
-simulation has not been compared with measured castings, and whether the run ended before all metal
-was solid or the user stopped it. It calculates nothing and changes no file.
+simulation has not been compared with measured castings, whether an older version of the solver
+calculated it, and whether the run ended before all metal was solid or the user stopped it. It
+calculates nothing and changes no file.
 
 **Tabs.** The 3D view, the plot of the thermocouples and the table of their values
 (:mod:`mrfoundry.app.thermocouple_curves`) share one place, so the window is no higher than with the
@@ -696,6 +697,13 @@ class SolidificationResultsWindow(QWidget):
             self.tr("Simulation of the heat flow, not compared with measured castings."),
             self.tr("The 3D view shows only the metal, without the mold."),
         ]
+        if playback.older_solver:
+            notes.append(
+                self.tr(
+                    "An older version of the solver calculated this run. Its times and "
+                    "temperatures can differ from those of today. Run the simulation again."
+                )
+            )
         if playback.stopped:
             end = time_text(time_cell(playback.end_time_s, self._decimal_point()))
             notes.append(
