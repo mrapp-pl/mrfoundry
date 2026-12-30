@@ -8,6 +8,7 @@ or mirrored axis gives other values.
 from __future__ import annotations
 
 import ast
+import copy
 import dataclasses
 import importlib
 import inspect
@@ -49,8 +50,10 @@ from mrfoundry.app.side_panel import BREAK_OPPORTUNITY
 from mrfoundry.app.solidification_job import FileMark
 from mrfoundry.app.solidification_rows import solidification_rows
 from mrfoundry.app.solidification_series import (
+    DECIDED_SOLVER_VERSION,
     SolidificationPlayback,
     load_playback,
+    older_solver_can_differ,
     playback_of,
     solid_fraction_series,
     temperature_series,
@@ -66,6 +69,7 @@ from mrfoundry.solid import (
     load_solidification_result,
     save_solidification_result,
 )
+from mrfoundry.solid.solver import SOLVER_VERSION
 from mrfoundry.workflow import (
     BodyRole,
     MoldAssemblyBody,
@@ -357,6 +361,101 @@ def test_an_alloy_without_a_solid_fraction_has_no_such_series(no_fraction: Path)
     assert load_playback(no_fraction).solid_fraction is None
 
 
+def test_the_note_about_older_solvers_was_decided_for_the_solver_of_today() -> None:
+    """If this fails, ``SOLVER_VERSION`` went up. Do what the comment in ``older_solver_can_differ``
+    says before you change ``DECIDED_SOLVER_VERSION``."""
+    assert DECIDED_SOLVER_VERSION == SOLVER_VERSION
+
+
+@pytest.mark.parametrize(
+    ("version", "ratios", "differs"),
+    [
+        # Rounding of the areas, as in the file of the worked example that version 4 wrote.
+        (4, (0.9999999999999949, 0.9999999999999547), False),
+        (4, (1.0 + 3e-6,), False),
+        (4, (1.0 + 1e-5,), True),
+        (4, (1.0 - 1e-5,), True),
+        (4, (1.197,), True),  # a cylinder
+        (4, (1.0, 1.199), True),  # a round riser on a plate
+        (4, (1.199, 1.0), True),
+        (4, (0.8, 1.2), True),  # each region counts, not their mean
+        (4, (0.84,), True),  # a closed slot
+        (4, (1.0, None), True),
+        (4, (float("nan"),), True),
+        (4, (), True),
+        (3, (1.0,), True),
+        (1, (1.0,), True),
+        (None, (1.0,), True),
+        (5, (1.197,), False),
+        (5, (), False),
+        (6, (1.197,), False),
+    ],
+)
+def test_when_an_older_solver_can_give_other_times(
+    version: int | None, ratios: tuple[float | None, ...], differs: bool
+) -> None:
+    assert older_solver_can_differ(version, ratios) is differs
+
+
+def _with_record(results: Path, name: str, change: Callable[[dict[str, Any]], object]) -> Path:
+    """A results file like ``results`` with a changed record of the solver."""
+    record = copy.deepcopy(load_solidification_result(results).provenance)
+    change(record)
+    return _changed(results, name, provenance=record)
+
+
+def _version(version: object, *ratios: object) -> Callable[[dict[str, Any]], None]:
+    """Change the version of the solver, and the ratios of the metal regions if they are given."""
+
+    def change(record: dict[str, Any]) -> None:
+        record["solver"]["version"] = version
+        regions = record["domain"]["generation"]["interfaces"]
+        assert len(regions) == 2  # the block and the riser
+        for region, ratio in zip(regions, ratios, strict=False):
+            region["area_ratio"] = ratio
+
+    return change
+
+
+def _drop(record: dict[str, Any], *names: str) -> None:
+    for name in names[:-1]:
+        record = record[name]
+    del record[names[-1]]
+
+
+def _version_4_without(*names: str) -> Callable[[dict[str, Any]], None]:
+    def change(record: dict[str, Any]) -> None:
+        _version("4")(record)
+        _drop(record, *names)
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("name", "change", "older"),
+    [
+        ("along the grid", _version("4"), False),  # the block and riser of _run, as they are
+        ("round", _version("4", 1.0, 1.199), True),
+        ("no ratio", _version("4", 1.0, None), True),
+        ("ratio is a text", _version("4", 1.0, "1.0"), True),
+        ("no generation", _version_4_without("domain", "generation"), True),
+        ("no interfaces", _version_4_without("domain", "generation", "interfaces"), True),
+        ("version 3", _version("3"), True),
+        ("version 5", _version("5", 1.0, 1.199), False),
+        ("no version", lambda record: _drop(record, "solver", "version"), True),
+        ("no solver", lambda record: _drop(record, "solver"), True),
+        ("solver is a text", lambda record: record.update(solver="4"), True),
+        ("no number", _version("5a"), True),
+        ("version is a number", _version(5), True),
+        ("too many digits", _version("5" * 5000), True),
+    ],
+)
+def test_the_record_of_the_file_decides_about_an_older_solver(
+    results: Path, name: str, change: Callable[[dict[str, Any]], None], older: bool
+) -> None:
+    assert load_playback(_with_record(results, f"{name}.h5", change)).older_solver is older
+
+
 def test_the_series_module_does_not_import_qt() -> None:
     tree = ast.parse(inspect.getsource(solidification_series))
     modules = [
@@ -625,6 +724,32 @@ def test_a_run_that_ended_before_all_metal_was_solid_says_so(
     for path in (results, stopped):
         assert _open(qapp, window, path)
         assert "before all metal was solid" not in window.notes_label.text()
+
+
+def test_a_file_of_an_older_solver_says_so(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+) -> None:
+    window = make_window()
+    note = (
+        "An older version of the solver calculated this run. Its times and temperatures can differ "
+        "from those of today. Run the simulation again."
+    )
+    assert _open(qapp, window, _with_record(results, "old round.h5", _version("4", 1.0, 1.199)))
+    assert note in window.notes_label.text().split("\n")
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert (
+        "Tę symulację obliczyła starsza wersja solvera. Jej czasy i temperatury mogą się różnić od "
+        "obliczanych dzisiaj. Uruchom symulację ponownie."
+    ) in window.notes_label.text().split("\n")
+    switcher.set_language("en")
+    qapp.processEvents()
+    for path in (results, _with_record(results, "old grid.h5", _version("4"))):
+        assert _open(qapp, window, path)
+        assert "older version" not in window.notes_label.text()
 
 
 def test_one_frame_is_shown_and_does_not_play(

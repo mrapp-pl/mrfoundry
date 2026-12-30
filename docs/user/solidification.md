@@ -306,6 +306,12 @@ To see a results file again later, or one that `mrf solidify` wrote, choose **An
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare
 two runs. It is not available while the app works.
 
+**Compare only runs of the same solver version.** The solver is the part of the program that calculates the
+temperatures. A newer one can give other times for the same inputs. If the window says "An older version of
+the solver calculated this run. Its times and temperatures can differ from those of today. Run the simulation
+again.", do that before you compare the file with a newer one. The note can also appear for a run whose
+times would not change; [the page about the app](../desktop-app.md#solidification-simulation) says when.
+
 **The curves of thermocouples** are in the same window. A thermocouple is a point of the input file whose
 temperature is recorded in every step ([All keys](#all-keys)). The tab "Temperature curves" plots the
 temperature in °C over the time in s, and the tab "Curve values" lists every recorded value.
