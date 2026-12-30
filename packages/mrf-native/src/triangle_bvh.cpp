@@ -63,7 +63,7 @@ constexpr double kMinLengthSq = 0x1p-1000;
 constexpr std::size_t kMaxLeafTriangles = 4;
 constexpr std::size_t kBlockPoints = 1024;
 constexpr std::size_t kTileCells = 8;           // of a tile, along each axis
-constexpr std::size_t kRowCells = 64;           // along z, of the tiles that one thread takes at once
+constexpr std::size_t kRowCells = 64;           // along z, of the tiles a thread takes at once
 constexpr std::size_t kFewestVoxels = 32;       // in a tile with a list
 constexpr std::size_t kMostNearTriangles = 64;  // in a list
 
@@ -543,15 +543,15 @@ void TriangleBvh::nearest(const PointView& points, std::int64_t threads, double*
     });
 }
 
-// Voxels that are close together have nearly the same few triangles near them. So the triangles near
-// a tile of voxels are looked up once, and every voxel of the tile goes through that short list.
+// Voxels that are close together have nearly the same few triangles near them. The triangles near
+// a tile of voxels are so looked up once, and every voxel of the tile goes through that short list.
 //
 // The list is sorted by a lower bound of the distance from the center c of the tile to each
 // triangle, and `beyond` is a lower bound for all triangles that are not in it: the reach of
 // the search for them.
 //
 // Claim: if the lower bound of T at c is above best + r + margin, where r is the distance from the
-// voxel center p to c and the margin is slab_margin for the farther of the two, then d(p, T) > best.
+// voxel center p to c and the margin is slab_margin for the farther of both, then d(p, T) > best.
 //
 // Proof. Let e and S be as at slab_margin, and D(x) the exact distance from a point x to T.
 // (a) The bound is the computed distance from c to the box of T, or to the slab of its node. Each
