@@ -873,3 +873,56 @@ def test_the_window_says_that_a_newer_version_stored_the_analysis(
         )
         if not warnings:
             assert zones == current.feeding_zone_panel.warnings_text().splitlines()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("edit", [_newer, _newer_modulus])
+@pytest.mark.parametrize("others", [(), (_current,)])
+def test_the_project_panel_says_that_a_newer_version_computed_the_modulus(
+    open_window: OpenWindow, make: Make, edit: Edit, others: tuple[Edit, ...]
+) -> None:
+    from PySide6.QtCore import Qt
+
+    current = open_window(make(_current, *others), 0)
+    window = open_window(make(edit, *others), 0)
+    for language in ("en", "pl"):
+        current.set_language(language)
+        window.set_language(language)
+        line = NEWER_LINE[language].format(NEWER_VERSIONS[language][1])
+        # No line asks for a new analysis or names the current one, a result of an older method.
+        assert _modulus_tool_tip(window, 0) == [line]
+        assert line in window.field_panel.info_text().splitlines()
+        row, plain = window.project_panel.row_texts(0), current.project_panel.row_texts(0)
+        assert row[3] == f"{plain[3]} ⚠"
+        assert row[:3] == plain[:3]
+        item = window.project_panel.analyses_list.topLevelItem(0)
+        assert item is not None
+        for column in (0, 3):
+            assert item.data(column, Qt.ItemDataRole.AccessibleDescriptionRole) == line
+        assert _modulus_tool_tip(current, 0) == []
+
+
+@pytest.mark.gui
+def test_the_project_panel_leaves_a_newer_distance_analysis_to_the_field_panel(
+    open_window: OpenWindow, make: Make
+) -> None:
+    """The sign is about the modulus, and its method is the one of this program."""
+    window = open_window(make(_newer_distance), 0)
+    assert _modulus_tool_tip(window, 0) == []
+    assert "⚠" not in window.project_panel.row_texts(0)[3]
+
+
+@pytest.mark.gui
+def test_another_notice_next_to_the_newer_modulus_still_names_the_current_analysis(
+    open_window: OpenWindow, make: Make
+) -> None:
+    def newer_and_unturned(record: dict[str, Any]) -> None:
+        _newer_modulus(record)
+        _unturned(record)
+
+    window = open_window(make(newer_and_unturned, _current), 1)
+    assert _modulus_tool_tip(window, 0) == [
+        NEWER_LINE["en"].format(NEWER_VERSIONS["en"][1]),
+        TRIANGLES_TIP,
+        _pointer(window, 1),
+    ]

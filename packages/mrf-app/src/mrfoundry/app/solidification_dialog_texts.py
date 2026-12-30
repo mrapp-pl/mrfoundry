@@ -76,7 +76,12 @@ from mrfoundry.solid import (
     Side,
     SymmetryPlane,
 )
-from mrfoundry.workflow import STAGE_RESULTS_FILE, BodyRole, format_megabytes
+from mrfoundry.workflow import (
+    STAGE_RESULTS_FILE,
+    BodyRole,
+    TemporaryFolderError,
+    format_megabytes,
+)
 
 __all__ = [
     "error_detail",
@@ -705,6 +710,8 @@ def is_about_old_place(error: BaseException, old: Path, new: Path) -> bool:
         return str(error).startswith(_RESULTS_PLACE)
     if not isinstance(error, OSError) or error.filename is None:
         return False
+    if isinstance(error, TemporaryFolderError):  # also when the results file is in that folder
+        return False
     name = str(error.filename)
     if isinstance(error, (ResultsFolderMissingError, ResultsFolderNotWritableError)):
         return name not in _folders(new)
@@ -764,6 +771,13 @@ def _reason(error: BaseException, decimal_point: str) -> str:
             "Give fewer output_times_s or thermocouples, a shorter end_time_s or a larger "
             "spacing_m in the input file.",
         ).format(size=size, limit=limit)
+    if isinstance(error, TemporaryFolderError) and error.errno == errno.ENOSPC:
+        # The whole path: nobody chose this folder in the window, and its disk is what matters.
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "There is not enough free disk space in the folder for temporary files, {folder}. "
+            "Free some space on its disk, then try again.",
+        ).format(folder=error.filename)
     if isinstance(error, OSError) and error.errno == errno.ENOSPC:
         return QCoreApplication.translate(
             "SolidificationDialog", "There is not enough free disk space for the results file."

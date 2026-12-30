@@ -470,9 +470,9 @@ project: the result is only in the results file." [Solidification simulation](us
   another casting model, the estimate and the run are refused: "The project file now holds another casting
   model than the one in the main window, so nothing was calculated. Open the project again in the main
   window, then estimate again." If the main window lists analyses, only it still holds them, and the text is
-  "... so nothing was calculated. To keep the analyses listed in the main window, first save the project
-  under another name there (File > Save as), then estimate again. Opening the project again without that
-  drops them." The main window then asks before it drops them (see [Analysis](#analysis)). A file with the
+  "The project file now holds another casting model than the one in the main window, so nothing was
+  calculated. To keep the analyses listed in the main window, first save the project under another name
+  there (File > Save as), then estimate again. Opening the project again without that drops them." The main window then asks before it drops them (see [Analysis](#analysis)). A file with the
   same casting model and other analyses or settings is estimated as it is.
 - **During the run** the window shows the stage and, once the simulation has begun, the progress. "Stop
   and keep the result so far" ends the run after the current time step and writes the file. "Cancel
@@ -847,9 +847,10 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   wrong. When a newer version of the program stored the analysis, the panel says "Computed with a
   newer version of mrFOUNDRY (distance analysis v7, this program v6). Update mrFOUNDRY.", and the
   same for the modulus method. These lines do not ask for a new analysis, which would only add a
-  result of an older method. Use the model of the whole casting: [the modulus of a half model is too
-  small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
-  says so.
+  result of an older method. A modulus of a newer modulus method also has the warning sign (⚠) in the
+  column, with the same line in its tooltip. Use the model of the whole casting: [the modulus of a half
+  model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and
+  no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the
