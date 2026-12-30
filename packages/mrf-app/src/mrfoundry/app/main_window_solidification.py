@@ -22,6 +22,9 @@ need both sides:
   was not written. The main window asks before it closes (:func:`close_input_form`), before it
   takes another project (:func:`may_drop_result`) or foundry profile (:func:`may_take_profile`).
   File > Save as keeps the result (:func:`project_saved_as`).
+- **No analysis is lost** when the dialog finds that the project file is gone or holds another
+  casting model: the main window notes it as after its own jobs
+  (:mod:`mrfoundry.app.main_window_unsaved`), and asks before it drops analyses that only it holds.
 
 The dialog calculates with the number of threads of Analysis > Computation settings
 (:func:`threads_of_run`), which it asks for when a job starts.
@@ -43,6 +46,7 @@ from PySide6.QtWidgets import QFileDialog
 from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.compute_settings import ThreadChoice, load_compute_settings, threads_to_use
+from mrfoundry.app.main_window_unsaved import note_file_error, note_file_read
 from mrfoundry.app.profile_setting import load_profile_dir
 
 if TYPE_CHECKING:
@@ -193,6 +197,8 @@ def show_dialog(window: MainWindow) -> None:
         )
         dialog.busy_changed.connect(lambda: _on_busy_changed(window))
         dialog.results_requested.connect(lambda path: open_results(window, path))
+        dialog.project_read.connect(lambda on_disk: note_file_read(window, on_disk))
+        dialog.project_refused.connect(lambda error: note_file_error(window, error))
         windows.dialog = dialog
     window.parting_plane_panel.commit_pending_input()  # it can change the project
     update_state(window)

@@ -664,13 +664,14 @@ def test_what_only_a_run_refuses_is_a_note(shown: _Window, tmp_path: Path) -> No
         form.pour_temperature.number,
         form.sand_thickness,
         form.spacing,
-        form.up_vector[0],
         form.mold_above,
     )
     assert form.problems() == {}
     for entry in refused:
         assert entry.note.startswith("A run refuses"), entry.name
         assert entry.editor.accessibleDescription() == entry.note
+    # The direction has length 0 too, but without an open top a run does not use it.
+    assert form.up_vector[0].note == ""
     assert form.pour_temperature.number.edit.text() == "-278.15"
     # With an end time the reader checks the settings, so they keep the file from being saved.
     form.end_time.edit.setText("10")
@@ -864,6 +865,107 @@ def test_a_failed_write_is_named_and_keeps_the_changes(
     assert dialogs.errors[0].startswith("in.toml was not saved.")
     assert panel.is_modified
     assert panel.path is None
+
+
+@pytest.mark.parametrize("taken", [False, True], ids=["folder renamed", "folder in its place"])
+def test_inputs_are_unsaved_when_a_save_fails_because_their_file_is_gone(
+    panel: SolidificationInputPanel, tmp_path: Path, dialogs: _Dialogs, taken: bool
+) -> None:
+    folder = tmp_path / "inputs"
+    folder.mkdir()
+    path = _write(folder / "in.toml", FULL)
+    assert panel.open_file(path)
+    if taken:
+        path.unlink()
+        path.mkdir()
+    else:
+        folder.rename(tmp_path / "renamed")
+    assert not panel.is_modified  # nothing was edited, and no save has looked at the file yet
+
+    assert not panel.save_file(path)
+    (error,) = dialogs.errors
+    assert error.startswith("in.toml was not saved.")
+    assert dialogs.losses == []
+    assert panel.is_modified
+    assert panel.file_label.full_text() == "File: in.toml\nUnsaved changes"
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions == ["The inputs have unsaved changes. Save them?"]
+
+    if taken:
+        path.rmdir()
+    else:
+        folder.mkdir()
+    assert panel.save_file(path)
+    assert not panel.is_modified
+    assert panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+
+
+def test_a_failed_save_to_another_file_looks_at_the_file_of_the_inputs(
+    panel: SolidificationInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", FULL)
+    assert panel.open_file(path)
+    elsewhere = tmp_path / "missing" / "out.toml"
+    refused = tmp_path / "out.mrcast"
+    for other in (elsewhere, refused):
+        assert not panel.save_file(other)
+        assert not panel.is_modified
+        assert panel.maybe_save_changes()
+    assert dialogs.questions == []
+
+    path.unlink()
+    assert not panel.save_file(elsewhere)
+    assert panel.path == path
+    assert panel.is_modified
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+    assert panel.save_file(tmp_path / "out.toml")
+    assert not panel.is_modified
+    assert len(dialogs.errors) == 3
+
+
+def test_a_failed_save_to_another_file_finds_that_the_file_of_the_inputs_changed(
+    panel: SolidificationInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", FULL)
+    before = path.read_bytes()
+    assert panel.open_file(path)
+    elsewhere = tmp_path / "missing" / "out.toml"
+    _write(path, FULL.replace("0.005", "0.004"))
+    assert not panel.save_file(elsewhere)
+    assert panel.is_modified
+
+    path.write_bytes(before)
+    assert not panel.save_file(elsewhere)
+    assert not panel.is_modified
+    assert panel.maybe_save_changes()
+    assert dialogs.questions == []
+
+
+@pytest.mark.parametrize("answer", ["cancel", "other file not chosen"])
+def test_inputs_are_unsaved_when_their_file_cannot_be_read_and_is_not_replaced(
+    panel: SolidificationInputPanel,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+) -> None:
+    path = _write(tmp_path / "in.toml", FULL)
+    assert panel.open_file(path)
+    if answer == "other file not chosen":
+        dialogs.loss_answers = [QMessageBox.ButtonRole.ActionRole]
+    monkeypatch.setattr(
+        "mrfoundry.app.solidification_input_panel._present_bytes",
+        lambda _path: Unreadable("fictitious reason"),
+    )
+
+    assert not panel.save_file(path)
+    assert "in.toml cannot be read" in dialogs.losses[0]
+    assert dialogs.errors == []
+    assert panel.is_modified
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
 
 
 @pytest.mark.parametrize("language", ["en", "pl"])
@@ -1479,6 +1581,159 @@ def test_the_note_about_a_plane_of_symmetry_is_conditional_when_the_project_says
     assert content.up is None
     assert _run_refuses_the_plane(content, resolver, (0.0, 0.0, 1.0))
     assert not _run_refuses_the_plane(content, resolver, (1.0, 0.0, 0.0))
+
+
+_NO_AXIS = {
+    "en": "With an open top, a run refuses a direction that lies along no axis. Turn the model "
+    "first, or choose an axis.",
+    "pl": "Przy otwartej górnej powierzchni symulacja nie przyjmie kierunku, który nie leży wzdłuż "
+    "żadnej osi. Najpierw obróć model albo wybierz oś.",
+}
+
+
+_NO_LENGTH = {
+    "en": "A run refuses a direction of length 0.",
+    "pl": "Symulacja nie przyjmie kierunku o długości 0.",
+}
+
+
+def _enter_direction(form: SolidificationInputForm, *texts: str) -> None:
+    form.up.set_choice("other")
+    for entry, text in zip(form.up_vector, texts, strict=True):
+        entry.edit.setText(text)
+
+
+def _run_refuses_the_direction(
+    content: SolidificationInputFile,
+    resolver: ProfileResolver,
+    reason: str = "up must lie along an axis",
+) -> bool:
+    """Whether the run refuses the direction; it must accept everything else."""
+    try:
+        prepare_solidification(t0.cube(0.04).mesh, content.to_inputs(()), resolver=resolver)
+    except ValueError as error:
+        if reason not in str(error):
+            raise
+        return True
+    return False
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize(
+    ("vector", "refused"),
+    [
+        (("0", "1", "1"), True),
+        (("0.6", "0", "-0.8"), True),
+        (("1", "1", "1"), True),
+        (("0", "0", "1"), False),
+        (("0", "-2", "0"), False),
+        # The run allows a part across the axis of 32 float32 eps (3.8e-6) of the largest one.
+        (("0", "0.000003", "1"), False),
+        (("0", "0.000005", "1"), True),
+        (("0.003", "0", "-1000"), False),
+        (("0.005", "0", "-1000"), True),
+    ],
+)
+def test_a_direction_along_no_axis_is_noted_as_a_run_refuses_it(
+    shown: _Window,
+    tmp_path: Path,
+    resolver: ProfileResolver,
+    language: str,
+    vector: tuple[str, str, str],
+    refused: bool,
+) -> None:
+    shown.set_language(language)
+    form = shown.panel.form
+    _enter_an_open_casting(shown.panel, tmp_path)
+    _enter_direction(form, *vector)
+
+    notes = [entry.note for entry in (form.up, *form.up_vector)]
+    assert notes == ["", _NO_AXIS[language] if refused else "", "", ""]
+    # Only a note: the inputs can be saved, and the run gets exactly what was saved.
+    assert form.problems() == {}
+    assert shown.panel.save()
+    saved = read_solidification_input_file(tmp_path / "in.toml")
+    assert saved.up == tuple(float(text) for text in vector)
+    assert _run_refuses_the_direction(saved, resolver) is refused
+
+    form.open_casting_top.box.setChecked(False)
+    assert form.up_vector[0].note == ""
+
+
+def test_a_direction_along_no_axis_is_noted_only_when_it_is_complete(
+    form: SolidificationInputForm,
+) -> None:
+    first = form.up_vector[0]
+    _enter_direction(form, "0", "1", "1")
+    assert first.note == ""  # nothing has an open top
+    form.bodies.add_button.click()
+    form.bodies.rows[0].open_top.box.setChecked(True)
+    assert first.note == _NO_AXIS["en"]
+    for number, entry in enumerate(form.up_vector):
+        _enter_direction(form, "1", "1", "1")
+        assert first.note == _NO_AXIS["en"]
+        entry.edit.clear()
+        assert _NO_AXIS["en"] not in first.note, number
+    _enter_direction(form, "0", "0", "0")
+    assert first.note == _NO_LENGTH["en"]
+    _enter_direction(form, "1,500", "1", "1")
+    assert first.note.startswith(_NO_AXIS["en"])
+    assert "Read as 1.5. Type 1500" in first.note
+    form.up.set_choice("+z")
+    assert first.isHidden()
+    assert first.note == ""
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("vector", [("0", "0", "0"), ("-0", "0", "0")])
+def test_a_direction_of_length_0_is_noted_as_a_run_refuses_it(
+    shown: _Window,
+    tmp_path: Path,
+    resolver: ProfileResolver,
+    language: str,
+    vector: tuple[str, str, str],
+) -> None:
+    shown.set_language(language)
+    form = shown.panel.form
+    _enter_an_open_casting(shown.panel, tmp_path)
+    _enter_direction(form, *vector)
+
+    for is_open in (True, False, True):
+        form.open_casting_top.box.setChecked(is_open)
+        # A run refuses the condition of the open metal when nothing has an open top.
+        form.open_metal.kind.set_choice("adiabatic" if is_open else None)
+        notes = [entry.note for entry in (form.up, *form.up_vector)]
+        assert notes == ["", _NO_LENGTH[language] if is_open else "", "", ""]
+        assert form.problems() == {}
+        assert shown.panel.save()
+        saved = read_solidification_input_file(tmp_path / "in.toml")
+        assert saved.up == (0.0, 0.0, 0.0)
+        assert _run_refuses_the_direction(saved, resolver, "other than zero") is is_open
+
+
+def test_a_direction_of_length_0_is_noted_with_the_open_top_of_a_body(
+    form: SolidificationInputForm,
+) -> None:
+    first = form.up_vector[0]
+    _enter_direction(form, "0", "0", "0")
+    assert first.note == ""
+    form.bodies.add_button.click()
+    assert first.note == ""
+    form.bodies.rows[0].open_top.box.setChecked(True)
+    assert first.note == _NO_LENGTH["en"]
+    form.bodies.rows[0].open_top.box.setChecked(False)
+    assert first.note == ""
+
+
+def test_a_direction_that_is_nearly_along_an_axis_names_the_upper_side(
+    form: SolidificationInputForm,
+) -> None:
+    form.open_casting_top.box.setChecked(True)
+    form.mold_above.edit.setText("10")
+    form.sides[Side.Y_MIN].kind.set_choice("symmetry_plane")
+    _enter_direction(form, "0.000003", "-1", "0")
+    assert form.mold_above.note == _UP_NOTE["en"].format(side="side y_min")
+    assert form.sides[Side.Y_MIN].kind.note.startswith(_CLOSED["en"])
 
 
 def test_a_hidden_thickness_and_the_name_of_the_casting_are_noted(
