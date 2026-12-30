@@ -805,7 +805,7 @@ def test_a_results_folder_that_goes_during_the_run_is_named(
     _end(qapp, dialog)
 
     message = dialog.message_label.text()
-    assert "only the summary below is left. The folder results, chosen for the" in message
+    assert "was not written. The summary is below. The folder results, chosen for the" in message
     details = dialog.details_text.toPlainText()
     assert repr(str(folder)) in details
     assert ".mrf-" not in details
