@@ -19,6 +19,7 @@ from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -99,6 +100,7 @@ _WARNINGS = [
     _warning(MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY, 0.125),
     _warning(MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY, 0.125),
     _warning(MODULUS_CLOSED_GAPS_QUANTITY, 0.0125, valid_max=0.0105),
+    _warning(MODULUS_CONTACT_GAPS_QUANTITY, 0.0105, valid_min=0.0125),
 ]
 
 

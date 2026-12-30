@@ -164,7 +164,8 @@ separate bodies: 2, of 320 cm3 and 0.027 cm3
 
 It is not a warning, because several castings in one file are allowed. But a small fragment that was
 forgotten beside the casting, as in this example, makes the voxels of the automatic grid so small that
-the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one. With
+the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one, and
+so do bodies of a STEP model whose gap is no wider than the error of its facets. With
 `at most` before a volume the body consists of overlapping parts, and the overlap is counted more
 than once. With more than four bodies the line has only the largest and the smallest volume. A closed
 sheet without a thickness holds no metal and is not counted. The line gives no volumes when a body runs through itself. There is no line when the surface is not watertight or
@@ -983,7 +984,11 @@ another surface, the line says that the uncertainty is not known. A value that i
 as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when they cannot be
 determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
 that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
-its riser. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the
+its riser. A zone of a STEP model that warns about surface in narrow gaps between bodies has
+`M with the gaps = ... mm` right after `M`: the modulus of the whole zone if the gaps are real.
+`M thick part` leaves such surface out too where it lies at the thick part, and is then also too
+large. A zone that warns about
+undecided metal has `V undecided = ... % (could be in: ...)`: the
 share of its volume that could as well belong to those zones
 ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
 give the same for the zones at h/2 when one warning stands for more than four of them. The
@@ -1021,10 +1026,13 @@ on the grid or an unlikely length unit), then those of reading the model again, 
 hot spots and of the two checks. A warning with the same text is printed once. A stored import
 warning whose text is outdated is left out when reading the model again gives the same warning in
 today's words. A stored warning about the voxel volume is left out when an older modulus method gave
-it: the command checks the volumes of its own moduli with the current method. When more than four
+it: the command checks the volumes of its own moduli with the current method. A stored warning about
+cooling area in closed gaps loses its values when a modulus method before version 19 gave it and a
+zone now counts such gaps as contact; it then says that a new analysis tells whether wider gaps are
+left. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
-undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot
+undecided metal and for surface in narrow gaps between bodies that counts as contact. Too few voxels across the thinnest wall are also reported once: when the hot spot
 step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
 the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
 zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing
