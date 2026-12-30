@@ -58,7 +58,7 @@ def holds_earlier_analyses(window: "MainWindow") -> bool:
 
     When the file holds another casting model (:class:`ProjectReplacedError`, also from the
     exports), it does not hold them, and File > Save is refused: only File > Save as keeps them.
-    The same goes for a file that cannot be read as a project.
+    The same goes for a file that cannot be read as a project, and the dialog then advises that.
     """
     loaded = window._loaded_project
     return loaded is not None and bool(loaded.project.analyses)
