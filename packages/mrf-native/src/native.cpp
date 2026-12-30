@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -24,6 +25,7 @@
 #include "column_pieces.hpp"
 #include "conduction_step.hpp"
 #include "parallel_blocks.hpp"
+#include "spheres.hpp"
 #include "triangle_bvh.hpp"
 
 namespace nb = nanobind;
@@ -615,6 +617,39 @@ GridShape grid_shape(nb::handle value, const char* name) {
     return {array.shape(0), array.shape(1), array.shape(2)};
 }
 
+// --- the distance query on a grid ---------------------------------------------------------
+
+nb::tuple nearest_in_grid(const TriangleBvh& bvh, nb::handle mask, nb::handle x_m, nb::handle y_m,
+                          nb::handle z_m, double least_m, std::int64_t threads) {
+    const std::array<InputArray, 3> centers{array_argument(x_m, "x_m"), array_argument(y_m, "y_m"),
+                                            array_argument(z_m, "z_m")};
+    mrfoundry::native::GridView grid;
+    constexpr std::array<const char*, 3> kNames{"x_m", "y_m", "z_m"};
+    const std::array<nb::handle, 3> given{x_m, y_m, z_m};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        grid.shape[axis] = centers[axis].size();
+        grid.center[axis] = static_cast<const double*>(
+            plain_array<double>(given[axis], kNames[axis], "float64", {grid.shape[axis]}).data());
+    }
+    const std::size_t cells = grid.shape[0] * grid.shape[1] * grid.shape[2];
+    grid.mask = static_cast<const bool*>(
+        plain_array<bool>(mask, "mask", "bool", {grid.shape.begin(), grid.shape.end()}).data());
+    if (!(least_m >= 0.0 && least_m <= std::numeric_limits<float>::max())) {
+        throw std::invalid_argument("least_m must be from 0 to the largest float32");
+    }
+    std::unique_ptr<float[]> distance(new float[cells]);
+    std::unique_ptr<std::int32_t[]> triangle(new std::int32_t[cells]);
+    {
+        const nb::gil_scoped_release release;
+        std::fill_n(triangle.get(), cells, std::int32_t{-1});
+        std::fill_n(distance.get(), cells, 0.0F);
+        bvh.nearest_in_grid(grid, threads, static_cast<float>(least_m), distance.get(),
+                            triangle.get());
+    }
+    return nb::make_tuple(to_numpy(std::move(distance), cells),
+                          to_numpy(std::move(triangle), cells));
+}
+
 ResultArray<std::uint8_t> steepest_ascent(nb::handle values_m, nb::handle mask, nb::handle bodies,
                                           nb::handle distances_m, std::int64_t threads) {
     const std::size_t workers = mrfoundry::native::checked_threads(threads);
@@ -673,6 +708,88 @@ nb::tuple basin_passes(nb::handle basins, nb::handle values_m, std::int64_t thre
                           to_numpy(std::move(value), passes.size()));
 }
 
+ResultArray<std::int32_t> basins_of_ways(nb::handle next) {
+    const InputArray array = array_argument(next, "next");
+    const std::size_t count = array.size();
+    std::unique_ptr<std::int32_t[]> basins(new std::int32_t[count]);
+    const auto follow = [&]<typename Index>(const InputArray& ways, Index) {
+        const nb::gil_scoped_release release;
+        mrfoundry::native::basins_of_ways(static_cast<const Index*>(ways.data()), count,
+                                          basins.get());
+    };
+    if (array.dtype() == nb::dtype<std::int32_t>()) {
+        follow(plain_array<std::int32_t>(next, "next", "int32", {count}), std::int32_t{});
+    } else {
+        follow(plain_array<std::int64_t>(next, "next", "int32 or int64", {count}), std::int64_t{});
+    }
+    return to_numpy(std::move(basins), count);
+}
+
+// --- the thick part of a feeding zone ------------------------------------------------------
+
+ResultArray<std::uint8_t> cover_with_spheres(nb::handle level, nb::handle radii_m,
+                                             nb::handle spacing_m, double doubt,
+                                             std::int64_t threads) {
+    const std::size_t workers = mrfoundry::native::checked_threads(threads);
+    const GridShape shape = grid_shape(level, "level");
+    const InputArray levels =
+        plain_array<std::uint8_t>(level, "level", "uint8", {shape.x, shape.y, shape.z});
+    const std::size_t count = array_argument(radii_m, "radii_m").size();
+    const InputArray radii = plain_array<double>(radii_m, "radii_m", "float64", {count});
+    const InputArray spacing = plain_array<double>(spacing_m, "spacing_m", "float64", {3});
+    const auto positive = [](double value) { return value > 0.0 && std::isfinite(value); };
+    const auto* radius = static_cast<const double*>(radii.data());
+    const auto* edge = static_cast<const double*>(spacing.data());
+    if (!std::all_of(radius, radius + count, positive) || !std::all_of(edge, edge + 3, positive)) {
+        throw std::invalid_argument("radii_m and spacing_m must be positive and finite");
+    }
+    if (!(doubt >= 0.0 && doubt < 1.0)) {
+        throw std::invalid_argument("doubt must be at least 0 and less than 1");
+    }
+    const auto* centers = static_cast<const std::uint8_t*>(levels.data());
+    std::unique_ptr<std::uint8_t[]> covered;
+    {
+        const nb::gil_scoped_release release;
+        if (std::any_of(centers, centers + shape.cells(),
+                        [count](std::uint8_t here) { return here > count; })) {
+            throw std::invalid_argument("level must not be above the number of radii");
+        }
+        covered.reset(new std::uint8_t[shape.cells()]);
+        mrfoundry::native::cover_with_spheres(shape, centers, {radius, radius + count},
+                                              {edge[0], edge[1], edge[2]}, doubt, workers,
+                                              covered.get());
+    }
+    return to_numpy(std::move(covered), shape.cells());
+}
+
+ResultArray<std::uint8_t> climb_to_covered(nb::handle values_m, nb::handle mask, nb::handle codes,
+                                           nb::handle distances_m, double least_slope,
+                                           nb::handle covered) {
+    const GridShape shape = grid_shape(mask, "mask");
+    const std::vector<std::size_t> axes{shape.x, shape.y, shape.z};
+    const InputArray inside = plain_array<bool>(mask, "mask", "bool", axes);
+    const InputArray values = plain_array<double>(values_m, "values_m", "float64", axes);
+    const InputArray start = plain_array<std::uint8_t>(covered, "covered", "uint8", axes);
+    const InputArray lengths =
+        plain_array<double>(distances_m, "distances_m", "float64", {kNeighbors});
+    std::array<double, kNeighbors> distances{};
+    std::copy_n(static_cast<const double*>(lengths.data()), kNeighbors, distances.begin());
+    const auto* cells = static_cast<const unsigned char*>(inside.data());
+    const auto count = static_cast<std::size_t>(std::count_if(
+        cells, cells + shape.cells(), [](unsigned char cell) { return cell != 0; }));
+    const InputArray code = plain_array<std::uint8_t>(codes, "codes", "uint8", {count});
+    std::unique_ptr<std::uint8_t[]> ends;
+    {
+        const nb::gil_scoped_release release;
+        ends.reset(new std::uint8_t[shape.cells()]);
+        std::copy_n(static_cast<const std::uint8_t*>(start.data()), shape.cells(), ends.get());
+        mrfoundry::native::climb_to_covered(shape, static_cast<const double*>(values.data()), cells,
+                                            static_cast<const std::uint8_t*>(code.data()),
+                                            distances, least_slope, ends.get());
+    }
+    return to_numpy(std::move(ends), shape.cells());
+}
+
 }  // namespace
 
 NB_MODULE(_native, m) {
@@ -688,7 +805,11 @@ NB_MODULE(_native, m) {
                      "Number of triangles, the degenerate ones included.")
         .def("nearest", &nearest, nb::arg("points_m"), nb::kw_only(), nb::arg("threads") = 1,
              "Return (distance_m, triangle) for every point: float64 distances and int32 rows of "
-             "the face array.");
+             "the face array.")
+        .def("nearest_in_grid", &nearest_in_grid, nb::arg("mask"), nb::arg("x_m"), nb::arg("y_m"),
+             nb::arg("z_m"), nb::kw_only(), nb::arg("least_m") = 0.0, nb::arg("threads") = 1,
+             "Return (distance_m, triangle) for every cell of a grid: float32 distances and int32 "
+             "rows of the face array.");
     nb::class_<ConductionStep>(m, "ConductionStep",
                                "One explicit step of heat conduction on a grid of cells.")
         .def("__init__", &init_conduction_step, nb::arg("material_ids"), nb::arg("spacing_m"),
@@ -742,5 +863,14 @@ NB_MODULE(_native, m) {
           nb::arg("threads") = 1,
           "Return (first, second, value) with the highest pass between every two basins that "
           "touch.");
+    m.def("basins_of_ways", &basins_of_ways, nb::arg("next"),
+          "Return for every voxel the number of the end of its way.");
+    m.def("cover_with_spheres", &cover_with_spheres, nb::arg("level"), nb::arg("radii_m"),
+          nb::arg("spacing_m"), nb::arg("doubt"), nb::kw_only(), nb::arg("threads") = 1,
+          "Return for every voxel whether a sphere holds its center: 0 no, 2 in doubt, 3 yes.");
+    m.def("climb_to_covered", &climb_to_covered, nb::arg("values_m"), nb::arg("mask"),
+          nb::arg("codes"), nb::arg("distances_m"), nb::arg("least_slope"), nb::arg("covered"),
+          "Return for every voxel what its steepest ascent meets: 0 nothing, 2 a voxel in doubt, "
+          "3 a covered one.");
     m.attr("cpp_standard") = kCppStandard;
 }

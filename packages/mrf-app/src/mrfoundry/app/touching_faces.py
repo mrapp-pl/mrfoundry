@@ -22,6 +22,7 @@ from mrfoundry.workflow import ImportResult
 __all__ = [
     "TouchingFaces",
     "check_touching_faces",
+    "contacts_cannot_be_checked",
     "kept_touching_faces",
     "precompute_touching_faces",
     "warnings_settle_the_area",
@@ -367,9 +368,12 @@ def precompute_touching_faces(result: ImportResult) -> None:
 
     The jobs that import a model call this on the worker thread, so that the panel on the GUI
     thread only reads the answer. Nothing is computed for a result whose area does not depend
-    on it: a surface that is not watertight, or :func:`warnings_settle_the_area`.
+    on it: a surface that is not watertight, or :func:`warnings_settle_the_area`. For a surface
+    with wrong normals :func:`contacts_cannot_be_checked` is asked instead, which keeps its answer.
     """
-    if result.mesh.is_watertight and not warnings_settle_the_area(result):
+    if not result.mesh.is_watertight or contacts_cannot_be_checked(result):
+        return
+    if not warnings_settle_the_area(result):
         _touching_faces[result.mesh] = check_touching_faces(result.mesh)
 
 
@@ -377,7 +381,8 @@ def warnings_settle_the_area(result: ImportResult) -> bool:
     """Whether the import warnings make :func:`check_touching_faces` needless or meaningless.
 
     A warning about bodies that overlap, or about a surface that runs through itself, withholds
-    the area anyway, and the test means nothing for normals that are not consistently outwards.
+    the area anyway, and the test means nothing for normals that are not consistently outwards:
+    :func:`contacts_cannot_be_checked` then says whether the area is withheld.
     """
     return any(
         w.code
@@ -389,6 +394,71 @@ def warnings_settle_the_area(result: ImportResult) -> bool:
         )
         for w in result.warnings
     )
+
+
+def contacts_cannot_be_checked(result: ImportResult) -> bool:
+    """Whether the closed surface has several bodies that may touch, but its normals are wrong.
+
+    :func:`check_touching_faces` means nothing for such normals (import warnings
+    ``INCONSISTENT_WINDING`` and ``INVERTED``), and after the first of them the import has not
+    looked for overlaps either. So the area may count faces inside the metal, unless the bodies
+    are clearly apart (:func:`_bodies_may_meet`). The area of a single body does not depend on
+    the orientation of its triangles. Whether one body runs through itself is not known after
+    ``INCONSISTENT_WINDING`` either, for a single body as for several.
+    """
+    codes = {w.code for w in result.warnings}
+    if codes.isdisjoint({ImportWarningCode.INCONSISTENT_WINDING, ImportWarningCode.INVERTED}):
+        return False
+    mesh = result.mesh
+    kept = _may_meet.get(mesh)
+    if kept is None:
+        kept = _may_meet[mesh] = _bodies_may_meet(mesh)
+    return kept
+
+
+_may_meet: weakref.WeakKeyDictionary[SurfaceMesh, bool] = weakref.WeakKeyDictionary()
+"""The answers of :func:`_bodies_may_meet`, kept like those of :func:`check_touching_faces`."""
+
+
+def _bodies_may_meet(mesh: SurfaceMesh) -> bool:
+    """Whether a surface of several bodies has two closed shells whose bounding boxes nearly meet.
+
+    Shells whose boxes are apart by more than the contact tolerance along one axis cannot touch or
+    overlap, whatever their normals. Boxes that are not say nothing: the shells may be apart.
+
+    A body with voids is a single body, but only consistently oriented shells tell a void from a
+    body: in any other surface every closed shell counts as a body. Beside another body the voids
+    are compared too, because a void can touch the outside of its body or another void. The box of
+    a void meets that of its body, so the answer is then always yes. A flat shell of a consistently
+    oriented surface is no body: it encloses nothing (as in
+    :func:`mrfoundry.geometry.separate_bodies.metal_bodies`), and the import names it as overlapping
+    when its faces lie on or in the metal.
+    """
+    from mrfoundry.geometry.shells import ShellRole, find_shells
+
+    structure = find_shells(mesh)
+    shells = structure.shells
+    if sum(shell.role is ShellRole.BODY for shell in shells) < 2:
+        return False
+    corners = mesh.triangles_m
+    tolerance_m = mesh.contact_tolerance_m
+    if structure.oriented:
+        a, b, c = np.moveaxis(corners, 1, 0)
+        triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
+        shells = tuple(
+            shell
+            for shell in shells
+            if abs(shell.volume_m3) > tolerance_m * float(triangle_m2[shell.face_indices].sum())
+        )
+        if sum(shell.role is ShellRole.BODY for shell in shells) < 2:
+            return False
+    low = np.array([corners[shell.face_indices].min(axis=(0, 1)) for shell in shells])
+    high = np.array([corners[shell.face_indices].max(axis=(0, 1)) for shell in shells])
+    for k in range(len(shells) - 1):
+        gap_m = np.maximum(low[k + 1 :] - high[k], low[k] - high[k + 1 :]).max(axis=1)
+        if np.any(gap_m <= tolerance_m):
+            return True
+    return False
 
 
 def kept_touching_faces(mesh: SurfaceMesh) -> TouchingFaces:

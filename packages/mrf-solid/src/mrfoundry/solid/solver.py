@@ -41,9 +41,10 @@ finish, and the result carries the warning :data:`STOPPED_QUANTITY`.
 Size of the voxels
 ------------------
 
-After a run that ends with all metal solid, :mod:`mrfoundry.solid.grid_check` compares the heated
-layer of the mold with the voxel size, and next to a chill also the layer of metal that the heat
-crosses. It warns when the grid was too coarse for the solidification times.
+After the run :mod:`mrfoundry.solid.grid_check` compares the heated layer of the mold with the voxel
+size, and next to a chill also the layer of metal that the heat crosses. It warns when the grid was
+too coarse for the solidification times, or may have been when the run ended before all metal was
+solid.
 
 The time between liquidus and solidus of a cell needs more: a freezing zone several voxels wide.
 :mod:`mrfoundry.solid.local_time_check` takes its width during the run and warns where it is thin.
@@ -121,7 +122,12 @@ from mrfoundry.solid.result import (
     ThermocoupleRecord,
     TimeStepRecord,
 )
-from mrfoundry.solid.run_setup import OPEN_METAL_QUANTITY, RunSetup, set_up_run
+from mrfoundry.solid.run_setup import (
+    COLDEST_TEMPERATURE_QUANTITY,
+    OPEN_METAL_QUANTITY,
+    RunSetup,
+    set_up_run,
+)
 from mrfoundry.solid.update_step import (
     NumpyUpdateStep,
     ThermalState,
@@ -328,10 +334,16 @@ def simulate_solidification(
     warnings = [*_domain_warnings(domain), *observed.input_warnings]
     warnings += _box_warnings(run, initial, _heat_per_cooling_area_j_per_m2(grid, setup, contents))
     warnings += _stopped_warnings(run)
-    if run.is_solid:
-        last_solid_s = float(np.nanmax(run.solidus.time_s))
-        pour_k = initial.pour_temperature_k
-        warnings += heated_layer_warnings(grid, setup.problem, pour_k, last_solid_s)
+    # No time to judge: the caller stopped the run before any metal was solid, or none can be.
+    too_warm = any(w.quantity == COLDEST_TEMPERATURE_QUANTITY for w in setup.warnings)
+    if np.any(run.solidus.reached) or not (run.stopped or too_warm):
+        warnings += heated_layer_warnings(
+            grid,
+            setup.problem,
+            initial.pour_temperature_k,
+            float(np.nanmax(run.solidus.time_s)) if run.is_solid else run.time_s,
+            all_solid=run.is_solid,
+        )
     warnings += run.local_times.warnings(
         np.isfinite(run.solidus.time_s) & np.isfinite(run.liquidus.time_s)
     )

@@ -16,6 +16,7 @@ import mrfoundry.analysis
 import mrfoundry.mesh
 import mrfoundry.workflow
 from mrfoundry.analysis.modulus import MODULUS_VOLUME_COUNTED_QUANTITIES
+from mrfoundry.mesh.narrow_places import NarrowPlace, narrow_place_warning
 from mrfoundry.mesh.near_bodies import NearBodies, near_bodies_warning
 from mrfoundry.project import AnalysisWarning
 
@@ -318,8 +319,8 @@ def test_the_warning_about_separate_risers_names_the_riser_in_both_languages() -
     assert QCoreApplication.installTranslator(translator)
     try:
         left, right = (panel.warning_message(warning) for warning in warnings[:2])
-        assert left.startswith("Model nadlewu 'left' zawiera osobne bryły (2). ")
-        assert right.startswith("Model nadlewu 'right' zawiera osobne bryły (2). ")
+        assert left.startswith("Model nadlewu 'left' zawiera oddzielne bryły (2). ")
+        assert right.startswith("Model nadlewu 'right' zawiera oddzielne bryły (2). ")
         assert panel.warning_message(unnamed).startswith("Model jednego nadlewu zawiera")
     finally:
         QCoreApplication.removeTranslator(translator)
@@ -385,6 +386,32 @@ def test_a_coordinate_band_barely_above_the_limit_is_not_shown_as_the_limit() ->
         QCoreApplication.removeTranslator(translator)
     assert "0,010004" in polish
     assert "0,0100 " not in polish
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+def test_a_narrow_place_is_shown_with_thickness_and_place() -> None:
+    place = NarrowPlace(0.0122, (0.1, -0.075, 0.0061))
+    warning = narrow_place_warning(place, 0.08, 0.02)
+    fine = narrow_place_warning(place, 0.08, 0.002)
+
+    def shown(message: str) -> str:
+        return _panel().warning_message(
+            AnalysisWarning(
+                code=warning.code.value,
+                message=message,
+                quantity=warning.quantity,
+                value=warning.value,
+            )
+        )
+
+    assert "only about 12.2 mm thick at (100; -75; 6.1) mm" in shown(warning.message)
+    assert "give its thickness" in shown(warning.message)
+    assert "at (?) mm" in shown("another text")
+    # Voxels small enough for the place: a thickness could only make the grid coarser.
+    assert "only about 12.2 mm thick at (100; -75; 6.1) mm" in shown(fine.message)
+    assert "nothing has to be done for the grid" in shown(fine.message)
+    assert "give its thickness" not in shown(fine.message)
 
 
 @pytest.mark.gui
@@ -463,16 +490,16 @@ def test_the_near_bodies_are_listed_with_gap_place_and_state() -> None:
     finally:
         QCoreApplication.removeTranslator(translator)
     assert polish == (
-        "Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina (par brył: "
-        "2). Szczeliny: 0,5 mm w punkcie (12,5; -30; 0) mm: bryły połączone przez siatkę | 0,6 mm "
-        "w punkcie (12,5; -30; 0) mm: bryły rozdzielone. Bryły połączone przez siatkę są "
+        "Oddzielne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina (par "
+        "brył: 2). Szczeliny: 0,5 mm w punkcie (12,5; -30; 0) mm: bryły połączone przez siatkę | "
+        "0,6 mm w punkcie (12,5; -30; 0) mm: bryły rozdzielone. Bryły połączone przez siatkę są "
         "traktowane jak jeden odlew: przewężenie lub droga zasilania między nimi może przebiegać "
         "przez formę, a wyznaczenie najcieńszej ścianki może być niemożliwe. Bryły rozdzielone nie "
         "zasilają się nawzajem. Gdy dwie bryły leżą naprzeciw siebie w odległości mniejszej "
         "niż jedna przekątna woksela (3,464 mm), odległości w całym odlewie mogą być za duże "
         "nawet o mniej więcej tę wartość, a "
         "obok szczeliny jeszcze bardziej. Jeśli bryły stanowią całość, na przykład nadlew i "
-        "odlew, zlikwiduj szczelinę i połącz je w CAD. Jeśli szczeliny są zamierzone, "
+        "odlew, zlikwiduj szczelinę i połącz je w programie CAD. Jeśli szczeliny są zamierzone, "
         "podaj rozmiar woksela mniejszy niż najwęższa z nich: siatka rozdzieli wtedy bryły."
     )
 

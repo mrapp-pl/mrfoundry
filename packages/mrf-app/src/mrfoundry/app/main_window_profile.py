@@ -39,6 +39,7 @@ from mrfoundry.app.profile_setting import (
     check_profile_setting,
     clear_profile_dir,
     load_profile_dir,
+    profile_dir_to_store,
     save_profile_dir,
 )
 from mrfoundry.app.side_panel import plain_tool_tip
@@ -90,7 +91,9 @@ def check_profile(window: "MainWindow") -> ProfileSettingCheck | None:
 def choose_profile_dialog(window: "MainWindow") -> bool:
     """Ask for a foundry profile directory, store it and check it.
 
-    The dialog starts at the stored directory. Returns whether a directory was chosen.
+    The dialog starts at the stored directory. Returns whether a directory was chosen: ``False``
+    also when the user then keeps the sheet of a simulation, which another profile would drop
+    (:func:`~mrfoundry.app.main_window_solidification.may_take_profile`).
     """
     start = load_profile_dir(window._settings)
     path = QFileDialog.getExistingDirectory(
@@ -105,9 +108,13 @@ def choose_profile_dialog(window: "MainWindow") -> bool:
         # Storing it would replace the stored directory with one that does not exist.
         check_profile(window)
         _show_not_stored(window, directory)
-    else:
+        return True
+    stored = profile_dir_to_store(directory)
+    # A directory that cannot be stored changes nothing, so there is nothing to ask then.
+    if stored is None or main_window_solidification.may_take_profile(window, stored):
         set_profile_dir(window, directory)
-    return True
+        return True
+    return False
 
 
 def set_profile_dir(window: "MainWindow", directory: Path) -> ProfileSettingCheck | None:
@@ -161,7 +168,12 @@ def _show_not_stored(window: "MainWindow", directory: Path) -> None:
 
 
 def forget_profile_dir(window: "MainWindow") -> None:
-    """Forget the stored foundry profile directory."""
+    """Forget the stored foundry profile directory, unless the user keeps the sheet of a simulation.
+
+    The question is that of :func:`choose_profile_dialog`.
+    """
+    if not main_window_solidification.may_take_profile(window, None):
+        return
     clear_profile_dir(window._settings)
     check_profile(window)
 

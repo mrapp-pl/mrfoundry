@@ -53,6 +53,7 @@ from mrfoundry.report.html import (
     _FOR_PRINT,
     _area,
     _exact,
+    _header_row,
     _notice_block,
     _scaled,
     _table,
@@ -874,12 +875,6 @@ def _columns(names: Sequence[str], rows: Iterable[Sequence[str]], *, print_split
 def _header_table(names: Iterable[str], rows: Iterable[Iterable[str]]) -> str:
     body = "".join("<tr>" + "".join(f"<td>{cell}</td>" for cell in row) + "</tr>" for row in rows)
     return f"{_table_open()}{_header_row(names)}{body}</table>"
-
-
-def _header_row(names: Iterable[str]) -> str:
-    """The header row; for print in a ``<thead>``, which the PDF repeats after a page break."""
-    row = "<tr>" + "".join(f"<th>{_e(name)}</th>" for name in names) + "</tr>"
-    return f"<thead>{row}</thead>" if _FOR_PRINT.get() else row
 
 
 def _keys(keys: Sequence[str]) -> str:

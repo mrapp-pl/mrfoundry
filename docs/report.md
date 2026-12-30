@@ -20,12 +20,19 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
   Converted values are shown with at most 6 significant digits; the height of the parting
   plane is shown with at most two decimals instead, and an estimated thinnest wall is rounded to
   its uncertainty (`81 mm ± 33 mm`), as in the app and `mrf analyze`.
+- **It prints from the browser.** A table that goes on over a page repeats its header row there. A
+  red warning block can go on over the next page too, but a table row or a single warning that
+  fits on one page is not split, and a heading stays with what follows it. The gating sheet and
+  the solidification sheet print in the same way.
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
 The report describes the project **as saved in its file**. In the desktop app, a change of the mold
 top, the parting plane or the alloy that is not saved yet would be missing from it, so the app first
-asks "Save them before exporting?" and leaves the change out only after "Export saved version".
+asks "Save them before exporting?" and leaves the change out only after "Export saved version". It
+also asks when the file [may lack earlier analyses](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
+that the window lists: "Save and export" gives a report with all of them, "Export saved version" one
+without those that the file lacks.
 
 ## Sections
 
@@ -319,6 +326,64 @@ Get-FileHash -Algorithm SHA256 .\block-unpacked\input\block.stl
 The result must equal "Model file SHA-256" and "File input/block.stl SHA-256". In the example
 it also equals the hash recorded for the source file in the `import` workflow step.
 
+## Sheet of one solidification run
+
+`mrfoundry.report.solidification_page.render_solidification_page` makes a separate HTML page of one
+solidification simulation. **It is not part of the project report**, and the page says so: a project
+does not store a solidification run. **Save sheet...** in the window of the
+[solidification simulation](desktop-app.md#solidification-simulation) writes it right after a run. No
+command writes it yet. Python code can make it too:
+
+```python
+from mrfoundry.report.solidification_page import render_solidification_page
+
+page = render_solidification_page(
+    inputs,  # the SolidificationInputs of the run
+    run,  # the SolidificationRun it returned
+    project_name="Block",
+    build_commit=build_commit,
+    app_version=app_version,
+    model_source_file="Block no. 1.stl",  # its name before the import; None: not known
+    model_unit_assumed=False,
+    model_volume_m3=prepared.model_volume_m3,  # of the PreparedSolidification; None: not known
+)
+```
+
+- It has the styles of the report, with no script and nothing from the network. `for_print=True`
+  gives the variant for a PDF, with the exact SI values in the text.
+- The result comes first, after the sentence that the results have not been compared with measured
+  castings. It gives the number of warnings and says where they are: all of them follow the result
+  in full, because those of a run with many bodies can fill pages.
+- It shows every warning, the result (whether all metal was solid at the end, whether the run was
+  stopped, the time of the last solid of each body, the last place to freeze, each riser that was
+  solid before the casting), the size and the volume of the casting on the voxel grid with the
+  volume of the model and the difference in percent, the highest temperature of each thermocouple
+  and the one at the end of the run, the size of the models of the other bodies, the inputs and the
+  values of the materials with their sources, the grid, the time step, the assumptions of the model,
+  the model file with its original name, SHA-256 and length unit, and the build.
+- The path of the model file is the one inside the project, where the name can differ from that of
+  the imported file. A run does not record the original name, so the caller passes it; without it
+  the page says that it is not known. The solidification job of the app takes it from the import
+  step of the project with the same path and SHA-256, and passes none when there is no such step or
+  when several give different names.
+- The output times are running text, also for a PDF. There the exact value follows a time only when
+  the time shown is rounded.
+- Nothing is simulated again. A run does not record the volume of the casting model, so the caller
+  passes it; without it the page says that it is not known. Lengths are in millimeters, volumes in
+  cm3, temperatures in degC and times in seconds, from one minute on also in minutes. The
+  temperatures in the tables of a material stay in K.
+- A value without a source reads `TODO(source)`. What is not known is named as not known, for example
+  the last place to freeze when not all metal was solid, or the model file of a run that was made
+  from a surface mesh.
+- A run does not know the warnings of reading the models of the risers, chills and other bodies. Put
+  them into `run.warnings` first, as `mrf solidify` does.
+- Inputs that contradict the record of the run are refused. The surfaces of the bodies and the values
+  of the materials are not compared: the page shows those that the run recorded, and the sizes of the
+  models of the other bodies from the inputs.
+- For a casting that is cut at a plane of symmetry, the page says that the size and the volumes
+  are those of the part that was simulated.
+- The page can name the foundry profile, the project and the bodies. Look at it before you pass it on.
+
 ## PDF (draft)
 
 `mrf report block.mrcast -o block.pdf` (or `--format pdf`) renders the same report content to an
@@ -334,6 +399,11 @@ HTML report; the look is plainer. Known limitations:
   honors, so labels do not touch their values.
 - The text and the tables start 15 mm from every edge of the page. The page number is in the
   bottom margin, at the right.
+- A heading stays on the page of the text after it, and a table row that fits on one page is not cut
+  by a page break: the program moves the heading or the row to the next page and leaves the rest of
+  the page empty. Two things can still be cut: a row that is longer than a page (or that does not fit
+  on one together with the heading above its table), and the red frame of the warnings, which is a
+  box and not a row.
 - `max-width` and `word-break` are ignored. The font is the one that the system gives for the
   font families of the report (`system-ui`, `sans-serif`), or else the default system font.
   Very long hashes and file names wrap at fixed points, not at a chosen one.

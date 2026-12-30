@@ -612,16 +612,20 @@ def _table(table: Any) -> list[list[str]]:
 def _results_of(window: "MainWindow") -> dict[str, object]:
     """The analysis and the hot spots the window shows, as values and as texts.
 
-    The summary of the hot spots ends with the time they took, which differs in each run.
+    The summary of the hot spots ends with the time they took, which differs in each run. The lines
+    about the flat walls are left out: a project does not store their figures.
     """
     shown, panel = window.shown_analysis, window.feeding_zone_panel
     assert window.loaded_project is not None
     assert shown is not None
     assert panel.analysis is not None
+    info = window.field_panel.info_text().splitlines()
+    for line in window.field_panel.flat_wall_texts(shown):
+        info.remove(line)
     return {
         "analyses": window.loaded_project.project.analyses,
         "shown analysis": shown.record,
-        "field panel": window.field_panel.info_text(),
+        "field panel": info,
         "hot spots": panel.analysis.hot_spots.hot_spots,
         "zones": _table(panel.zone_table),
         "necks": _table(panel.neck_table),

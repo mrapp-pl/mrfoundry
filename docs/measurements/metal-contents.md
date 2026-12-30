@@ -181,7 +181,8 @@ right.
 ## What is missing
 
 - **A switch** in the workflow and the app, a new solver version, the theory page and the memory estimate.
-- **The text of the warning about the volume of the grid**, see above.
+- **The text of the warning about the volume of the grid**, see above. The same holds for the line "casting volume on the
+  voxel grid" that `mrf solidify` prints before a run.
 - **The advice of a finer grid.** At the cell limit of the analysis the app replaces it, also in the warnings about the
   contents. They belong to the grid of casting and mold, which has a limit of its own.
 

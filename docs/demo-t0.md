@@ -121,7 +121,7 @@ solid: cad/cube.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.001 m3
+volume: 1000 cm3
 wrote demo-t0/cube-ap242.step
 schema: AP242
 ```
@@ -152,7 +152,7 @@ import` always reports the volume of the triangle mesh it stores in the project,
 STEP file that is the mesh tessellated from the solid (here with fewer triangles than the
 STL). The volume of the exact solid is the `volume:` line that `mrf export-step` prints: the
 volume of the solid stored in the project, which the export checks against the STEP file it
-reads back. The export prints it in m3: 0.000785398 m3 is 785.398 cm3.
+reads back.
 
 ```console
 $ uv run mrf import demo-t0/cylinder.step -o demo-t0/cylinder.mrcast
@@ -168,7 +168,7 @@ triangles: 212
 volume: 783.6 cm3
 solid: cad/cylinder.step
 wrote demo-t0/cylinder-out.step
-volume: 0.000785398 m3
+volume: 785.4 cm3
 ```
 
 Talking point: both mesh volumes are below the exported solid's, and the STEP import's is the

@@ -33,7 +33,8 @@ from mrfoundry.app.gating_input_file import (
     read_gating_input_file,
     write_gating_input_file,
 )
-from mrfoundry.app.gating_input_panel import GatingInputPanel, _toml_comments
+from mrfoundry.app.gating_input_panel import GatingInputPanel
+from mrfoundry.app.input_file_replacement import toml_comments
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import ValidityRange
@@ -1107,7 +1108,7 @@ def test_a_name_that_is_too_long_gives_the_error_only(
 
 
 def test_every_hash_counts_in_a_text_that_is_not_toml() -> None:
-    assert _toml_comments("note = it's 5 # don't lose\n") == {"# don't lose"}
+    assert toml_comments("note = it's 5 # don't lose\n") == {"# don't lose"}
 
 
 def test_a_file_without_a_loss_is_replaced_without_a_question(
@@ -1514,7 +1515,7 @@ def test_the_question_before_a_save_is_translated(
 )
 def test_comments_are_told_from_strings(text: str, comments: set[str]) -> None:
     tomllib.loads(text)
-    assert _toml_comments(text) == comments
+    assert toml_comments(text) == comments
 
 
 # -- unsaved changes -------------------------------------------------------------------
@@ -1978,11 +1979,12 @@ def test_the_keyboard_selects_the_texts_of_the_panel(shown: _Window) -> None:
 def test_the_focus_goes_to_no_field_when_the_text_about_the_levels_hides(shown: _Window) -> None:
     panel = shown.panel
     shown.show(640, 400)
-    shown.window.activateWindow()
-    assert QTest.qWaitForWindowActive(shown.window), "the focus moves on only when active"
     panel.gate_level.edit.setText("10")
     panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
     panel.set_mold_top(MoldOrientation.from_axis("-z"), None)
+    # The focus moves on only in the active window, and another one may have become active.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(shown.window)
     panel.levels_check_label.setFocus()
     assert shown.window.focusWidget() is panel.levels_check_label
     panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
@@ -1994,9 +1996,10 @@ def test_the_focus_goes_to_no_field_when_the_text_about_the_levels_hides(shown: 
 def test_the_focus_goes_to_no_field_when_the_reason_hides(shown: _Window) -> None:
     panel = shown.panel
     shown.show(640, 400)
-    shown.window.activateWindow()
-    assert QTest.qWaitForWindowActive(shown.window), "the focus moves on only when active"
     panel.set_calculation_state(False, "Reason")
+    # The focus moves on only in the active window, and another one may have become active.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(shown.window)
     panel.calculate_label.setFocus()
     assert shown.window.focusWidget() is panel.calculate_label
     panel.set_calculation_state(True, "")

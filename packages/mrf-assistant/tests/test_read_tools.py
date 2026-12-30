@@ -278,6 +278,7 @@ def test_quantities_of_the_voxel_grid_are_known(
         "modulus_cooling_area",
         "voxel_volume_deviation",
         "hidden_section_thickness_m",
+        "narrow_place_thickness_m",
         "thinnest_wall_estimate_change_voxels",
         "zone_moduli_reference_volume",
         "spacing_m",
