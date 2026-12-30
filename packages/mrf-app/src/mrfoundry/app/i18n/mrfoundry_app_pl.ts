@@ -6513,6 +6513,34 @@ Powód, po angielsku: {reason}</translation>
         <translation>{count} kl./s</translation>
     </message>
     <message>
+        <source>S&amp;ection:</source>
+        <translation>&amp;Przekrój:</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Brak</translation>
+    </message>
+    <message>
+        <source>Cut the casting open across this axis and hide the part in front of the cut</source>
+        <translation>Przetnij odlew w poprzek tej osi i ukryj część przed przekrojem</translation>
+    </message>
+    <message>
+        <source>Move the section through the casting</source>
+        <translation>Przesuń przekrój przez odlew</translation>
+    </message>
+    <message>
+        <source>Section layer</source>
+        <translation>Warstwa przekroju</translation>
+    </message>
+    <message>
+        <source>Out&amp;line</source>
+        <translation>&amp;Kontur</translation>
+    </message>
+    <message>
+        <source>Draw the outline of the whole casting as well</source>
+        <translation>Rysuj też kontur całego odlewu</translation>
+    </message>
+    <message>
         <source>&amp;Pause</source>
         <translation>&amp;Wstrzymaj</translation>
     </message>
@@ -6537,12 +6565,20 @@ Powód, po angielsku: {reason}</translation>
         <translation>Klatka {index} z {count}, t = {time} s</translation>
     </message>
     <message>
+        <source>{axis} = {position} mm</source>
+        <translation>{axis} = {position} mm</translation>
+    </message>
+    <message>
         <source>Metal voxels in this frame: no values.</source>
         <translation>Woksele metalu w tej klatce: brak wartości.</translation>
     </message>
     <message>
         <source>Metal voxels in this frame: lowest {low} {unit}, highest {high} {unit}</source>
         <translation>Woksele metalu w tej klatce: od {low} {unit} do {high} {unit}</translation>
+    </message>
+    <message>
+        <source>Whole metal in this frame, not only the section: lowest {low} {unit}, highest {high} {unit}</source>
+        <translation>Cały metal w tej klatce, nie tylko przekrój: od {low} {unit} do {high} {unit}</translation>
     </message>
     <message>
         <source>No values to show.</source>

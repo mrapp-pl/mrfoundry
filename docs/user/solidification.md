@@ -320,6 +320,24 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    could not be written, the app asks before it drops the sheet. If the project or the input file was changed after the run, the sheet is still that
    of the run.
 
+**To look inside the casting**, choose X, Y or Z beside "Section" below the player. The part of the
+casting in front of the section is then hidden, and you see the metal inside, which the
+outside does not show. It works for the temperature and for the solid fraction, also while the frames are played.
+
+![The solidification results window with a section across Y through an invented disc with a riser, and its outline; the materials are invented too](../images/solidification-section.png)
+
+- Move the section with the slider beside it. The position is in mm in the coordinates of the model. It is
+  that of the centers of the voxels on the section, because the section goes through whole voxels: the color
+  of each is its stored value, and nothing is interpolated.
+- Turn the casting as usual. The part on your side of the section is always the hidden one, so from the other
+  side you see the other half.
+- "Outline" also draws the outline of the whole casting, so that you see where the section is.
+- A color means the same with and without a section: the color range stays that of the whole metal in all
+  frames. The lowest and the highest value stay those of the whole metal as well, and the line says so:
+  "Whole metal in this frame, not only the section". The hottest place can therefore be outside the section
+  that you see.
+- "Off" shows the whole casting again. Another quantity keeps the section; another file starts without one.
+
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare
 two runs. It is not available while the app works.

@@ -438,6 +438,43 @@ def test_another_quantity_keeps_the_speed_and_goes_on_playing(
     assert (after.frame_index, after.frames_per_second) == (1, before.frames_per_second)
 
 
+def test_the_section_stays_for_a_quantity_and_is_off_for_another_file(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+) -> None:
+    from mrfoundry.app.time_series_view import Section
+
+    window = make_window(view_3d=True)
+    assert _open(qapp, window, results)
+    assert window.player is not None
+    assert window.player.section.axis is None
+    window.player.set_frame(1)
+    window.player.play()
+    section = Section(axis=1, layer=2, outline=True)
+    window.player.set_section(section)
+    assert window.player.is_playing
+
+    inside = tuple(slice(_SAND_CELLS, _SAND_CELLS + n) for n in _METAL_SHAPE)
+    metal = _metal_in_file(results)[inside][:, 2, :]
+    for index, name in enumerate(("temperature_k", "solid_fraction")):
+        window.quantity_combo.setCurrentIndex(index)
+        assert window.player.section == section
+        assert window.player.frame_index == 1
+        assert window.player.is_playing
+        stored = _in_file(results, name)[1][inside][:, 2, :][metal]
+        shown = stored - _ZERO_CELSIUS_K if index == 0 else stored * 100.0
+        np.testing.assert_array_equal(_drawn(window), shown)
+
+    # A file that cannot be shown leaves the section; another file starts without one.
+    assert not _open(qapp, window, results.with_name("missing.h5"))
+    assert window.player.section == section
+    assert _open(qapp, window, stopped)
+    assert window.player.section.axis is None
+    assert not window.player.section.outline
+
+
 def test_without_opengl_only_the_controls_work(
     qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
 ) -> None:
@@ -872,6 +909,8 @@ def test_a_low_window_cuts_off_no_number_of_the_color_bar(
     language: str,
     case: str,
 ) -> None:
+    from mrfoundry.app.time_series_view import Section
+
     switcher.set_language(language)
     window = make_window(view_3d=True)
     window.show()
@@ -881,6 +920,7 @@ def test_a_low_window_cuts_off_no_number_of_the_color_bar(
     plotter, player = window.plotter, window.player
     assert plotter is not None
     assert player is not None
+    player.set_section(Section(axis=0, layer=1, outline=True))  # its texts are the longest
     for size in ((640, 480), (1, 1)):
         _resize(qapp, window, *size)
         assert plotter.height() >= 140
@@ -1037,13 +1077,15 @@ def test_a_result_that_cannot_be_drawn_leaves_the_open_one(
     stopped: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mrfoundry.app.time_series_view import TimeSeriesView
+    from mrfoundry.app.time_series_view import Section, TimeSeriesView
 
     window = make_window(view_3d=True)
     assert _open(qapp, window, results)
     window.quantity_combo.setCurrentIndex(1)
     assert window.player is not None
     window.player.set_frame(1)
+    section = Section(axis=2, layer=1, outline=True)
+    window.player.set_section(section)
     drawn = _drawn(window)
 
     calls: list[tuple[Any, ...]] = []
@@ -1064,6 +1106,7 @@ def test_a_result_that_cannot_be_drawn_leaves_the_open_one(
     assert "stopped early" not in window.notes_label.text()
     assert window.quantity_combo.currentIndex() == 1
     assert window.player.frame_index == 1
+    assert window.player.section == section
     np.testing.assert_array_equal(_drawn(window), drawn)
     assert window.open_button.isEnabled()
 
@@ -1242,13 +1285,14 @@ def test_no_shortcut_letter_is_used_twice(
         assert player is not None
         letters = [window.open_button.text(), window.quantity_label.text()]
         letters += [player.speed_label.text(), player.play_button.text()]
+        letters += [player.section_label.text(), player.outline_check.text()]
         player.play()
         letters.append(player.play_button.text())
         player.pause()
         # Play and Pause are one button, which has one of its two texts at a time.
         used = [text[text.index("&") + 1].lower() for text in letters]
-        assert len(set(used[:4])) == 4, used
-        assert used[4] not in used[:3], used
+        assert len(set(used[:6])) == 6, used
+        assert used[6] not in used[:3] + used[4:6], used
 
 
 # -- the keyboard --------------------------------------------------------------------------
@@ -1303,6 +1347,10 @@ def test_tab_goes_down_the_window(
             player.play_button,
             player.speed_combo,
         ]
+        if window.plotter is not None:
+            controls.append(player.section_combo)
+            if player.section.axis is not None:
+                controls += [player.section_slider, player.outline_check]
         assert player.range_label.text()  # with a text it is a Tab stop
         controls.append(player.range_label)
         top: list[QWidget] = [window.file_label, window.quantity_combo]
@@ -1314,6 +1362,9 @@ def test_tab_goes_down_the_window(
     assert window.warnings_text.toPlainText()
     assert _tab_stops(window) == expected()
     window.quantity_combo.setCurrentIndex(1)
+    assert _tab_stops(window) == expected()
+    assert window.player is not None
+    window.player.section_combo.setCurrentIndex(1)
     assert _tab_stops(window) == expected()
     for path in (unfinished, long_name, unfinished):
         assert _open(qapp, window, path)

@@ -58,7 +58,11 @@ def _series(count: int) -> InMemoryTimeSeries:
 
 
 class _StubActor:
-    pass
+    def __init__(self) -> None:
+        self.visible = True
+
+    def SetVisibility(self, visible: bool) -> None:
+        self.visible = visible
 
 
 class _StubRenderer:
@@ -66,6 +70,20 @@ class _StubRenderer:
 
     def __init__(self) -> None:
         self.actors: list[Any] = []
+        self.camera: Any = pv.Camera()  # type: ignore[no-untyped-call]
+        self.camera.position = (1.0, 1.0, 1.0)
+        self.observers: dict[int, Callable[[object, str], None]] = {}
+
+    def GetActiveCamera(self) -> Any:
+        return self.camera
+
+    def AddObserver(self, event: str, function: Callable[[object, str], None]) -> int:
+        assert event == "StartEvent"
+        self.observers[len(self.observers) + 1] = function
+        return len(self.observers)
+
+    def RemoveObserver(self, tag: int) -> None:
+        del self.observers[tag]
 
     def add_actor(self, actor: Any, **_kwargs: Any) -> None:
         self.actors.append(actor)
@@ -90,6 +108,9 @@ class _StubPlotter:
         self.meshes.append((mesh, kwargs, actor))
         from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 
+        if "scalar_bar_args" not in kwargs:
+            assert not kwargs.get("show_scalar_bar", False)
+            return actor
         self.bars[kwargs["scalar_bar_args"]["title"]] = vtkScalarBarActor()
         return actor
 
@@ -102,6 +123,8 @@ class _StubPlotter:
         del self.bars[title]
 
     def render(self) -> None:
+        for before_render in list(self.renderer.observers.values()):
+            before_render(self.renderer, "StartEvent")
         self.render_count += 1
 
     def isVisible(self) -> bool:
@@ -696,7 +719,306 @@ def test_playing_reads_the_values_of_each_frame_once(qapp: QApplication) -> None
     assert reads == [1, 2]  # for drawing; the text needs no values
 
 
-# -- color range ---------------------------------------------------------------------
+# -- section -------------------------------------------------------------------------
+
+_CASTING_SHAPE = (6, 5, 7)
+_CASTING_ORIGIN_M = (-0.02, 0.1, 0.003)
+_CASTING_SPACING_M = (0.01, 0.02, 0.005)
+
+
+def _casting(*, gaps: bool = False, frame_count: int = 3) -> InMemoryTimeSeries:
+    """An invented plate with a riser on one corner; every voxel and frame has its own value."""
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    mask = np.zeros(_CASTING_SHAPE, dtype=bool)
+    mask[:, :, :4] = True
+    mask[:3, :2, 4:] = True
+    grid = VoxelGrid(mask=mask, origin_m=_CASTING_ORIGIN_M, spacing_m=_CASTING_SPACING_M)
+    values = np.arange(mask.size, dtype=np.float64).reshape(mask.shape)
+    frames = [np.where(mask, values + 1000.0 * n, np.nan) for n in range(frame_count)]
+    if gaps:
+        for number, frame in enumerate(frames):
+            frame[2 + number % 2, 1:3, 1:3] = np.nan  # inside the metal, elsewhere in each frame
+    return InMemoryTimeSeries("t", "K", grid, [float(n) for n in range(frame_count)], frames)
+
+
+def _assert_section_drawn(view: TimeSeriesView, plotter: _StubPlotter, *, keeps_low: bool) -> None:
+    """The drawn faces are those of the kept voxels, each with the value of the source there."""
+    section, grid = view.section, view.source.grid
+    axis = section.axis
+    assert axis is not None
+    values = view.source.frame_values(view.frame_index)
+    whole, on_section, behind = plotter.meshes[:3]
+    assert [actor.visible for _mesh, _kwargs, actor in (whole, on_section, behind)] == [
+        False,
+        True,
+        True,
+    ]
+    plane = section.layer + int(keeps_low)  # the lattice plane of the section
+    known = grid.mask & ~np.isnan(values)
+    drawn = np.zeros_like(known)
+    for number, (mesh, _kwargs, _actor) in enumerate((on_section, behind)):
+        corners = (np.asarray(mesh.points) - grid.origin_m) / grid.spacing_m
+        faces = corners.reshape(-1, 4, 3)
+        shown = np.asarray(mesh.cell_data["time_series_value"])
+        assert len(faces) == len(shown) == mesh.n_cells
+        for face, value in zip(faces, shown, strict=True):
+            # The voxel that the face belongs to is on the inner side of its normal.
+            normal = np.cross(face[1] - face[0], face[2] - face[1])
+            voxel = tuple(np.floor(face.mean(axis=0) - 0.5 * normal).astype(int))
+            assert known[voxel]
+            assert value == values[voxel]
+            assert voxel[axis] <= section.layer if keeps_low else voxel[axis] >= section.layer
+            on_plane = np.allclose(face[:, axis], plane)
+            assert on_plane == (number == 0)
+            if number == 0:
+                drawn[voxel] = True
+    layer = [slice(None)] * 3
+    layer[axis] = slice(section.layer, section.layer + 1)
+    np.testing.assert_array_equal(drawn[tuple(layer)], known[tuple(layer)])
+    stored = values[tuple(layer)][known[tuple(layer)]]
+    section_values = view.shown_values()
+    assert section_values is not None
+    np.testing.assert_array_equal(section_values, stored)
+
+
+@pytest.mark.parametrize("gaps", [False, True])
+@pytest.mark.parametrize("keeps_low", [True, False])
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_a_section_shows_the_stored_values(
+    qapp: QApplication, axis: int, keeps_low: bool, gaps: bool
+) -> None:
+    view, plotter = _view(_casting(gaps=gaps))
+    camera = plotter.renderer.camera
+    camera.position = (1.0, 1.0, 1.0) if keeps_low else (-1.0, -1.0, -1.0)
+    view.section_combo.setCurrentIndex(axis + 1)
+    count = _CASTING_SHAPE[axis]
+    assert (view.section_slider.minimum(), view.section_slider.maximum()) == (1, count)
+    assert view.section.layer == count // 2
+    for layer in range(count):  # the first and the last one too
+        view.section_slider.setValue(layer + 1)
+        assert view.section.layer == layer
+        view.set_frame(layer % 3)
+        _assert_section_drawn(view, plotter, keeps_low=keeps_low)
+    # The color range is the same, and there is no second color bar.
+    limits = [kwargs["clim"] for _mesh, kwargs, _actor in plotter.meshes[:3]]
+    assert limits == [view.value_range] * 3
+    assert len(plotter.bars) == 1
+    # Without a section the whole outside is back, with the values of the present frame.
+    view.section_combo.setCurrentIndex(0)
+    assert [actor.visible for *_, actor in plotter.meshes] == [True, *[False] * 4]
+    values = view.source.frame_values(view.frame_index)
+    np.testing.assert_array_equal(
+        plotter.meshes[0][0].cell_data["time_series_value"],
+        values.ravel(order="F")[view.source.grid.mask.ravel(order="F")],
+    )
+
+
+def test_the_section_stays_while_the_player_runs(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import Section
+
+    view, plotter = _view(_casting())
+    view.set_section(Section(axis=0, layer=1))
+    view.play()
+    for frame in (1, 2):
+        view.timer.timeout.emit()
+        assert view.frame_index == frame
+        assert view.section == Section(axis=0, layer=1)
+        _assert_section_drawn(view, plotter, keeps_low=True)
+    assert len(plotter.meshes) == 5  # nothing is added for a frame
+
+
+def test_the_other_side_is_hidden_when_the_camera_has_passed_the_section(
+    qapp: QApplication,
+) -> None:
+    from mrfoundry.app.time_series_view import Section
+
+    view, plotter = _view(_casting())
+    view.set_section(Section(axis=1, layer=2))
+    _assert_section_drawn(view, plotter, keeps_low=True)
+    plotter.renderer.camera.position = (1.0, -1.0, 1.0)
+    plotter.render()
+    _assert_section_drawn(view, plotter, keeps_low=False)
+    # Pictures from the same side cost no copy of the values.
+    drawn = plotter.meshes[1][0].GetMTime()
+    plotter.renderer.camera.position = (1.0, -2.0, -1.0)
+    plotter.render()
+    assert plotter.meshes[1][0].GetMTime() == drawn
+
+
+def test_a_section_of_one_frame_and_one_layer(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    mask = np.zeros((4, 3, 5), dtype=bool)
+    mask[1:3, :, 2] = True  # one layer of metal, not at the edge of the grid
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=_SPACING_M)
+    values = np.where(mask, np.arange(60.0).reshape(mask.shape), np.nan)
+    view, plotter = _view(InMemoryTimeSeries("t", "K", grid, [0.0], [values]))
+    view.section_combo.setCurrentIndex(3)
+    assert (view.section_slider.minimum(), view.section_slider.maximum()) == (1, 1)
+    assert view.section.layer == 2
+    assert view.section_position_label.text() == "Z = 25 mm"
+    _assert_section_drawn(view, plotter, keeps_low=True)
+    view.section_combo.setCurrentIndex(1)
+    assert (view.section_slider.minimum(), view.section_slider.maximum()) == (1, 2)
+    _assert_section_drawn(view, plotter, keeps_low=True)
+
+
+def test_a_frame_without_any_value_has_an_empty_section(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries, Section
+
+    grid = _grid()
+    frames = [np.full(_SHAPE, np.nan), np.where(grid.mask, 1.0, np.nan)]
+    view, plotter = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], frames))
+    view.set_section(Section(axis=2, layer=0))
+    values = view.shown_values()
+    assert values is not None
+    assert values.size == 0
+    view.set_frame(1)
+    _assert_section_drawn(view, plotter, keeps_low=True)
+    view.set_frame(0)
+    values = view.shown_values()
+    assert values is not None
+    assert values.size == 0
+
+
+def test_a_layer_outside_the_metal_becomes_the_nearest_one(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import Section
+
+    view, _ = _view(_casting())
+    view.set_section(Section(axis=2, layer=99))
+    assert view.section == Section(axis=2, layer=6)
+    view.set_section(Section(axis=0, layer=-1, outline=True))
+    assert view.section == Section(axis=0, layer=0, outline=True)
+
+
+def test_the_outline_is_drawn_when_it_is_switched_on(qapp: QApplication) -> None:
+    view, plotter = _view(_casting())
+    assert not view.outline_check.isEnabled()
+    view.section_combo.setCurrentIndex(1)
+    outline, kwargs, actor = plotter.meshes[3]
+    assert not actor.visible
+    assert kwargs["pickable"] is False
+    view.outline_check.setChecked(True)
+    assert actor.visible
+    # It is that of the whole casting, not of the kept part.
+    high = [
+        o + n * d
+        for o, n, d in zip(_CASTING_ORIGIN_M, _CASTING_SHAPE, _CASTING_SPACING_M, strict=True)
+    ]
+    np.testing.assert_allclose(outline.points.min(axis=0), _CASTING_ORIGIN_M)
+    np.testing.assert_allclose(outline.points.max(axis=0), high)
+    before = np.array(outline.points)
+    plotter.renderer.camera.position = (1.0, -1.0, 1.0)
+    plotter.render()
+    assert before.shape != outline.points.shape or not np.array_equal(before, outline.points)
+    view.outline_check.setChecked(False)
+    assert not actor.visible
+
+
+def test_the_texts_say_what_the_section_does_not_change(
+    qapp: QApplication, accessible: None
+) -> None:
+    view, _ = _view(_casting())
+    color_range, whole = view.range_label.text(), view.frame_values_label.text()
+    assert whole == "Metal voxels in this frame: lowest 0 K, highest 206 K"
+    assert view.section_position_label.text() == ""
+    view.section_combo.setCurrentIndex(1)
+    text = "Whole metal in this frame, not only the section: lowest 0 K, highest 206 K"
+    for layer, position in ((1, "-15"), (3, "5"), (6, "35")):  # the centers of the voxels
+        view.section_slider.setValue(layer)
+        assert view.section_position_label.text() == f"X = {position} mm"
+        assert _read(view.section_slider) == ("Section layer", str(layer), f"X = {position} mm")
+        assert view.frame_values_label.text() == text
+    assert view.range_label.text() == color_range
+    view.decimal_point = lambda: ","
+    view.section_combo.setCurrentIndex(3)
+    view.section_slider.setValue(1)
+    assert view.section_position_label.text() == "Z = 5,5 mm"
+    view.section_combo.setCurrentIndex(0)
+    assert view.frame_values_label.text() == whole
+    assert view.section_position_label.text() == ""
+
+
+def test_the_section_needs_a_3d_view_and_values(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries, TimeSeriesView
+
+    without_view = TimeSeriesView(_casting())
+    assert without_view.section_combo.isHidden()
+    assert without_view.outline_check.isHidden()
+    nothing = InMemoryTimeSeries("t", "K", _grid(), [0.0], [np.full(_SHAPE, np.nan)])
+    view, plotter = _view(nothing)
+    assert not view.section_combo.isEnabled()
+    view.section_combo.setCurrentIndex(1)
+    assert plotter.meshes == []
+
+
+def test_clear_removes_the_section(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import Section
+
+    view, plotter = _view(_casting())
+    view.set_section(Section(axis=0, layer=1, outline=True))
+    view.clear()
+    assert set(plotter.removed) == {actor for *_, actor in plotter.meshes}
+    assert plotter.renderer.observers == {}
+    for widget in (view.section_combo, view.section_slider, view.outline_check):
+        assert not widget.isEnabled()
+    view.section_slider.setValue(1)
+    assert len(plotter.meshes) == 5
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" and "CI" in os.environ,
+    reason="the Windows CI runners cannot create a VTK OpenGL context",
+)
+@pytest.mark.parametrize("gaps", [False, True])
+def test_the_colors_on_the_section_are_those_of_the_color_bar(
+    qapp: QApplication, gaps: bool
+) -> None:
+    from mrfoundry.app.time_series_view import Section, TimeSeriesView
+
+    plotter = _OffScreenPlotter(off_screen=True, window_size=[600, 600])
+    try:
+        source = _casting(gaps=gaps, frame_count=2)
+        view = TimeSeriesView(source, cast("QtInteractor", plotter))
+        _pixels(plotter)  # pyvista fits the camera at the first picture
+        grid, axis, layer = source.grid, 1, 1
+        view.set_section(Section(axis, layer))
+        table = plotter.scalar_bars["t [K]"].GetLookupTable()
+        for direction in (1.0, -1.0):  # from both sides, so each time the other one is hidden
+            plotter.renderer.view_vector((0.0, direction, 0.0), viewup=(0.0, 0.0, 1.0))
+            box = plotter.renderer.bounds
+            corner = np.array(_CASTING_ORIGIN_M)
+            far = corner + np.array(_CASTING_SHAPE) * _CASTING_SPACING_M
+            np.testing.assert_allclose((*box[::2], *box[1::2]), (*corner, *far), atol=1e-6)
+            for frame in (0, 1):
+                view.set_frame(frame)
+                pixels = _pixels(plotter)
+                values = source.frame_values(frame)
+                face_m = corner[axis] + (layer + (direction > 0)) * _CASTING_SPACING_M[axis]
+                compared = 0
+                for i, k in itertools.product(range(_CASTING_SHAPE[0]), range(_CASTING_SHAPE[2])):
+                    value = values[i, layer, k]
+                    if np.isnan(value):
+                        continue
+                    point = [grid.centers_m(0)[i], face_m, grid.centers_m(2)[k], 1.0]
+                    plotter.renderer.SetWorldPoint(*point)
+                    plotter.renderer.WorldToDisplay()
+                    x, y, _depth = plotter.renderer.GetDisplayPoint()
+                    if y < 130:  # the color bar is in front
+                        continue
+                    color = [0.0] * 3
+                    table.GetColor(value, color)
+                    shown = pixels[len(pixels) - 1 - round(y), round(x)] / 255.0
+                    np.testing.assert_allclose(shown, color, atol=1.5 / 255.0)
+                    compared += 1
+                assert compared > 15
+        view.clear()
+    finally:
+        plotter.close()
+
+
+# -- translation ----- ---------------------------------------------------------------------
 
 
 def test_the_color_range_is_the_range_over_all_frames(qapp: QApplication) -> None:
@@ -1350,6 +1672,8 @@ def test_the_texts_follow_a_switch_to_polish(qapp: QApplication) -> None:
         assert view.time_label.text() == "Klatka 2 z 3, t = 0,5 s"
         assert view.play_button.text() == "&Odtwórz"
         assert view.speed_label.text() == "&Szybkość:"
+        assert view.section_label.text() == "&Przekrój:"
+        assert view.section_combo.itemText(0) == "Brak"
         assert view.speed_combo.itemText(0) == "1 kl./s"
         assert view.range_label.text() == "Zakres kolorów dla wszystkich klatek: 0\u20132 1"
         assert view.frame_values_label.text() == "Woksele metalu w tej klatce: od 1 1 do 1 1"
