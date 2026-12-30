@@ -29,7 +29,7 @@ from mrfoundry.solid import Thermocouple, load_solidification_result, save_solid
 
 if TYPE_CHECKING:
     from PySide6.QtCore import QEvent, QObject, QPointF
-    from PySide6.QtGui import QImage
+    from PySide6.QtGui import QImage, QPaintEvent
     from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
@@ -509,14 +509,14 @@ def test_the_marker_and_the_values_follow_the_player(
     assert window.values_table.marked_row == shown[1]
 
 
-def _on_event(widget: QWidget, kind: QEvent.Type, call: Callable[[], object]) -> QObject:
-    """Call ``call`` at each event ``kind`` of ``widget``, as long as the result is kept."""
+def _on_event(widget: QWidget, kind: QEvent.Type, call: Callable[[Any], object]) -> QObject:
+    """Call ``call`` with each event ``kind`` of ``widget``, as long as the result is kept."""
     from PySide6.QtCore import QObject
 
     class Watcher(QObject):
         def eventFilter(self, watched: QObject, event: QEvent) -> bool:
             if event.type() == kind:
-                call()
+                call(event)
             return super().eventFilter(watched, event)
 
     watcher = Watcher()
@@ -555,7 +555,7 @@ def test_the_plot_shows_the_curves_of_the_file_opened_in_another_tab(
     # A new size draws the plot again as well, so the size must stay for the comparison to show
     # something. With the curves in view, the layout resizes the plot when a file is opened.
     resized: list[bool] = []
-    watcher = _on_event(plot, QEvent.Type.Resize, lambda: resized.append(True))
+    watcher = _on_event(plot, QEvent.Type.Resize, lambda _event: resized.append(True))
     window.tabs.setCurrentIndex(_VIEW)
     qapp.processEvents()
     assert window_tests._open(qapp, window, other)
@@ -570,11 +570,20 @@ def test_the_plot_shows_the_curves_of_the_file_opened_in_another_tab(
 def test_another_frame_paints_the_visible_plot_again(
     qapp: QApplication, window: SolidificationResultsWindow
 ) -> None:
-    from PySide6.QtCore import QEvent
+    from PySide6.QtCore import QEvent, QPointF
 
     plot = window.curves_page.plot
-    painted_at_s: list[float | None] = []
-    watcher = _on_event(plot, QEvent.Type.Paint, lambda: painted_at_s.append(plot.marker_time_s))
+    painted_at_s: list[float] = []
+
+    def note(event: QPaintEvent) -> None:
+        """Keep the time of the marker if the marker is in the painted region."""
+        time_s = plot.marker_time_s
+        assert time_s is not None
+        place = QPointF(plot.position(time_s, 300.0).x(), plot.plot_area().center().y())
+        if event.region().contains(place.toPoint()):
+            painted_at_s.append(time_s)
+
+    watcher = _on_event(plot, QEvent.Type.Paint, note)
     # No grab() here: it paints the plot itself.
     window.tabs.setCurrentIndex(_CURVES)
     window_tests._wait(qapp, lambda: bool(painted_at_s))
@@ -583,13 +592,13 @@ def test_another_frame_paints_the_visible_plot_again(
     for frame in (1, 2):
         painted_at_s.clear()
         window.player.set_frame(frame)
-        qapp.processEvents()
-        assert _frame_time_s(window) in painted_at_s
+        time_s = _frame_time_s(window)
+        window_tests._wait(qapp, lambda time_s=time_s: time_s in painted_at_s)
     plot.removeEventFilter(watcher)
 
 
 def test_each_name_in_the_list_has_a_sample_of_its_line(
-    window: SolidificationResultsWindow,
+    qapp: QApplication, window: SolidificationResultsWindow, other: Path
 ) -> None:
     from PySide6.QtGui import QPalette
 
@@ -597,20 +606,25 @@ def test_each_name_in_the_list_has_a_sample_of_its_line(
 
     page = window.curves_page
     background = page.palette().color(QPalette.ColorRole.Base).name()
-    assert page.curve_list.count() == len(_POINTS)
-    colors = []
-    for number in range(len(_POINTS)):
-        icon = page.curve_list.item(number).icon()
-        assert not icon.isNull()
-        image = icon.pixmap(page.curve_list.iconSize()).toImage()
-        drawn = {
-            image.pixelColor(column, row).name()
-            for column in range(image.width())
-            for row in range(image.height())
-        }
-        colors.append(_curve_pen(number, page.palette()).color().name())
-        assert drawn == {background, colors[-1]}
+    colors = [_curve_pen(number, page.palette()).color().name() for number in range(len(_POINTS))]
     assert len(set(colors)) == len(_POINTS)
+
+    def assert_samples() -> None:
+        assert page.curve_list.count() == len(_POINTS)
+        for number, color in enumerate(colors):
+            icon = page.curve_list.item(number).icon()
+            assert not icon.isNull()
+            image = icon.pixmap(page.curve_list.iconSize()).toImage()
+            drawn = {
+                image.pixelColor(column, row).name()
+                for column in range(image.width())
+                for row in range(image.height())
+            }
+            assert drawn == {background, color}
+
+    assert_samples()
+    assert window_tests._open(qapp, window, other)  # fills the list again
+    assert_samples()
 
 
 def test_the_table_has_every_recorded_value(
