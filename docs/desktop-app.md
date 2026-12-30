@@ -375,7 +375,7 @@ The app also asks "Unsaved changes" before it drops analyses listed in the windo
 that the project file does not hold them:
 
 - **The file holds another casting model.** The app finds this when you analyze, save, export a
-  report or a STEP file, or estimate or start a
+  report or a STEP file, open the same project again, or estimate or start a
   [solidification simulation](#solidification-simulation). The question is "The project file \<name>
   now holds another casting model, so only this window still holds the analyses it lists. Save the
   project under another name to keep them?" If you also changed a setting, it is "The project \<name> has unsaved changes, and its file
@@ -397,8 +397,17 @@ that the project file does not hold them:
   estimate or start a solidification simulation. The question is the same as after
   "Cannot show analysis", and Save writes the file again.
 - **The file lacks a listed analysis,** for example because another program put an older state back.
-  The app finds this when you export a report or a STEP file or estimate a solidification simulation,
-  and the question is again the same.
+  The app finds this when you export a report or a STEP file, open the same project again or estimate a
+  solidification simulation, and the question is again the same.
+
+When you open the same project again (also with **File > Open recent** or through a link to the file),
+the app may find only then that the file lacks listed analyses or holds another casting model. It then
+asks the same question before it shows the project from the file. Save or **Save as...** keeps the
+analyses and then opens the project again, Discard shows the project from the file without them, and
+Cancel keeps the project that the window shows. If you had changed settings and just discarded them,
+this second question is about them too: they are in the window until the project is opened, so Save and
+**Save as...** also save them. Opening another project leads to a question only when the app already
+knows that the file does not hold the analyses.
 
 The app does not ask after a save that worked, or once it has read the file and found all analyses in
 it.
@@ -471,11 +480,13 @@ project: the result is only in the results file." [Solidification simulation](us
   the new file is a project of its own; the shown result stays then. The result of the project before goes
   when another one is opened. Another input file drops the results file. The profile stays.
 - **Estimate** reads the files and calculates nothing yet. The window then shows the voxels, the memory and
-  the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
+  the duration, about how long the model is prepared again before the simulation (this comes on top of the
+  duration), the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. "Casting volume in voxels" compares the volume of the casting on the grid with that
   of the model, or says that the volume of the model is not known. "Voxel size" says what set the size when the
   input file does not give it. More warnings can come with the result. The memory is that of the simulation
-  only: the program needs several hundred MB more.
+  only: the program needs several hundred MB more, and much more for a model with many triangles (more than 3 GB
+  for 1.3 million triangles in a measurement).
   With an open top, "Direction that is up" names the direction and whether it comes from the input file
   or is the mold top of the project. It decides which surface is open.
   When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"
@@ -598,7 +609,9 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   file was changed again since, the form keeps those inputs and says "Another program changed \<name> after it
   was read here." If the file cannot be read, it says "Another program changed \<name>, and the file cannot be
   read now. The reason, in English: \<reason>" In both cases it adds "The form shows the inputs from before
-  that change." until you change something in it. This also holds when the same file was chosen through
+  that change." until you change something in it. When the file cannot be read, also because it is gone,
+  only the form has the inputs. They then count as unsaved ("Unsaved changes") until the
+  [file has them again](#replacing-files) or a save works. This also holds when the same file was chosen through
   another path or a link. A form that shows another file does not change.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
   but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
@@ -1296,6 +1309,13 @@ gone, for example because its folder was renamed, or if it has another content o
 inputs count as unsaved, even if you changed nothing: "Unsaved changes" appears, and the app asks before
 the inputs are dropped. This ends when a save works, to the same or to another file, or when a later
 save fails but the file has the inputs again.
+
+The form of the simulation inputs does the same when an estimate or a run finds that the file is gone or
+cannot be read. While its inputs count as unsaved for one of these reasons, it looks at the file again when you
+come back to the app from another program, when you go to another window of the app, and before it asks
+about unsaved changes. If the file has the inputs again, they no longer count as unsaved, and an estimate
+can start. Other comments or another layout do not matter then, except after a save that failed or that you
+canceled. If the file has other inputs, the form keeps its own until you save or discard them.
 
 ## Closing while the app works
 

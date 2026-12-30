@@ -462,7 +462,8 @@ class MainWindow(QMainWindow):
         # Called after the running save job has succeeded (see save_current_project).
         self._after_save: Callable[[], object] | None = None
         # Starts the failed job again, with the user's answer to a question its failure handler
-        # asked; called when the failed job has ended (see main_window_jobs.finish_job).
+        # asked, or the save that the user chose before a project is opened again; called when the
+        # job has ended (see main_window_jobs.finish_job).
         self._retry_job: Callable[[], bool] | None = None
         self._mold_top_actor: pv.Actor | None = None
         self._parting_plane_actor: pv.Actor | None = None
@@ -1065,6 +1066,9 @@ class MainWindow(QMainWindow):
 
     def _on_open_project_failed(self, path: Path, error: BaseException) -> None:
         main_window_project.on_open_project_failed(self, path, error)
+
+    def _on_open_project_read(self, ask: bool, opened: object) -> None:
+        main_window_project.on_open_project_read(self, ask, opened)
 
     def _on_project_opened(self, opened: object) -> None:
         main_window_project.on_project_opened(self, opened)
