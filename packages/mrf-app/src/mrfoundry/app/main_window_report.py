@@ -227,10 +227,12 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
     box.setWindowTitle(QCoreApplication.translate("MainWindow", "Unsaved changes"))
     box.setText(text)
     save_button = box.addButton(save_text, QMessageBox.ButtonRole.AcceptRole)
-    saved_button = box.addButton(
-        QCoreApplication.translate("MainWindow", "Export saved version"),
-        QMessageBox.ButtonRole.ActionRole,
-    )
+    saved_button = None
+    if not window._file_holds_another_model:  # that export would be refused
+        saved_button = box.addButton(
+            QCoreApplication.translate("MainWindow", "Export saved version"),
+            QMessageBox.ButtonRole.ActionRole,
+        )
     cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
     box.setEscapeButton(cancel_button)
     box.setDefaultButton(save_button)
@@ -238,7 +240,7 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
     clicked = box.clickedButton()
     if clicked is save_button:
         return True
-    if clicked is saved_button:
+    if saved_button is not None and clicked is saved_button:
         return False
     return None
 
@@ -306,7 +308,7 @@ def _on_report_written(window: "MainWindow", report: object) -> None:
     ).format(file=report.output.name)
     settings = _settings_changed_in_file(window, report.loaded)
     lacks_analysis = _lacks_shown_analysis(window, report.loaded)
-    others = _other_missing_analyses(window, report.loaded)
+    others = _other_missing_analyses(window, report.loaded, lacks_shown=lacks_analysis)
     note_file_read(window, report.loaded)
     if settings or lacks_analysis or others:
         _tell_report_differs(
@@ -344,14 +346,16 @@ def _lacks_shown_analysis(window: "MainWindow", loaded: LoadedProject) -> bool:
 
 
 def _other_missing_analyses(
-    window: "MainWindow", loaded: LoadedProject
+    window: "MainWindow", loaded: LoadedProject, *, lacks_shown: bool
 ) -> tuple[AnalysisRecord, ...]:
     """Return the analyses listed but not shown that ``loaded`` lacks, if the user was not asked.
 
     When the window already knew that the file may lack analyses, the question before the export
-    said that the report would not show them (:func:`_ask_export_with_unsaved_changes`).
+    said that the report would not show them (:func:`_ask_export_with_unsaved_changes`). They are
+    still named when the message names the missing analysis shown (``lacks_shown``): it would
+    otherwise read as if only that one were missing.
     """
-    if window._file_may_lack_analyses:
+    if window._file_may_lack_analyses and not lacks_shown:
         return ()
     shown = window._shown.record if window._shown is not None else None
     return tuple(record for record in missing_analyses(window, loaded) if record != shown)

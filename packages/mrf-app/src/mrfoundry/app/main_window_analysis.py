@@ -256,6 +256,7 @@ def _on_project_analyzed(window: "MainWindow", result: ProjectAnalysis) -> None:
     window.project_panel.set_shown(None if overwritten else analyses.index(record))
     if result.put_back_error is not None:
         # Only the window holds these analyses: File > Save writes them, and closing asks.
+        window._file_may_lack_analyses = True
         window._set_modified(True)
     elif result.put_back:
         put_back = QCoreApplication.translate(

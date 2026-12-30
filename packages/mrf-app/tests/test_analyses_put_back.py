@@ -1488,3 +1488,69 @@ def test_the_export_offers_save_as_when_the_file_holds_another_casting_model(
     assert boxes.titles == [_UNSAVED, _NOT_MERGED]
     assert _spacings_in_report_mm(report) == [5.0]
     assert window.project_path == kept
+
+
+def test_a_refused_save_does_not_block_the_next_analysis(
+    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refused save itself finds the other model, with analyses in doubt before it."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    _use_the_file(window, monkeypatch, _REPORT)
+    _replace_by_another_model(project)
+
+    _use_the_file(window, monkeypatch, _FILE_SAVE)
+    assert not window.is_modified
+    _use_the_file(window, monkeypatch, _ANALYZE)
+
+    assert boxes.titles == [_DIFFERS, _SAVE_FAILED, _NOT_RUN]
+    assert not _leave(window, monkeypatch, "close")
+
+
+def test_a_second_export_names_all_missing_analyses_again(
+    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _analyze(window, _FINE)
+    _write(old, project)
+    _use_the_file(window, monkeypatch, _REPORT)
+    _use_the_file(window, monkeypatch, _REPORT)
+    first, second = boxes.shown
+    assert first == second
+
+
+def test_the_export_does_not_name_analyses_the_user_was_asked_about(
+    window: "MainWindow", project: Path, monkeypatch: pytest.MonkeyPatch, boxes: _Boxes
+) -> None:
+    """After "Earlier analyses not stored" the question names the doubt, so nothing follows it."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    with monkeypatch.context() as patch:
+        _fail_to_write(patch, project)
+        _analyze(window, _FINE)
+    assert boxes.titles == [_TITLE]
+
+    started, asked, _report = _export_with_answer(window, monkeypatch, _EXPORT_SAVED)
+    assert started
+    assert [text for _title, text, _buttons in asked] == [
+        _EXPORT_IN_DOUBT.format(name=project.name)
+    ]
+
+
+def test_a_step_export_that_worked_has_found_the_right_casting_model(
+    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _analyze(window, _COARSE)
+    complete = project.read_bytes()
+    _replace_by_another_model(project)
+    _use_the_file(window, monkeypatch, _ANALYZE)
+    project.write_bytes(complete)
+    # The box has no solid: the job is replaced, its handler is the real one.
+    monkeypatch.setattr(background_jobs, "export_step", lambda _p, _h, output, _s, _r: output)
+    _use_the_file(window, monkeypatch, _STEP)
+    boxes.shown.clear()
+    assert not _leave(window, monkeypatch, "close")
+    assert boxes.shown == [(_UNSAVED, _IN_DOUBT.format(name=project.name))]

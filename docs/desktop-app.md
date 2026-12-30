@@ -1055,24 +1055,26 @@ The buttons are "Save and export" (the default; the report shows the edits and a
 in the window), "Export saved version" (the report shows the file as it is, without the edits and
 without the analyses that the file lacks) and Cancel. The file dialog comes after this question;
 cancelling either one saves nothing. If the app has found that the file holds another casting model,
-the first button is **Save as...** instead, because **File > Save** would be refused (see
-[Analysis](#analysis)); after that save the export goes on with the new file. With "Save and export" the project is saved only after you have
-chosen the report file, and the report is written once the save has succeeded; if the save fails,
-its error dialog shows and nothing is exported.
+the buttons are only **Save as...** and Cancel, because **File > Save** and the export would be
+refused (see [Analysis](#analysis)); after that save the export goes on with the new file. With
+"Save and export" the project is saved only after you have chosen the report file, and the report is
+written once the save has succeeded; if the save fails, its error dialog shows and nothing is
+exported.
 
 The report is rendered from the project file as it is on disk when the export runs, not from the
 copy the window holds. Analyses that another program added to the same casting model since the
 project was opened are therefore part of the report, and so are settings it changed. When the report
 then has another mold top, parting plane, alloy or project name than the window, or lacks an
-analysis listed in the window, the report is written and the dialog "Report differs from the window" says so. It
-names each such setting with its value in the window and in the file, which is the one in the
-report. It says if the analysis shown is missing, and names each other missing analysis with its date
-and voxel spacing. The window keeps what it shows, and the project file is not changed. **File > Save** takes
-over the settings changed only in the file (see [Save](#saving-and-the-mrcast-file)) and adds the
-missing analyses back; after that, set a value of the window again if you want it, save, and export the
-report again. The dialog leaves out the unsaved changes you chose not to save with "Export saved
-version", an analysis that "Analysis not in the report" already named, and analyses that are not
-shown if the question before the export said that some may be missing.
+analysis listed in the window, the report is written and the dialog "Report differs from the window"
+says so. It names each such setting with its value in the window and in the file, which is the one
+in the report. It says if the analysis shown is missing, and names each other missing analysis with
+its date and voxel spacing. The window keeps what it shows, and the project file is not changed.
+**File > Save** takes over the settings changed only in the file (see
+[Save](#saving-and-the-mrcast-file)) and adds the missing analyses back; after that, set a value of
+the window again if you want it, save, and export the report again. The dialog leaves out the
+unsaved changes you chose not to save with "Export saved version" and an analysis that "Analysis not
+in the report" already named. If the question before the export said that some analyses may be
+missing, those not shown are named only together with the one shown.
 
 If another program replaced the project file with another casting model since the project was
 opened, the export is refused with "The project file was replaced by another program. Reopen it,
@@ -1183,13 +1185,13 @@ simulation it says "A solidification simulation is running. Stop or cancel it in
 The window of the simulation does not close during its job either.
 
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
-changes": Save writes the project and closes the window once the save has succeeded (if it
-fails or is cancelled, the window stays open), Discard closes without saving, Cancel keeps the
-window open. When the project file may lack earlier analyses that the window lists (see
-[Analysis](#analysis)), the same dialog comes without unsaved changes too and asks "The project file
-\<name> may no longer hold all earlier analyses listed in this window. Save the project to keep
-them?": Save keeps them, Discard drops the ones that the file lacks. If the file holds another casting
-model, the dialog says so and offers **Save as...** instead of Save. Unsaved inputs of the Gating
-inputs panel, which are saved to a file of their own, are asked about in the same way, after the
-project if both have unsaved changes. The last question is about unsaved inputs in the
-[form of the solidification simulation](#the-form-of-the-input-file).
+changes": Save writes the project and closes the window once the save has succeeded (if it fails or
+is cancelled, the window stays open), Discard closes without saving, Cancel keeps the window open.
+When the project file may lack earlier analyses that the window lists (see [Analysis](#analysis)),
+the same dialog comes without unsaved changes too and asks "The project file \<name> may no longer
+hold all earlier analyses listed in this window. Save the project to keep them?": Save keeps them,
+Discard drops the ones that the file lacks. If the file holds another casting model, the dialog says
+so and offers **Save as...** instead of Save. Unsaved inputs of the Gating inputs panel, which are
+saved to a file of their own, are asked about in the same way, after the project if both have
+unsaved changes. The last question is about unsaved inputs in the [form of the solidification
+simulation](#the-form-of-the-input-file).

@@ -239,12 +239,11 @@ def _on_save_failed(
     window: "MainWindow", path: Path, then: Callable[[], object] | None, error: BaseException
 ) -> None:
     """Ask about settings changed on both sides, or show why the project was not saved."""
+    note_file_error(window, error)  # first: mark_analyses_unsaved depends on what it finds
     if not isinstance(error, SettingConflictError):
         mark_analyses_unsaved(window)
-        note_file_error(window, error)
         window._show_project_error(path, error, saving=True)
         return
-    note_file_error(window, error)
     if ask_setting_conflicts(window, path, error.conflicts):
         window._retry_job = partial(_start_save, window, then, error.conflicts)
 

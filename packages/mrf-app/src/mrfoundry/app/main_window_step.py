@@ -136,6 +136,7 @@ def export_step(window: "MainWindow", output: Path, schema: StepSchema = "AP214"
 
 def _on_step_written(window: "MainWindow", output: object) -> None:
     assert isinstance(output, Path)
+    window._file_holds_another_model = False  # the export has read the file and compared the model
     window._job_done_message = QCoreApplication.translate(
         "MainWindow", "STEP file written: {file}"
     ).format(file=output.name)
