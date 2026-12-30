@@ -20,6 +20,9 @@ from mrfoundry.mesh.material_domain import (
     DISPUTED_CELLS_QUANTITY,
     INTERFACE_AREA_RATIO_QUANTITY,
     INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
+    METAL_ADDED_QUANTITY,
+    METAL_UNDECIDED_QUANTITY,
+    METAL_WITHOUT_CELL_QUANTITY,
     OPEN_TOP_AREA_RATIO_QUANTITY,
 )
 from mrfoundry.project import AnalysisWarning
@@ -49,6 +52,9 @@ _CASES = (
     _Case(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, 0.125, "12.5 %", "{} of the volume of a feeding"),
     _Case(INTERFACE_RATIO_UNCERTAINTY_QUANTITY, 0.034, "3.4 %", "is known only to {}, so the"),
     _Case(CONTACT_AREA_RATIO_QUANTITY, 1.13, "1.13", "the mold have {} times the area of"),
+    _Case(METAL_WITHOUT_CELL_QUANTITY, 2.5e-6, "2.50 cm³", "there is metal: {}. A"),
+    _Case(METAL_ADDED_QUANTITY, 3.5e-6, "3.50 cm³", "than in the model: {} more. A"),
+    _Case(METAL_UNDECIDED_QUANTITY, 4.5e-6, "4.50 cm³", "can be wrong by up to {}. Give"),
     _Case(INTERFACE_AREA_RATIO_QUANTITY, 1.27, "1.27", "the mold have {} times the area of"),
     _Case(OPEN_TOP_AREA_RATIO_QUANTITY, 1.38, "1.38", "casting top have {} times its area"),
     _Case(CUT_BODY_QUANTITY, 41.0, "41", "a chill or a sleeve (voxels: {})."),

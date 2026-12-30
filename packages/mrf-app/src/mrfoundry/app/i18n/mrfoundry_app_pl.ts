@@ -1535,6 +1535,22 @@
         <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, także po poprawce dla ścian zakrzywionych i ukośnych. Symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
+        <source>Some metal lies in parts so thin that no voxel there is metal: {volume} cm³. A solidification simulation leaves this metal and its heat out. Give a finer voxel spacing.</source>
+        <translation>Część metalu leży w miejscach tak cienkich, że żaden woksel nie jest tam metalem: {volume} cm³. Symulacja krzepnięcia pomija ten metal i jego ciepło. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>Parts much thinner than a voxel hold more metal in the grid than in the model: {volume} cm³ more. A nearly empty voxel would make a solidification simulation too slow. These parts freeze too late in it. Give a finer voxel spacing.</source>
+        <translation>Miejsca znacznie cieńsze niż woksel mają w siatce więcej metalu niż w modelu: o {volume} cm³ więcej. Prawie pusty woksel zbytnio spowolniłby symulację krzepnięcia. Te miejsca krzepną w niej za późno. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The surfaces of overlapping bodies pass through the same voxels. Each of these voxels counts as a whole, so the amount of metal can be wrong by up to {volume} cm³. Give a finer voxel spacing.</source>
+        <translation>Powierzchnie nachodzących na siebie brył przechodzą przez te same woksele. Każdy taki woksel liczy się w całości, więc ilość metalu może być błędna o najwyżej {volume} cm³. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>How much metal the voxels at the surface hold is not known: the triangles of a body are not consistently oriented, a body encloses itself twice, or a part without a metal voxel lies too far away. Every metal voxel counts as full, so in a solidification simulation a wall that does not fit the voxel grid freezes too early or too late. Repair the model.</source>
+        <translation>Nie wiadomo, ile metalu mają woksele przy powierzchni: trójkąty bryły nie są zgodnie zorientowane, bryła obejmuje samą siebie dwukrotnie albo część bez woksela metalu leży za daleko. Każdy woksel metalu liczy się jako pełny, więc ściana, która nie pasuje do siatki wokseli, krzepnie w symulacji za wcześnie albo za późno. Napraw model.</translation>
+    </message>
+    <message>
         <source>The voxel faces between the metal and the mold have {ratio} times the area of the metal surface, so a solidification simulation takes the heat transfer coefficient there wrong by this factor. A finer voxel spacing does not change the factor for an oblique or curved surface.</source>
         <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, więc symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Mniejszy rozmiar woksela nie zmienia tego czynnika dla powierzchni ukośnej lub zakrzywionej.</translation>
     </message>

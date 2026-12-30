@@ -145,8 +145,6 @@ right.
 
 ## What is missing
 
-- **Texts in the app** for the four new warnings, in English and Polish. Until then two tests in
-  `test_warning_quantities.py` fail.
 - **A switch** in the workflow and the app, a new solver version, the theory page and the memory estimate.
 - **The text of the warning about the volume of the grid**, see above.
 
