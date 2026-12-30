@@ -64,6 +64,7 @@ from mrfoundry.app.solidification_input_file import (
 )
 from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry.model_readers import StlReader, UnsupportedFormatError
+from mrfoundry.mesh.material_domain import INTERFACE_AREA_RTOL
 from mrfoundry.solid import OuterConditions, Side, Thermocouple
 from mrfoundry.workflow import BodyRole
 from mrfoundry.workflow.solidification import CASTING_BODY_NAME
@@ -81,6 +82,18 @@ _UP_VECTORS: Final = {
     "+z": (0.0, 0.0, 1.0),
     "-z": (0.0, 0.0, -1.0),
 }
+
+
+def _axis_along(vector: Sequence[float]) -> int | None:
+    """The axis that ``vector`` lies along, or ``None``.
+
+    It allows the same small part across the axis as a run with an open top does.
+    """
+    largest = max(abs(value) for value in vector)
+    along = [
+        axis for axis, value in enumerate(vector) if abs(value) > INTERFACE_AREA_RTOL * largest
+    ]
+    return along[0] if len(along) == 1 else None
 
 
 def empty_content(path: Path) -> SolidificationInputFile:
@@ -492,7 +505,7 @@ class SolidificationInputForm(QWidget):
         notes: dict[_Entry, str] = {}
         for entry, text in self._notes():
             notes.setdefault(entry, text)
-        for entry, text in self._replaced_thickness_notes():
+        for entry, text in (*self._replaced_thickness_notes(), *self._oblique_direction_notes()):
             # Only how the number was read can stand there too, and both are worth to know.
             notes[entry] = f"{text} {notes[entry]}" if entry in notes else text
         for entry in (*self._fixed_entries(), *self._row_entries()):
@@ -665,19 +678,37 @@ class SolidificationInputForm(QWidget):
         tops = [self.open_casting_top, *(row.open_top for row in self.bodies.rows)]
         return any(top.box.isChecked() for top in tops)
 
-    def _upper_side(self) -> Side | None:
-        """The side that is up; ``None`` when the project gives it or it is along no axis."""
+    def _direction(self) -> tuple[float, float, float] | None:
+        """The direction that is up; ``None`` when the project gives it or a number is missing."""
         choice = self.up.choice
         if choice is None:
             return None
-        vector = (
-            [entry.value for entry in self.up_vector] if choice == _OTHER else _UP_VECTORS[choice]
-        )
-        along = [(axis, value) for axis, value in enumerate(vector) if value != 0.0]
-        if len(along) != 1:
+        if choice != _OTHER:
+            return _UP_VECTORS[choice]
+        x, y, z = (entry.value for entry in self.up_vector)
+        return None if x is None or y is None or z is None else (x, y, z)
+
+    def _upper_side(self) -> Side | None:
+        """The side that is up; ``None`` when the project gives it or it is along no axis."""
+        vector = self._direction()
+        axis = None if vector is None else _axis_along(vector)
+        if vector is None or axis is None:
             return None
-        ((axis, value),) = along
-        return None if value is None else _BOX_SIDES[2 * axis + (value > 0.0)]
+        return _BOX_SIDES[2 * axis + (vector[axis] > 0.0)]
+
+    def _oblique_direction_notes(self) -> Iterator[tuple[_Entry, str]]:
+        """That a run with an open top refuses a direction along no axis."""
+        vector = self._direction()
+        if vector is None or not any(vector) or not self._has_open_top():
+            return
+        if _axis_along(vector) is None:
+            yield (
+                self.up_vector[0],
+                self.tr(
+                    "With an open top, a run refuses a direction that lies along no axis. Turn the "
+                    "model first, or choose an axis."
+                ),
+            )
 
     def _no_sand_notes(self, refused: str) -> Iterator[tuple[_Entry, str]]:
         """Where a run refuses a sand thickness of 0."""
