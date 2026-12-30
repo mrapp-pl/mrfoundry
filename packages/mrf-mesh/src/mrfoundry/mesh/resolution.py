@@ -141,8 +141,8 @@ Between two flat faces that open by a small angle ``s`` is the same all along th
 ridge can lie anywhere on it and at another place on every grid. The estimate is therefore taken at
 the narrow end: from the hidden ridge the depth is followed on the surface mesh to where the taper
 stops (:meth:`~mrfoundry.mesh.medial_growth.SurfaceContacts.taper_fall_m`), and the thickness is
-reduced by twice the fall. The same is done from the ridge point that gives the estimate, because
-the ridge test can accept a point partway along a taper.
+reduced by twice the fall. The same is done from the ridge point that gives the estimate, where that
+is as many voxels thick, because the ridge test can accept a point partway along a taper.
 
 What this does not cover. Where ``s`` is above the limit of a wall and 1/3 or less, the ridge test
 on the grid alone decides, so a step or a false hidden ridge is kept and the automatic spacing can
@@ -162,11 +162,12 @@ An edge below 45 degrees is a thin section for the thin-section measure of
 limit, whatever the estimate. An estimate on a bare grid has no surface and keeps both
 artifacts.
 
-The blunt end of a taper can also be missed without a warning, on either side of the limit of a
-wall. In a bar of 2 mm that narrows to 1.1 mm at an opening of 23 degrees, turned by 35 degrees on
-the grid, the estimate settles at 1.79 mm with an uncertainty of 0.43 mm. This was seen on a few
-long bars at oblique angles, where the end can be too small a share of the surface for the
-thin-section measure. A finer grid does not always help.
+The estimate can also settle on a parallel section without a warning although the part has a thinner
+blunt end or neck, on either side of the limit of a wall. A bar of 2 mm that narrows to 1.1 mm at an
+opening of 23 degrees, turned by 35 degrees on the grid, gives 1.79 mm with an uncertainty of
+0.43 mm. A bar of 2 mm, 10 mm long and parallel to the axes, that narrows at 20 degrees to a neck of
+1.43 mm in front of a thicker block gives 1.92 mm with 0.32 mm. The thin place can be too small a
+share of the surface for the thin-section measure, and a finer grid does not always help.
 
 Limitations: only ridges count as walls, so a fillet is not reported, nor is the thin end of a
 taper whose faces open too widely for a wall ("Waists"). On a bare grid neither is a wall shorter
