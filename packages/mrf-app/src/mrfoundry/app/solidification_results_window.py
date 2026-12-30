@@ -146,7 +146,7 @@ def _read(
 ) -> SolidificationPlayback | ResultsFileError | ImportError:
     """The job of the worker thread.
 
-    A file that cannot be used and a missing h5py are returned, not raised: the window logs every
+    A :class:`ResultsFileError` and a missing h5py are returned, not raised: the window logs every
     problem itself, and ``JobWorker`` would log these two as well, the missing h5py as unexpected.
     """
     try:
