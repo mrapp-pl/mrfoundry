@@ -26,8 +26,9 @@ one, with its warning.
 **The results file.** The child asks for the go-ahead before the stage ``STAGE_RESULTS_FILE``; from
 then on a cancel is refused. Without ``overwrite`` no file is ever replaced: one that is there
 before the run is an error, and next to one that another program made meanwhile the result gets a
-number in its name. A place that cannot be written is refused before the run. When the save fails
-all the same, :class:`ResultsNotSavedError` still has the texts and warnings of the run. After any
+number in its name. A place that cannot be written is refused before the run, with
+:class:`ResultsFolderNotWritableError` when the folder takes no new file. When the save fails all
+the same, :class:`ResultsNotSavedError` still has the texts and warnings of the run. After any
 other error with ``job.save_allowed``, such as a child that was killed during the save, the file can
 be there although ``job.stored`` is ``False``.
 
@@ -119,6 +120,7 @@ __all__ = [
     "InputsChangedError",
     "ProjectMissingError",
     "ResultsFolderMissingError",
+    "ResultsFolderNotWritableError",
     "ResultsNotSavedError",
     "SolidificationEstimate",
     "SolidificationOutcome",
@@ -129,6 +131,9 @@ __all__ = [
 ]
 
 _log = logging.getLogger(__name__)
+
+_NOT_WRITABLE_ERRNOS = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
+"""Errors of a folder without write permission and of a disk that is mounted read-only."""
 
 STAGE_BODY_IMPORT = "body_import"
 """Stage key: read the models of the bodies besides the casting, such as risers and cores."""
@@ -152,6 +157,10 @@ class ProjectMissingError(FileNotFoundError):
 
 class ResultsFolderMissingError(FileNotFoundError):
     """The folder for the results file does not exist; ``filename`` is that folder."""
+
+
+class ResultsFolderNotWritableError(OSError):
+    """The folder for the results file takes no new file; ``filename`` is that folder."""
 
 
 @dataclass(frozen=True)
@@ -275,6 +284,8 @@ class SolidificationRunJob(ChildJob[SolidificationOutcome]):
             FileExistsError: the results file exists already.
             ProjectMissingError: the project file is gone.
             ResultsFolderMissingError: the folder for the results file is gone.
+            ResultsFolderNotWritableError: that folder has no write permission, or its disk is
+                read-only.
             ResultsNotSavedError: the simulation is done, but the file could not be written.
         """
 
@@ -411,7 +422,9 @@ def _run_job(
     _name_temporary_paths(report, results)
 
     request = estimate.request
-    _require_results_place(report, request, results, overwrite=overwrite)
+    # What is left of the files of the estimate are the models of the bodies.
+    models = tuple(path for path, _ in estimate.hashes)
+    _require_results_place(report, request, results, models, overwrite=overwrite)
     read = _read(request, report)
     _require_same_inputs(estimate.hashes, read.hashes)
     for body in read.given.bodies:
@@ -442,8 +455,8 @@ def _run_job(
     try:
         written = _save(report, run, results, overwrite=overwrite)
     except Exception as error:  # whatever it is, the run can have taken hours
-        missing = _missing_folder(results) if isinstance(error, OSError) else None
-        raise ResultsNotSavedError(results, outcome, missing or error) from error
+        reason = _folder_error(report, results) if isinstance(error, OSError) else None
+        raise ResultsNotSavedError(results, outcome, reason or error) from error
     return replace(outcome, results=written)
 
 
@@ -546,11 +559,27 @@ def _prepare(
 
 
 def _require_results_place(
-    report: JobReport, request: SolidificationRequest, results: Path, *, overwrite: bool
+    report: JobReport,
+    request: SolidificationRequest,
+    results: Path,
+    models: tuple[Path, ...],
+    *,
+    overwrite: bool,
 ) -> None:
-    """Refuse, before the run, a place where the file could not or must not be written."""
+    """Refuse, before the run, a place where the file could not or must not be written.
+
+    ``models`` are the files of the bodies that the estimate read. A question about replacing one
+    would be wrong, so without ``overwrite`` the error says what the file is.
+    """
     results_file._require_h5py()
-    if path_is_dir(results):
+    try:
+        is_folder = path_is_dir(results)
+    except OSError as error:  # a folder that must not even be searched
+        refused = _not_writable(results, error)
+        if refused is None:
+            raise
+        raise refused from error
+    if is_folder:
         raise ValueError(f"the results file cannot be a folder: {results}")
     for name, path in (("project", request.project), ("input", request.inputs)):
         if _same_file(results, path):
@@ -569,15 +598,62 @@ def _require_results_place(
         if not path_is_file(target):  # a device: writing would replace it by a file
             raise ValueError(f"the results file cannot replace what is not a file: {results}")
         if not overwrite:
+            if any(_same_file(results, model) for model in models):
+                raise ValueError(
+                    f"the results file must differ from the model of a body: {results}"
+                )
             raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(results))
         if os.name == "nt" and not os.access(target, os.W_OK):  # Windows replaces no such file
             raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(results))
     for folder in (request.profile, request.public_materials):
         if folder is not None and target.is_relative_to(os.path.realpath(folder)):
             raise ValueError(f"the results file cannot be in a folder with materials: {results}")
-    # As in the save, whose paths are longer than that of the results file.
-    with _work_folder(report, target.parent) as work:
-        (work / _LONGEST_WORK_FILE).touch()
+    _require_writable_folder(report, results)
+
+
+def _require_writable_folder(report: JobReport, results: Path) -> None:
+    """Write an empty file as the save does, whose paths are longer than that of the results."""
+    try:
+        with _work_folder(report, Path(os.path.realpath(results)).parent) as work:
+            (work / _LONGEST_WORK_FILE).touch()
+    except OSError as error:
+        refused = _not_writable(results, error)
+        if refused is None:
+            raise
+        raise refused from error
+
+
+def _not_writable(results: Path, error: OSError) -> ResultsFolderNotWritableError | None:
+    """``error`` as one that names the folder, or ``None`` when it has another reason.
+
+    The folder is that of :func:`_missing_folder`.
+    """
+    if error.errno not in _NOT_WRITABLE_ERRNOS:
+        return None
+    folder = results.parent
+    if os.path.islink(results):
+        with contextlib.suppress(OSError):  # some network errors
+            folder = Path(os.path.realpath(results)).parent
+    reason = error.strerror or os.strerror(error.errno)
+    return ResultsFolderNotWritableError(error.errno, reason, str(folder))
+
+
+def _folder_error(report: JobReport, results: Path) -> OSError | None:
+    """What is wrong with the folder after a failed save; ``None`` when it is not the reason.
+
+    The error of the save does not tell: a file that another program has open is refused as a
+    folder without permission is.
+    """
+    missing = _missing_folder(results)
+    if missing is not None:
+        return missing
+    try:
+        _require_writable_folder(report, results)
+    except ResultsFolderNotWritableError as error:
+        return error
+    except OSError:  # the error of the save says more
+        pass
+    return None
 
 
 def _missing_folder(results: Path) -> ResultsFolderMissingError | None:

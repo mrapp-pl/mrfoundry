@@ -295,7 +295,9 @@ the grid and of the modulus are explained in
 [troubleshooting.md](troubleshooting.md#analysis-warnings). After them come the warnings of the hot
 spot step, described below. The same text is listed once. [`mrf hot-spots`](../cli.md#mrf-hot-spots)
 prints the warnings of the analysis first too. When the distance field was stored by an older
-analysis version, a warning about that comes before all others. A stored warning about
+analysis version, a warning about that comes before all others. When a newer version of mrFOUNDRY
+stored it, one of the first warnings says so and asks you to update mrFOUNDRY; do not run the analysis again
+for it. A stored warning about
 the voxel volume is left out when an older modulus method gave it: it is about the stored modulus, and
 the hot spot step checks the volumes of its own moduli.
 

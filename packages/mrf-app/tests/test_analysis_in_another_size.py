@@ -570,6 +570,19 @@ def test_the_panels_ask_for_no_older_result_next_to_a_newer_version(
     for lines in (_tool_tip(window, 0), window.field_panel.info_text().splitlines()):
         assert PANEL_NOTE in lines
         assert not any(AGAIN in line.lower() for line in lines)
+    assert window.field_panel.info_text().count("Update mrFOUNDRY.") == 1
+
+
+@pytest.mark.gui
+def test_the_hot_spots_name_the_size_first_and_then_the_newer_version(
+    qapp: "QApplication", open_window: OpenWindow, make: Make
+) -> None:
+    window = open_window(make(_newer))
+    _show_hot_spots(qapp, window, 0)
+    lines = window.feeding_zone_panel.warnings_text().splitlines()
+    assert lines[1] == f"• {PANEL_NOTE}"
+    assert lines[2].startswith("• The distance field was stored by a newer version of mrFOUNDRY")
+    assert not any(AGAIN in line.lower() for line in lines)
 
 
 @pytest.mark.gui

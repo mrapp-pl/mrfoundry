@@ -40,6 +40,7 @@ from mrfoundry.app.solidification_job import (
     InputsChangedError,
     ProjectMissingError,
     ResultsFolderMissingError,
+    ResultsFolderNotWritableError,
     ResultsNotSavedError,
     SolidificationEstimate,
     SolidificationRequest,
@@ -700,15 +701,19 @@ def test_a_cancel_before_the_start_starts_no_process(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = bench.run_job()
+    started: list[object] = []
 
-    def fail(*args: object) -> None:
+    def start(*args: object) -> None:
+        # Noted, because a canceled job turns every error into ``JobCancelledError``.
+        started.append(args)
         raise AssertionError("a process was started")
 
-    monkeypatch.setattr("mrfoundry.app.child_jobs.SolverProcess", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.SolverProcess", start)
     assert job.cancel()
     assert not job.end_early()
     with pytest.raises(JobCancelledError):
         job(_no_stage)
+    assert started == []
     assert not bench.results.exists()
 
 
@@ -1030,6 +1035,112 @@ def test_a_results_folder_that_goes_during_the_run_is_named(bench: Bench, overwr
     assert caught.value.error.filename == str(folder)
     assert ".mrf-" not in f"{caught.value} {caught.value.error}"
     assert caught.value.outcome.rows.solid_after is not None
+
+
+@pytest.mark.parametrize("number", [errno.EACCES, errno.EPERM, errno.EROFS])
+def test_a_results_folder_that_cannot_be_written_is_named_before_the_run(
+    bench: Bench, number: int
+) -> None:
+    folder = bench.folder / "locked"
+    folder.mkdir()
+    job = solidification_run_job(bench.estimated, folder / "r.h5")
+    job._args = (job._job, number, None, *job._args)
+    job._job = helpers.with_refused_folders
+    stages: list[str] = []
+
+    with pytest.raises(ResultsFolderNotWritableError) as caught:
+        job(stages.append)
+
+    assert stages == []
+    assert caught.value.errno == number
+    assert caught.value.filename == str(folder)
+    assert ".mrf-" not in str(caught.value)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+    reason="needs permissions that hold for this user",
+)
+@pytest.mark.parametrize("mode", [0o500, 0o600])  # no new file; not even a search
+def test_a_results_folder_without_permission_is_named(bench: Bench, mode: int) -> None:
+    folder = bench.folder / "locked"
+    folder.mkdir()
+    folder.chmod(mode)
+    try:
+        with pytest.raises(ResultsFolderNotWritableError) as caught:
+            solidification_run_job(bench.estimated, folder / "r.h5")(_no_stage)
+    finally:
+        folder.chmod(0o700)
+
+    assert caught.value.filename == str(folder)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+def test_the_folder_that_cannot_be_written_has_the_name_that_was_chosen(tmp_path: Path) -> None:
+    real, chosen = tmp_path / "real", tmp_path / "chosen"
+    real.mkdir()
+    chosen.symlink_to(real)
+    link = tmp_path / "link.h5"
+    link.symlink_to(real / "r.h5")
+    denied = PermissionError(errno.EACCES, "denied", "x")
+
+    of_folder = solidification_job._not_writable(chosen / "r.h5", denied)
+    of_link = solidification_job._not_writable(link, denied)
+
+    assert of_folder is not None
+    assert of_folder.filename == str(chosen)
+    assert of_link is not None
+    assert of_link.filename == str(real)
+    assert solidification_job._not_writable(link, OSError(errno.EIO, "x")) is None
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_results_folder_that_is_locked_during_the_run_is_named(
+    bench: Bench, overwrite: bool
+) -> None:
+    job = bench.run_job(overwrite=overwrite)
+    if overwrite:
+        job._args = (job._job, errno.EROFS, True, *job._args)
+        job._job = helpers.refuse_the_save
+    else:  # the folder is refused from the end of the simulation on
+        job._args = (job._job, helpers.SIMULATED, str(bench.release), *job._args)
+        job._job = helpers.hold
+        job._args = (job._job, errno.EROFS, str(bench.release), *job._args)
+        job._job = helpers.with_refused_folders
+
+    with pytest.raises(ResultsNotSavedError) as caught:
+        job(_when_held(bench.let_go))
+
+    assert type(caught.value.error) is ResultsFolderNotWritableError
+    assert caught.value.error.filename == str(bench.folder)
+    assert caught.value.outcome.rows.solid_after is not None
+    assert "<h3>Result</h3>" in _sheet(caught.value.outcome.sheet).html
+
+
+def test_a_results_file_that_cannot_be_replaced_is_not_blamed_on_its_folder(bench: Bench) -> None:
+    """As on Windows while another program has the old file open."""
+    before = bench.snapshot()
+    job = bench.run_job(overwrite=True)
+    job._args = (job._job, errno.EACCES, False, *job._args)
+    job._job = helpers.refuse_the_save
+
+    with pytest.raises(ResultsNotSavedError) as caught:
+        job(_no_stage)
+
+    assert type(caught.value.error) is PermissionError
+    assert bench.snapshot() == before
+    assert bench.folders() == ["profile"]
+
+
+def test_a_model_of_a_body_is_named_as_such_without_overwrite(bench: Bench) -> None:
+    before = bench.snapshot()
+    stages: list[str] = []
+
+    with pytest.raises(ValueError, match="must differ from the model of a body"):
+        solidification_run_job(bench.estimated, bench.riser)(stages.append)
+
+    assert stages == []
+    assert bench.snapshot() == before
 
 
 def test_an_error_in_the_temporary_folder_does_not_name_it(tmp_path: Path) -> None:

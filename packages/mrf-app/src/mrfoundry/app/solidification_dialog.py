@@ -101,6 +101,7 @@ from mrfoundry.app.side_panel import SelectableLabel
 from mrfoundry.app.solidification_dialog_texts import (
     error_detail,
     error_message,
+    is_about_old_place,
     outcome_lines,
     preview_lines,
     run_stage_text,
@@ -661,7 +662,8 @@ class SolidificationDialog(QWidget):
         """Ask for the results file; return whether one was chosen.
 
         The system dialog does not ask about a file that exists: :meth:`start` does, when it is
-        known what is there and with the suffix that is added here.
+        known what is there and with the suffix that is added here. Another file drops an error
+        about the place of the one before, unless it is in the same folder and that is the reason.
         """
         project = self._project
         suggested = self._results
@@ -676,8 +678,15 @@ class SolidificationDialog(QWidget):
         )
         if not name or self.is_busy or project != self._project:  # as in choose_inputs
             return False
-        path = Path(name)
+        path, before = Path(name), self._results
         self._results = path if file_suffix(path) else path.with_name(path.name + RESULTS_SUFFIX)
+        if (
+            self._error is not None
+            and self._run_estimate is not None  # else it is the error of an estimate
+            and before is not None
+            and is_about_old_place(self._error, before, self._results)
+        ):
+            self._clear_result()
         self._update()
         return True
 
