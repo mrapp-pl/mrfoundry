@@ -483,7 +483,7 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   unsaved changes of the chosen input file, neither can start, and the window of the simulation says "The
   inputs in the form have unsaved changes. The simulation reads the file, so save or discard them first."
   This also holds when the same file was chosen through another path or a link. To discard the changes,
-  close the form and answer "Discard", or type the old values back. An estimate that is already shown
+  close the form and answer Discard, or type the old values back. An estimate that is already shown
   stays and can be started again after that; saving drops it. Unsaved changes of another file, or of
   a new one that has no name yet, stop nothing.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
