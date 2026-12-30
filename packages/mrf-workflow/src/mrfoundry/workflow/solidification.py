@@ -359,9 +359,11 @@ AUTO_SPACING_CELL_BUDGET: Final = 500_000
 fewer.
 
 A software parameter, not a physical constant: a compromise between error and run time, chosen from
-runs of 11 castings with invented materials. Four voxels across the thinnest wall alone gave a last
-solidification time that was up to 27 % too long on small compact castings, after less than a
-second. With this many cells it was 2 to 4 % for the same ones, in about a minute. It is a
+runs of 11 castings with invented materials: the ten of the table in #3057, and a T with a thin rib.
+Four voxels across the thinnest wall alone gave a last solidification time that was up to 27 % too
+long on small compact castings, after less than a second. (The table gives 22 %: there the grid has
+somewhat more than four voxels, because a whole number of them spans the casting.) With this many
+cells it was 2 to 4 % for the same ones, in about a minute. It is a
 number of cells and not a time, so that the same input gives the same result on every computer.
 """
 
