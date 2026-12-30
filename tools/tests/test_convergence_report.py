@@ -144,29 +144,18 @@ def test_check_passes_when_both_grids_are_exact(capsys: pytest.CaptureFixture[st
     assert tool.main(["--t0-solids", "cube", "plate", "--voxel-mm", "5", "--check"]) == 0
     captured = capsys.readouterr()
     assert "error did not decrease" not in captured.err
-    assert "pending" not in captured.err
     assert "| T0 cube | 4.762 | 2.439 | analytic | 50 | 50 | 50 |" in captured.out
     assert "| analytic | 10 | 10 | 10 |" in captured.out
     assert "**no**" not in captured.out
 
 
-def test_check_names_the_pending_maximum_and_does_not_fail_on_it(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The nightly command: every pending entry is needed, and no other solid fails."""
+def test_check_passes_on_every_t0_solid(capsys: pytest.CaptureFixture[str]) -> None:
+    """The nightly command: the radius and the volume of no solid stop converging."""
     tool = _load_tool()
-    arguments = ["--t0", "--check"]
-    assert tool.main(arguments) == 0
-    lines = capsys.readouterr().err.splitlines()
-    pending = [line for line in lines if line.startswith("pending: ")]
-    assert [line.split(": ")[1] for line in pending] == [f"T0 {n}" for n in tool.PENDING_MAXIMUM]
-    assert all("issue #1068" in line for line in pending)
-
-    monkeypatch.setattr(tool, "PENDING_MAXIMUM", {})
-    assert tool.main(arguments) == 1
-    error = capsys.readouterr().err.splitlines()[-1]
-    assert error.startswith("error did not decrease: T0 cylinder: max_distance")
-    assert "volume" not in error
+    assert tool.main(["--t0", "--check"]) == 0
+    captured = capsys.readouterr()
+    assert "pending" not in captured.err
+    assert "**no**" not in captured.out
 
 
 def test_refuses_an_h_half_grid_that_is_not_finer(capsys: pytest.CaptureFixture[str]) -> None:

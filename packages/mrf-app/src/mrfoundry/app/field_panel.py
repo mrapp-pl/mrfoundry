@@ -635,6 +635,13 @@ class FieldPanel(QDockWidget):
             self.tr("Maximum distance: {distance} mm").format(
                 distance=self.mm(analysis.max_distance_m)
             )
+            if analysis.sampled_max_distance_m is None
+            else self.tr(
+                "Maximum distance: {distance} mm (at a voxel center: {sampled} mm)"
+            ).format(
+                distance=self.mm(analysis.max_distance_m),
+                sampled=self.mm(analysis.sampled_max_distance_m),
+            )
         )
         unturned = predates_triangle_repair(analysis.record)
         instead = self.current_analysis_text()

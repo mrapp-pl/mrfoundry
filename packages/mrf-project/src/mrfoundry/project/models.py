@@ -532,7 +532,19 @@ class AnalysisRecord(_FiniteFrozenModel):
     spacing_m: tuple[_PositiveLength, _PositiveLength, _PositiveLength] = Field(
         description="Voxel edge lengths along x, y and z."
     )
-    max_distance_m: _NonNegativeNumber = Field(description="Largest value of the distance field.")
+    max_distance_m: _NonNegativeNumber = Field(
+        description=(
+            "Radius of the largest sphere inside the casting, searched between the voxel centers; "
+            "without sampled_max_distance_m the largest value of the distance field."
+        )
+    )
+    sampled_max_distance_m: _NonNegativeNumber | None = Field(
+        default=None,
+        description=(
+            "Largest value of the distance field, which has one value per voxel center, when "
+            "max_distance_m was searched between them; None otherwise, as in older analyses."
+        ),
+    )
     thinnest_wall_m: _PositiveNumber | None = Field(
         default=None,
         description="Thinnest-wall thickness used for the resolution check.",

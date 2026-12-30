@@ -16,8 +16,9 @@ Criteria (see ``docs/m0-acceptance.md``):
 
 1. STL and STEP import of the T0 solids. The STL file is written from the T0 surface mesh;
    the STEP file is generated with ``mrfoundry.cad`` from the exact B-rep solid.
-2. The maximum of the distance field equals the radius of the largest inscribed sphere
-   within +-1/2 voxel (ADR 0005 test 1, as amended by ADR 0007) on the default grid.
+2. The maximum distance, the radius of the largest sphere found between the voxel centers,
+   equals that of the largest sphere inside the surface mesh within +-1/2 voxel (ADR 0005
+   test 1, as amended by ADR 0007 and ADR 0015) on the default grid.
 3. The modulus after conversion matches V/A (ADR 0005 test 2), with the criterion of
    ``packages/mrf-analysis/tests/test_modulus.py``.
 4. The resolution check: 4 to 8 voxels across the thinnest wall on the default grid, and a
@@ -27,7 +28,7 @@ Criteria (see ``docs/m0-acceptance.md``):
    convergence report.
 6. The analysis time is measured and printed. M0 sets no limit, so it never fails.
 
-Measured rows, which never fail, add context to criteria 2 and 5: the distance field maximum
+Measured rows, which never fail, add context to criteria 2 and 5: the maximum distance
 of the T and X junctions on other grids (5 and 7 voxels across the wall, default alignment),
 and the modulus at h/2 on the default path of criterion 5. Every criterion 2 and criterion 3
 row also prints its margin: the tolerance minus the measured deviation, positive inside it.
@@ -82,7 +83,7 @@ WALL_M = mm_to_m(20.0)
 T0_NAMES = ("cube", "cylinder", "sphere", "plate", "l_junction", "t_junction", "x_junction")
 
 EDT_TOLERANCE_VOXELS = 0.5
-"""M0 criterion 2: the distance field maximum within +-1/2 voxel of the inscribed radius
+"""M0 criterion 2: the maximum distance within +-1/2 voxel of the inscribed radius
 (ADR 0005, ADR 0007). An acceptance criterion, not a physical constant."""
 
 FLOAT32_RTOL = 1e-6
@@ -111,7 +112,7 @@ of ``tools/convergence_report.py`` that the nightly job runs (four voxels across
 wall). A test parameter, not a physical constant."""
 
 FINE_EDT_SOLIDS = ("t_junction", "x_junction")
-"""T0 solids whose distance field maximum is also measured on other grids (criterion 2,
+"""T0 solids whose maximum distance is also measured on other grids (criterion 2,
 measured rows). Test selection, not a physical constant."""
 
 FINE_EDT_VOXELS_ACROSS_WALL = (5, 7)
@@ -123,48 +124,18 @@ STL_RTOL = 1e-6
 single-precision coordinates. A numerical tolerance, not a physical constant."""
 
 PENDING_DECISIONS: dict[tuple[str, str], str] = {
-    ("2", "x_junction"): (
-        "issue #1068: the center of the inscribed sphere lies on a voxel edge, so the sampled "
-        "maximum is 0.707 voxel below the radius; within the half voxel diagonal of ADR 0015, "
-        "which replaces the half voxel of this criterion"
-    ),
-    ("5-default", "cylinder"): (
-        "issue #91 (pending decision, default placement): at h/2 the axis lies on voxel "
-        "faces, so the maximum of the distance field is sampled off-center and its error grows"
-    ),
     ("5-default", "sphere"): (
-        "issue #91 (pending decision, default placement): at h/2 the center lies on a voxel "
-        "corner, so the maximum is sampled off-center and its error grows; the voxel volume "
-        "error, small at h by cancellation, is larger at h/2"
+        "issue #91 (pending decision, default placement): the error of the voxel volume, small at "
+        "h by cancellation, is larger at h/2"
     ),
     ("5-default", "x_junction"): (
         "issue #91 (pending decision, default placement): the inner wall faces are off the "
         "voxel faces at h and h/2, so the error of the voxel volume is the same on both grids"
     ),
-    ("5-default", "plate"): (
-        "issue #1068 (as issue #91): the mid-plane lies on voxel centers at h, where the maximum "
-        "is exact, and on voxel faces at h/2, where it is sampled half a voxel off"
-    ),
-    ("5-controlled", "cylinder"): (
-        "issue #1068: the maximum is exact for the triangles on both grids; the constant "
-        "difference between the triangles and the round solid is left"
-    ),
-    ("5-controlled", "sphere"): (
-        "issue #1068: the maximum is exact for the triangles on both grids; the constant "
-        "difference between the triangles and the round solid is left"
-    ),
-    ("5-controlled", "t_junction"): (
-        "issue #1068: the center of the inscribed sphere lies on no symmetry plane along y; it "
-        "is on a voxel center at h, where the maximum is exact, and not at h/2"
-    ),
 }
 """Known gaps, keyed by (criterion, T0 solid): they wait for a decision of the owner or for the
 issue named in the reason, and are strict xfails in the test suite. A gap that passes is a
-failure, so this list cannot go stale.
-
-Issue #1068: criteria 2 and 5 are still stated for the sampled maximum of the distance field
-against the analytic radius. ADR 0015 restates them for the refined inscribed radius against the
-radius of the surface mesh, and the issue implements that."""
+failure, so this list cannot go stale."""
 
 
 class Status(StrEnum):
@@ -196,7 +167,8 @@ class T0Case:
 
     @property
     def inscribed_radius_m(self) -> float:
-        radius = self.solid.inscribed_radius_m
+        """Radius of the largest sphere inside the surface mesh (ADR 0015)."""
+        radius = self.solid.mesh_inscribed_radius_m
         if radius is None:  # pragma: no cover - every T0 case below has one
             raise ValueError(f"{self.name} has no closed-form inscribed radius")
         return radius
@@ -359,7 +331,7 @@ def check_step_import(name: str, directory: Path) -> Check:
 
 
 def check_edt_max(name: str, threads: int = 1) -> Check:
-    """Criterion 2: distance field maximum within +-1/2 voxel of the inscribed radius."""
+    """Criterion 2: maximum distance within +-1/2 voxel of the inscribed radius."""
     case = t0_case(name)
     analysis = default_analysis(name, threads).analysis
     radius = case.inscribed_radius_m
@@ -663,9 +635,9 @@ def check_timing(name: str, threads: int = 1, import_s: float | None = None) -> 
 CRITERIA: dict[str, str] = {
     "1-stl": "1 STL import",
     "1-step": "1 STEP import (mrf-cad)",
-    "2": "2 EDT max = r +- 1/2 voxel",
+    "2": "2 max distance = r +- 1/2 voxel",
     **{
-        fine_edt_criterion(n): f"2 EDT max at {n} voxels across the wall"
+        fine_edt_criterion(n): f"2 max distance at {n} voxels across the wall"
         for n in FINE_EDT_VOXELS_ACROSS_WALL
     },
     "3": "3 modulus = V/A",

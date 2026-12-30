@@ -84,7 +84,8 @@ class ShownAnalysis:
     Attributes:
         field: The distance field with its grid, in meters.
         spacing_m: Voxel edge lengths along x, y and z.
-        max_distance_m: Largest value of the distance field.
+        max_distance_m: Radius of the largest sphere inside the casting, or the largest value of
+            the distance field when ``sampled_max_distance_m`` is ``None``.
         thinnest_wall_m: The thinnest wall of the analysis, or ``None``.
         thinnest_wall_source: ``"given"``, ``"estimated"`` or ``None``.
         thinnest_wall_uncertainty_m: Stated uncertainty of an estimated thinnest wall, or
@@ -103,6 +104,8 @@ class ShownAnalysis:
             the check; otherwise it may need a further refinement.
         overwritten: Whether another program replaced the project file right after this analysis
             was stored in it, so that ``record`` is not in the file.
+        sampled_max_distance_m: Largest value of the distance field when ``max_distance_m`` was
+            searched between the voxel centers, else ``None``.
     """
 
     field: DistanceField
@@ -120,6 +123,7 @@ class ShownAnalysis:
     denser_spacing_m: float | None = None
     denser_spacing_confirmed: bool = False
     overwritten: bool = False
+    sampled_max_distance_m: float | None = None
 
     @classmethod
     def from_record(cls, record: AnalysisRecord, field: DistanceField) -> ShownAnalysis:
@@ -140,6 +144,7 @@ class ShownAnalysis:
             modulus=record.modulus,
             denser_spacing_m=denser_spacing_m,
             denser_spacing_confirmed=denser_spacing_confirmed,
+            sampled_max_distance_m=record.sampled_max_distance_m,
         )
 
     @classmethod
@@ -151,6 +156,9 @@ class ShownAnalysis:
             field=analysis.field,
             spacing_m=analysis.grid.spacing_m,
             max_distance_m=analysis.max_distance_m,
+            sampled_max_distance_m=(
+                None if analysis.inscribed is None else analysis.sampled_max_distance_m
+            ),
             thinnest_wall_m=analysis.thinnest_wall_m,
             thinnest_wall_source=analysis.thinnest_wall_source,
             voxels_across_thinnest_wall=analysis.voxels_across_thinnest_wall,

@@ -686,7 +686,9 @@ def show_slice(window: "MainWindow") -> None:
         return
     window._remove_slice()
     image = distance_slice(result.field, window.field_panel.axis, window.field_panel.index)
-    max_mm = result.max_distance_m * _MM_PER_M
+    # The slice shows the values at the voxel centers, so the colors end at the largest of them.
+    sampled_m = result.sampled_max_distance_m
+    max_mm = (result.max_distance_m if sampled_m is None else sampled_m) * _MM_PER_M
     window._slice_actor = window.plotter.add_mesh(
         image,
         scalars=DISTANCE_MM_ARRAY,

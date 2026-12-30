@@ -181,57 +181,35 @@ def test_every_pending_decision_names_a_known_check_and_solid() -> None:
         assert name in tool.T0_NAMES
 
 
-def test_the_gaps_of_the_sampled_maximum_cite_issue_1068() -> None:
-    """The exact field (issue #1067) closed #22; what is left waits for the refined radius."""
-    gaps = {key: r for key, r in tool.PENDING_DECISIONS.items() if "issue #1068" in r}
-    assert sorted(gaps) == [
-        ("2", "x_junction"),
-        ("5-controlled", "cylinder"),
-        ("5-controlled", "sphere"),
-        ("5-controlled", "t_junction"),
-        ("5-default", "plate"),
-    ]
-    assert all("#22" not in reason for reason in tool.PENDING_DECISIONS.values())
-
-
-@pytest.mark.parametrize("criterion", ["5-default", "5-controlled"])
-def test_the_volume_still_converges_where_only_the_maximum_is_pending(criterion: str) -> None:
-    """A gap of the maximum must not hide a volume that stops converging."""
-    checks = {"5-default": tool.check_convergence_default}
-    checks["5-controlled"] = tool.check_convergence_controlled
-    for (found, name), reason in tool.PENDING_DECISIONS.items():
-        if found == criterion and "issue #1068" in reason:
-            measured = checks[criterion](name).measured
-            assert measured.split("; V ")[1].endswith("(decreased)"), measured
+@pytest.mark.parametrize("name", [n for c, n in tool.PENDING_DECISIONS if c == "5-default"])
+def test_the_radius_converges_where_only_the_volume_is_pending(name: str) -> None:
+    """A gap of the counted volume must not hide a radius that stops converging."""
+    measured = tool.check_convergence_default(name).measured
+    assert measured.split("; V ")[0].endswith("(decreased)"), measured
 
 
 def test_every_default_path_convergence_gap_cites_issue_91() -> None:
     """Criterion 5 on the default grid is tracked in issue #91."""
     reasons = {n: r for (c, n), r in tool.PENDING_DECISIONS.items() if c == "5-default"}
-    assert sorted(reasons) == ["cylinder", "plate", "sphere", "x_junction"]
+    assert sorted(reasons) == ["sphere", "x_junction"]
     assert all("issue #91" in reason for reason in reasons.values())
 
 
-@pytest.mark.parametrize(("name", "at_half_spacing"), [("cylinder", -0.71), ("sphere", -0.87)])
-def test_criterion_2_on_round_solids_passes_only_through_the_odd_voxel_count(
-    name: str, at_half_spacing: float
-) -> None:
-    """docs/m0-acceptance.md and issue #91: within 1/2 voxel at h, beyond it at h/2."""
-    from mrfoundry.mesh import DEFAULT_ALIGNMENT
+@pytest.mark.parametrize("name", tool.T0_NAMES)
+def test_the_radius_is_that_of_the_mesh_on_both_default_grids(name: str) -> None:
+    """ADR 0015, test 1b: within the tolerance of the search, wherever the voxel centers lie."""
+    from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_TOLERANCE_VOXELS
 
-    case = tool.t0_case(name)
-    spacing = tool.default_analysis(name).analysis.grid.spacing_m
-    study = tool._study(case, tuple(float(h) for h in spacing), DEFAULT_ALIGNMENT, 1)
-    errors = {}
-    for label, level in (("h", study.coarse), ("h/2", study.fine)):
-        voxel_m = level.grid.max_spacing_m
-        across = round(2.0 * case.inscribed_radius_m / voxel_m)
-        errors[label] = (across, (level.max_distance_m - case.inscribed_radius_m) / voxel_m)
-    (coarse_across, coarse_error), (fine_across, fine_error) = errors["h"], errors["h/2"]
-    assert coarse_across % 2 == 1
-    assert abs(coarse_error) <= tool.EDT_TOLERANCE_VOXELS
-    assert fine_across % 2 == 0
-    assert fine_error == pytest.approx(at_half_spacing, abs=0.005)
+    radius_m = tool.t0_case(name).inscribed_radius_m
+    study = tool.default_study(name)
+    for level in (study.coarse, study.fine):
+        error_m = level.max_distance_m - radius_m
+        tolerance_m = INSCRIBED_RADIUS_TOLERANCE_VOXELS * level.grid.max_spacing_m
+        assert -tolerance_m <= error_m <= 1e-12
+        assert level.inscribed is not None
+        assert level.inscribed.warnings == ()
+        # The largest value at a voxel center is not above it, up to the float32 rounding.
+        assert level.sampled_max_distance_m <= radius_m * (1.0 + tool.FLOAT32_RTOL)
 
 
 @pytest.mark.parametrize(
@@ -268,10 +246,10 @@ def test_report_lists_pending_decisions_and_exits_zero(
     assert status == 0
     assert out.read_text(encoding="utf-8").strip() in text
     assert "| criterion | T0 solid | status | measured | required |" in text
-    assert "| 2 EDT max = r +- 1/2 voxel | x_junction | pending decision |" in text
-    assert "| 2 EDT max = r +- 1/2 voxel | cube | pass |" in text
+    assert "| 5 convergence h vs h/2 (default path) | x_junction | pending decision |" in text
+    assert "| 2 max distance = r +- 1/2 voxel | cube | pass |" in text
     assert "### Pending decisions" in text
-    assert "issue #1068" in text
+    assert "issue #91" in text
     assert "### Analysis time" in text
     assert "FAIL" not in text
 
@@ -280,9 +258,9 @@ def test_report_prints_the_measured_rows(capsys: pytest.CaptureFixture[str]) -> 
     assert tool.main(["--solids", "x_junction"]) == 0
     text = capsys.readouterr().out
     for n in tool.FINE_EDT_VOXELS_ACROSS_WALL:
-        assert f"| 2 EDT max at {n} voxels across the wall | x_junction | measured |" in text
+        assert f"| 2 max distance at {n} voxels across the wall | x_junction | measured |" in text
     assert "| 5 modulus at h/2 (default path) | x_junction | measured |" in text
-    assert "| 2 EDT max = r +- 1/2 voxel | x_junction | pending decision | " in text
+    assert "| 2 max distance = r +- 1/2 voxel | x_junction | pass | " in text
     assert "| 3 modulus = V/A | x_junction | pass | " in text
     assert "FAIL" not in text
 

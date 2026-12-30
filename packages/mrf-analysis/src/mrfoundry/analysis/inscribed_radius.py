@@ -60,8 +60,10 @@ from numpy.typing import NDArray
 from scipy import sparse
 from scipy.optimize import linprog
 
-from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, exact_field_surface
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
+from mrfoundry.geometry.material_surface import material_surface
+from mrfoundry.geometry.shells import find_shells
 from mrfoundry.mesh.alignment import coordinate_band_voxels
 from mrfoundry.native import TriangleBvh
 
@@ -173,7 +175,7 @@ def inscribed_radius(
             bound.
         surface_mesh: The watertight surface mesh.
         surface: The surface the field is measured to, from
-            :func:`~mrfoundry.analysis.edt_field.exact_field_surface`, when the caller has it.
+            :func:`~mrfoundry.geometry.material_surface.material_surface`, when the caller has it.
         tolerance_voxels: Error at which the search ends, in largest voxel edges.
         max_program_cubes: The search ends when this many cubes have needed a linear program. It
             can pass the limit by one batch.
@@ -189,12 +191,12 @@ def inscribed_radius(
     grid = field.grid
     tolerance_m = tolerance_voxels * grid.max_spacing_m
     values = field.values_m
-    if field.reference is DistanceReference.SURFACE and surface is None:
-        surface = exact_field_surface(grid, surface_mesh)
-    if field.reference is not DistanceReference.SURFACE or surface is None:
+    if field.reference is not DistanceReference.SURFACE:
         peak_m = _centers_m(field, np.array([np.argmax(values)]))[0]
         center = _point(peak_m) if grid.mask.any() else None
         return InscribedRadius(field.max_m, center, None, tolerance_m, 0, 0, ())
+    if surface is None:
+        surface = material_surface(surface_mesh, find_shells(surface_mesh))
 
     low = np.asarray(grid.origin_m)
     high = low + np.asarray(grid.shape) * np.asarray(grid.spacing_m)
@@ -212,13 +214,16 @@ def inscribed_radius(
     # The voxels that can hold a larger sphere by the first bound.
     half_edges = 0.5 * np.asarray(grid.spacing_m)
     reach_m = float(np.linalg.norm(half_edges))
-    stored = values * (1.0 + field.rounding_rtol(field.max_m)) + rounding_m
-    index = np.nonzero(grid.mask & (stored + reach_m > radius_m + tolerance_m))
+    stored_scale = 1.0 + field.rounding_rtol(field.max_m)
+    # Compared with the values as they are stored: a float64 copy of a large field would take as
+    # much memory as the field.
+    lowest_m = (radius_m + tolerance_m - reach_m - rounding_m) / stored_scale
+    index = np.nonzero(grid.mask & (values > math.nextafter(lowest_m, -math.inf)))
     cubes = _Cubes(
         center_m=_centers_m(field, np.ravel_multi_index(index, grid.shape)),
         level=np.zeros(len(index[0]), dtype=np.int64),
         distance_m=values[index],
-        bound_m=stored[index] + reach_m,
+        bound_m=values[index] * stored_scale + rounding_m + reach_m,
         inside=values[index] > 2.0 * mask_step_m,
     )
     examined = programs = 0

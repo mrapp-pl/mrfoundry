@@ -70,6 +70,22 @@ class T0Solid:
         """Geometric modulus V/A of the ideal solid."""
         return self.volume_m3 / self.area_m2
 
+    @property
+    def mesh_inscribed_radius_m(self) -> float | None:
+        """Radius of the largest sphere inside :attr:`mesh`, ``None`` as :attr:`inscribed_radius_m`.
+
+        The flat faces of a mesh cut into a round solid, so the largest sphere inside the mesh is
+        smaller than the ideal one. The round solids are convex and symmetric about the origin: the
+        largest sphere is centered there and touches the nearest face plane. The other solids have
+        only flat faces, and the mesh is the solid.
+        """
+        if self.name not in ("cylinder", "sphere"):
+            return self.inscribed_radius_m
+        corners_m = self.mesh.triangles_m
+        normal = np.cross(corners_m[:, 1] - corners_m[:, 0], corners_m[:, 2] - corners_m[:, 0])
+        normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+        return float(np.abs(np.einsum("ij,ij->i", normal, corners_m[:, 0])).min())
+
 
 def _require_positive(**values: float) -> None:
     for name, value in values.items():

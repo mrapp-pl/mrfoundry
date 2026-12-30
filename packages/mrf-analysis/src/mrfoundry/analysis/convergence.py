@@ -5,8 +5,9 @@ two voxel grids of the same surface mesh with ``mrfoundry.mesh`` (requested spac
 and ``h / 2``, same alignment), runs :func:`~mrfoundry.analysis.distance_analysis.
 analyze_distance_field` on both and compares two quantities:
 
-* ``max_distance_m``: the maximum of the distance field, an approximation of the radius of
-  the largest inscribed sphere;
+* ``max_distance_m``: the radius of the largest inscribed sphere, searched between the voxel
+  centers (:mod:`.inscribed_radius`); where the field is not measured to the surface, the largest
+  value at a voxel center;
 * ``volume_m3``: the volume of the voxels inside the solid.
 
 Each quantity is compared with a reference: a value given by the caller (for example the
@@ -17,19 +18,18 @@ order of convergence ``p = ln(e_h / e_h2) / ln(h / h2)`` computed with the spaci
 actually have (the bounding-box alignment may reduce the requested spacing per axis, so the
 ratio is not exactly 2).
 
-Grid placement matters. On one grid the maximum of the distance field is a sampled value:
-the distance to the surface at the voxel center that comes nearest to the center of the
-inscribed sphere. For a flat wall whose faces lie on voxel faces it is exact for an odd number
-of voxels across the wall and half a voxel too small for an even number. Halving the spacing
-therefore does not reduce the error of every single grid placement; it reduces the error
-bound. A convergence check on the error itself needs a controlled placement (ADR 0007), for
-example flat faces on voxel faces and the center of the inscribed sphere on a voxel center,
-which is what the T0 tests and ``tools/convergence_report.py`` use.
+Grid placement matters for the volume: it is exact only where the flat faces lie on voxel faces, so
+its error need not decrease with every single placement. The radius does not depend on the
+placement: it is that of the largest sphere inside the surface mesh, within a proven bound. The
+reference has to be the radius for the surface mesh too, which is smaller than that of a round
+solid (ADR 0015).
 
 An error counts as zero when it is within the rounding error of the computation. The voxel
 volume is computed in float64 (:data:`ZERO_ERROR_RTOL`). The distance field is stored with
 float32 precision; the bound of its rounding error is taken from the analysis on each grid
-(:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). When both grids are exact,
+(:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). An error of the radius within
+its proven bound (:attr:`~.inscribed_radius.InscribedRadius.max_error_m`) is zero as well: the
+search ends there and tells nothing smaller. When both grids are exact,
 the study reports the error as zero at both spacings and as decreased, with no observed order.
 
 The two grids can get different kinds of distance field: bodies less than one voxel diagonal apart
@@ -308,6 +308,18 @@ def _analyze(
     )
 
 
+def _radius_zero_rtol(analysis: DistanceAnalysis) -> float:
+    """Relative error of the radius that counts as zero: the float32 rounding of the field, the
+    proven bound of the search for the sphere within its tolerance, or the float64 tolerance."""
+    radius_m = analysis.max_distance_m
+    rounding = max(ZERO_ERROR_RTOL, analysis.field.rounding_rtol(radius_m))
+    found = analysis.inscribed
+    if found is None or found.warnings:
+        return rounding  # a wide bound has a warning and must not hide an error
+    # Relative to the reference, which is not below the radius found.
+    return max(rounding, found.tolerance_m / radius_m)
+
+
 def convergence_study(
     surface_mesh: SurfaceMesh,
     spacing_m: float | tuple[float, float, float],
@@ -397,11 +409,7 @@ def convergence_study(
             coarse.max_distance_m,
             fine.max_distance_m,
             reference_max_distance_m,
-            # The float32 rounding bound of each field, at least the float64 tolerance.
-            (
-                max(ZERO_ERROR_RTOL, coarse.field.rounding_rtol(coarse.max_distance_m)),
-                max(ZERO_ERROR_RTOL, fine.field.rounding_rtol(fine.max_distance_m)),
-            ),
+            (_radius_zero_rtol(coarse), _radius_zero_rtol(fine)),
         ),
         volume=quantity(
             "volume_m3", "m^3", coarse.grid.volume_m3, fine.grid.volume_m3, reference_volume_m3

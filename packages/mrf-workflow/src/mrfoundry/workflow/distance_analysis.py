@@ -526,6 +526,9 @@ def run_distance_analysis(
         grid=generated.to_provenance(),
         spacing_m=analysis.grid.spacing_m,
         max_distance_m=analysis.max_distance_m,
+        sampled_max_distance_m=(
+            None if analysis.inscribed is None else analysis.sampled_max_distance_m
+        ),
         thinnest_wall_m=analysis.thinnest_wall_m,
         thinnest_wall_source=_wall_source(analysis.thinnest_wall_source),
         thinnest_wall_uncertainty_m=analysis.thinnest_wall_uncertainty_m,

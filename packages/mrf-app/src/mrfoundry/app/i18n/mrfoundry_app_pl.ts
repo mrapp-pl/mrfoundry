@@ -995,6 +995,10 @@
         <translation>Największa odległość: {distance} mm</translation>
     </message>
     <message>
+        <source>Maximum distance: {distance} mm (at a voxel center: {sampled} mm)</source>
+        <translation>Największa odległość: {distance} mm (w środku woksela: {sampled} mm)</translation>
+    </message>
+    <message>
         <source>Computed in {seconds} s</source>
         <translation>Obliczono w {seconds} s</translation>
     </message>

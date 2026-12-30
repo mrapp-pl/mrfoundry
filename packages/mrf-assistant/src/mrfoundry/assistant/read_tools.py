@@ -24,7 +24,7 @@ from mrfoundry.analysis import hot_spots as analysis_hot_spots
 from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis import zone_block as analysis_zone_block
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ZERO_ERROR_RTOL
-from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, OLDEST_CURRENT_FIELD_VERSION
 from mrfoundry.analysis.feeding import (
     FEEDING_METHOD,
     FEEDING_METHOD_VERSION,
@@ -678,7 +678,7 @@ def _analysis_version_warnings(record: AnalysisRecord, advice: str) -> tuple[Log
                 ),
             ),
         )
-    if record.is_older_than(ANALYSIS_VERSION):
+    if record.is_older_than(OLDEST_CURRENT_FIELD_VERSION):
         return (
             LoggedWarning(
                 code=OLD_DISTANCE_ANALYSIS_CODE,

@@ -8,6 +8,12 @@
 * the distance field (:func:`~mrfoundry.analysis.edt_field.distance_field_m`): for a generated
   grid the exact distance to the surface of the casting, for a bare grid (and for bodies that
   nearly touch) the distance to the nearest outside voxel center;
+* the radius of the largest sphere inside the casting, searched between the voxel centers with a
+  proven bound of its error (:mod:`mrfoundry.analysis.inscribed_radius`; only for a field measured
+  to the surface). It is the maximum distance of the analysis
+  (:attr:`DistanceAnalysis.max_distance_m`); the largest value at a voxel center, up to half a
+  voxel diagonal smaller, is kept beside it
+  (:attr:`DistanceAnalysis.sampled_max_distance_m`);
 * the thinnest wall, in meters and in voxels. For a grid from
   :func:`mrfoundry.mesh.generate_voxel_grid` this is the generator's value
   (:attr:`~mrfoundry.mesh.GeneratedVoxelGrid.thinnest_wall_m`: the given thickness, or the
@@ -70,6 +76,7 @@ from mrfoundry.analysis.edt_field import (
     distance_field_m,
     gap_within_a_body,
 )
+from mrfoundry.analysis.inscribed_radius import InscribedRadius, inscribed_radius
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import (
@@ -92,8 +99,10 @@ __all__ = [
     "ANALYSIS_NAME",
     "ANALYSIS_VERSION",
     "BODY_GAP_QUANTITY",
+    "OLDEST_CURRENT_FIELD_VERSION",
     "STAGE_DISTANCE_FIELD",
     "STAGE_GRID_GENERATION",
+    "STAGE_INSCRIBED_RADIUS",
     "STAGE_THINNEST_WALL",
     "DistanceAnalysis",
     "analyze_distance_field",
@@ -102,8 +111,14 @@ __all__ = [
 ANALYSIS_NAME = "mrfoundry.analysis.distance_field"
 """Name of this analysis in the provenance."""
 
-ANALYSIS_VERSION = "6"
-"""Version of this analysis. Bump it whenever the same grid would give a different result."""
+ANALYSIS_VERSION = "7"
+"""Version of this analysis. Bump it whenever the same grid would give a different result. Version
+7 takes the maximum distance between the voxel centers; the field is that of version 6."""
+
+OLDEST_CURRENT_FIELD_VERSION = "6"
+"""The oldest version of this analysis whose stored distance field is the one that this version
+gives, so that everything found in the field (hot spots, feeding zones, necks, routes) is as of
+today. Set it to :data:`ANALYSIS_VERSION` with every version that changes the field."""
 
 BODY_GAP_QUANTITY = "body_gap_width"
 """Quantity name of the warning that bodies that touch or overlap leave a gap below one voxel
@@ -115,6 +130,9 @@ STAGE_GRID_GENERATION = "grid_generation"
 
 STAGE_DISTANCE_FIELD = "distance_field"
 """Timing key of the distance field."""
+
+STAGE_INSCRIBED_RADIUS = "inscribed_radius"
+"""Timing key of the search for the largest inscribed sphere."""
 
 STAGE_THINNEST_WALL = "thinnest_wall"
 """Timing key of the thinnest-wall estimate of a bare grid (a generated grid carries it)."""
@@ -144,6 +162,8 @@ class DistanceAnalysis:
         thinnest_wall_uncertainty_m: Stated uncertainty of an estimated thinnest wall;
             ``None`` for a given one, without a value, or for an estimate of fewer than
             four voxels (not stated).
+        inscribed: The largest sphere inside the casting, or ``None`` when the field is not
+            measured to the surface (a bare grid, or bodies that nearly touch) or nothing is inside.
     """
 
     field: DistanceField
@@ -156,6 +176,7 @@ class DistanceAnalysis:
     timings_s: Mapping[str, float]
     generated: GeneratedVoxelGrid | None = None
     thinnest_wall_uncertainty_m: float | None = None
+    inscribed: InscribedRadius | None = None
 
     @property
     def grid(self) -> VoxelGrid:
@@ -164,7 +185,13 @@ class DistanceAnalysis:
 
     @property
     def max_distance_m(self) -> float:
-        """Largest value of the distance field."""
+        """Radius of the largest sphere inside the casting; without one
+        (:attr:`inscribed`) the largest value of the distance field."""
+        return self.field.max_m if self.inscribed is None else self.inscribed.radius_m
+
+    @property
+    def sampled_max_distance_m(self) -> float:
+        """Largest value of the distance field, which has one value per voxel center."""
         return self.field.max_m
 
     @property
@@ -187,6 +214,10 @@ class DistanceAnalysis:
                 "version": ANALYSIS_VERSION,
                 "distance_reference": self.field.reference.value,
                 "max_distance_m": self.max_distance_m,
+                "sampled_max_distance_m": self.sampled_max_distance_m,
+                "max_distance_error_m": (
+                    None if self.inscribed is None else self.inscribed.max_error_m
+                ),
                 "thinnest_wall_m": self.thinnest_wall_m,
                 "thinnest_wall_source": self.thinnest_wall_source,
                 "thinnest_wall_uncertainty_m": self.thinnest_wall_uncertainty_m,
@@ -263,6 +294,17 @@ def analyze_distance_field(
     start = time.perf_counter()
     field = distance_field_m(grid, parallel=parallel)
     timings[STAGE_DISTANCE_FIELD] = time.perf_counter() - start
+    inscribed: InscribedRadius | None = None
+    if (
+        field.reference is DistanceReference.SURFACE
+        and field.surface_mesh is not None
+        and field.max_m > 0.0
+    ):
+        start = time.perf_counter()
+        found = inscribed_radius(field, field.surface_mesh)
+        # Without a center (a solid thinner than the rounding of a coordinate) nothing was found.
+        inscribed = None if found.center_m is None else found
+        timings[STAGE_INSCRIBED_RADIUS] = time.perf_counter() - start
 
     estimate: WallEstimate | None
     thickness: float | None
@@ -321,6 +363,8 @@ def analyze_distance_field(
         )
     ):
         warnings.append(_body_gap_warning(math.hypot(*voxel_grid.spacing_m)))
+    if inscribed is not None:
+        warnings.extend(inscribed.warnings)
     no_inside = estimate is None and not voxel_grid.mask.any()
     if no_inside and not any(w.quantity == "inside_cells" for w in warnings):
         warnings.append(
@@ -344,6 +388,7 @@ def analyze_distance_field(
         timings_s=MappingProxyType(timings),
         generated=generated,
         thinnest_wall_uncertainty_m=uncertainty,
+        inscribed=inscribed,
     )
 
 

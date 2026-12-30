@@ -59,10 +59,10 @@ wall of 20 mm.
 | # | Criterion | How it is checked |
 |---|---|---|
 | 1 | STL and STEP import | The T0 surface mesh is written as a binary STL file in millimeters, and the exact B-rep solid of the same T0 solid (`mrfoundry.cad.make_t0_solid`) as a STEP file. Both are read through `mrfoundry.workflow.import_casting_model` with the reader registry of the app. The imported mesh must be closed, without import warnings, in the expected unit, and match the volume and bounding box: STL within single-precision rounding, STEP within the tessellation deflection `d` (`\|V - V_exact\| <= A d`). |
-| 2 | Distance field maximum = inscribed sphere radius ± ½ voxel | `mrfoundry.workflow.analyze_casting_model` on the default grid; the maximum of the distance field is compared with the closed-form inscribed radius, with the single-precision allowance of the distance field. |
+| 2 | Maximum distance = inscribed sphere radius ± ½ voxel | `mrfoundry.workflow.analyze_casting_model` on the default grid; the maximum distance (the radius of the largest sphere, searched between the voxel centers) is compared with the closed-form radius for the surface mesh, with the single-precision allowance of the distance field. The suite also asks for an error of at most 0.001 voxel, where the search ends. |
 | 3 | Modulus after conversion matches V/A | The whole-casting modulus of the same analysis against V/A of the meshed solid, with the criterion of `packages/mrf-analysis/tests/test_modulus.py`: within 8 % and within one voxel edge, without warnings. |
 | 4 | 4 to 8 voxels across the wall | On the default grid the true thinnest wall and the generator's estimate must both span 4 to 8 voxels, the estimate must lie within its stated uncertainty of the true wall, and there must be no resolution warning. A grid with 3 voxels across the wall must give the resolution warning (rule 11). |
-| 5 | Convergence h vs h/2 | `mrfoundry.analysis.convergence.convergence_study` with the analytic inscribed radius and the volume of the meshed solid as references; the error of both must decrease from h to h/2. Checked on the default path (h = the automatic spacing, default alignment) and with the controlled placement of ADR 0007 (symmetry planes through voxel centers) at h = 5 mm, as in the nightly convergence report. |
+| 5 | Convergence h vs h/2 | `mrfoundry.analysis.convergence.convergence_study` with the inscribed radius and the volume of the meshed solid as references; the error of both must decrease from h to h/2. An error of the radius within 0.001 voxel counts as zero. Checked on the default path (h = the automatic spacing, default alignment) and with the controlled placement of ADR 0007 (symmetry planes through voxel centers) at h = 5 mm, as in the nightly convergence report. |
 | 6 | Analysis time | Wall-clock time of the import and of each analysis stage (grid generation, distance field, modulus) on the default path. M0 sets no limit, so this row is only measured. |
 
 ### Measured rows and margins
@@ -70,8 +70,8 @@ wall of 20 mm.
 Some rows only add measurements to the criteria above. Their status is `measured`, they
 never fail, and they change neither a criterion nor its tolerance:
 
-- **2 EDT max at 5 and 7 voxels across the wall** (T and X junctions): the distance field
-  maximum against the inscribed radius on a grid with the wall thickness over 5 and over 7
+- **2 max distance at 5 and 7 voxels across the wall** (T and X junctions): the maximum
+  distance against the inscribed radius on a grid with the wall thickness over 5 and over 7
   as spacing, with the default alignment (`analyze_casting_model` with that spacing). They
   show whether the criterion 2 result of the default grid (5.6 voxels across the wall)
   holds on a slightly coarser (5) and a finer (7) grid.
@@ -100,40 +100,19 @@ allowance).
 
 The known gaps at the time of writing:
 
-The distance field is the exact distance from the voxel centers to the surface (ADR 0015, issue
-#1067). It never exceeds the inscribed radius of the surface mesh, and its maximum is at most half
-a voxel diagonal below it, on any grid. Criteria 2 and 5 are still stated for this sampled maximum
-against the analytic radius. ADR 0015 restates them for a refined radius between the voxel centers
-against the radius of the surface mesh; issue #1068 implements that and removes the entries that
-name it:
+- Criterion 5 on the default path, sphere and X junction (issue #91, the default grid placement or
+  the scope of the criterion is pending a decision): only the volume counted in whole voxels does
+  not converge. On the sphere its error is small at h by cancellation (0.12 %) and larger at h/2
+  (2.67 %). The default bounding-box alignment keeps the inner wall faces of the X junction off the
+  voxel faces at h and at h/2, so its error stays the same (6.29 %). The modulus does not use this
+  volume.
 
-- Criterion 2, X junction: the center of the inscribed sphere lies on a voxel edge, so the maximum
-  is 0.707 voxel below the radius: outside ±½ voxel, inside half a voxel diagonal (0.866 voxel).
-- Criterion 5 on the default path, plate: 0 % at h, where the mid-plane lies on voxel centers, and
-  7 % (½ voxel) at h/2, where it lies on voxel faces.
-- Criterion 5 with the controlled placement of ADR 0007, cylinder and sphere: the maximum is exact
-  for the triangles on both grids, and the constant difference between the triangles and the round
-  solid is left (0.01 % and 0.11 %). T junction: the center of the inscribed sphere lies on no
-  symmetry plane along y; it is on a voxel center at h and not at h/2.
-
-`tools/convergence_report.py --check` names the last three as pending (`PENDING_MAXIMUM` in the
-tool) and does not fail on them.
-
-- Criterion 5 on the default path, cylinder, sphere and X junction (issue #91, the
-  default grid placement or the scope of the criterion is pending a decision): with the
-  default bounding-box alignment, halving the spacing moves the center of the inscribed
-  sphere off the voxel centers (cylinder, sphere), so the error of the maximum of a single grid
-  does not decrease from h to h/2 (see the module docstring of `mrfoundry.analysis.convergence`),
-  and keeps the inner wall faces of the X junction off the voxel faces, so its volume error stays
-  the same.
-
-Criterion 2 passes on the cylinder and the sphere on the default grid only because of an
-odd voxel count: at the automatic spacing (h = 14.29 mm) the diameter spans 7 voxels, so
-the center of the inscribed sphere is a voxel center, and the maximum is that of the triangles,
-less than 0.01 voxel below the radius. At h/2 with the same alignment the diameter spans 14
-voxels, the center lies on voxel faces (cylinder axis) or a voxel corner (sphere center), and the
-maximum is 0.71 or 0.87 voxel below the radius, outside ±½ voxel. The criterion is met as stated
-(on the default grid), but the pass depends on that parity; issue #91 tracks it with criterion 5.
+The radius has no gap. The distance field has one value per voxel center, and the largest of them is
+up to half a voxel diagonal below the radius of the largest sphere. Since issue #1068 the analysis
+searches between the voxel centers and gives the radius for the surface mesh within 0.001 voxel, on
+any grid and with any placement. The reference is the radius for the surface mesh too (ADR 0015): the
+triangles of the round solids cut into them, so it is 0.01 % (cylinder) and 0.11 % (sphere) smaller
+than that of the ideal solid.
 
 ## Updating the suite
 
