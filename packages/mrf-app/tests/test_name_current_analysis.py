@@ -581,13 +581,17 @@ def test_the_tool_tip_of_the_modulus_names_the_current_analysis(
 
 @pytest.mark.gui
 @pytest.mark.parametrize("edits", [(_old_and_unturned,), (_old_and_unturned, _no_field)])
-def test_the_tool_tip_asks_for_a_new_analysis_without_a_current_one(
+def test_the_tool_tip_asks_once_for_a_new_analysis_without_a_current_one(
     open_window: OpenWindow, make: Make, edits: tuple[Edit, ...]
 ) -> None:
-    assert _modulus_tool_tip(open_window(make(*edits), 0), 0) == [
-        f"Computed with an older modulus method {MODULUS_VERSIONS}; run the analysis again.",
+    window = open_window(make(*edits), 0)
+    assert _modulus_tool_tip(window, 0) == [
+        f"Computed with an older modulus method {MODULUS_VERSIONS}.",
         f"{TRIANGLES_TIP} Run the analysis again.",
     ]
+    window.set_language("pl")
+    lines = _modulus_tool_tip(window, 0)
+    assert ["ruchom analizę ponownie" in line for line in lines] == [False, True]
 
 
 @pytest.mark.gui
@@ -797,3 +801,132 @@ def test_the_window_gives_no_second_notice(open_window: OpenWindow, make: Make) 
     assert "check of the voxel grid" not in info
     # This panel has no notice about the modulus method.
     assert f"{CHECKS_LINE} Run" in window.feeding_zone_panel.warnings_text()
+
+
+def _newer_distance(record: dict[str, Any]) -> None:
+    record["version"] = str(int(ANALYSIS_VERSION) + 1)
+
+
+NEWER_VERSIONS = {
+    "en": (
+        f"distance analysis v{int(ANALYSIS_VERSION) + 1}, this program v{ANALYSIS_VERSION}",
+        f"modulus method v{int(MODULUS_METHOD_VERSION) + 1}, this program "
+        f"v{MODULUS_METHOD_VERSION}",
+    ),
+    "pl": (
+        f"analiza odległości v{int(ANALYSIS_VERSION) + 1}, ten program v{ANALYSIS_VERSION}",
+        f"metoda modułu v{int(MODULUS_METHOD_VERSION) + 1}, ten program v{MODULUS_METHOD_VERSION}",
+    ),
+}
+NEWER_LINE = {
+    "en": "Computed with a newer version of mrFOUNDRY ({}). Update mrFOUNDRY.",
+    "pl": "Obliczono w nowszej wersji mrFOUNDRY ({}). Zaktualizuj mrFOUNDRY.",
+}
+MODULUS_LINE = {"en": "Solidification modulus: ", "pl": "Moduł krzepnięcia: "}
+NEWER_WARNING = {
+    "en": (
+        "• The distance field was stored by a newer version of mrFOUNDRY ({}): the radii of the "
+        "hot spots, the shape factors, the feeding zones, the necks, the feeding routes and the "
+        "padding advice that this program takes from it can be wrong. Update mrFOUNDRY."
+    ),
+    "pl": (
+        "• Pole odległości zapisała nowsza wersja mrFOUNDRY ({}): promienie gorących węzłów, "
+        "współczynniki kształtu, strefy zasilania, przewężenia, drogi zasilania i zalecany "
+        "naddatek technologiczny, które ten program z niego odczytuje, mogą być błędne. "
+        "Zaktualizuj mrFOUNDRY."
+    ),
+}
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize(
+    ("edit", "noted"),
+    [(_newer, (0, 1)), (_newer_distance, (0,)), (_newer_modulus, (1,))],
+)
+@pytest.mark.parametrize("others", [(), (_current,)])
+def test_the_window_says_that_a_newer_version_stored_the_analysis(
+    open_window: OpenWindow,
+    make: Make,
+    edit: Edit,
+    noted: tuple[int, ...],
+    others: tuple[Edit, ...],
+) -> None:
+    current = open_window(make(_current, *others), 0)
+    window = open_window(make(edit, *others), 0)
+    for language, again in (("en", AGAIN), ("pl", "ruchom analizę ponownie")):
+        current.set_language(language)
+        window.set_language(language)
+        info = window.field_panel.info_text().splitlines()
+        lines = [NEWER_LINE[language].format(NEWER_VERSIONS[language][index]) for index in noted]
+        assert [line for line in info if line in lines] == lines
+        # Each notice stands next to the modulus line, as in ``mrf info``.
+        modulus = next(i for i, text in enumerate(info) if text.startswith(MODULUS_LINE[language]))
+        around = {0: info[modulus - 1], 1: info[modulus + 1]}
+        assert [around[index] for index in noted] == lines
+        zones = window.feeding_zone_panel.warnings_text().splitlines()
+        warnings = [
+            NEWER_WARNING[language].format(NEWER_VERSIONS[language][index])
+            for index in noted
+            if index == 0
+        ]
+        assert zones[1 : 1 + len(warnings)] == warnings
+        assert not any(again in line or "is current" in line for line in info + zones)
+        # Everything else reads as for the analysis of this program.
+        assert [line for line in info if line not in lines] == (
+            current.field_panel.info_text().splitlines()
+        )
+        if not warnings:
+            assert zones == current.feeding_zone_panel.warnings_text().splitlines()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("edit", [_newer, _newer_modulus])
+@pytest.mark.parametrize("others", [(), (_current,)])
+def test_the_project_panel_says_that_a_newer_version_computed_the_modulus(
+    open_window: OpenWindow, make: Make, edit: Edit, others: tuple[Edit, ...]
+) -> None:
+    from PySide6.QtCore import Qt
+
+    current = open_window(make(_current, *others), 0)
+    window = open_window(make(edit, *others), 0)
+    for language in ("en", "pl"):
+        current.set_language(language)
+        window.set_language(language)
+        line = NEWER_LINE[language].format(NEWER_VERSIONS[language][1])
+        # No line asks for a new analysis or names the current one, a result of an older method.
+        assert _modulus_tool_tip(window, 0) == [line]
+        assert line in window.field_panel.info_text().splitlines()
+        row, plain = window.project_panel.row_texts(0), current.project_panel.row_texts(0)
+        assert row[3] == f"{plain[3]} ⚠"
+        assert row[:3] == plain[:3]
+        item = window.project_panel.analyses_list.topLevelItem(0)
+        assert item is not None
+        for column in (0, 3):
+            assert item.data(column, Qt.ItemDataRole.AccessibleDescriptionRole) == line
+        assert _modulus_tool_tip(current, 0) == []
+
+
+@pytest.mark.gui
+def test_the_project_panel_leaves_a_newer_distance_analysis_to_the_field_panel(
+    open_window: OpenWindow, make: Make
+) -> None:
+    """The sign is about the modulus, and its method is the one of this program."""
+    window = open_window(make(_newer_distance), 0)
+    assert _modulus_tool_tip(window, 0) == []
+    assert "⚠" not in window.project_panel.row_texts(0)[3]
+
+
+@pytest.mark.gui
+def test_another_notice_next_to_the_newer_modulus_still_names_the_current_analysis(
+    open_window: OpenWindow, make: Make
+) -> None:
+    def newer_and_unturned(record: dict[str, Any]) -> None:
+        _newer_modulus(record)
+        _unturned(record)
+
+    window = open_window(make(newer_and_unturned, _current), 1)
+    assert _modulus_tool_tip(window, 0) == [
+        NEWER_LINE["en"].format(NEWER_VERSIONS["en"][1]),
+        TRIANGLES_TIP,
+        _pointer(window, 1),
+    ]

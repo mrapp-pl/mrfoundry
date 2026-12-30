@@ -1415,6 +1415,8 @@ def attribute_label_arrays(
     The results equal those of separate calls. The samples of the surface, the cut
     surface and the voxels around the samples do not depend on the labels and are found once (once
     per body and once for the whole casting when only some of the arrays divide it).
+
+    The arrays are not checked: a negative label gives a wrong result.
     """
     if deflection_m is None:
         # The meshes made from the surface have no record of its import.
@@ -1649,28 +1651,34 @@ def _label_ranges_around(
     of ``label_arrays``.
 
     The highest is 0 when no voxel around the cell is labeled. The 27 neighbors are visited
-    one after the other, so the memory is a few arrays of the cells (see "Memory").
+    one after the other, so the memory is a few arrays of the cells (see "Memory"). The labels
+    must not be negative.
     """
-    ranges = [
-        (
-            np.zeros(len(cells), dtype=np.int64),
-            np.full(len(cells), np.iinfo(np.int64).max, dtype=np.int64),
-        )
-        for _ in label_arrays
-    ]
-    grid_shape = (int(shape[0]), int(shape[1]), int(shape[2]))
+    strides = np.array([shape[1] * shape[2], shape[2], 1])
+    linear = cells @ strides
+    # Only a cell on the border of the grid has neighbors beyond it.
+    border = np.flatnonzero(np.any((cells == 0) | (cells == shape - 1), axis=1))
     flat = [labels.ravel() for labels in label_arrays]
+    unsigned = [np.dtype(f"u{labels.itemsize}") for labels in flat]
+    highest = [np.zeros(len(cells), dtype=kind) for kind in unsigned]
+    # The lowest label minus one: a 0 wraps to the largest number and so never is the lowest.
+    lowest = [np.full(len(cells), np.iinfo(kind).max, dtype=kind) for kind in unsigned]
     for offset in _NEIGHBOR_OFFSETS:
-        neighbor = cells + offset
-        beyond = np.flatnonzero(np.any((neighbor < 0) | (neighbor >= shape), axis=1))
+        neighbor = linear + offset @ strides
+        at_border = cells[border] + offset
+        beyond = border[np.any((at_border < 0) | (at_border >= shape), axis=1)]
         neighbor[beyond] = 0
-        linear = np.ravel_multi_index((neighbor[:, 0], neighbor[:, 1], neighbor[:, 2]), grid_shape)
-        for labels, (highest, lowest) in zip(flat, ranges, strict=True):
-            label = labels[linear].astype(np.int64)
+        for labels, kind, high, low in zip(flat, unsigned, highest, lowest, strict=True):
+            label = labels[neighbor].astype(kind, copy=False)
             label[beyond] = 0
-            np.maximum(highest, label, out=highest)
-            np.minimum(lowest, label, out=lowest, where=label != 0)
-    return ranges
+            np.maximum(high, label, out=high)
+            label -= 1
+            np.minimum(low, label, out=low)
+    none = np.iinfo(np.int64).max
+    return [
+        (high.astype(np.int64), np.where(high == 0, none, low.astype(np.int64) + 1))
+        for high, low in zip(highest, lowest, strict=True)
+    ]
 
 
 def _nearest_label(

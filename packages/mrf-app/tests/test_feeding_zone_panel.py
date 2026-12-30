@@ -592,6 +592,37 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     assert "The grid at h has warnings: 1." in text
 
 
+def test_a_warning_about_the_estimate_alone_is_listed_for_one_grid(window: MainWindow) -> None:
+    # Issue #3248: a block with a slot, so that 10 mm of metal are left below it. The command lists
+    # the same (test_cli_hot_spots.py).
+    slotted = (
+        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.01)),
+        ((0.0, 0.0, 0.01), (0.047, 0.06, 0.04)),
+        ((0.053, 0.0, 0.01), (0.1, 0.06, 0.04)),
+    )
+
+    def lines(spacing_mm: float) -> tuple[list[str], list[str]]:
+        panel = _zones_of(window, slotted, spacing_mm)
+        _wait_for_job(window, window.check_hot_spot_convergence())
+        text = panel.convergence_text().splitlines()
+        return (
+            [line for line in text if "The metal is only about 10 mm thick at" in line],
+            [line for line in text if line.startswith("The grid at h has warnings")],
+        )
+
+    (place,), counted = lines(2.0)
+    assert "Grid at h:" in place
+    assert "nothing has to be done for the grid" in place
+    assert counted == []
+
+    (coarse, fine), counted = lines(4.0)
+    assert "Grid at h:" in coarse
+    assert "If that place matters, give its thickness" in coarse
+    assert "Grid at h/2:" in fine
+    assert "nothing has to be done for the grid" in fine
+    assert counted == ["The grid at h has warnings: 2."]
+
+
 _GAP_BOXES = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0403, 0.0, 0.0), (0.0803, 0.04, 0.04)))
 """Issue #2950: two separate cubes of 40 mm, 0.3 mm apart."""
 

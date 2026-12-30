@@ -83,10 +83,17 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 """
 
 # Screen only: text may wrap anywhere (``overflow-wrap`` above), so on a narrow screen a fixed
-# label column would squeeze the value column to a few characters. Left out of the print
-# variant because Qt's QTextDocument applies a ``screen`` media rule without its width test,
-# which would change the PDF.
-_SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
+# label column would squeeze the value column to a few characters. Without any width a long value
+# squeezes the labels instead, until they break inside a word. So a label, the only ``<th>`` of its
+# row, keeps the width of its longest usual word, and its value, the only ``<td>``, that of a usual
+# number: the label would take the width from it, until a number breaks between its digits. Longer
+# text, such as a file name, still wraps anywhere and cannot widen the page.
+# Left out of the print variant because Qt's QTextDocument applies a ``screen`` media rule without
+# its width test, which would change the PDF.
+_SCREEN_CSS = (
+    "@media screen and (max-width:40rem){th{width:auto}"
+    "th:only-of-type{min-width:7.5rem}td:only-of-type{min-width:5rem}}\n"
+)
 
 # Browser print only (a browser's own "Print" of the HTML report): a table row or a single warning
 # is not split across pages, and a heading stays on the page of the content after it. A red warning
@@ -1285,15 +1292,16 @@ def _units_note() -> str:
         return (
             "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact "
             "stored SI value (m, m2 or m3) of each converted number is printed in "
-            "parentheses after it. The parameters of the workflow steps, the warnings "
-            "(messages and values) and the grid provenance are stored values and are shown "
-            "in SI, unconverted."
+            "parentheses after it. The parameters of the workflow steps, the values of the "
+            "warnings and the grid provenance are stored values and are shown in SI, "
+            "unconverted. The message of a warning names its own units."
         )
     return (
         "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
         "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
-        "each value. The parameters of the workflow steps, the warnings (messages and "
-        "values) and the grid provenance are stored values and are shown in SI, unconverted."
+        "each value. The parameters of the workflow steps, the values of the warnings and the "
+        "grid provenance are stored values and are shown in SI, unconverted. The message of a "
+        "warning names its own units."
     )
 
 

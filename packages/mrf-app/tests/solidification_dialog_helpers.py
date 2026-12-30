@@ -140,8 +140,8 @@ def notes_of(lines: list[str], language: str) -> list[str]:
             )
             if more:
                 text += (
-                    " Model odlewu zawiera osobne bryły, a nadlew porównano ze wszystkimi razem: "
-                    "odlew, który ten nadlew zasila, mógł zakrzepnąć wcześniej."
+                    " Model odlewu zawiera oddzielne bryły, a nadlew porównano ze wszystkimi "
+                    "razem: odlew, który ten nadlew zasila, mógł zakrzepnąć wcześniej."
                 )
         notes.append(text)
     return notes

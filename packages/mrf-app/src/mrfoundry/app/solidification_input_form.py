@@ -64,6 +64,7 @@ from mrfoundry.app.solidification_input_file import (
 )
 from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry.model_readers import StlReader, UnsupportedFormatError
+from mrfoundry.mesh.material_domain import INTERFACE_AREA_RTOL
 from mrfoundry.solid import OuterConditions, Side, Thermocouple
 from mrfoundry.workflow import BodyRole
 from mrfoundry.workflow.solidification import CASTING_BODY_NAME
@@ -81,6 +82,18 @@ _UP_VECTORS: Final = {
     "+z": (0.0, 0.0, 1.0),
     "-z": (0.0, 0.0, -1.0),
 }
+
+
+def _axis_along(vector: Sequence[float]) -> int | None:
+    """The axis that ``vector`` lies along, or ``None``.
+
+    It allows the same small part across the axis as a run with an open top does.
+    """
+    largest = max(abs(value) for value in vector)
+    along = [
+        axis for axis, value in enumerate(vector) if abs(value) > INTERFACE_AREA_RTOL * largest
+    ]
+    return along[0] if len(along) == 1 else None
 
 
 def empty_content(path: Path) -> SolidificationInputFile:
@@ -492,7 +505,7 @@ class SolidificationInputForm(QWidget):
         notes: dict[_Entry, str] = {}
         for entry, text in self._notes():
             notes.setdefault(entry, text)
-        for entry, text in self._replaced_thickness_notes():
+        for entry, text in (*self._replaced_thickness_notes(), *self._oblique_direction_notes()):
             # Only how the number was read can stand there too, and both are worth to know.
             notes[entry] = f"{text} {notes[entry]}" if entry in notes else text
         for entry in (*self._fixed_entries(), *self._row_entries()):
@@ -642,9 +655,11 @@ class SolidificationInputForm(QWidget):
         if self.sand_sides[0].is_blank:  # no other side is given then, or this is a problem
             yield self.sand_sides[0], needed
         yield from self._no_sand_notes(refused)
-        if self.up.choice == _OTHER and all(entry.value == 0.0 for entry in self.up_vector):
+        # Without an open top a run does not use the direction, so it accepts any.
+        if self._has_open_top() and self._direction() == (0.0, 0.0, 0.0):
             yield self.up_vector[0], self.tr("A run refuses a direction of length 0.")
         yield from self._open_top_notes()
+        yield from self._closed_top_notes()
         yield from self._body_notes()
         for row in self.bodies.rows:
             if row.name.value == CASTING_BODY_NAME:
@@ -664,19 +679,37 @@ class SolidificationInputForm(QWidget):
         tops = [self.open_casting_top, *(row.open_top for row in self.bodies.rows)]
         return any(top.box.isChecked() for top in tops)
 
-    def _upper_side(self) -> Side | None:
-        """The side that is up; ``None`` when the project gives it or it is along no axis."""
+    def _direction(self) -> tuple[float, float, float] | None:
+        """The direction that is up; ``None`` when the project gives it or a number is missing."""
         choice = self.up.choice
         if choice is None:
             return None
-        vector = (
-            [entry.value for entry in self.up_vector] if choice == _OTHER else _UP_VECTORS[choice]
-        )
-        along = [(axis, value) for axis, value in enumerate(vector) if value != 0.0]
-        if len(along) != 1:
+        if choice != _OTHER:
+            return _UP_VECTORS[choice]
+        x, y, z = (entry.value for entry in self.up_vector)
+        return None if x is None or y is None or z is None else (x, y, z)
+
+    def _upper_side(self) -> Side | None:
+        """The side that is up; ``None`` when the project gives it or it is along no axis."""
+        vector = self._direction()
+        axis = None if vector is None else _axis_along(vector)
+        if vector is None or axis is None:
             return None
-        ((axis, value),) = along
-        return None if value is None else _BOX_SIDES[2 * axis + (value > 0.0)]
+        return _BOX_SIDES[2 * axis + (vector[axis] > 0.0)]
+
+    def _oblique_direction_notes(self) -> Iterator[tuple[_Entry, str]]:
+        """That a run with an open top refuses a direction along no axis."""
+        vector = self._direction()
+        if vector is None or not any(vector) or not self._has_open_top():
+            return
+        if _axis_along(vector) is None:
+            yield (
+                self.up_vector[0],
+                self.tr(
+                    "With an open top, a run refuses a direction that lies along no axis. Turn the "
+                    "model first, or choose an axis."
+                ),
+            )
 
     def _no_sand_notes(self, refused: str) -> Iterator[tuple[_Entry, str]]:
         """Where a run refuses a sand thickness of 0."""
@@ -767,6 +800,37 @@ class SolidificationInputForm(QWidget):
         for entry in (self.mold_above, self.open_metal.kind, self.sides[Side.OUTSIDE].kind):
             if not entry.is_blank:
                 yield entry, self.tr("A run refuses this value, because nothing has an open top.")
+
+    def _closed_top_notes(self) -> Iterator[tuple[_Entry, str]]:
+        """Where a run refuses a plane of symmetry, because it would close an open top."""
+        height = self.mold_above.value
+        if height is None or height < 0.0 or not self._has_open_top():
+            return
+        upper = self._upper_side()
+        for side in _BOX_SIDES if upper is None else (upper,):
+            kind = self.sides[side].kind
+            if kind.choice != SYMMETRY_PLANE:
+                continue
+            if upper is None:
+                yield (
+                    kind,
+                    self.tr(
+                        "If the open top points to this side, a run refuses a plane of symmetry "
+                        "here, because with the mold height given above it the plane would close "
+                        "the open top. Choose the condition of the upper surface of the mold then, "
+                        "for example heat transfer to the environment."
+                    ),
+                )
+            else:
+                yield (
+                    kind,
+                    self.tr(
+                        "A run refuses a plane of symmetry here, because the open top points to "
+                        "this side and with the mold height given above it the plane would close "
+                        "it. Choose the condition of the upper surface of the mold, for example "
+                        "heat transfer to the environment."
+                    ),
+                )
 
     def _body_notes(self) -> Iterator[tuple[_Entry, str]]:
         for row in self.bodies.rows:

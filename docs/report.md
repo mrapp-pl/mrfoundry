@@ -48,10 +48,11 @@ SI value is. It also says what is missing:
 > project and are therefore not in this report.
 
 It also names the three places that show stored values in SI, unconverted: the
-parameters of the workflow steps, the warnings (their messages and values) and the grid
-provenance. So a value can appear twice in different units, for example a given thinnest wall as
-`20 mm` in the analysis table and as `given_thinnest_wall_m=0.02 m` in the `analysis` workflow
-step.
+parameters of the workflow steps, the values of the warnings and the grid provenance. So a value
+can appear twice in different units, for example a given thinnest wall as `20 mm` in the analysis
+table and as `given_thinnest_wall_m=0.02 m` in the `analysis` workflow step. The message of a
+warning, also one in the grid provenance, names its own units: millimeters, cm2 and cm3; one that
+an earlier version stored can be in m and m3.
 
 ### Project
 
@@ -139,8 +140,8 @@ One block per stored analysis, numbered in storage order. With no analysis the r
 the model hash differs.
 
 **Warnings.** Either a green "No warnings." or a red-framed box "Warnings (n)". Every warning
-shows its machine-readable code (for example `out_of_range`), its message (lengths in mm and
-volumes in cm3; in m and m3 when an earlier version stored it) and, in small print,
+shows its machine-readable code (for example `out_of_range`), its message (in mm, cm2 and
+cm3; one that an earlier version stored can be in m and m3) and, in small print,
 the values it refers to **as stored, in SI units and not converted**: the quantity name, the
 value and the valid range as `[low, high]` (`-inf` / `+inf` for an open end). Example from the
 same block analyzed at a coarse 30 mm spacing:
@@ -205,7 +206,7 @@ generator name and version, the shape, spacing and origin, the number of inside 
 SHA-256 of the voxel mask, the requested spacing, how the thinnest wall was estimated (every
 grid pass with its fill check), the voxels required across the wall, the voxel spacing that the
 thin-section warning proposes and whether it was confirmed (`null` without a proposal), and the
-grid warnings.
+grid warnings, whose messages name their own units.
 Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from the suffix of
 its key, or none for a count or a ratio; a number under a key without a known unit is shown
 without one. It is there for checking and reproducing a result, not for reading line by line.
@@ -344,6 +345,7 @@ page = render_solidification_page(
     project_name="Block",
     build_commit=build_commit,
     app_version=app_version,
+    model_source_file="Block no. 1.stl",  # its name before the import; None: not known
     model_unit_assumed=False,
     model_volume_m3=prepared.model_volume_m3,  # of the PreparedSolidification; None: not known
 )
@@ -360,7 +362,12 @@ page = render_solidification_page(
   volume of the model and the difference in percent, the highest temperature of each thermocouple
   and the one at the end of the run, the size of the models of the other bodies, the inputs and the
   values of the materials with their sources, the grid, the time step, the assumptions of the model,
-  the model file with its SHA-256 and length unit, and the build.
+  the model file with its original name, SHA-256 and length unit, and the build.
+- The path of the model file is the one inside the project, where the name can differ from that of
+  the imported file. A run does not record the original name, so the caller passes it; without it
+  the page says that it is not known. The solidification job of the app takes it from the import
+  step of the project with the same path and SHA-256, and passes none when there is no such step or
+  when several give different names.
 - The output times are running text, also for a PDF. There the exact value follows a time only when
   the time shown is rounded.
 - Nothing is simulated again. A run does not record the volume of the casting model, so the caller

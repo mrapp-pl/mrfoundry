@@ -309,6 +309,7 @@ from mrfoundry.mesh.near_bodies import (
     narrowest_gap_mm,
     near_bodies,
     near_bodies_warning,
+    only_diagonal_too_long,
 )
 from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
@@ -1806,6 +1807,7 @@ def generate_voxel_grid(
             alignment,
             padding_voxels=padding_voxels,
             max_cells=max_cells,
+            diagonal=only_diagonal_too_long(near, grid.spacing_m),
         ),
     )
     if near_warning is not None:

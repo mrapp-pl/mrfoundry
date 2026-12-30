@@ -17,7 +17,9 @@ there becomes the input file here and drops the estimate, unless another project
 the form was: no project is calculated with the inputs of another one by accident. While the form
 has unsaved changes of the input file, also when a link leads to it, nothing starts: a job reads the
 file and would miss them. An estimate that is already shown stays. While a job runs, the form is
-blocked: it shows its inputs, but nothing can be changed or saved. It closes with this window, after
+blocked: it shows its inputs, but nothing can be changed or saved. When a job starts and when it has
+ended, a form of the input file without unsaved changes takes the inputs that the job uses, because
+another program can have changed the file since it was opened. It closes with this window, after
 a question about unsaved inputs. The owner calls :meth:`SolidificationDialog.close_input_form`
 before it closes itself, because Qt asks no child window then. That also asks about the sheet.
 
@@ -46,8 +48,12 @@ job read and not with what the main window held then: another program can have c
 that the sheet shows. So the outcome has it, and it can be saved as long as the window shows the
 result; the message says that it cannot be made later. The window asks about an unsaved sheet only
 when the results file of its run was not written: the sheet is then all that is left of the run. It
-asks before the result goes for something that the user does here, and before the owner closes, but
-not when only this window closes, which keeps the result.
+asks before the result goes for something that the user does here, but not when only this window
+closes, which keeps the result. :meth:`SolidificationDialog.set_state` cannot ask: the other project
+or profile is there by then. So the owner calls :meth:`SolidificationDialog.may_drop_result`
+or :meth:`SolidificationDialog.may_take_profile` before it goes on, and
+:meth:`SolidificationDialog.close_input_form` before it closes. File > Save as needs no question:
+the result stays (:meth:`SolidificationDialog.project_saved_as`).
 
 **The number of threads** comes from the owner and is read when a job starts. The estimated duration
 is measured with it, so another number since the estimate drops the estimate, too: the run always
@@ -93,10 +99,12 @@ from mrfoundry.app.file_suffix import file_stem, file_suffix
 from mrfoundry.app.input_file_replacement import is_same_file
 from mrfoundry.app.number_text import C_DECIMAL_POINT
 from mrfoundry.app.path_checks import path_is_dir, path_is_file
+from mrfoundry.app.report_export import ProjectReplacedError
 from mrfoundry.app.side_panel import SelectableLabel
 from mrfoundry.app.solidification_dialog_texts import (
     error_detail,
     error_message,
+    is_about_old_place,
     outcome_lines,
     preview_lines,
     run_stage_text,
@@ -165,6 +173,15 @@ class SolidificationDialog(QWidget):
     """An estimate or a run has ended, after :attr:`busy_changed`; whether it gave a result."""
     results_requested = Signal(object)
     """The user wants to see the results file with this :class:`~pathlib.Path`."""
+    project_read = Signal(object)
+    """An estimate has read the project file, which holds the casting model of the open project.
+
+    Sent before :attr:`busy_changed` with the :class:`~mrfoundry.project.LoadedProject` that was
+    read, without its files."""
+    project_refused = Signal(object)
+    """A job found that the project file is gone or holds another casting model than the open one.
+
+    Sent before :attr:`busy_changed` with the error."""
     _progress_reported = Signal(object)
     """The progress of the run, sent from the thread of the worker."""
 
@@ -357,8 +374,13 @@ class SolidificationDialog(QWidget):
         """Take over the state of the main window; ignored while a job of this window runs.
 
         Another project drops the input file and the results file: they belong to the one before.
-        The new file of File > Save as counts as another project too, and so does a new project
-        that was written over the file of the one before.
+        The new file of File > Save as counts as another project too, but keeps the result when the
+        owner has called :meth:`project_saved_as` before. A new project that was written over the
+        file of the one before is another project as well.
+
+        A result that belongs to another project or profile goes without a question. The owner asks
+        before what the user does there (:meth:`may_drop_result`, :meth:`may_take_profile`), but not
+        when another program has made the project file anew or stored another profile.
 
         Args:
             project: the file of the open project.
@@ -389,6 +411,32 @@ class SolidificationDialog(QWidget):
         self._drop_estimate_of_other_threads(self._threads().threads)
         self._update()
 
+    def project_saved_as(self, project: Path, saved: LoadedProject) -> None:
+        """Keep the result when File > Save as has written the open project to ``project``.
+
+        The casting model is the same, so the result still belongs to it. Everything else goes as
+        with another project (:meth:`set_state`, which the owner calls next). When the save took
+        over another mold top or alloy from the old file, the window says that the result is older.
+
+        Args:
+            project: the new file, which is now the open project.
+            saved: its content.
+        """
+        if self.is_busy or not self._has_result:
+            return
+        self._project = project
+        self._files_project = (project, saved.project.created_at)
+        self._inputs = self._results = None
+        self._forget_estimate()  # it read the old file
+        self._take_saved_project(saved)
+
+    @property
+    def _has_result(self) -> bool:
+        """Whether the last run left something, if only a file that may be there."""
+        return (
+            self._outcome is not None or self._written is not None or self._unsure_file is not None
+        )
+
     def _take_saved_project(self, saved: LoadedProject | None) -> None:
         """Drop what does not hold for the project as just read or written; a result stays."""
         before, self._saved = self._saved, saved
@@ -400,9 +448,14 @@ class SolidificationDialog(QWidget):
                 self._preview = None
                 self._estimate_is_old = True
         casting = None if saved is None else simulated_casting(saved)
-        if self._outcome is not None or self._written is not None or self._unsure_file is not None:
+        if self._has_result:
             self._result_is_old = casting != self._calculated
-        elif before is None or casting != simulated_casting(before):
+        elif (
+            before is None
+            or casting != simulated_casting(before)
+            # The main window has just read or written the file, with its own casting model.
+            or isinstance(self._error, (ProjectMissingError, ProjectReplacedError))
+        ):
             self._clear_result()  # an error can be about what was changed
 
     def _drop_estimate_of_other_threads(self, threads: int) -> None:
@@ -418,11 +471,14 @@ class SolidificationDialog(QWidget):
 
     def _forget_results(self) -> None:
         """Drop the estimate and the result: they belong to other files."""
+        self._forget_estimate()
+        self._clear_result()
+
+    def _forget_estimate(self) -> None:
         self._preview = None
         self._estimate_is_old = False
         self._threads_changed = False
         self._inputs_changed = False
-        self._clear_result()
 
     def _clear_result(self) -> None:
         self._outcome = None
@@ -543,6 +599,7 @@ class SolidificationDialog(QWidget):
             if (
                 not is_of_before
                 and not is_kept
+                and self._form_project == self._files_project  # else there is nothing to ask
                 and self._may_drop_sheet()
                 and self._form_project == self._files_project  # after the question, as above
             ):
@@ -552,7 +609,7 @@ class SolidificationDialog(QWidget):
         if self._preview is not None:
             self._preview = None
             self._inputs_changed = True
-        if self._outcome is not None or self._written is not None or self._unsure_file is not None:
+        if self._has_result:
             self._result_has_old_inputs = _file_hash(path) != self._calculated_inputs
         else:
             self._clear_result()  # an error can be about what was changed
@@ -622,7 +679,8 @@ class SolidificationDialog(QWidget):
         """Ask for the results file; return whether one was chosen.
 
         The system dialog does not ask about a file that exists: :meth:`start` does, when it is
-        known what is there and with the suffix that is added here.
+        known what is there and with the suffix that is added here. Another file drops an error
+        about the place of the one before, unless it is in the same folder and that is the reason.
         """
         project = self._project
         suggested = self._results
@@ -637,8 +695,15 @@ class SolidificationDialog(QWidget):
         )
         if not name or self.is_busy or project != self._project:  # as in choose_inputs
             return False
-        path = Path(name)
+        path, before = Path(name), self._results
         self._results = path if file_suffix(path) else path.with_name(path.name + RESULTS_SUFFIX)
+        if (
+            self._error is not None
+            and self._run_estimate is not None  # else it is the error of an estimate
+            and before is not None
+            and is_about_old_place(self._error, before, self._results)
+        ):
+            self._clear_result()
         self._update()
         return True
 
@@ -659,6 +724,7 @@ class SolidificationDialog(QWidget):
             self._profile,
             self._public_materials,
             threads=self._threads_of_job(),
+            held=self._saved,
         )
         self._begin(solidification_preview_job(request))
         return True
@@ -693,14 +759,7 @@ class SolidificationDialog(QWidget):
         self._clear_result()
         self._run_estimate = self._preview.estimate
         self._calculated = self._preview.casting  # the run refuses a file with another one
-        self._calculated_inputs = next(
-            (
-                content_hash
-                for path, content_hash in self._preview.estimate.hashes
-                if path == self._inputs
-            ),
-            None,
-        )
+        self._calculated_inputs = self._estimated_inputs_hash(self._preview)
         self._begin(
             solidification_run_job(
                 self._preview.estimate,
@@ -711,6 +770,31 @@ class SolidificationDialog(QWidget):
             )
         )
         return True
+
+    def _estimated_inputs_hash(self, preview: SolidificationPreview) -> str | None:
+        """The hash of the input file that ``preview`` was made from."""
+        hashes = preview.estimate.hashes
+        return next((content for path, content in hashes if path == self._inputs), None)
+
+    def _update_open_form(self) -> None:
+        """Let an open form of the input file show the inputs of the estimate, else of the file.
+
+        Another program can have changed the file since the form read it. Not while the form is
+        blocked: it could then lose the field that gets the focus back.
+        """
+        form, inputs = self._input_form, self._inputs
+        if form is None or form.isHidden() or form.path is None or inputs is None:
+            return
+        # The second check also finds a file that is gone.
+        if not is_same_file(form.path, inputs) and (
+            os.path.realpath(form.path) != os.path.realpath(inputs)
+        ):
+            return
+        used = None if self._preview is None else self._estimated_inputs_hash(self._preview)
+        if self._preview is None or used is None:
+            form.follow_file()
+        else:
+            form.show_used(self._preview.given, used)
 
     def _threads_of_job(self) -> int:
         """The threads of a job that starts now, with a warning in the log for a reduced number."""
@@ -739,6 +823,7 @@ class SolidificationDialog(QWidget):
         return answer == QMessageBox.StandardButton.Yes
 
     def _begin(self, job: ChildJob[SolidificationPreview] | SolidificationRunJob) -> None:
+        self._update_open_form()
         worker = JobWorker(job)
         # Bound methods of the window: the signals come from the worker thread and are queued.
         worker.stage_changed.connect(self._on_stage)
@@ -841,6 +926,11 @@ class SolidificationDialog(QWidget):
         if not self.isActiveWindow():
             QApplication.alert(self, 0)
         self._update()
+        self._update_open_form()
+        if isinstance(received, SolidificationPreview):
+            self.project_read.emit(received.project)
+        elif isinstance(received, (ProjectMissingError, ProjectReplacedError)):
+            self.project_refused.emit(received)
         self.busy_changed.emit()
         self.job_ended.emit(isinstance(received, (SolidificationPreview, SolidificationOutcome)))
 
@@ -853,7 +943,7 @@ class SolidificationDialog(QWidget):
             self._unsure_file = self._results
             if self._results is not None and _is_file(self._results):
                 self._written = self._results  # so that the user can look at it
-        if isinstance(error, (InputsChangedError, ProjectMissingError)):
+        if isinstance(error, (InputsChangedError, ProjectMissingError, ProjectReplacedError)):
             self._preview = None
 
     def _request_results(self) -> None:
@@ -959,6 +1049,32 @@ class SolidificationDialog(QWidget):
         )
         return answer == QMessageBox.StandardButton.Yes
 
+    def may_drop_result(self) -> bool:
+        """Whether the owner can go on with what drops the result, as another project does.
+
+        Asks when the sheet is all that is left of the run, with this window in front, so that the
+        user sees what the question is about and can save the sheet after No. After Yes a window
+        that was closed or minimized is so again. The result itself stays until :meth:`set_state`.
+        """
+        if not self._sheet_is_all_that_is_left():
+            return True
+        was_closed, was_minimized = self.isHidden(), self.isMinimized()
+        _bring_to_front(self)
+        if not self._may_drop_sheet():
+            return False
+        if was_closed:
+            self.hide()
+        elif was_minimized:
+            self.showMinimized()
+        return True
+
+    def may_take_profile(self, profile: Path | None) -> bool:
+        """Whether ``profile`` can become that of the program; asks as :meth:`may_drop_result`.
+
+        There is nothing to ask when this window keeps its profile, and so its result.
+        """
+        return self._profile_chosen or profile == self._profile or self.may_drop_result()
+
     # -- closing -----------------------------------------------------------------------
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -1026,6 +1142,7 @@ class SolidificationDialog(QWidget):
                     unsure_file=self._unsure_file,
                     public_materials=self._public_materials,
                     profile=self._profile,
+                    holds_analyses=self._saved is not None and bool(self._saved.project.analyses),
                 )
             )
         elif self._was_canceled:

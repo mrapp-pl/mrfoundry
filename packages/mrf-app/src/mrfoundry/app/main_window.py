@@ -705,8 +705,8 @@ class MainWindow(QMainWindow):
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
             self.tr(
-                "Choose how many processor threads the distance field and the solidification "
-                "simulation use"
+                "Choose how many processor threads the distance field, the narrow gap checks and "
+                "the solidification simulation use"
             )
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
@@ -1148,8 +1148,12 @@ class MainWindow(QMainWindow):
         ``False`` when the user cancels or the save cannot start. When the file holds another
         casting model, the save is File > Save as; cancelling its file dialog cancels here too.
 
-        Unsaved gating inputs, which are in no project, are offered for saving before that.
+        Unsaved gating inputs, which are in no project, are offered for saving before that. The
+        first question is about the sheet of a simulation whose results file was not written: a user
+        who goes back to save it must not have saved or discarded anything yet.
         """
+        if not main_window_solidification.may_drop_result(self):
+            return False
         if not self.gating_input_panel.maybe_save_changes():
             return False
         self.parting_plane_panel.commit_pending_input()
@@ -1853,9 +1857,9 @@ class MainWindow(QMainWindow):
 
         Without a job, unsaved changes of the project (or earlier analyses that its file may
         lack) are offered for saving first. When the user saves, the window closes once the save
-        has succeeded; when it fails, the window stays open. Unsaved gating inputs and those of
-        the solidification simulation are asked about last, so that closing again after the save
-        does not ask twice.
+        has succeeded; when it fails, the window stays open. Unsaved gating inputs, the sheet of a
+        solidification simulation whose results file was not written, and unsaved inputs of the
+        simulation are asked about last, so that closing again after the save does not ask twice.
 
         The windows of the solidification simulation are children of this one. Qt does not ask
         them when their parent closes, so a job of theirs is asked about here.

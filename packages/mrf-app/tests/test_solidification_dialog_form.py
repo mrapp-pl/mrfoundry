@@ -48,6 +48,20 @@ _RESULT_IS_OLDER = {
     "en": "The input file was changed after this simulation.",
     "pl": "Plik danych został zmieniony po tej symulacji.",
 }
+_SPACING_AFTER_MM = "11"
+"""FICTITIOUS. The voxel size that another program writes to the input file."""
+_CHANGED_AGAIN = {
+    "en": "Another program changed in.toml after it was read here.",
+    "pl": "Inny program zmienił plik in.toml po tym, jak został tu odczytany.",
+}
+_CHANGED_AND_UNREADABLE = {
+    "en": "Another program changed in.toml, and the file cannot be read now.",
+    "pl": "Inny program zmienił plik in.toml i tego pliku nie można teraz odczytać.",
+}
+_FROM_BEFORE = {
+    "en": "The form shows the inputs from before that change.",
+    "pl": "Formularz pokazuje dane sprzed tej zmiany.",
+}
 _BLOCKED = {"en": "The simulation is calculating.", "pl": "Trwają obliczenia symulacji."}
 _UNREADABLE = {
     "en": "in.toml cannot be read, so the form does not show it.",
@@ -581,6 +595,260 @@ def test_a_file_changed_outside_waits_for_a_decision_in_the_form(
 
     assert form.is_modified  # its inputs are in no file
     assert _refuses(dialog, language)
+
+
+# -- a file that another program changes while the form is open -----------------------------------
+
+
+def _change_outside(bench: Any, before: str = "0.0125", after: str = "0.011") -> None:
+    text = bench.inputs.read_text("utf-8")
+    assert before in text
+    bench.write(text.replace(before, after))
+
+
+def _link(bench: Any, way: str) -> Path:
+    """Another path of the input file, in another folder for ``symbolic link``."""
+    if way == "path":
+        return Path(bench.folder / ".." / bench.folder.name / bench.inputs.name)
+    other = Path(bench.folder.parent / "elsewhere" / "link.toml")
+    other.parent.mkdir()
+    for name in ("riser.stl", "chill.stl"):
+        shutil.copy(bench.folder / name, other.parent / name)
+    try:
+        other.symlink_to(bench.inputs)
+    except OSError as error:  # Windows asks for a right that not every user has
+        pytest.skip(f"no symbolic links here: {error}")
+    return other
+
+
+def test_an_open_form_shows_the_inputs_of_the_estimate_and_of_the_run(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+) -> None:
+    form = _edit(dialog, bench)
+    spacing = form.form.spacing.edit
+    assert spacing.text() == _SPACING_MM[language]
+    _change_outside(bench)
+
+    _hold(qapp, dialog, bench, monkeypatch)
+
+    assert spacing.text() == _SPACING_AFTER_MM
+    assert spacing.isReadOnly()
+    bench.let_go()
+    _end(qapp, dialog)
+    assert dialog._preview is not None
+    assert dialog._preview.given.spacing_m == 0.011
+    assert spacing.text() == _SPACING_AFTER_MM
+    assert not spacing.isReadOnly()
+    assert not form.is_modified
+    assert dialog.can_start
+
+    dialog._results = bench.results
+    dialog.start_button.click()
+    _end(qapp, dialog)
+
+    assert dialog._outcome is not None
+    assert spacing.text() == _SPACING_AFTER_MM
+    assert "in.toml" not in form.status_label.text()
+    assert form.save()  # no question: the form knows the file as it is now
+    assert (answers.questions, answers.messages) == ([], [])
+
+
+def test_a_change_during_the_estimate_is_named_and_not_shown(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+) -> None:
+    form = _edit(dialog, bench)
+    _change_outside(bench)
+    _hold(qapp, dialog, bench, monkeypatch)  # it has read the file
+    _change_outside(bench, "0.011", "0.01")
+
+    bench.let_go()
+    _end(qapp, dialog)
+
+    assert dialog._preview is not None
+    assert dialog._preview.given.spacing_m == 0.011
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert _FROM_BEFORE[language] in form.status_label.text()
+    assert not form.is_modified
+    form.form.spacing.edit.setText("9")
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert _FROM_BEFORE[language] not in form.status_label.text()
+    form.form.spacing.edit.setText(_SPACING_AFTER_MM)
+    content = bench.inputs.read_bytes()
+    assert not form.save()  # the question at a save stays, and its default is Cancel
+    assert len(answers.messages) == 1
+    assert bench.inputs.read_bytes() == content
+
+
+def test_a_run_refused_for_a_changed_file_shows_the_new_inputs(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    _estimate(qapp, dialog)
+    _change_outside(bench)
+    dialog._results = bench.results
+
+    dialog.start_button.click()
+    assert form.form.spacing.edit.text() == _SPACING_MM[language]  # those of the estimate
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    _end(qapp, dialog)
+
+    assert not dialog.can_start  # an estimate has to come first
+    assert dialog._outcome is None
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _CHANGED_AGAIN[language] not in form.status_label.text()
+
+
+@pytest.mark.parametrize("damage", ["not valid", "gone"])
+def test_a_changed_file_that_cannot_be_read_is_named_in_the_form(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    language: str,
+    damage: str,
+) -> None:
+    form = _edit(dialog, bench)
+    content = bench.inputs.read_text("utf-8")
+    if damage == "gone":
+        bench.inputs.unlink()
+    else:
+        bench.write("spacing_m = 'wide'\n")
+
+    dialog.estimate_button.click()
+    assert _CHANGED_AND_UNREADABLE[language] in form.status_label.text()
+    _end(qapp, dialog)
+
+    assert _CHANGED_AND_UNREADABLE[language] in form.status_label.text()
+    assert form.form.spacing.edit.text() == _SPACING_MM[language]
+    assert not form.is_modified
+    bench.write(content)  # repaired
+    _estimate(qapp, dialog)
+    assert _CHANGED_AND_UNREADABLE[language] not in form.status_label.text()
+    assert (answers.questions, answers.messages) == ([], [])
+
+
+@pytest.mark.parametrize("way", ["path", "symbolic link"])
+def test_a_change_is_shown_when_the_file_was_chosen_in_another_way(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str, way: str
+) -> None:
+    form = _edit(dialog, bench)
+    dialog.set_inputs(_link(bench, way))
+    _change_outside(bench)
+
+    _estimate(qapp, dialog)
+
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert form.path == bench.inputs
+    assert not form.is_modified
+    # The files of the bodies are still those beside the file that the form names.
+    assert [row.file.path for row in form.form.bodies.rows] == [
+        bench.folder / "riser.stl",
+        bench.folder / "chill.stl",
+    ]
+
+
+def test_a_link_to_a_file_changed_during_the_estimate_shows_what_was_used(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+) -> None:
+    form = _edit(dialog, bench)
+    dialog.set_inputs(_link(bench, "symbolic link"))
+    _change_outside(bench)
+    _hold(qapp, dialog, bench, monkeypatch)
+    _change_outside(bench, "0.011", "0.01")
+
+    bench.let_go()
+    _end(qapp, dialog)
+
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert form.path == bench.inputs
+
+
+def test_inputs_read_through_a_link_keep_the_body_files_of_the_form(
+    dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    """The form has not seen the content that the job read, and the file is a newer one again."""
+    form = _edit(dialog, bench)
+    link = _link(bench, "symbolic link")
+    bodies = [row.file.path for row in form.form.bodies.rows]
+    _change_outside(bench)
+    used, sha256 = read_solidification_input_file(link), solidification_job._file_hash(link)
+    assert sha256 is not None
+    assert [body.path for body in used.bodies] != bodies
+    _change_outside(bench, "0.011", "0.01")
+
+    form.show_used(used, sha256)
+
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert [row.file.path for row in form.form.bodies.rows] == bodies
+
+
+def test_a_new_comment_in_the_file_leaves_the_form_where_it_is(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, answers: _Answers
+) -> None:
+    form = _edit(dialog, bench)
+    bar = form.scroll_area.verticalScrollBar()
+    qapp.processEvents()
+    bar.setValue(bar.maximum())
+    place = bar.value()
+    assert place > 0
+    bench.write("# FICTITIOUS\n" + bench.inputs.read_text("utf-8"))
+
+    _estimate(qapp, dialog)
+
+    assert bar.value() == place
+    assert not form.save()  # the comment would be lost
+    ((_title, text),) = answers.messages
+    assert "Another program" not in text
+    assert "Inny program" not in text
+
+
+def test_a_form_of_another_file_does_not_change(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    dialog.set_inputs(Path(shutil.copy(bench.inputs, bench.folder / "other.toml")))
+    _change_outside(bench)
+    status = form.status_label.text()
+
+    _estimate(qapp, dialog)
+
+    assert form.path == bench.inputs
+    assert form.form.spacing.edit.text() == _SPACING_MM[language]
+    assert form.status_label.text() == status
+
+
+def test_unsaved_changes_stay_when_the_file_was_changed_too(
+    dialog: SolidificationDialog, bench: Any, answers: _Answers, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    form.form.spacing.edit.setText("10")
+    _change_outside(bench)
+
+    assert _refuses(dialog, language)
+    form.follow_file()
+    form.show_used(read_solidification_input_file(bench.inputs), "FICTITIOUS")
+
+    assert form.form.spacing.edit.text() == "10"
+    assert not form.save()  # asks first, and the default is Cancel
+    assert len(answers.messages) == 1
+    assert form.form.spacing.edit.text() == "10"
 
 
 # -- during a job --------------------------------------------------------------------------------
