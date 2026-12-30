@@ -92,3 +92,7 @@ Two results to look at:
 2. **Wall estimate of the neck (step 6).** The warning about the unreliable estimate says 3.62 mm instead of
    32.7 mm. The casting has no wall of 3.6 mm. `fix/wall-at-the-end-of-a-taper` alone (25f2f7c6) gives the same.
    The result line says "not determined" in both cases.
+
+## Full suite
+
+Still running on the end state; the result will be added here.
