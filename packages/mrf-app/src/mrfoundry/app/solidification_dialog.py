@@ -17,7 +17,9 @@ there becomes the input file here and drops the estimate, unless another project
 the form was: no project is calculated with the inputs of another one by accident. While the form
 has unsaved changes of the input file, also when a link leads to it, nothing starts: a job reads the
 file and would miss them. An estimate that is already shown stays. While a job runs, the form is
-blocked: it shows its inputs, but nothing can be changed or saved. It closes with this window, after
+blocked: it shows its inputs, but nothing can be changed or saved. When a job starts and when it has
+ended, a form of the input file without unsaved changes takes the inputs that the job uses, because
+another program can have changed the file since it was opened. It closes with this window, after
 a question about unsaved inputs. The owner calls :meth:`SolidificationDialog.close_input_form`
 before it closes itself, because Qt asks no child window then. That also asks about the sheet.
 
@@ -741,14 +743,7 @@ class SolidificationDialog(QWidget):
         self._clear_result()
         self._run_estimate = self._preview.estimate
         self._calculated = self._preview.casting  # the run refuses a file with another one
-        self._calculated_inputs = next(
-            (
-                content_hash
-                for path, content_hash in self._preview.estimate.hashes
-                if path == self._inputs
-            ),
-            None,
-        )
+        self._calculated_inputs = self._estimated_inputs_hash(self._preview)
         self._begin(
             solidification_run_job(
                 self._preview.estimate,
@@ -759,6 +754,31 @@ class SolidificationDialog(QWidget):
             )
         )
         return True
+
+    def _estimated_inputs_hash(self, preview: SolidificationPreview) -> str | None:
+        """The hash of the input file that ``preview`` was made from."""
+        hashes = preview.estimate.hashes
+        return next((content for path, content in hashes if path == self._inputs), None)
+
+    def _update_open_form(self) -> None:
+        """Let an open form of the input file show the inputs of the estimate, else of the file.
+
+        Another program can have changed the file since the form read it. Not while the form is
+        blocked: it could then lose the field that gets the focus back.
+        """
+        form, inputs = self._input_form, self._inputs
+        if form is None or form.isHidden() or form.path is None or inputs is None:
+            return
+        # The second check also finds a file that is gone.
+        if not is_same_file(form.path, inputs) and (
+            os.path.realpath(form.path) != os.path.realpath(inputs)
+        ):
+            return
+        used = None if self._preview is None else self._estimated_inputs_hash(self._preview)
+        if self._preview is None or used is None:
+            form.follow_file()
+        else:
+            form.show_used(self._preview.given, used)
 
     def _threads_of_job(self) -> int:
         """The threads of a job that starts now, with a warning in the log for a reduced number."""
@@ -787,6 +807,7 @@ class SolidificationDialog(QWidget):
         return answer == QMessageBox.StandardButton.Yes
 
     def _begin(self, job: ChildJob[SolidificationPreview] | SolidificationRunJob) -> None:
+        self._update_open_form()
         worker = JobWorker(job)
         # Bound methods of the window: the signals come from the worker thread and are queued.
         worker.stage_changed.connect(self._on_stage)
@@ -889,6 +910,7 @@ class SolidificationDialog(QWidget):
         if not self.isActiveWindow():
             QApplication.alert(self, 0)
         self._update()
+        self._update_open_form()
         self.busy_changed.emit()
         self.job_ended.emit(isinstance(received, (SolidificationPreview, SolidificationOutcome)))
 
