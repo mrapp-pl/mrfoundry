@@ -378,10 +378,10 @@ failed" and "Analysis could not be stored".
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
 processor cores, the memory and the OpenCL devices of the computer, and asks for a number of
 threads: "All available threads" (the default) or "Number of threads:" with a whole number from 1
-to the number available. The distance field of the analysis and the solidification simulation run on
-that many threads; fewer leave more of the processor to other programs, and the results are the same
-([Threads](user/computer-resources.md#threads)). OK keeps the choice, also for the next start of
-the app; Cancel changes nothing.
+to the number available. The distance field, the narrow gap checks of the analysis and the
+solidification simulation run on that many threads; fewer leave more of the processor to other
+programs, and the results are the same ([Threads](user/computer-resources.md#threads)). OK keeps the
+choice, also for the next start of the app; Cancel changes nothing.
 
 **Analysis > Analyze**, **Check convergence (h/2)** and the estimate and the run of the
 [solidification simulation](#solidification-simulation) read the number when they start. If it
@@ -705,9 +705,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
   `mrf analyze`). Without a given thickness, it reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
-  solid or closes a gap between two parts of it, because then no reliable figure exists, and
-  "not found" when no voxel center lies inside the solid, because the voxels are too large. The
-  uncertainty is rounded to one or two significant digits and the value to the same decimal place.
+  solid or closes a gap between two parts of it, because then no reliable figure exists, "not
+  determined (separate bodies nearly touch)" when the warnings name only a narrow gap
+  between two bodies, and "not found" when no voxel center lies inside the solid, because the
+  voxels are too large. The uncertainty is rounded to one or two significant digits and the value to the same
+  decimal place.
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
   minimum trigger a warning.
@@ -715,6 +717,17 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   surface. It can be up to half a voxel diagonal below the radius of the largest inscribed sphere.
   The slice is colored by this distance, from 0 at the surface up to this value, as the legend
   shows.
+- **Flat walls along the grid axes**: how thick the grid makes the walls between two flat faces along
+  its axes. The line names the wall with the largest relative thickness error, with its true
+  thickness, the thickness on the grid and its area, and says how much of the surface these walls
+  make up. Curved and oblique walls are not compared. It is information, not a warning: there is no
+  limit for it. Another line can propose an "Explicit voxel spacing" that fits these walls better, and
+  one that starts with "Flat walls missing on the grid" names walls that lie between two voxel
+  centers. The figures are those of [`mrf analyze`](cli.md#mrf-analyze), which has more about them.
+  A project does not store them, so they are there only right after an analysis; a stored analysis
+  says "thickness error not known (calculated only during an analysis, not stored)". Run the analysis
+  again to see them. "the thickness error could not be calculated" means that only this comparison
+  failed, for example for lack of memory; the analysis itself is complete.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
   \<A> cm²)": V is the volume of the casting in cm³ (see [How the volume is
   taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A is the cooling area,
@@ -792,10 +805,11 @@ the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence o
 whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
-(zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
-warnings), the necks between touching zones (with how much smaller or larger the true radius can be
-because of the grid) and the warnings: those of the shown analysis, as in the Distance field panel,
-then those of the step, the same text once. A warning that the distance field is of an older
+(zone, hot spot position, r and how much larger the true radius can be because of the grid,
+prominence, V, M, cooling surface, contact area, k = r/M, warnings), a line that says why when it is
+not known how much larger, the necks between touching zones (with how much smaller or larger the
+true radius can be because of the grid) and the warnings: those of the shown analysis, as in the
+Distance field panel, then those of the step, the same text once. A warning that the distance field is of an older
 analysis version comes before them.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
@@ -810,7 +824,9 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   that no difference was found but the finer grid has warnings, that the hot spots depend on the grid, or that only the necks do. The next line says when a grid
   of the check joins separate bodies that have a gap between them in the model. For an analysis from
   before the import turned triangles of the model, a line says not to take the result for the zones
-  shown. From 625 000 voxels in the metal or 2.5 x 10^6 cells in the box around the
+  shown. Below the text a table gives every compared neck, also when no difference was found: its
+  radius at h and h/2, the change, its limit and whether the grids agree. From 625 000 voxels in
+  the metal or 2.5 x 10^6 cells in the box around the
   solid, both at h, a question "Check
   convergence (h/2)" asks first. When the grid at h/2 would exceed the cell limit, the message
   "Convergence check failed" says so at once, without the question. The
@@ -889,8 +905,9 @@ status bar and in the project list.
   gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
-  them (the thin-section check); a section next to a thicker one is not counted as a wall; the metal
-  has a narrow place that the thinnest-wall estimate misses, given with its thickness and coordinates; the model
+  them (the thin-section check); a section next to a thicker one is not counted as a wall
+  (the text says when the grid needs no change for it); the metal has a narrow place that the
+  thinnest-wall estimate misses, given with its thickness and coordinates; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole

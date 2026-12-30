@@ -89,3 +89,13 @@ def analyze_and_report_new_files(report: JobReport, folder: str, *args: Any) -> 
     sys.addaudithook(hook)
     child_jobs._analyze_and_store_job(report, *args)
     return True
+
+
+def analyze_and_fail_at_the_flat_walls(report: JobReport, *args: Any) -> Any:
+    """The analysis of a model; the comparison of its flat walls runs out of memory."""
+
+    def fail(*args: Any) -> None:
+        raise MemoryError("no room for the walls")
+
+    setattr(child_jobs, "flat_walls_text", fail)  # noqa: B010 - as above
+    return child_jobs._analyze_model_job(report, *args)

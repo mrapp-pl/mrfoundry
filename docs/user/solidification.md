@@ -205,8 +205,8 @@ section between them can be solid long before. Add `--pockets` to the command to
 that were cut off from **every** riser while they were not solid. The run then takes longer; the estimate
 counts it. The window of the app does not show them yet.
 
-All values below are fictitious, so only compare the lines with each other. First a cube of 60 mm with a
-riser of 40 x 40 x 50 mm on it, which is too small:
+All values below are fictitious, so only compare the lines with each other. Both examples have voxels of
+2.5 mm (`spacing_m = 0.0025`). First a cube of 60 mm with a riser of 40 x 40 x 50 mm on it, which is too small:
 
 ```text
 casting: solid after 11.64 s, volume 216 cm3
