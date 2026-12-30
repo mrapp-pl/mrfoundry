@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
-from mrfoundry.analysis.feeding import FeedingAnalysis, feeding_routes
+from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, NeckCheck, feeding_routes
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
@@ -28,6 +28,7 @@ from mrfoundry.workflow import (
     SourcedValue,
     analyze_hot_spots,
     propose_risers,
+    risers,
 )
 
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
@@ -292,13 +293,13 @@ def test_riser_zones_that_are_not_valid(thin_bar: FeedingZoneAnalysis) -> None:
 
 
 @pytest.mark.parametrize(
-    ("uncertainty_m", "risers"), [(0.0, 1), (0.0039, 1), (0.0041, 2), (0.036, 2), (None, 2)]
+    ("uncertainty_m", "count"), [(0.0, 1), (0.0039, 1), (0.0041, 2), (0.036, 2), (None, 2)]
 )
 def test_an_uncertain_neck_counts_with_its_smallest_radius(
     fed_through_the_bar: FeedingZoneAnalysis,
     monkeypatch: pytest.MonkeyPatch,
     uncertainty_m: float | None,
-    risers: int,
+    count: int,
 ) -> None:
     """A neck of 36 mm behind which a zone with a modulus of 16 mm lies: 32 mm is the limit."""
     large, small = fed_through_the_bar.zones
@@ -325,4 +326,79 @@ def test_an_uncertain_neck_counts_with_its_smallest_radius(
         )
 
     monkeypatch.setattr("mrfoundry.workflow.risers.feeding_routes", with_uncertainty)
-    assert len(propose_risers(zones, INPUTS).risers) == risers
+    assert len(propose_risers(zones, INPUTS).risers) == count
+
+
+def _route(zones: tuple[int, ...], radii_m: tuple[float, ...], **more: Any) -> FeedingRoute:
+    """A route from the first zone to a riser on the last one, with necks of exact radii."""
+    return FeedingRoute(
+        zone=zones[0],
+        riser_zone=zones[-1],
+        zones=zones,
+        necks=tuple(
+            NeckCheck(
+                near_zone=near,
+                far_zone=far,
+                neck_radius_m=radius_m,
+                near_index=(0, 0, 0),
+                far_index=(0, 0, 1),
+                position_m=(0.0, 0.0, 0.0),
+                far_peak_zone=far,
+                far_peak_radius_m=radius_m,
+                deficit_m=0.0,
+                neck_radius_uncertainty_m=0.0,
+            )
+            for far, near, radius_m in zip(zones[:-1], zones[1:], radii_m, strict=True)
+        ),
+        bottleneck_radius_m=min(radii_m),
+        max_deficit_m=0.0,
+        inversion=None,
+        inversion_m=0.0,
+        warnings=(),
+        **more,
+    )
+
+
+def _routes(route: FeedingRoute) -> FeedingAnalysis:
+    return FeedingAnalysis(
+        analysis=cast(Any, None),
+        riser_zones=(1,),
+        routes=(route,),
+        inversion_tolerance_m=0.0,
+        warnings=(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("moduli_m", "radii_m", "blocking"),
+    [
+        # Zone 3 to zone 2 to the riser on zone 1; a neck of radius r has the modulus r / 2.
+        ((0.02, 0.01, 0.01), (0.020, 0.020), None),
+        ((0.02, 0.01, 0.01), (0.019, 0.020), (2, 3, 3)),
+        ((0.02, 0.01, 0.01), (0.020, 0.019), (1, 2, 3)),  # the second neck counts too
+        ((0.02, 0.008, 0.01), (0.020, 0.018), (1, 2, 3)),  # for zone 3, not only for zone 2
+        ((0.02, 0.012, 0.01), (0.020, 0.022), (1, 2, 2)),  # and for the thicker zone on the way
+    ],
+)
+def test_every_neck_must_outlast_all_zones_behind_it(
+    moduli_m: tuple[float, float, float],
+    radii_m: tuple[float, float],
+    blocking: tuple[int, int, int] | None,
+) -> None:
+    modulus_m = dict(enumerate(moduli_m, start=1))
+    routes = _routes(_route((3, 2, 1), radii_m))
+
+    assert (3 in risers._feeders(routes, modulus_m)) == (blocking is None)
+    neck = risers._blocking_necks(routes, modulus_m).get(3)
+    assert (None if neck is None else (neck.near_zone, neck.far_zone, neck.zone)) == blocking
+
+
+def test_a_riser_does_not_feed_across_a_gap() -> None:
+    """The same route with and without a gap; a gap is not the fault of a neck."""
+    route = _route((2, 1), (0.05,))
+    across = dataclasses.replace(route, gaps=(cast(Any, object()),))
+    modulus_m = {1: 0.02, 2: 0.01}
+    for given, fed in ((route, True), (across, False)):
+        routes = _routes(given)
+        assert (2 in risers._feeders(routes, modulus_m)) is fed
+        assert risers._blocking_necks(routes, modulus_m) == {}

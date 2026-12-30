@@ -45,6 +45,7 @@ from mrfoundry.app.cli_size_riser import (
     check_lines,
     cm3_text,
     exponent_problem,
+    exponent_source_problem,
     feed_input_texts,
     mm_text,
     riser_input_texts,
@@ -105,7 +106,7 @@ def add_propose_risers_parser(
 
 def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """Run ``mrf propose-risers``; errors are raised as the exceptions ``cli.main`` reports."""
-    problem = exponent_problem(args)
+    problem = exponent_problem(args) or exponent_source_problem(args)
     if problem is not None:
         print(f"error: {problem}", file=err)
         return EXIT_USAGE
@@ -176,6 +177,13 @@ def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> in
     )
     for line in lines:
         print(line, file=out)
+    last_number = len(loaded.project.analyses)
+    if args.analysis is None and index + 1 < last_number:
+        print(
+            f"note: analysis {last_number}, the last one, has no distance field or is not current, "
+            f"so analysis {index + 1} is used",
+            file=err,
+        )
     texts = warning_texts_with_one_source_line(
         (*stored, *imported.warnings, *zones.warnings, *proposals.warnings),
         SOURCE_OPTIONS,
@@ -211,15 +219,22 @@ def _current_analysis(loaded: LoadedProject, imported: ImportResult, requested: 
         and analyzed_in_another_size(analyses[index], imported) is None
         and not surface_turned_since_stored(analyses[index], imported)
     ]
-    if requested is None:
-        if usable:
-            return usable[-1]
-        raise ValueError(f"the project has no analysis that {_CURRENT}; run 'mrf analyze' first")
-    if requested - 1 not in usable:
+    if requested is None and usable:
+        return usable[-1]
+    if requested is not None and requested - 1 in usable:
+        return requested - 1
+    # A new analysis would only add a result of an older method to one of a newer version.
+    asked = analyses if requested is None else [analyses[requested - 1]]
+    if any(newer_analysis_version(record) is not None for record in asked):
         raise ValueError(
-            f"analysis {requested} is not one that {_CURRENT}; run 'mrf analyze' for a new one"
+            "the analysis was made by a newer version of mrFOUNDRY, so no riser is sized from it; "
+            "update mrFOUNDRY"
         )
-    return requested - 1
+    if requested is None:
+        raise ValueError(f"the project has no analysis that {_CURRENT}; run 'mrf analyze' first")
+    raise ValueError(
+        f"analysis {requested} is not one that {_CURRENT}; run 'mrf analyze' for a new one"
+    )
 
 
 def _inputs(args: argparse.Namespace) -> RiserInputs:

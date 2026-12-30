@@ -1342,8 +1342,14 @@ options:
   rule from the literature.** A flat neck has up to twice that modulus, so the command can propose a riser
   that is not needed. `needed because of:` names the neck that caused a further riser, and
   `is fed through:` the neck that comes closest to blocking a fed zone, each with the two moduli that were
-  compared. When such a neck is flat, judge it yourself and give the zones with `--riser-zone`. A riser
-  does not feed across a gap between bodies.
+  compared. When such a neck is flat, judge it yourself and give the zones with `--riser-zone`. In a row of
+  compact blocks nearly every block between two others gets its own riser, because the necks on both sides
+  take cooling surface from it. Only the route with the widest necks is compared: with `--riser-zone`, a
+  zone can be listed as not fed although a shorter way with a narrower neck would pass.
+- **Gaps between bodies.** A riser does not feed another zone across a gap. When a gap runs through one
+  zone, that zone still counts as one piece of metal: its modulus and volume are then those of both
+  bodies together, and **the riser can be too small**. A `warning:` names the gap; do not use the size of
+  that riser.
 - **Which zones get a riser.** The zone with the largest modulus gets the first one. Then the thickest zone
   that no riser feeds gets one, until every zone is fed. `--riser-zone` gives the zones instead; the
   command then lists what they do not feed after `zones without feed:`. A zone without a modulus is

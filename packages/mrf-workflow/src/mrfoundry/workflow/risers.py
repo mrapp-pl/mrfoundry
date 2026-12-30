@@ -28,6 +28,12 @@ from the literature. A flat neck has up to twice the modulus of a round one, so 
 propose a riser that is not needed. :class:`NeckModuli` gives the two moduli of every
 decision, and the caller can choose the zones instead.
 
+Only the route of ``feeding_routes``, the one with the widest necks, is compared. When it leads
+through a thicker zone, a shorter way with a narrower neck that would pass is not found: with risers
+given by the caller, the zone is then listed as not fed. When the program chooses the zones, the
+thicker one gets a riser first. A gap inside one zone is not seen here either: the zone counts as
+one piece of metal, with one modulus, and only the warnings of the zones and routes name the gap.
+
 **Which zones get a riser.** The thickest zone that no riser feeds gets one, the routes are found
 again, and so on until every zone is fed. So the thickest zone of each body has a riser. A zone
 without a modulus cannot be sized or compared; it stays in :attr:`RiserProposals.unfed_zones`.
@@ -270,7 +276,7 @@ def _sizing_modulus_m(zone: FeedingZone) -> float | None:
         return None
     for warning in zone.warnings:
         if warning.quantity == ZONE_BLOCK_MODULUS_QUANTITY and warning.value is not None:
-            return max(zone.modulus_m, warning.value)
+            return warning.value
     return zone.modulus_m
 
 

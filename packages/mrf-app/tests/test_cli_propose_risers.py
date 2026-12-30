@@ -10,6 +10,7 @@ import io
 import shlex
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -17,7 +18,7 @@ from mrfoundry.app import cli
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import format_significant
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.project import load_project, save_project
+from mrfoundry.project import AnalysisWarning, load_project, save_project
 from mrfoundry.workflow import (
     FEEDING_DISTANCE_NOTE,
     RiserInputs,
@@ -191,7 +192,12 @@ def test_an_analysis_of_an_older_method_is_refused(
     assert "analysis 2 is not one that has a distance field and was made from" in captured.err
 
     assert _main(_argv(path, VALUES)) == cli.EXIT_OK  # the last current one
-    assert "(analysis 1, geometric method)" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "(analysis 1, geometric method)" in captured.out
+    assert (
+        "note: analysis 2, the last one, has no distance field or is not current, "
+        "so analysis 1 is used\n"
+    ) in captured.err
 
     assert _main(_argv(path, VALUES, {"--analysis": "3"})) == cli.EXIT_ERROR
     assert "the project has 2 analyses, no analysis 3" in capsys.readouterr().err
@@ -199,6 +205,77 @@ def test_an_analysis_of_an_older_method_is_refused(
     save_project(loaded.project.model_copy(update={"analyses": [old]}), path, files=loaded.files)
     assert _main(_argv(path, VALUES)) == cli.EXIT_ERROR
     assert "run 'mrf analyze' first" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"version": "99"}, "update mrFOUNDRY"),
+        ({"results_file": None}, "run 'mrf analyze' first"),
+        ({"modulus": None}, "run 'mrf analyze' first"),
+        ({"other_model": True}, "run 'mrf analyze' first"),
+    ],
+)
+def test_an_analysis_that_is_not_current_is_refused(
+    dumbbell: Path,
+    tmp_path: Path,
+    changes: dict[str, Any],
+    message: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    loaded = load_project(dumbbell)
+    record = loaded.project.analyses[0]
+    if changes.pop("other_model", False):
+        changes["input_model"] = record.input_model.model_copy(update={"sha256": "0" * 64})
+    project = loaded.project.model_copy(update={"analyses": [record.model_copy(update=changes)]})
+    save_project(project, tmp_path / "p.mrcast", loaded.files)
+
+    assert _main(_argv(tmp_path / "p.mrcast", VALUES)) == cli.EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert message in captured.err
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        "predates_grid_checks",
+        "analyzed_in_another_size",
+        "surface_turned_since_stored",
+        "old_distance_analysis_warnings",
+    ],
+)
+def test_every_notice_about_the_analysis_refuses_it(
+    dumbbell: Path, check: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    found = f"mrfoundry.app.analysis_version_text.{check}"
+    monkeypatch.setattr(found, lambda *args: (object(),))
+    assert _main(_argv(dumbbell, VALUES)) == cli.EXIT_ERROR
+    assert "run 'mrf analyze' first" in capsys.readouterr().err
+
+
+def test_the_stored_warnings_are_printed_and_the_last_analysis_is_used(
+    dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    loaded = load_project(dumbbell)
+    record = loaded.project.analyses[0]
+    warned = record.model_copy(
+        update={"warnings": [AnalysisWarning(code="out_of_range", message="a stored warning")]}
+    )
+    project = loaded.project.model_copy(update={"analyses": [record, warned]})
+    save_project(project, tmp_path / "p.mrcast", loaded.files)
+
+    assert _main(_argv(tmp_path / "p.mrcast", VALUES, SOURCES)) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "(analysis 2, geometric method)" in captured.out
+    assert captured.err == "warning: a stored warning\n"
+
+
+def test_a_large_prominence_leaves_one_zone(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _main(_argv(dumbbell, VALUES, {"--min-prominence-mm": "40"})) == cli.EXIT_OK
+    assert "\nzones: 1\nrisers: 1 " in capsys.readouterr().out
 
 
 def test_a_fed_zone_names_its_neck(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

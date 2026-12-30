@@ -72,6 +72,7 @@ __all__ = [
     "check_lines",
     "cm3_text",
     "exponent_problem",
+    "exponent_source_problem",
     "feed_input_texts",
     "mm_text",
     "riser_input_texts",
@@ -335,11 +336,16 @@ def feed_input_texts(args: argparse.Namespace) -> list[str]:
 
 
 def exponent_problem(args: argparse.Namespace) -> str | None:
-    """What is wrong with the exponent of Chvorinov's rule and its source, or ``None``."""
+    """What is wrong with the exponent of Chvorinov's rule, or ``None``."""
     if args.margin_basis == "time" and args.chvorinov_exponent is None:
         return "--margin-basis time needs --chvorinov-exponent"
     if args.margin_basis != "time" and args.chvorinov_exponent is not None:
         return "--chvorinov-exponent is used only with --margin-basis time"
+    return None
+
+
+def exponent_source_problem(args: argparse.Namespace) -> str | None:
+    """What is wrong with the source of that exponent, or ``None``."""
     if args.chvorinov_exponent_source and args.chvorinov_exponent is None:
         return "--chvorinov-exponent-source is given without --chvorinov-exponent"
     return None
@@ -359,6 +365,9 @@ def _usage_problem(args: argparse.Namespace) -> str | None:
             f"the feed volume check needs {', '.join(_CHECK_OPTIONS)} together; "
             f"missing: {', '.join(missing)}"
         )
+    problem = exponent_source_problem(args)
+    if problem is not None:
+        return problem
     for option, value, keys in (
         ("--feed-efficiency", args.feed_efficiency, args.feed_efficiency_source),
         ("--shrinkage", args.shrinkage, args.shrinkage_source),
