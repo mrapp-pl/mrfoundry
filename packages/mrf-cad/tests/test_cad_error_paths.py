@@ -37,8 +37,10 @@ from mrfoundry.cad import (
 )
 from mrfoundry.cad import solids as solids_module
 from mrfoundry.cad import step_io as step_io_module
+from mrfoundry.cad import step_read as step_read_module
 from mrfoundry.cad import step_reader as step_reader_module
 from mrfoundry.cad import tessellation as tessellation_module
+from mrfoundry.cad.step_read import StepFindings
 from mrfoundry.geometry.model_readers import ModelImportError
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
 from mrfoundry.project import CastingModelRef, Project, load_project, save_project
@@ -80,6 +82,22 @@ def test_tessellate_rejects_a_shape_without_faces() -> None:
         tessellate(edge, 1e-3, 0.5)
 
 
+@pytest.mark.parametrize(
+    ("linear", "angular"),
+    [
+        pytest.param(10**400, 0.5, id="huge-int-linear"),
+        pytest.param(-(10**400), 0.5, id="huge-negative-int-linear"),
+        pytest.param(1e-3, 10**400, id="huge-int-angular"),
+    ],
+)
+def test_tessellate_rejects_an_int_deflection_beyond_the_float_range(
+    linear: float, angular: float
+) -> None:
+    # ``math.isfinite`` raises ``OverflowError`` for such an ``int``.
+    with pytest.raises(ValueError, match="must be positive and finite"):
+        tessellate(make_box_with_cylinder(), linear, angular)
+
+
 def test_tessellate_reports_a_failed_mesher(monkeypatch: pytest.MonkeyPatch) -> None:
     class FailingMesher:
         def __init__(self, *args: object) -> None:
@@ -97,9 +115,11 @@ def test_tessellate_reports_a_face_without_triangulation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        tessellation_module, "BRep_Tool", SimpleNamespace(Triangulation_s=lambda *_: None)
+        tessellation_module,
+        "BRep_Tool",
+        SimpleNamespace(Triangulation_s=lambda *_: None, IsClosed_s=lambda *_: False),
     )
-    with pytest.raises(TessellationError, match="face 0 has no triangulation"):
+    with pytest.raises(TessellationError, match="no triangles for 6 of the 6 faces"):
         tessellate(_box(), 1e-3, 0.5)
 
 
@@ -152,6 +172,9 @@ def test_reader_that_returns_a_null_shape_is_reported(
         def ReadFile(self, _path: str) -> Any:
             return IFSelect_RetDone
 
+        def ReadStream(self, _name: str, _stream: object) -> Any:
+            return IFSelect_RetDone
+
         def SetSystemLengthUnit(self, _unit: float) -> None:
             pass
 
@@ -166,10 +189,14 @@ def test_reader_that_returns_a_null_shape_is_reported(
 
     path = tmp_path / "null.step"
     path.write_text("ISO-10303-21;\n", encoding="ascii")
-    monkeypatch.setattr(step_io_module, "STEPControl_Reader", NullShapeReader)
-    monkeypatch.setattr(step_io_module, "_declared_length_unit", lambda _reader: MM_UNIT)
+    monkeypatch.setattr(step_read_module, "STEPControl_Reader", NullShapeReader)
+    # The fake reader has no work session for the check of damaged files (#705).
+    monkeypatch.setattr(step_read_module, "_reject_damaged_files", lambda _reader, _path: None)
+    monkeypatch.setattr(step_read_module, "_declared_length_unit", lambda _reader: MM_UNIT)
+    # The body of read_step_with_unit, in this process: the fakes do not reach the separate
+    # reader process (#830).
     with pytest.raises(StepError, match="empty shape"):
-        read_step_with_unit(path)
+        step_read_module._read_step_in_process(path, None)
 
 
 # --- StepReader --------------------------------------------------------------------------
@@ -186,10 +213,21 @@ def test_reader_that_returns_a_null_shape_is_reported(
         (1e-3, -0.5),
         (1e-3, math.nan),
         (1e-3, math.inf),
+        # An ``int`` beyond the ``float`` range must not raise ``OverflowError``.
+        pytest.param(10**400, 0.5, id="huge-int-relative"),
+        pytest.param(-(10**400), 0.5, id="huge-negative-int-relative"),
+        pytest.param(1e-3, 10**400, id="huge-int-angular"),
     ],
 )
 def test_step_reader_rejects_bad_deflection_settings(relative: float, angular: float) -> None:
     with pytest.raises(ValueError, match="positive and finite"):
+        StepReader(relative_linear_deflection=relative, angular_deflection_rad=angular)
+
+
+@pytest.mark.parametrize(("relative", "angular"), [(True, 0.5), (1e-3, True), (False, 0.5)])
+def test_step_reader_rejects_bool_deflection_settings(relative: float, angular: float) -> None:
+    # ``bool`` is an ``int``, so ``True`` would otherwise pass as a deflection of 1.
+    with pytest.raises(ValueError, match="not a bool"):
         StepReader(relative_linear_deflection=relative, angular_deflection_rad=angular)
 
 
@@ -230,8 +268,8 @@ def test_step_reader_rejects_a_shape_with_an_empty_bounding_box(
     path = _write_step_in_unit(_box(), tmp_path / "box.step", "MM")
     monkeypatch.setattr(
         step_reader_module,
-        "read_step_with_unit",
-        lambda _path, **_options: (TopoDS_Shape(), MM_UNIT),
+        "_read_step_with_findings",
+        lambda _path, _unit: (TopoDS_Shape(), MM_UNIT, StepFindings()),
     )
     with pytest.raises(ModelImportError, match="empty bounding box"):
         StepReader().read(path, None)

@@ -15,6 +15,7 @@ import pytest
 from mrfoundry.project import (
     CURRENT_SCHEMA_VERSION,
     DEFAULT_MIGRATIONS,
+    CorruptedProjectError,
     MigrationRegistry,
     RawDocuments,
     UnsupportedSchemaVersionError,
@@ -102,6 +103,35 @@ def test_load_without_a_migration_path_is_a_clear_error(tmp_path: Path) -> None:
         load_project(path)
 
 
+def test_a_missing_migration_names_the_file(tmp_path: Path) -> None:
+    path = _write_archive(tmp_path / "v0.mrcast", _v0_project(), {})
+
+    with pytest.raises(UnsupportedSchemaVersionError) as excinfo:
+        load_project(path)
+
+    assert type(excinfo.value) is UnsupportedSchemaVersionError
+    assert str(excinfo.value).startswith(f"{path}: no migration from project schema version 0")
+
+
+def test_a_migration_error_keeps_its_class_and_names_the_file(tmp_path: Path) -> None:
+    class StepFailedError(UnsupportedSchemaVersionError):
+        pass
+
+    def failing_step(documents: RawDocuments) -> RawDocuments:
+        msg = "step failed"
+        raise StepFailedError(msg)
+
+    registry = MigrationRegistry()
+    registry.register(0)(failing_step)
+    path = _write_archive(tmp_path / "v0.mrcast", _v0_project(), {})
+
+    with pytest.raises(StepFailedError, match="step failed") as excinfo:
+        load_project(path, migrations=registry)
+
+    assert str(excinfo.value) == f"{path}: step failed"
+    assert isinstance(excinfo.value.__cause__, StepFailedError)
+
+
 def test_load_rejects_a_future_schema_version(tmp_path: Path) -> None:
     project = {"schema_version": CURRENT_SCHEMA_VERSION + 1, "name": "From the future"}
     path = _write_archive(tmp_path / "future.mrcast", project, {})
@@ -157,6 +187,18 @@ def test_migrate_does_not_mutate_its_input() -> None:
     registry.migrate(original, 0, 1)
 
     assert original.project == {"schema_version": 0}
+
+
+@pytest.mark.parametrize("nested_in", ["project.json", "provenance.json"])
+def test_migrate_reports_a_document_too_deeply_nested_to_copy(nested_in: str) -> None:
+    nesting = 900  # json.loads parses this depth; copy.deepcopy overflows the stack
+    nested = json.loads("[" * nesting + "]" * nesting)
+    project: dict[str, Any] = {"schema_version": 1}
+    provenance: dict[str, Any] = {}
+    (project if nested_in == "project.json" else provenance)["x"] = nested
+
+    with pytest.raises(CorruptedProjectError, match=rf"^{nested_in} is nested too deeply$"):
+        DEFAULT_MIGRATIONS.migrate(RawDocuments(project, provenance), 1, CURRENT_SCHEMA_VERSION)
 
 
 def test_migrate_refuses_to_go_down() -> None:

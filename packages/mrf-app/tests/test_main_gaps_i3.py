@@ -1,6 +1,7 @@
 """Gaps of ``mrfoundry.app.main``: the smoke-test route and a missing translation."""
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,8 @@ from mrfoundry.app import main as main_module
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
 
 
 def test_main_smoke_test_returns_its_exit_code_and_gets_the_log_path(
@@ -37,6 +40,7 @@ def test_missing_translation_keeps_english_and_logs_a_warning(
     tmp_path: Path,
     qapp: "QApplication",
     caplog: pytest.LogCaptureFixture,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> None:
     from PySide6.QtCore import QSettings
 
@@ -51,12 +55,15 @@ def test_missing_translation_keeps_english_and_logs_a_warning(
     try:
         assert "cannot use the language 'pl', staying in English: pl.qm" in caplog.text
     finally:
-        window.close()
+        dispose_window(qapp, window)
 
 
 @pytest.mark.gui
 def test_create_main_window_uses_the_default_settings_store(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: "QApplication"
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: "QApplication",
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> None:
     from PySide6.QtCore import QSettings
 
@@ -69,6 +76,6 @@ def test_create_main_window_uses_the_default_settings_store(
         try:
             assert window.windowTitle() != ""
         finally:
-            window.close()
+            dispose_window(qapp, window)
     finally:
         QSettings.setDefaultFormat(QSettings.Format.NativeFormat)

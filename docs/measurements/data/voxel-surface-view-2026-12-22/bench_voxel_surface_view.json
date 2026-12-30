@@ -1,0 +1,425 @@
+{
+  "machine": {
+    "platform": "Linux-6.18.44-fc-v4990-x86_64-with-glibc2.39",
+    "python": "3.13.18",
+    "numpy": "2.5.5",
+    "pyvista": "0.49.3",
+    "vtk": "9.7.2"
+  },
+  "sizes": [
+    {
+      "faces": 101668,
+      "edges": "without",
+      "edge_voxels": 71,
+      "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "build_s": 0.01110456600008547,
+      "first_render_s": 0.3433936270000686,
+      "frame_s": 0.21025764700004856,
+      "baseline_peak_bytes": 246198272,
+      "surface_peak_bytes": 282107904,
+      "build_peak_bytes": 282255360,
+      "peak_bytes": 525524992,
+      "runs": [
+        {
+          "baseline_peak_bytes": 246198272,
+          "surface_peak_bytes": 282107904,
+          "build_s": 0.01110456600008547,
+          "build_peak_bytes": 282255360,
+          "faces": 101668,
+          "first_render_s": 0.39936293300002035,
+          "frame_s": 0.21024251099993307,
+          "frames_s": [
+            0.22155976700003066,
+            0.21024251099993307,
+            0.25161409000008916,
+            0.1966622610000286,
+            0.18069958399996722
+          ],
+          "peak_bytes": 525524992,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246112256,
+          "surface_peak_bytes": 281976832,
+          "build_s": 0.008860200999947665,
+          "build_peak_bytes": 281976832,
+          "faces": 101668,
+          "first_render_s": 0.3433936270000686,
+          "frame_s": 0.21025764700004856,
+          "frames_s": [
+            0.2827706269999908,
+            0.23898119000000406,
+            0.21025764700004856,
+            0.20235925199995108,
+            0.19315469699995447
+          ],
+          "peak_bytes": 525266944,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246161408,
+          "surface_peak_bytes": 282095616,
+          "build_s": 0.011106542999982594,
+          "build_peak_bytes": 282095616,
+          "faces": 101668,
+          "first_render_s": 0.32603434600002856,
+          "frame_s": 0.21737495700006093,
+          "frames_s": [
+            0.2169504109999707,
+            0.2269016960000272,
+            0.21737495700006093,
+            0.21936794700002338,
+            0.2173657450000519
+          ],
+          "peak_bytes": 525099008,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        }
+      ]
+    },
+    {
+      "faces": 101668,
+      "edges": "with",
+      "edge_voxels": 71,
+      "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "build_s": 0.06273406299999351,
+      "first_render_s": 0.4629208800000697,
+      "frame_s": 0.3012464580000369,
+      "baseline_peak_bytes": 246341632,
+      "surface_peak_bytes": 282116096,
+      "build_peak_bytes": 295456768,
+      "peak_bytes": 575672320,
+      "runs": [
+        {
+          "baseline_peak_bytes": 246296576,
+          "surface_peak_bytes": 282116096,
+          "build_s": 0.07064273499997853,
+          "build_peak_bytes": 295370752,
+          "faces": 101668,
+          "first_render_s": 0.4629208800000697,
+          "frame_s": 0.3012464580000369,
+          "frames_s": [
+            0.3423118709999926,
+            0.3012464580000369,
+            0.314278922000085,
+            0.26396984600000906,
+            0.28120105200002854
+          ],
+          "peak_bytes": 575406080,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246214656,
+          "surface_peak_bytes": 281956352,
+          "build_s": 0.05987147799999093,
+          "build_peak_bytes": 295309312,
+          "faces": 101668,
+          "first_render_s": 0.46591276000003745,
+          "frame_s": 0.31439607799995883,
+          "frames_s": [
+            0.3329746440000463,
+            0.31439607799995883,
+            0.3235795949999556,
+            0.30590996900002665,
+            0.2913004640000736
+          ],
+          "peak_bytes": 574902272,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246341632,
+          "surface_peak_bytes": 282116096,
+          "build_s": 0.06273406299999351,
+          "build_peak_bytes": 295456768,
+          "faces": 101668,
+          "first_render_s": 0.43864390099997763,
+          "frame_s": 0.2921283840000797,
+          "frames_s": [
+            0.32697767899992414,
+            0.31949211200003447,
+            0.2921283840000797,
+            0.25479798499998196,
+            0.27863303000003725
+          ],
+          "peak_bytes": 575672320,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        }
+      ]
+    },
+    {
+      "faces": 1010588,
+      "edges": "without",
+      "edge_voxels": 155,
+      "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "build_s": 0.09045514299998558,
+      "first_render_s": 1.337423175999902,
+      "frame_s": 0.9975645389999954,
+      "baseline_peak_bytes": 246276096,
+      "surface_peak_bytes": 595783680,
+      "build_peak_bytes": 595783680,
+      "peak_bytes": 1108549632,
+      "runs": [
+        {
+          "baseline_peak_bytes": 246276096,
+          "surface_peak_bytes": 595734528,
+          "build_s": 0.09045514299998558,
+          "build_peak_bytes": 595734528,
+          "faces": 1010588,
+          "first_render_s": 1.3917406200000642,
+          "frame_s": 1.0120988600000373,
+          "frames_s": [
+            1.2275112819999094,
+            1.1241445339999245,
+            1.0120988600000373,
+            0.977968250999993,
+            0.9552130410000927
+          ],
+          "peak_bytes": 1108549632,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246034432,
+          "surface_peak_bytes": 595652608,
+          "build_s": 0.08200920400008727,
+          "build_peak_bytes": 595652608,
+          "faces": 1010588,
+          "first_render_s": 1.337423175999902,
+          "frame_s": 0.9975645389999954,
+          "frames_s": [
+            1.0564991840000175,
+            0.9964296250000189,
+            1.057689757999924,
+            0.9975645389999954,
+            0.9217231889999766
+          ],
+          "peak_bytes": 1108541440,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246210560,
+          "surface_peak_bytes": 595783680,
+          "build_s": 0.09564862999991419,
+          "build_peak_bytes": 595783680,
+          "faces": 1010588,
+          "first_render_s": 1.2542738970000755,
+          "frame_s": 0.9666942249999693,
+          "frames_s": [
+            1.08637437699997,
+            1.004166525999949,
+            0.919084053000006,
+            0.9666942249999693,
+            0.9287048400000231
+          ],
+          "peak_bytes": 1094713344,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        }
+      ]
+    },
+    {
+      "faces": 1010588,
+      "edges": "with",
+      "edge_voxels": 155,
+      "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "build_s": 0.5555095659999552,
+      "first_render_s": 1.8682487159999255,
+      "frame_s": 1.4973046259999592,
+      "baseline_peak_bytes": 246288384,
+      "surface_peak_bytes": 595955712,
+      "build_peak_bytes": 711131136,
+      "peak_bytes": 1539588096,
+      "runs": [
+        {
+          "baseline_peak_bytes": 246206464,
+          "surface_peak_bytes": 595812352,
+          "build_s": 0.5555095659999552,
+          "build_peak_bytes": 711102464,
+          "faces": 1010588,
+          "first_render_s": 1.6129217699999572,
+          "frame_s": 1.453811414000029,
+          "frames_s": [
+            1.5492373009999483,
+            1.4781190599999263,
+            1.453811414000029,
+            1.3622199000000137,
+            1.3467817629999672
+          ],
+          "peak_bytes": 1539350528,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246288384,
+          "surface_peak_bytes": 595955712,
+          "build_s": 0.5061441130000048,
+          "build_peak_bytes": 711131136,
+          "faces": 1010588,
+          "first_render_s": 1.9092343419999906,
+          "frame_s": 1.4973046259999592,
+          "frames_s": [
+            1.4165865439999834,
+            1.4973046259999592,
+            1.5652911629999835,
+            1.5891504510000232,
+            1.4126625939999258
+          ],
+          "peak_bytes": 1539588096,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246145024,
+          "surface_peak_bytes": 595832832,
+          "build_s": 0.5851999850000311,
+          "build_peak_bytes": 711045120,
+          "faces": 1010588,
+          "first_render_s": 1.8682487159999255,
+          "frame_s": 1.564215886999932,
+          "frames_s": [
+            1.5954101539999783,
+            1.668471514000089,
+            1.564215886999932,
+            1.4352969779999967,
+            1.4805560370000421
+          ],
+          "peak_bytes": 1514672128,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        }
+      ]
+    },
+    {
+      "faces": 10056168,
+      "edges": "without",
+      "edge_voxels": 338,
+      "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "build_s": 0.9537995529999534,
+      "first_render_s": 7.747644483000045,
+      "frame_s": 7.200386398999967,
+      "baseline_peak_bytes": 246169600,
+      "surface_peak_bytes": 3305246720,
+      "build_peak_bytes": 3305246720,
+      "peak_bytes": 5468192768,
+      "runs": [
+        {
+          "baseline_peak_bytes": 246067200,
+          "surface_peak_bytes": 3303698432,
+          "build_s": 0.9534951560000309,
+          "build_peak_bytes": 3303698432,
+          "faces": 10056168,
+          "first_render_s": 8.15294054100002,
+          "frame_s": 7.586817601999996,
+          "frames_s": [
+            7.786751682000045,
+            7.455671157999973,
+            7.643822117000013,
+            7.586817601999996,
+            7.0546122329999434
+          ],
+          "peak_bytes": 5467574272,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246169600,
+          "surface_peak_bytes": 3305246720,
+          "build_s": 0.9900629290000325,
+          "build_peak_bytes": 3305246720,
+          "faces": 10056168,
+          "first_render_s": 7.747644483000045,
+          "frame_s": 7.200386398999967,
+          "frames_s": [
+            7.431188094999925,
+            7.718934642000022,
+            7.200386398999967,
+            6.845372883999971,
+            6.830767304000005
+          ],
+          "peak_bytes": 5468192768,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246112256,
+          "surface_peak_bytes": 3304976384,
+          "build_s": 0.9537995529999534,
+          "build_peak_bytes": 3304976384,
+          "faces": 10056168,
+          "first_render_s": 7.436405225000044,
+          "frame_s": 7.113325259000021,
+          "frames_s": [
+            7.322135486999969,
+            7.155270774000087,
+            7.113325259000021,
+            6.8183016009999164,
+            6.695705002999944
+          ],
+          "peak_bytes": 5467996160,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        }
+      ]
+    },
+    {
+      "faces": 10056168,
+      "edges": "with",
+      "edge_voxels": 338,
+      "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "build_s": 5.690667629000018,
+      "first_render_s": 14.217315836000125,
+      "frame_s": 12.696422701000074,
+      "baseline_peak_bytes": 246304768,
+      "surface_peak_bytes": 3305377792,
+      "build_peak_bytes": 4588929024,
+      "peak_bytes": 6749343744,
+      "runs": [
+        {
+          "baseline_peak_bytes": 246038528,
+          "surface_peak_bytes": 3305168896,
+          "build_s": 5.565643946000023,
+          "build_peak_bytes": 4588683264,
+          "faces": 10056168,
+          "first_render_s": 12.854254484999956,
+          "frame_s": 12.798214365999911,
+          "frames_s": [
+            12.255572661999963,
+            12.798214365999911,
+            12.480488908000098,
+            13.03605013299989,
+            13.165841227999863
+          ],
+          "peak_bytes": 6727106560,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246304768,
+          "surface_peak_bytes": 3304022016,
+          "build_s": 5.859599052000021,
+          "build_peak_bytes": 4588929024,
+          "faces": 10056168,
+          "first_render_s": 14.217315836000125,
+          "frame_s": 12.696422701000074,
+          "frames_s": [
+            12.696422701000074,
+            12.953959317999988,
+            12.206354501000078,
+            12.183436444000108,
+            13.025403983999922
+          ],
+          "peak_bytes": 6749343744,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        },
+        {
+          "baseline_peak_bytes": 246300672,
+          "surface_peak_bytes": 3305377792,
+          "build_s": 5.690667629000018,
+          "build_peak_bytes": 4588900352,
+          "faces": 10056168,
+          "first_render_s": 14.320569266999883,
+          "frame_s": 12.562297512999976,
+          "frames_s": [
+            12.562297512999976,
+            11.79010147300005,
+            13.047679023,
+            12.697828170000093,
+            12.431942002999904
+          ],
+          "peak_bytes": 6747848704,
+          "renderer": "llvmpipe (LLVM 20.1.2, 256 bits)"
+        }
+      ]
+    }
+  ]
+}

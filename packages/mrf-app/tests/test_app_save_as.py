@@ -5,6 +5,7 @@ dialogs and questions are monkeypatched.
 """
 
 import io
+import os
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _WAIT_TIMEOUT_S = 120.0
 _POLL_INTERVAL_S = 0.001
@@ -259,7 +260,39 @@ def test_save_as_after_open_model_creates_a_project_holding_the_model(
     assert loaded.project.analyses == []
 
 
-@pytest.mark.parametrize("damage", ["garbage", "another model"])
+@pytest.mark.parametrize(
+    ("model_name", "suggested_name"),
+    [
+        ("..stl", "..mrcast"),
+        ("x..stl", "x..mrcast"),
+        ("cube.stl", "cube.mrcast"),
+        # Only the model's suffix is replaced, as in New project: ``.mrcast`` is not collapsed.
+        ("a.mrcast.stl", "a.mrcast.mrcast"),
+    ],
+)
+def test_save_as_after_open_model_suggests_the_name_new_project_suggests(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    model_name: str,
+    suggested_name: str,
+) -> None:
+    # A model named ``..stl`` has the stem ``.``: ``Path.with_suffix("")`` raises for it.
+    model = _stl_file(tmp_path / model_name)
+    assert window.load_model(model, "mm")
+    _finish_job(window)
+    assert window.project_path is None
+    seen = _answer_save_dialog(monkeypatch, None)
+
+    assert not window.save_as_dialog()
+    assert window.ask_project_target(model) is None
+
+    suggested = str(tmp_path / suggested_name)
+    assert [start for _title, start, _filters in seen] == [suggested, suggested]
+    assert list(tmp_path.glob("*.mrcast")) == []
+
+
+@pytest.mark.parametrize("damage", ["garbage", "another model", "unreadable"])
 def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
 ) -> None:
@@ -270,6 +303,15 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     orientation = window.mold_orientation
     if damage == "garbage":
         project.write_bytes(b"not a project")
+    elif damage == "unreadable":  # the disk fails while Save as reads the open file
+        from mrfoundry.app import background_jobs
+
+        disk_error = OSError(5, "Input/output error", str(project))
+
+        def unreadable(_path: Path) -> object:
+            raise disk_error
+
+        monkeypatch.setattr(background_jobs, "load_project", unreadable)
     else:  # another program replaced the file with a project of another model
         other = tmp_path / "other"
         other.mkdir()
@@ -284,10 +326,15 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
         result = import_casting_model(other / "block.stl", "mm", registry=build_reader_registry())
         create_project_from_import(result, project, overwrite=True)
     old_bytes = project.read_bytes()
-    warnings: list[tuple[str, str]] = []
+    # (title, text, "Show Details..." text). A plain QMessageBox.warning has no details.
+    warnings: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         "PySide6.QtWidgets.QMessageBox.warning",
-        lambda _parent, title, text, *_args: warnings.append((title, text)),
+        lambda _parent, title, text, *_args: warnings.append((title, text, "")),
+    )
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QMessageBox.exec",
+        lambda box: warnings.append((box.windowTitle(), box.text(), box.detailedText())),
     )
     rescue = tmp_path / "rescue.mrcast"
 
@@ -299,12 +346,105 @@ def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_read(
     stored = load_project(rescue).project.casting_model
     assert stored is not None
     assert stored.mold_orientation == orientation
-    assert [title for title, _text in warnings] == ["Analyses not merged"]
-    assert "block.mrcast" in warnings[0][1]
+    could_not_read = (
+        "The project was saved as rescue.mrcast, but the open file block.mrcast could not be "
+        "read, so analyses and settings another program may have changed in it are not in "
+        "rescue.mrcast:\n"
+    )
+    if damage == "garbage":
+        expected = could_not_read + "The file is damaged or is not a valid mrFOUNDRY project."
+        error_class = "CorruptedProjectError"
+        detail_part = "block.mrcast"
+    elif damage == "unreadable":
+        expected = (
+            could_not_read + "A file operation failed (disk, permissions, or the file is in use)."
+        )
+        error_class = "OSError"
+        detail_part = str(disk_error)  # quotes the path with repr, as Windows paths need
+    else:  # the file was read: it holds another model, and Save as never writes it
+        expected = (
+            "The project was saved as rescue.mrcast, but the open file block.mrcast now holds "
+            "another casting model, so its analyses are not in rescue.mrcast."
+        )
+        error_class = "ProjectMismatchError"
+        detail_part = "another casting model"
+    assert [(title, text) for title, text, _details in warnings] == [
+        ("Analyses not merged", expected)
+    ]
+    # The technical detail of the error is under "Show Details...", not in the main text.
+    details = warnings[0][2]
+    assert details.startswith(f"{error_class}: ")
+    assert detail_part in details
+    assert details not in expected
+
+
+def test_save_as_rescues_unsaved_changes_when_the_open_file_cannot_be_checked(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    window.mold_top_actions["+y"].trigger()
+    orientation = window.mold_orientation
+    # The system refuses the status of a file in a folder without access (issue #1813). Raised
+    # here by a patch: the superuser and Windows do not follow chmod. Path.stat is patched, not
+    # Path.exists: on Python 3.14 the latter returns False instead of raising (issue #1826).
+    denied = PermissionError(13, "Permission denied", str(project))
+    path_stat = Path.stat
+
+    def stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == project:
+            raise denied
+        return path_stat(path, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    shown = _no_error_dialog(monkeypatch)
+    rescue = tmp_path / "rescue.mrcast"
+
+    assert window.save_project_as(rescue)
+    _finish_job(window)
+
+    assert window.project_path == rescue
+    assert not window.is_modified
+    stored = load_project(rescue).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation == orientation
+    assert shown == [
+        (
+            "Analyses not merged",
+            "The project was saved as rescue.mrcast, but the open file block.mrcast could not be "
+            "read, so analyses and settings another program may have changed in it are not in "
+            "rescue.mrcast:\n"
+            "Access to the file was denied.",
+        )
+    ]
+
+
+def test_save_as_gives_no_warning_when_the_open_file_is_gone(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.project import load_project
+
+    project = _stl_project(window, tmp_path)
+    window.mold_top_actions["+y"].trigger()
+    orientation = window.mold_orientation
+    project.unlink()
+    shown = _no_error_dialog(monkeypatch)
+    rescue = tmp_path / "rescue.mrcast"
+
+    assert window.save_project_as(rescue)
+    _finish_job(window)
+
+    assert shown == []
+    assert window.project_path == rescue
+    assert not project.exists()
+    stored = load_project(rescue).project.casting_model
+    assert stored is not None
+    assert stored.mold_orientation == orientation
 
 
 def test_save_as_after_open_model_drops_the_unstored_analysis(
-    window: "MainWindow", tmp_path: Path
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from mrfoundry.project import load_project
 
@@ -315,14 +455,165 @@ def test_save_as_after_open_model_drops_the_unstored_analysis(
     _finish_job(window)
     assert finished == [True]
     assert window.shown_analysis is not None
+    asked = _no_error_dialog(monkeypatch)
 
     assert window.save_project_as(tmp_path / "kept.mrcast")
     _finish_job(window)
 
+    assert asked == []  # only the dialog of File > Save as asks
     # The workflow stores an analysis only while it runs on a project.
     assert load_project(tmp_path / "kept.mrcast").project.analyses == []
     assert window.shown_analysis is None
     assert window.project_panel.analyses_list.topLevelItemCount() == 0
+
+
+def _analyze(window: "MainWindow", *, hot_spots: bool = False) -> None:
+    """Run an analysis, and find the hot spots on it when ``hot_spots``."""
+    assert window.start_analysis()
+    _finish_job(window)
+    assert window.shown_analysis is not None
+    if hot_spots:
+        assert window.find_hot_spots()
+        _finish_job(window)
+        assert window.feeding_zone_panel.analysis is not None
+
+
+def _answer_question(
+    monkeypatch: pytest.MonkeyPatch, button_text: str
+) -> list[tuple[str, str, list[str]]]:
+    """Click the button ``button_text`` of each message box; return title, text and buttons."""
+    from PySide6.QtWidgets import QMessageBox
+
+    asked: list[tuple[str, str, list[str]]] = []
+
+    def click(box: QMessageBox) -> int:
+        buttons = {button.text().replace("&", ""): button for button in box.buttons()}
+        asked.append((box.windowTitle(), box.text(), sorted(buttons)))
+        buttons[button_text].click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", click)
+    return asked
+
+
+def test_save_as_asks_before_the_results_of_an_opened_model_are_lost(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.project import load_project
+
+    _open_stl_model(window, tmp_path)
+    _analyze(window, hot_spots=True)
+    shown, zones = window.shown_analysis, window.feeding_zone_panel.analysis
+    dialogs = _answer_save_dialog(monkeypatch, str(tmp_path / "kept"))
+    question = (
+        "Analysis results will be lost",
+        "The analysis of block.stl was run without a project. Its results are not stored in "
+        "the new project and are cleared from the window: you have to run the analysis again "
+        "in the new project.",
+        ["Cancel", "Save without results"],
+    )
+
+    asked = _answer_question(monkeypatch, "Cancel")
+    window.save_project_as_action.trigger()
+
+    assert asked == [question]
+    assert dialogs == []  # asked before the file dialog
+    assert not window.is_busy
+    assert list(tmp_path.glob("*.mrcast")) == []
+    assert window.project_path is None
+    assert window.shown_analysis is shown
+    assert window.feeding_zone_panel.analysis is zones
+
+    asked = _answer_question(monkeypatch, "Save without results")
+    window.save_project_as_action.trigger()
+    _finish_job(window)
+
+    assert asked == [question]
+    assert len(dialogs) == 1
+    assert window.project_path == tmp_path / "kept.mrcast"
+    assert load_project(tmp_path / "kept.mrcast").project.analyses == []
+    assert window.shown_analysis is None
+    assert window.feeding_zone_panel.analysis is None
+
+
+@pytest.mark.parametrize("key_name", ["Key_Escape", "Key_Return"])
+def test_save_as_question_about_lost_results_cancels_by_default(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key_name: str
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+
+    _open_stl_model(window, tmp_path)
+    _analyze(window)
+    dialogs = _answer_save_dialog(monkeypatch, str(tmp_path / "kept"))
+    pressed: list[str] = []
+
+    def press_key(box: QMessageBox) -> int:
+        box.show()
+        pressed.append(box.windowTitle())
+        default = box.defaultButton()
+        assert default is not None
+        QTest.keyClick(default, getattr(Qt.Key, key_name))
+        assert not box.isVisible()
+        return box.result()
+
+    monkeypatch.setattr(QMessageBox, "exec", press_key)
+    assert not window.save_as_dialog()
+
+    assert pressed == ["Analysis results will be lost"]
+    assert dialogs == []
+    assert window.shown_analysis is not None
+
+
+def test_save_as_does_not_ask_when_no_results_are_lost(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = _no_error_dialog(monkeypatch)
+    _answer_save_dialog(monkeypatch, str(tmp_path / "first"))
+
+    _open_stl_model(window, tmp_path)  # no analysis yet
+    assert window.save_as_dialog()
+    _finish_job(window)
+    assert window.project_path == tmp_path / "first.mrcast"
+
+    _analyze(window)  # stored in the open project
+    _answer_save_dialog(monkeypatch, str(tmp_path / "second"))
+    assert window.save_as_dialog()
+    _finish_job(window)
+    assert window.project_path == tmp_path / "second.mrcast"
+    assert window.shown_analysis is not None
+
+    # The results of a model shown before the current one are gone already.
+    other = _stl_file(tmp_path / "other.stl")
+    assert window.load_model(other, "mm")
+    _finish_job(window)
+    _answer_save_dialog(monkeypatch, str(tmp_path / "third"))
+    assert window.save_as_dialog()
+    _finish_job(window)
+    assert window.project_path == tmp_path / "third.mrcast"
+    assert asked == []
+
+
+def test_save_as_question_about_lost_results_is_translated(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _open_stl_model(window, tmp_path)
+    _analyze(window)
+    window.set_language("pl")
+    asked = _answer_question(monkeypatch, "Anuluj")
+
+    assert not window.save_as_dialog()
+
+    assert asked == [
+        (
+            "Wyniki analizy zostaną utracone",
+            "Analizę modelu block.stl wykonano bez projektu. Jej wyniki nie zostaną zapisane w "
+            "nowym projekcie i znikną z okna: w nowym projekcie trzeba uruchomić analizę "
+            "ponownie.",
+            ["Anuluj", "Zapisz bez wyników"],
+        )
+    ]
 
 
 def test_save_as_after_open_model_does_not_store_a_changed_model(
@@ -338,6 +629,25 @@ def test_save_as_after_open_model_does_not_store_a_changed_model(
     assert not (tmp_path / "kept.mrcast").exists()
     assert window.project_path is None
     assert [title for title, _text in shown] == ["Cannot save project"]
+    # Issue #1223: the reason names the casting model, not "The data is not valid ...".
+    assert "The casting model could not be imported." in shown[0][1]
+
+
+def test_save_as_after_open_model_reports_a_deleted_model(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _open_stl_model(window, tmp_path)
+    model.unlink()
+    shown = _no_error_dialog(monkeypatch)
+
+    assert window.save_project_as(tmp_path / "kept.mrcast")
+    _finish_job(window)
+
+    assert not (tmp_path / "kept.mrcast").exists()
+    assert window.project_path is None
+    assert [title for title, _text in shown] == ["Cannot save project"]
+    # Issue #1223: not "The file was not found.", which reads as if the project was missing.
+    assert "The casting model could not be imported." in shown[0][1]
 
 
 def test_save_as_after_open_model_stores_the_step_solid(

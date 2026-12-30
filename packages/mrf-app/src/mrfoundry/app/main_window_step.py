@@ -27,8 +27,21 @@ from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app import background_jobs
 from mrfoundry.app.background_jobs import StepSchema
-from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.error_texts import (
+    describe_error,
+    describe_write_error,
+    log_error,
+    show_error_dialog,
+)
+from mrfoundry.app.file_suffix import file_stem, file_suffix
+from mrfoundry.app.main_window_report import is_project_read_error
+from mrfoundry.app.main_window_unsaved import (
+    holds_earlier_analyses,
+    note_file_error,
+    note_file_read,
+)
 from mrfoundry.app.model_readers import STEP_SUFFIXES
+from mrfoundry.project import LoadedProject
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -70,7 +83,7 @@ def export_step_dialog(window: "MainWindow") -> bool:
     """Ask for a STEP file and write the solid of the open project to it.
 
     Returns whether the export job started: ``False`` without a solid, when the dialog
-    is cancelled or while another job runs.
+    gives no file to write (``MainWindow._ask_save_path``) or while another job runs.
     """
     path = window._project_path
     if path is None or not window.has_step_solid or window.is_busy:
@@ -86,18 +99,24 @@ def export_step_dialog(window: "MainWindow") -> bool:
         window.step_suggested_path(path),
         window.step_file_filters(),
         finalize,
+        partial(_show_step_export_error, window),
     )
     return output is not None and window.export_step(output, schemas[-1])
 
 
 def step_suggested_path(project: Path) -> Path:
     """Return the suggested STEP file for ``project``: ``<project>-export.step``."""
-    return project.with_name(project.stem + STEP_EXPORT_NAME_SUFFIX + STEP_EXPORT_SUFFIX)
+    return project.with_name(file_stem(project) + STEP_EXPORT_NAME_SUFFIX + STEP_EXPORT_SUFFIX)
 
 
 def step_output_path(target: Path) -> Path:
-    """Return ``target`` with ``.step`` added unless it has one of the STEP suffixes."""
-    if target.suffix.lower() in STEP_SUFFIXES:
+    """Return ``target`` with ``.step`` added unless it has one of the STEP suffixes.
+
+    The suffix is compared without regard to case. A name that is just one of the STEP
+    suffixes (``.step`` or ``.stp``, in any case, also in a folder) is kept as it is, although
+    :func:`~mrfoundry.app.file_suffix.file_suffix` of such a dot-file name is empty.
+    """
+    if file_suffix(target).lower() in STEP_SUFFIXES or target.name.lower() in STEP_SUFFIXES:
         return target
     return target.with_name(target.name + STEP_EXPORT_SUFFIX)
 
@@ -120,25 +139,45 @@ def export_step(window: "MainWindow", output: Path, schema: StepSchema = "AP214"
     return window._start_job(
         JOB_EXPORT_STEP,
         partial(background_jobs.export_step, path, held, output, schema),
-        on_success=partial(_on_step_written, window),
-        on_failure=partial(_show_step_export_error, window, output),
+        on_success=partial(_on_step_written, window, output),
+        on_failure=partial(_show_step_export_error, window, output, project=path),
     )
 
 
-def _on_step_written(window: "MainWindow", output: object) -> None:
-    assert isinstance(output, Path)
+def _on_step_written(window: "MainWindow", output: Path, on_disk: object) -> None:
+    """Say that ``output`` is written; ``on_disk`` is the project that the export has read."""
+    assert isinstance(on_disk, LoadedProject)
+    note_file_read(window, on_disk)
     window._job_done_message = QCoreApplication.translate(
         "MainWindow", "STEP file written: {file}"
     ).format(file=output.name)
 
 
-def _show_step_export_error(window: "MainWindow", output: Path, error: BaseException) -> None:
-    log_error(_log, f"STEP file {output.name}", error)
-    show_error_dialog(
-        window,
-        QCoreApplication.translate("MainWindow", "Cannot export STEP"),
-        QCoreApplication.translate(
+def _show_step_export_error(
+    window: "MainWindow", output: Path, error: BaseException, *, project: Path | None = None
+) -> None:
+    """Show why the STEP file ``output`` was not written.
+
+    ``project`` is the project file the job read. When ``error`` came from reading it
+    (:func:`~mrfoundry.app.main_window_report.is_project_read_error`), the text names the
+    project, not the STEP file.
+    """
+    note_file_error(window, error)
+    if project is not None and is_project_read_error(project, error):
+        log_error(_log, f"project {project.name}", error)
+        text = QCoreApplication.translate(
+            "MainWindow", "The project {name} could not be opened:\n{reason}"
+        ).format(name=project.name, reason=describe_error(error))
+    else:
+        log_error(_log, f"STEP file {output.name}", error)
+        text = QCoreApplication.translate(
             "MainWindow", "The STEP file {name} could not be written:\n{reason}"
-        ).format(name=output.name, reason=describe_error(error)),
-        error,
+        ).format(
+            name=output.name,
+            reason=describe_write_error(
+                error, output, window_holds_analyses=holds_earlier_analyses(window)
+            ),
+        )
+    show_error_dialog(
+        window, QCoreApplication.translate("MainWindow", "Cannot export STEP"), text, error
     )

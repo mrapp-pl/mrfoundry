@@ -38,6 +38,7 @@ from OCP.XCAFApp import XCAFApp_Application
 from OCP.XCAFDoc import XCAFDoc_DocumentTool
 
 from mrfoundry.cad import (
+    StepError,
     StepReader,
     casting_model_to_cad,
     read_cad_solid,
@@ -227,7 +228,8 @@ REPRESENTATION_CONTEXT('Context #2','3D Context') );
 def test_shapes_with_and_without_a_unit_are_reported_as_partly_declared(tmp_path: Path) -> None:
     path = _edited_box(tmp_path, "partly.step", extra=_SECOND_SHAPE_WITHOUT_UNIT)
     shape, unit = read_step_with_unit(path)
-    # Scaling is unchanged: the mm context is applied, the unit-less one is read as mm.
+    # The mm context is applied; the unit-less one is not converted (its numbers are taken
+    # as meters), but it holds only a placement, so the box keeps its millimeter extent.
     assert (unit.name, unit.declared, unit.consistent) == ("mm", True, True)
     assert unit.partly_declared
     _assert_extent(shape, 1.0)
@@ -325,7 +327,7 @@ def test_a_body_without_a_unit_is_read_as_meters_not_millimeters(tmp_path: Path)
 def test_step_reader_message_for_parts_without_a_unit_says_meters(tmp_path: Path) -> None:
     result = StepReader().read(_two_bodies(tmp_path, "no_unit.step", no_unit=True), None)
     (message,) = [w.message for w in result.warnings if w.code == ImportWarningCode.UNIT_UNKNOWN]
-    assert "some parts only" in message
+    assert message.startswith("the model file declares a length unit for some parts only; ")
     assert "read as meters" in message
     assert "millimeters" not in message
 
@@ -402,6 +404,58 @@ def test_a_single_context_in_centimeters_with_a_mass_unit_keeps_its_scale(tmp_pa
     )
 
 
+# --- A conversion-based length unit with an invalid factor (#1198) ------------------------
+
+# OCCT computes these factors (LengthDone() is True) and applies them in the transfer, so the
+# unit is not undeclared: before the fix the shape was scaled a second time with the assumed
+# unit (-25.4: 1000 times smaller than OCCT's result) or collapsed (0) without an error.
+_BAD_FACTOR_UNIT = "#346 = ( CONVERSION_BASED_UNIT('BAD',#1002) LENGTH_UNIT() NAMED_UNIT(#1003) );"
+_BAD_FACTOR_ENTITIES = """\
+#1002 = LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({factor}),#1004);
+#1003 = DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.);
+#1004 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+"""
+_BAD_FACTORS = pytest.mark.parametrize("factor", ["-25.4", "0."], ids=["negative", "zero"])
+
+
+def _box_with_factor(tmp_path: Path, factor: str) -> Path:
+    return _edited_box(
+        tmp_path,
+        "bad_factor.step",
+        unit=_BAD_FACTOR_UNIT,
+        extra=_BAD_FACTOR_ENTITIES.format(factor=factor),
+    )
+
+
+def test_a_conversion_based_unit_with_a_positive_factor_is_read(tmp_path: Path) -> None:
+    # Control for the files below: the same entities with the inch factor.
+    path = _box_with_factor(tmp_path, "25.4")
+    shape, unit = read_step_with_unit(path)
+    assert (unit.name, unit.declared) == ("in", True)
+    _assert_extent(shape, 25.4)
+
+
+@_BAD_FACTORS
+@pytest.mark.parametrize("assumed_unit", [None, "mm", "in"])
+def test_read_step_with_unit_rejects_a_length_unit_with_an_invalid_factor(
+    tmp_path: Path, factor: str, assumed_unit: str | None
+) -> None:
+    path = _box_with_factor(tmp_path, factor)
+    with pytest.raises(StepError, match="invalid conversion factor") as raised:
+        read_step_with_unit(path, assumed_unit=assumed_unit)
+    assert str(path) in str(raised.value)
+    assert "length unit" in str(raised.value)
+
+
+@_BAD_FACTORS
+def test_step_reader_rejects_a_length_unit_with_an_invalid_factor(
+    tmp_path: Path, factor: str
+) -> None:
+    path = _box_with_factor(tmp_path, factor)
+    with pytest.raises(ModelImportError, match="invalid conversion factor"):
+        StepReader().read(path, "mm")
+
+
 # --- A unit requested for a file that declares none (#242, finding 6) ---------------------
 
 _MM_PER_UNIT = {"mm": 1.0, "in": 25.4, "m": 1000.0}
@@ -463,6 +517,8 @@ def test_a_project_from_a_file_without_a_unit_is_read_again_in_the_same_unit(
     assert loaded.project.casting_model is not None
     assert loaded.project.casting_model.original_units == expected_unit
     assert again.source_unit == expected_unit
+    # The second read says who chose the unit in the words of the import.
+    assert again.warnings == result.warnings
     assert tuple(again.mesh.extent_m) == pytest.approx(
         tuple(size * _MM_PER_UNIT[expected_unit] for size in BOX_M), rel=EXTENT_RTOL
     )

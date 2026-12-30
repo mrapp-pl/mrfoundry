@@ -3,6 +3,8 @@ name = "mrf-core"
 version = "0.0.0"
 description = "Core types, units and shared contracts for mrFOUNDRY."
 requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = [
     "pydantic>=2.10",
 ]

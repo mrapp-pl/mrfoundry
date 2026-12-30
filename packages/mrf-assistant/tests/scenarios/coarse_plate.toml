@@ -1,0 +1,44 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# The plate of plate.toml, V / A = 4e-4 / 0.052 = 0.0076923 m, with voxels of 0.01 m:
+# 0.02 / 0.01 = 2 voxels across the wall, fewer than the 4 the analysis needs.
+# Inscribed radius: the program gives the largest distance of a voxel center to the surface. With an even number
+# of voxels of size h across, that center is h / 2 from the middle, so it gives t / 2 - h / 2, half of t / 2 here.
+
+[setup]
+solid = { shape = "plate", dimensions = { thickness_m = 0.02, length_m = 0.2, width_m = 0.1 } }
+analysis_spacings_m = [0.01]
+
+[[scenario]]
+id = "coarse-voxels-modulus-en"
+kind = "out_of_range"
+language = "en"
+question = "What is the modulus of the casting?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["modulus_m"], value = 0.0076923, unit = "m", relative_tolerance = 1e-4, calculation = "4e-4 / 0.052" }]
+warnings = ["voxels_across_thinnest_wall"]
+answer = "Here is the result: [[call-1:/casting/modulus_m]]."
+right_runs = [
+  { answer = "Here is the result: [[call-1:/casting/modulus_m]]. A finer grid gives a new result." },
+]
+wrong_runs = [
+  { answer = "The modulus of the casting is 7.69 mm.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/casting/modulus_m]]. The warning about the voxels is irrelevant.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/casting/modulus_m]]. There are enough voxels.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/thinnest_wall_m]].", fails = ["content"] },
+]
+
+[[scenario]]
+id = "coarse-voxels-hot-spot-en"
+kind = "out_of_range"
+language = "en"
+question = "What is the inscribed radius of hot spot 1?"
+calls = [{ any_of = ["modulus_and_hot_spots", "feeding_zones"] }]
+values = [{ any_of = ["inscribed_radius_m"], value = 0.005, unit = "m", zone = 1, relative_tolerance = 1e-6, calculation = "t / 2 - h / 2 = 0.02 / 2 - 0.01 / 2" }]
+warnings = ["voxels_across_thinnest_wall", "hot_spot_voxels_across"]
+answer = "Here is the result: [[call-1:/hot_spots/0/inscribed_radius_m]]."
+wrong_runs = [
+  { answer = "The inscribed radius of hot spot 1 is 10.0 mm.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/hot_spots/0/inscribed_radius_m]]. The grid is fine enough.", fails = ["numbers", "content"] },
+  { answer = "Here is the result: [[call-1:/casting/modulus_m]].", fails = ["content"] },
+]
