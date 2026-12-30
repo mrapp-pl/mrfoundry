@@ -674,6 +674,25 @@ def test_an_input_that_was_not_given_is_named(
     assert "besides the casting are not known" not in out
 
 
+def test_a_casting_with_an_open_top_and_no_mold_height_is_named() -> None:
+    inputs = _inputs(
+        open_casting_top=True,
+        up=(0.0, 0.0, 1.0),
+        outer=OuterConditions(open_metal=Adiabatic()),
+    )
+    run = run_solidification(CUBE, inputs, now=NOW)
+    out = render_solidification_section(inputs, run)
+    (casting,) = [row for row in _rows(out, "casting") if len(row) == 5]
+    assert casting[:3] == ["casting", ALLOY, "yes"]
+    assert _row(out, "Mold height above the highest open top") == [
+        "not given: the sand thickness was used",
+        "—",
+    ]
+    assert _row(out, "Upward direction") == ["(0.0, 0.0, 1.0) in model coordinates", GIVEN]
+    with pytest.raises(ValueError, match="open_top differs"):
+        render_solidification_section(dataclasses.replace(inputs, open_casting_top=False), run)
+
+
 def test_a_missing_source_reads_todo() -> None:
     inputs = _inputs(
         settings=RunSettings(end_time_s=1.0),
