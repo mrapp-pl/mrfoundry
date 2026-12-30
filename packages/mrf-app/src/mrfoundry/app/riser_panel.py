@@ -11,8 +11,8 @@ is one, and a note says so as long as the axis is still that direction. The axis
 later change of the mold top by itself; the note then names both.
 
 An axis of any length but zero is accepted, because the record holds the unit vector. The fields
-show that vector as soon as the user leaves the axis or presses Enter in it, not while the three values
-are being typed (:meth:`RiserPanel._show_unit_axes`).
+show that vector as soon as the user leaves the axis or presses Enter in it, not while the three
+values are being typed (:meth:`RiserPanel._show_unit_axes`).
 
 The list for the other parts of the window
 ------------------------------------------

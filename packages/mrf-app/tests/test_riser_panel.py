@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QWidget
 
 from mrfoundry.app import riser_panel
 from mrfoundry.app.input_entries import Entry
@@ -302,8 +302,8 @@ def test_tab_goes_through_a_new_riser_in_order_and_delete_moves_the_focus(
     _add(panel)
     first, second = panel.forms
     stops = []
-    widget = first.id.editor
-    while widget is not panel.add_button:
+    widget: QWidget | None = first.id.editor
+    while widget is not None and widget is not panel.add_button:
         if any(widget is entry.editor for form in panel.forms for entry in form.entries):
             stops.append(widget)
         widget = widget.nextInFocusChain()
