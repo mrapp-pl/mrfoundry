@@ -28,15 +28,17 @@ too, which are smaller than those of a round solid (ADR 0015). Only a counted vo
 placement: it is exact where the flat faces lie on voxel faces, and its error need not decrease
 with every single placement.
 
-An error counts as zero when it is within the rounding error of the computation. The volume
-and its fractions are computed in float64 (:data:`ZERO_ERROR_RTOL`), but a surface within the
-coordinate band of a grid plane counts as lying on it, which matters far from the origin
-(:func:`_volume_zero_rtol`). The distance field is stored
-with float32 precision; the bound of its rounding error is taken from the analysis on each grid
+An error counts as zero when it is within the rounding error of the computation. The volume and its
+fractions are computed in float64 (:data:`ZERO_ERROR_RTOL`), but a surface within the coordinate
+band of a grid plane counts as lying on it, which matters far from the origin
+(:func:`_volume_zero_rtol`). The distance field is stored with float32 precision; the bound of its
+rounding error is taken from the analysis on each grid
 (:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). An error of the radius within
-its proven bound (:attr:`~.inscribed_radius.InscribedRadius.max_error_m`) is zero as well: the
-search ends there and tells nothing smaller. When both grids are exact,
-the study reports the error as zero at both spacings and as decreased, with no observed order.
+the tolerance of the search (:attr:`~.inscribed_radius.InscribedRadius.tolerance_m`) is zero as
+well, because the search ends there and tells nothing smaller. After a search that ended early it is
+not: the study can then report an error, or none that decreased, that is only the bound of the
+search. When both grids are exact, the study reports the error as zero at both spacings and as
+decreased, with no observed order.
 
 The two grids can get different kinds of distance field: bodies less than one voxel diagonal apart
 at h may be further apart than that at h / 2 (:mod:`.edt_field`). Part of the difference

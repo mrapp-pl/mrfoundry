@@ -337,7 +337,7 @@ def _spacing_given(args: argparse.Namespace | None) -> bool:
 def _wall_no_help(args: argparse.Namespace | None) -> str:
     """The remark of a hint about a gap that a thinnest wall does not help, or an empty text.
 
-    Without ``--spacing-mm`` the thinnest wall sets the spacing, so it can open or close a gap.
+    Without ``--spacing-mm`` a thin enough wall makes the grid finer, so it can open or close a gap.
     """
     return " (the thinnest wall does not change this)" if _spacing_given(args) else ""
 

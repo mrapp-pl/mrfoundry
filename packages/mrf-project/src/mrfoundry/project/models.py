@@ -545,6 +545,13 @@ class AnalysisRecord(_FiniteFrozenModel):
             "max_distance_m was searched between them; None otherwise, as in older analyses."
         ),
     )
+    max_distance_error_m: _NonNegativeNumber | None = Field(
+        default=None,
+        description=(
+            "How much larger than max_distance_m the radius of the largest sphere can be at most; "
+            "None when it was not searched between the voxel centers, as in older analyses."
+        ),
+    )
     thinnest_wall_m: _PositiveNumber | None = Field(
         default=None,
         description="Thinnest-wall thickness used for the resolution check.",

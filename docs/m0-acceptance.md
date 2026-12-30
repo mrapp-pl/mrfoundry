@@ -100,7 +100,8 @@ There is no known gap at the time of writing.
 The distance field has one value per voxel center, and the largest of them is up to half a voxel
 diagonal below the radius of the largest sphere. Since issue #1068 the analysis searches between the
 voxel centers and gives the radius for the surface mesh within 0.001 voxel, on any placement of the
-grid. When the search ends early, a warning gives the possible error. The reference is the radius
+grid. When the search ends early, the possible error is larger; it is stored with the analysis, and
+above 0.05 voxel a warning gives it. The reference is the radius
 for the surface mesh too (ADR 0015): the triangles of the round solids cut into them, so it is
 0.01 % (cylinder) and 0.11 % (sphere) smaller than that of the ideal solid.
 

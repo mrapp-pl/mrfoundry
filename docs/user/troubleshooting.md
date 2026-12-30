@@ -864,9 +864,9 @@ reliable. Each text names the remedy, except the one about the maximum distance 
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
   solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
-  helps. If you give a voxel spacing, the thinnest wall does not change the grid. If you do not, the
-  thinnest wall sets the spacing, so another value can close or open the gap; still, enter only the
-  real thickness, and give a voxel spacing if the grid has to be finer. Next to a slot in
+  helps. If you give a voxel spacing, the thinnest wall does not change the grid. If you do not, a
+  thinnest wall too thin for a grid of about 1 million cells makes the grid finer, so another value
+  can close or open the gap; still, enter only the real thickness, and give a voxel spacing if the grid has to be finer. Next to a slot in
   one body the distances are measured to the faces of the slot and are right. Bodies that touch on a
   curved face can give this warning too, because their surface meshes leave narrow slits between
   them: merge them in CAD. A gap between two separate bodies is not counted in N. It gives the

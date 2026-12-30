@@ -148,6 +148,7 @@ Provenance of one analysis run. Records hold plain JSON values only; array resul
 | `spacing_m` | 3 floats, each > 0 | m | Voxel edge lengths along x, y and z. |
 | `max_distance_m` | float, >= 0 | m | Radius of the largest sphere inside the casting, searched between the voxel centers. Without `sampled_max_distance_m`: the largest value of the distance field. |
 | `sampled_max_distance_m` | float, >= 0, or null | m | Largest value of the distance field (one value per voxel center), when `max_distance_m` was searched between them. Null in analyses of distance analysis version 6 and older, and where bodies nearly touch. |
+| `max_distance_error_m` | float, >= 0, or null | m | How much larger than `max_distance_m` the radius of the largest sphere can be at most. Above 0.05 of a voxel edge the analysis also has a warning. Null where `sampled_max_distance_m` is null. |
 | `thinnest_wall_m` | float, > 0, or null | m | Thinnest-wall thickness used for the resolution check. |
 | `thinnest_wall_source` | `"given"`, `"estimated"` or null | n/a | Whether the thinnest wall was given or estimated. |
 | `thinnest_wall_uncertainty_m` | float >= 0 or null | m | Stated uncertainty (plus or minus) of an estimated thinnest wall; null for a given wall, for an estimate of fewer than four voxels or with a warning about a narrow place (no uncertainty is stated), and in analyses stored before it was recorded. |

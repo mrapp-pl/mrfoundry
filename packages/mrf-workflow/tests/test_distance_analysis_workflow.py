@@ -116,6 +116,11 @@ def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> Non
     assert record.voxels_across_thinnest_wall >= record.min_voxels_across_wall
     assert record.max_distance_m == pytest.approx(PLATE_THICKNESS_M / 2, rel=1e-3)
     assert record.sampled_max_distance_m == run.analysis.field.max_m
+    assert run.analysis.inscribed is not None
+    assert record.max_distance_error_m is not None
+    assert record.max_distance_error_m == run.analysis.inscribed.max_error_m
+    stored = load_project(run.project_path).project.analyses[-1]
+    assert stored.max_distance_error_m == record.max_distance_error_m
     assert set(record.timings_s) == {
         STAGE_MODEL_IMPORT,
         STAGE_GRID_GENERATION,

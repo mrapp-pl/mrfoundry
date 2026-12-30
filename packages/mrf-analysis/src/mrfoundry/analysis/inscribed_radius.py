@@ -89,10 +89,10 @@ tolerance, not a physical constant."""
 
 INSCRIBED_RADIUS_WARNING_VOXELS: Final = 0.05
 """Possible error of the radius, in voxels, above which there is a warning (rule 11). Our own
-choice, not a physical constant and not from the literature: at the work limit sleeves, long pipes
-and plates split into small triangles reach 0.002 to 0.042 voxels
-(``docs/measurements/largest-sphere.md``), far below the error of up to half a voxel diagonal of
-the largest value at a voxel center."""
+choice, not a physical constant and not from the literature: at the work limit two sleeves, a pipe
+and two plates split into small triangles had 0.002 to 0.042 voxels
+(``docs/measurements/largest-sphere.md``; a longer pipe with more sides can pass the limit), far
+below the error of up to half a voxel diagonal of the largest value at a voxel center."""
 
 MAX_PROGRAM_CUBES: Final = 40_000
 """Number of cubes after which the search ends that needed a linear program for the second
