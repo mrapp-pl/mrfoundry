@@ -40,6 +40,7 @@ from mrfoundry.workflow import (
     AnalysisTooLargeToStoreError,
     ProjectMismatchError,
     SettingConflictError,
+    check_same_model,
 )
 
 if TYPE_CHECKING:
@@ -57,7 +58,7 @@ def holds_earlier_analyses(window: "MainWindow") -> bool:
 
     When the file holds another casting model (:class:`ProjectReplacedError`, also from the
     exports), it does not hold them, and File > Save is refused: only File > Save as keeps them.
-    The same goes for a file that cannot be read as a project.
+    The same goes for a file that cannot be read as a project, and the dialog then advises that.
     """
     loaded = window._loaded_project
     return loaded is not None and bool(loaded.project.analyses)
@@ -136,11 +137,29 @@ def note_open_error(window: "MainWindow", path: Path, error: BaseException) -> N
 
     Only when ``path`` is the file of the open project, which the window keeps after the error.
     """
-    if _is_open_project(window, path):
+    if is_open_project(window, path):
         note_file_error(window, error)
 
 
-def _is_open_project(window: "MainWindow", path: Path) -> bool:
+def reopening_drops_analyses(window: "MainWindow", path: Path, on_disk: LoadedProject) -> bool:
+    """Whether taking ``on_disk``, just read from ``path``, would drop analyses of the window.
+
+    Only when ``path`` is the file of the open project. The window then also remembers what the
+    file says about them, so the questions fit and come again after Cancel.
+    """
+    held = window._loaded_project
+    if held is None or not missing_analyses(window, on_disk) or not is_open_project(window, path):
+        return False
+    try:
+        check_same_model(on_disk, held)
+    except ProjectMismatchError as error:
+        note_file_error(window, error)
+    else:
+        note_file_read(window, on_disk)
+    return True
+
+
+def is_open_project(window: "MainWindow", path: Path) -> bool:
     """Whether ``path`` names the file of the open project, also when that file is gone."""
     held = window._project_path
     if held is None:

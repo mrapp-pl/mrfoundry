@@ -21,6 +21,12 @@ use this, and neither changes the steps of the run:
   one temperature the liquidus time is that at which :data:`FREEZING_BEGUN_SHARE` of the latent
   heat is gone.
 
+The run can take longer steps in the mold away from the metal
+(:mod:`mrfoundry.solid.long_steps`). The metal still takes the short ones, and an output time gets
+the state of a long step that ends there. A thermocouple whose value needs a cell
+with long steps has a value for every short step as well: within a long one it is interpolated
+linearly in time between its two ends.
+
 A solid cell can melt again when hotter metal lies next to it. Its time is then taken back, and
 set again when it freezes again, so the times describe the last freezing. The result counts
 these cells.
@@ -77,7 +83,7 @@ import importlib.metadata
 import json
 import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 import numpy as np
@@ -105,6 +111,7 @@ from mrfoundry.solid.grid_check import (
     heated_layer_warnings,
 )
 from mrfoundry.solid.local_time_check import MIN_FREEZING_ZONE_VOXELS, LocalTimeCheck
+from mrfoundry.solid.long_steps import LongSteps, plan_long_steps
 from mrfoundry.solid.observers import ObservedRun, ObservedStep, StepObserver
 from mrfoundry.solid.probes import Probe, locate_probe, placement_warnings
 from mrfoundry.solid.result import (
@@ -125,6 +132,7 @@ from mrfoundry.solid.update_step import (
     ThermalState,
     UpdateStep,
     UpdateStepFactory,
+    split_step,
 )
 
 __all__ = [
@@ -141,13 +149,14 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "5"
+SOLVER_VERSION: Final = "6"
 """Version of the method. Bump it whenever the same input would give other results. Since version 2
 every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
 liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
 latent heat (:data:`FREEZING_BEGUN_SHARE`). Version 4 reads a thermocouple on the contact of two
 materials in the metal, then in the chill or sleeve, then in the sand. Version 5 corrects the
-contact conductance of the voxel faces of curved and oblique walls for their larger area."""
+contact conductance of the voxel faces of curved and oblique walls for their larger area. Version 6
+takes longer steps in the mold away from the metal."""
 
 FREEZING_BEGUN_SHARE: Final = 1e-6
 """Share of the latent heat that a cell must have given off to count as freezing, for an alloy
@@ -294,8 +303,9 @@ def simulate_solidification(
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
+    long_steps = _long_steps(setup, step) if settings.long_mold_steps else None
 
-    run = _Run(setup, step, probes, initial, settings, step_s, observers)
+    run = _Run(setup, step, long_steps, probes, initial, settings, step_s, observers)
     observed = ObservedRun(
         domain=grid,
         alloy=setup.materials[setup.metal_table.material_id],
@@ -371,6 +381,7 @@ def simulate_solidification(
                 "end_time_s": settings.end_time_s,
                 "output_times_s": list(settings.output_times_s),
                 "stop_when_solid": settings.stop_when_solid,
+                "long_mold_steps": settings.long_mold_steps,
                 "box_heating_tolerance": BOX_HEATING_TOLERANCE,
                 "min_heated_layer_voxels": MIN_HEATED_LAYER_VOXELS,
                 "max_conductivity_over_least": MAX_CONDUCTIVITY_OVER_LEAST,
@@ -384,6 +395,9 @@ def simulate_solidification(
                 "safety_factor": record.safety_factor,
                 "limiting_material": record.limiting_material,
                 "step_count": record.step_count,
+                "long_mold_steps": None
+                if long_steps is None
+                else {**long_steps.plan.to_provenance(), "step_count": long_steps.count},
             },
             "temperature_range_k": list(setup.problem.temperature_range_k),
             "end_time_s": run.time_s,
@@ -393,6 +407,21 @@ def simulate_solidification(
             "warnings": [_as_json(warning) for warning in unique],
         },
     )
+
+
+def _long_steps(setup: RunSetup, step: UpdateStep) -> LongSteps | None:
+    """The longer steps in the mold, where the update step can take them and they save time."""
+    plan = plan_long_steps(setup.problem, _metal_ids(setup))
+    if plan is None:
+        return None
+    apart = split_step(step, plan.box)
+    return None if apart is None else LongSteps(plan, apart, setup.problem.shape)
+
+
+def _metal_ids(setup: RunSetup) -> tuple[int, ...]:
+    """The material IDs of the metal."""
+    tables = setup.problem.enthalpy_tables
+    return tuple(number for number, table in tables.items() if table is setup.metal_table)
 
 
 def _package_version() -> str:
@@ -470,6 +499,7 @@ class _Crossing:
 class _Span:
     """One step of the run: its start and its length."""
 
+    index: int
     start_s: float
     length_s: float
     end_s: float
@@ -510,6 +540,7 @@ class _Run:
         self,
         setup: RunSetup,
         step: UpdateStep,
+        long_steps: LongSteps | None,
         probes: Sequence[Probe],
         initial: InstantFill,
         settings: RunSettings,
@@ -519,6 +550,9 @@ class _Run:
         self._setup = setup
         self._problem = setup.problem
         self._step = step
+        self._long = long_steps
+        self._solid_at_start = False
+        """Whether all metal was solid at the start of the step, or of the long step under way."""
         self._probes = probes
         self._settings = settings
         self._mold_start_k = initial.mold_temperature_k
@@ -575,13 +609,28 @@ class _Run:
         for faces in self._problem.outer_faces:
             if abs(faces.temperature_k - self._mold_start_k) > self.box_limit_k:
                 self._is_other &= ~np.isin(setup.outer_mold_cells, faces.cells)
-        self.side_heats = [_SideHeat(self._problem, faces) for faces in setup.outer_mold_faces]
-        """The heat through the outer mold faces that are not adiabatic, while some metal was not
-        solid."""
+        near, far = _by_box(setup, long_steps)
+        self._near_side_heats = [_SideHeat(self._problem, faces) for faces in near]
+        self._far_side_heats = [_SideHeat(self._problem, faces) for faces in far]
         self._outer_heat_j = 0.0
         self._pending = list(settings.output_times_s)
         self._probe_times = [0.0]
         self._probe_values = [[probe.temperature_k(self._old.temperature_k)] for probe in probes]
+        shape = self._problem.shape
+        self._far_probes = [
+            number
+            for number, probe in enumerate(probes)
+            if long_steps is not None and not probe.is_in(long_steps.plan.box, shape)
+        ]
+        """The thermocouples that need a cell with long steps."""
+        self._probed_whole = 0
+        """Index of the last value at which all cells were known."""
+
+    @property
+    def side_heats(self) -> list[_SideHeat]:
+        """The heat through the outer mold faces that are not adiabatic, while some metal was not
+        solid."""
+        return [*self._near_side_heats, *self._far_side_heats]
 
     @property
     def setup_warnings(self) -> tuple[RuleWarning, ...]:
@@ -633,6 +682,8 @@ class _Run:
             ):
                 self.stopped = True
                 break
+        if self._long is not None and self._long.is_open:  # stopped by the caller
+            self._end_long_step(self._new, self._old, self.time_s)
         if not self.outputs or self.outputs[-1].time_s != self.time_s:
             self._store(self.time_s, self._old, self._outer_heat_j)
 
@@ -643,73 +694,139 @@ class _Run:
         while index * step_s < end_s:
             start_s, stop_s = index * step_s, (index + 1) * step_s
             if stop_s < end_s:
-                yield _Span(start_s, step_s, stop_s)
+                yield _Span(index, start_s, step_s, stop_s)
             else:
-                yield _Span(start_s, min(step_s, end_s - start_s), end_s)
+                yield _Span(index, start_s, min(step_s, end_s - start_s), end_s)
             index += 1
 
     def _advance(self, span: _Span) -> None:
-        old, new = self._old, self._new
-        was_solid = self.is_solid
-        heat_j = self._step.advance(old, new, span.length_s)
+        old, new, long = self._old, self._new, self._long
+        if long is None or not long.is_open:
+            self._solid_at_start = self.is_solid
+            if long is not None:
+                long.begin(old, new, span.index, span.start_s)
+        is_apart = long is not None and long.is_open
+        if long is not None and is_apart:
+            due = bool(self._pending) and self._pending[0] <= span.end_s
+            heat_j = long.advance_box(old, new, span.length_s, keep_heat=due)
+        else:
+            heat_j = self._step.advance(old, new, span.length_s)
 
         before = old.enthalpy_j_per_m3.reshape(-1)
         after = new.enthalpy_j_per_m3.reshape(-1)[self.metal_cells]
         self.liquidus.record(span.start_s, span.length_s, before, self.metal_cells, after)
         self.solidus.record(span.start_s, span.length_s, before, self.metal_cells, after)
         self.local_times.record(old, new, after)
+        is_complete = not is_apart or self._ends_long_step(span)
 
+        stored_at_end = False
         while self._pending and self._pending[0] <= span.end_s:
             at_s = self._pending.pop(0)
-            share = (at_s - span.start_s) / span.length_s
-            if at_s == span.end_s:
-                self._store(at_s, new, self._outer_heat_j + heat_j)
+            if at_s == span.end_s and is_complete:
+                stored_at_end = True
                 continue
-            self._store(at_s, self._state_between(share), self._outer_heat_j + share * heat_j)
+            share = (at_s - span.start_s) / span.length_s
+            state, around_j = self._state_between(share, at_s)
+            self._store(at_s, state, self._outer_heat_j + share * heat_j + around_j)
+            del state  # so that two of them are never held at the same time
 
-        if not was_solid:
-            for side_heat in self.side_heats:
+        if not self._solid_at_start:
+            for side_heat in self._near_side_heats:
                 side_heat.add(old.temperature_k, span.length_s)
-        outer = new.temperature_k.reshape(-1)[self._setup.outer_mold_cells]
-        if outer.size and not was_solid:
-            self.outer_warming_k = max(
-                self.outer_warming_k, float(np.max(outer)) - self._mold_start_k
-            )
-            self.outer_cooling_k = min(
-                self.outer_cooling_k, float(np.min(outer)) - self._mold_start_k
-            )
-            other = outer[self._is_other]
-            if other.size:
-                self.other_warming_k = max(
-                    self.other_warming_k, float(np.max(other)) - self._mold_start_k
-                )
-                self.other_cooling_k = min(
-                    self.other_cooling_k, float(np.min(other)) - self._mold_start_k
-                )
+        self._outer_heat_j += heat_j
         self._probe_times.append(span.end_s)
         for probe, values in zip(self._probes, self._probe_values, strict=True):
             values.append(probe.temperature_k(new.temperature_k))
-        self._outer_heat_j += heat_j
+        if is_apart and is_complete:
+            self._end_long_step(old, new, span.end_s)
+        elif is_complete:
+            if not self._solid_at_start:
+                for side_heat in self._far_side_heats:
+                    side_heat.add(old.temperature_k, span.length_s)
+            self._look_at_whole_mold(new)
+        if stored_at_end:
+            self._store(span.end_s, new, self._outer_heat_j)
         self.time_s = span.end_s
         self.step_count += 1
         if self._observers:
             seen = ObservedStep(
-                span.start_s, span.length_s, span.end_s, self._old_view, self._new_view
+                span.start_s,
+                span.length_s,
+                span.end_s,
+                self._old_view,
+                self._new_view,
+                is_complete,
             )
             for observer in self._observers:
                 observer.observe(seen)
         self._old, self._new = new, old
         self._old_view, self._new_view = self._new_view, self._old_view
 
-    def _state_between(self, share: float) -> ThermalState:
-        # In a function, so that two of these states are never held at the same time.
+    def _ends_long_step(self, span: _Span) -> bool:
+        """Whether the long step under way ends with this short one."""
+        assert self._long is not None
+        return (
+            self._long.is_due
+            or span.end_s >= self._settings.end_time_s
+            or (self._settings.stop_when_solid and self.is_solid)
+        )
+
+    def _end_long_step(self, old: ThermalState, new: ThermalState, end_s: float) -> None:
+        """End the long step with the short one from ``old`` to ``new``, already recorded."""
+        long = self._long
+        assert long is not None
+        if not self._solid_at_start:
+            for side_heat in self._far_side_heats:
+                side_heat.add(long.start.temperature_k, end_s - long.start_s)
+        self._outer_heat_j += long.end(old, new, end_s)
+        first, last = self._probed_whole, len(self._probe_times) - 1
+        for number in self._far_probes:
+            values = self._probe_values[number]
+            at_end = self._probes[number].temperature_k(new.temperature_k)
+            times = self._probe_times[first : last + 1]
+            ends = ([times[0], times[-1]], [values[first], at_end])
+            values[first + 1 :] = np.interp(times[1:], *ends).tolist()
+        self._look_at_whole_mold(new)
+
+    def _look_at_whole_mold(self, new: ThermalState) -> None:
+        """Take in a state that is valid in all cells."""
+        self._probed_whole = len(self._probe_times) - 1
+        outer = new.temperature_k.reshape(-1)[self._setup.outer_mold_cells]
+        if not outer.size or self._solid_at_start:
+            return
+        self.outer_warming_k = max(self.outer_warming_k, float(np.max(outer)) - self._mold_start_k)
+        self.outer_cooling_k = min(self.outer_cooling_k, float(np.min(outer)) - self._mold_start_k)
+        other = outer[self._is_other]
+        if other.size:
+            self.other_warming_k = max(
+                self.other_warming_k, float(np.max(other)) - self._mold_start_k
+            )
+            self.other_cooling_k = min(
+                self.other_cooling_k, float(np.min(other)) - self._mold_start_k
+            )
+
+    def _state_between(self, share: float, at_s: float) -> tuple[ThermalState, float]:
+        """The state at a part of the last step, and the heat in J that entered around the box since
+        the start of a long step."""
         old, new = self._old.enthalpy_j_per_m3, self._new.enthalpy_j_per_m3
         # old + share * (new - old). In place, because NumPy reuses the memory of the intermediate
         # results by itself only on some systems, and not on Windows.
-        enthalpy = new - old
-        enthalpy *= share
-        enthalpy += old
-        return ThermalState(enthalpy, self._problem.temperature_k(enthalpy))
+        long = self._long
+        if long is None or not long.is_open:
+            enthalpy = new - old
+            enthalpy *= share
+            enthalpy += old
+            return ThermalState(enthalpy, self._problem.temperature_k(enthalpy)), 0.0
+        shape = self._problem.shape
+        state = ThermalState(np.zeros(shape), np.zeros(shape))
+        around_j = long.around_at(state, at_s, share)
+        cells = long.plan.box.slices
+        part = new[cells] - old[cells]
+        part *= share
+        part += old[cells]
+        state.enthalpy_j_per_m3[cells] = part
+        state.temperature_k[cells] = self._problem.temperature_of_block_k(cells, part)
+        return state, around_j
 
     def _store(self, time_s: float, state: ThermalState, outer_heat_j: float) -> None:
         temperature = np.where(self._problem.material_ids == 0, np.nan, state.temperature_k)
@@ -760,6 +877,22 @@ class _Run:
             )
             for probe, values in zip(self._probes, self._probe_values, strict=True)
         )
+
+
+def _by_box(
+    setup: RunSetup, long_steps: LongSteps | None
+) -> tuple[list[OuterFaces], list[OuterFaces]]:
+    """The outer mold faces of cells in the box of the short steps, and the others."""
+    if long_steps is None:
+        return [], list(setup.outer_mold_faces)
+    near, far = [], []
+    for faces in setup.outer_mold_faces:
+        inside = long_steps.plan.box.holds(faces.cells, setup.problem.shape)
+        if inside.any():
+            near.append(replace(faces, cells=faces.cells[inside]))
+        if not inside.all():
+            far.append(replace(faces, cells=faces.cells[~inside]))
+    return near, far
 
 
 def _read_only(array: FloatArray) -> FloatArray:
