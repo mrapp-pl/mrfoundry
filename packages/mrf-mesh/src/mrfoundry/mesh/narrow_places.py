@@ -51,8 +51,9 @@ was at most 1.1 % too large and never too small. A pin, a rib or a mark lower th
 width is no narrow place, because the ball between its sides reaches its top. Sides that lean by
 more than about 10 degrees, or a rounded foot, can hide a taller one. The height counts from the
 upper end of a chamfer at the foot. It is not checked where the first search finds the mark, as with
-most letters, and not between the arms of a cross, where the length of an arm counts instead. The
-faces of a wall that tapers get a line where a start lies, not at the thin end. Where bodies
+most letters, and not between the arms of a cross, where the length of an arm counts instead. A
+cross, or a pin that is narrower at its foot than above it, can be named twice, once by each search.
+The faces of a wall that tapers get a line where a start lies, not at the thin end. Where bodies
 overlap, the faces of one inside the other still cut the balls, so a thinner place there can go
 unnamed, or a thicker one is named. On a rough scanned surface a place can be a tip of the
 roughness. The sides of the metal must be known, so nothing is searched in a mesh whose triangles

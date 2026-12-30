@@ -1243,7 +1243,9 @@ class HotSpotConvergence:
             for value in at_h
         )
         named = any(_same_width(warning.value, value) for value in at_h)
-        return warning.value < _searched_below_m(coarse) and not named and not hides_another
+        # A place within the tolerance of the limit can be missed at h, whatever its height.
+        surely_m = (1.0 - BALL_TOLERANCE) * _searched_below_m(coarse)
+        return warning.value < surely_m and not named and not hides_another
 
     @property
     def is_confirmed(self) -> bool:
