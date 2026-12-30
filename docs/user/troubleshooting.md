@@ -1027,10 +1027,11 @@ bar of the main window then says "The solidification simulation is calculating i
 While a results file is read, it says "Reading a results file of a solidification simulation..."
 
 An analysis, Find hot spots and Check convergence (h/2) can be stopped with the button **Cancel** in
-the status bar ([Canceling a job](../desktop-app.md#canceling-a-job)), and a simulation in its own
-window; the other jobs cannot. Closing the main window meanwhile shows "Please wait until the current
+the status bar ([Canceling a job](../desktop-app.md#canceling-a-job)), and a simulation or its estimate in its
+own window; the other jobs cannot. Closing the main window meanwhile shows "Please wait until the current
 operation has finished, then close.", or during a simulation "A solidification simulation is running.
-Stop or cancel it in its window, then close." See
+Stop or cancel it in its window, then close.", or during its estimate "An estimate of the solidification
+simulation is running. Cancel it in its window, then close." See
 [Closing while the app works](../desktop-app.md#closing-while-the-app-works)
 (`mrf-app/src/mrfoundry/app/main_window_solidification.py`, `is_busy`).
 

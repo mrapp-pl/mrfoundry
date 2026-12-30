@@ -231,7 +231,11 @@ def test_nothing_starts_before_the_files_are_chosen(
     assert not dialog.end_button.isVisible()
     assert dialog.message_text() == "Choose the input file, then estimate the run."
     assert "not compared with measured castings" in dialog.notes_label.text()
-    assert "Nothing is stored in the project" in dialog.notes_label.text()
+    # True also after a run whose results file could not be written: the sheet is left then.
+    assert (
+        "Nothing is stored in the project: save the results file or the sheet to keep the result."
+        in dialog.notes_label.text()
+    )
 
     dialog.set_inputs(bench.inputs)
 
@@ -310,8 +314,10 @@ def test_the_estimate_shows_the_memory_the_warnings_the_inputs_and_the_materials
         "latent heat 50000 J/kg",
         "melting temperature 800 K (526.85 °C)",
         "fictitious_sand (sand): ",
-        "thermal conductivity 50 W/(m*K) from 200 K (-73.15 °C) to 2500 K (2226.85 °C)",
-        "Contact of the alloy with fictitious_chill: heat transfer coefficient 1000 W/(m2*K)",
+        "thermal conductivity 50 W/(m·K) from 200 K (-73.15 °C) to 2500 K (2226.85 °C)",
+        "Contact of the alloy with fictitious_chill: heat transfer coefficient 1000 W/(m²·K)",
+        "solid density 1000 kg/m³",
+        "specific heat 1000 J/(kg·K) from 200 K",
     ):
         assert line in text
     assert dialog.start_button.isEnabled()
@@ -656,7 +662,10 @@ def test_the_window_does_not_close_during_a_job(
 
     assert not dialog.close()
     assert dialog.isVisible()
-    assert "before you close this window" in dialog.message_label.text()
+    assert (
+        "Stop or cancel the calculation before you close this window."
+        in dialog.message_label.text()
+    )
     _set_state(dialog, bench, project=None)  # ignored during a job
     assert dialog.project_edit.text() == str(bench.project)
     dialog.cancel()
@@ -1224,6 +1233,37 @@ def test_a_missing_project_is_named(
 
 
 @pytest.mark.real_child_process
+def test_the_window_says_only_to_cancel_an_estimate_before_it_closes(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hold_estimate(monkeypatch, bench)
+    dialog.set_inputs(bench.inputs)
+    dialog.estimate()
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
+
+    assert not dialog.close()
+    assert not dialog.end_button.isVisible()  # an estimate has nothing to keep
+    message = dialog.message_label.text()
+    assert "Cancel the estimate before you close this window." in message
+    assert "Stop or cancel" not in message
+    dialog.cancel()
+    _end(qapp, dialog)
+
+    assert dialog.close()
+
+
+def test_the_window_writes_every_unit_of_the_materials_as_its_form_does() -> None:
+    from mrfoundry.app.solidification_dialog_texts import _UNIT_TEXTS
+    from mrfoundry.core.materials import PROPERTY_CATALOG
+
+    in_files = {spec.unit for spec in PROPERTY_CATALOG.values()} - {"1"}
+    shown = {_UNIT_TEXTS.get(unit, unit) for unit in in_files}
+
+    assert "W/(m²·K)" in shown
+    assert [unit for unit in shown if re.search(r"[*0-9]", unit)] == []
+
+
+@pytest.mark.real_child_process
 def test_a_canceled_estimate_says_nothing_about_a_results_file(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1703,7 +1743,7 @@ def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
     _estimate(qapp, dialog, bench)
 
     shown = dialog.details_text.toPlainText()
-    environment = "20 W/(m2*K), environment 300 K (26.85 °C)"
+    environment = "20 W/(m²·K), environment 300 K (26.85 °C)"
     for line in (
         "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side); not used on "
         "z_max, where the mold height above the open top replaces it",

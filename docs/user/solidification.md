@@ -278,6 +278,7 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    `casting volume on the voxel grid:` of that step. Without `spacing_m`, the line "Voxel size" says whether
    the size comes from the thinnest wall, the cell budget or the cell limit. With an open top, check the line
    "Direction that is up" too: it says whether the direction comes from the input file or is the mold top of the project.
+   The window writes a unit as "W/(m²·K)", which is `W/(m2*K)` in the material files and in the output of the command.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
    begins. This time is not in the duration of the estimate and comes on top of it; the line below the duration
    says about how long it takes. For a model with many triangles it can be most of the wait: in one measurement
