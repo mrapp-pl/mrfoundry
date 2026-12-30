@@ -52,6 +52,8 @@ class Answers:
         self.filter = 0
         """The index of the file type that is chosen."""
         self.questions: list[str] = []
+        self.defaults: list[object] = []
+        """The default button of every question, which Enter presses."""
         self.messages: list[tuple[str, str]] = []
         self.details: list[str] = []
         self.starts: list[str] = []
@@ -59,10 +61,13 @@ class Answers:
         monkeypatch.setattr(QMessageBox, "exec", lambda box: self._message(box))
         monkeypatch.setattr(QFileDialog, "getSaveFileName", self._save_file)
 
-    def _question(self, _parent: object, _title: str, text: str, *_args: object) -> object:
+    def _question(
+        self, _parent: object, _title: str, text: str, _buttons: object, default: object
+    ) -> object:
         from PySide6.QtWidgets import QMessageBox
 
         self.questions.append(text)
+        self.defaults.append(default)
         return getattr(QMessageBox.StandardButton, self.answer)
 
     def _message(self, box: Any) -> None:
@@ -453,7 +458,7 @@ def test_the_only_record_of_a_run_is_not_dropped_without_a_question(
     answers: Answers,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from PySide6.QtWidgets import QFileDialog
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
 
     folder = str(bench.profile)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_args: folder)
@@ -475,6 +480,7 @@ def test_the_only_record_of_a_run_is_not_dropped_without_a_question(
         assert not drop()
         assert len(answers.questions) == count
         assert GO_ON in answers.questions[-1]
+        assert answers.defaults[-1] == QMessageBox.StandardButton.No  # Enter keeps the sheet
         assert unsaved._outcome is outcome
         assert not unsaved.is_busy
     assert unsaved.inputs_edit.text() == str(bench.inputs)
