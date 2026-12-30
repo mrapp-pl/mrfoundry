@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -23,6 +23,8 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QLineEdit,
     QMessageBox,
+    QStyle,
+    QStyleOptionFrame,
     QWidget,
 )
 
@@ -916,6 +918,69 @@ def test_a_field_with_the_focus_is_scrolled_into_view(shown: _Window) -> None:
     viewport = panel.scroll_area.viewport()
     middle = editor.mapTo(viewport, editor.rect().center()).y()
     assert 0 <= middle <= viewport.height()
+
+
+def _visible(edit: QLineEdit) -> str:
+    """The part of the text that the field shows, to half a character at both ends."""
+    edit.grab()  # Qt scrolls the text when it paints the field
+    option = QStyleOptionFrame()
+    edit.initStyleOption(option)
+    contents = edit.style().subElementRect(QStyle.SubElement.SE_LineEditContents, option, edit)
+    middle = contents.center().y()
+    first, last = (
+        edit.cursorPositionAt(QPoint(x, middle)) for x in (contents.left(), contents.right())
+    )
+    return edit.text()[first:last]
+
+
+@pytest.mark.parametrize("width", [680, 400])
+def test_the_name_of_a_model_file_is_visible_in_a_deep_folder(
+    shown: _Window, tmp_path: Path, width: int
+) -> None:
+    folder = "/".join(["deep folder with a long name"] * 5)  # the form does not need the files
+    names = ["riser on the flange.stl", "riser on the hub.stl"]
+    bodies = [
+        f'[[bodies]]\nname = "{name}"\nrole = "riser"\nfile = "{folder}/{name}"' for name in names
+    ]
+    path = _write(tmp_path / "in.toml", "\n".join(bodies))
+    panel = shown.panel
+    shown.show()
+    panel.resize(width, 480)
+
+    def check() -> None:
+        shown.settle()
+        for row, name in zip(panel.form.bodies.rows, names, strict=True):
+            edit = row.file.edit
+            assert edit.text() == str(tmp_path / folder / name)
+            assert _visible(edit).endswith(name)
+            assert _visible(edit) != edit.text()
+            assert name in edit.toolTip()
+
+    assert panel.open_file(path)
+    check()
+    shown.set_language("pl")
+    check()
+    panel.resize(width - 60, 480)
+    check()
+    assert panel.open_file(path)
+    check()
+
+    edit = panel.form.bodies.rows[0].file.edit
+    edit.setFocus()
+    QTest.keyClick(edit, Qt.Key.Key_Home)
+    assert edit.text().startswith(_visible(edit))
+    QTest.keyClick(edit, Qt.Key.Key_End)
+    assert _visible(edit).endswith(names[0])
+
+
+def test_a_short_path_of_a_model_file_is_visible_from_its_start(shown: _Window) -> None:
+    form = shown.panel.form
+    form.bodies.add_button.click()
+    shown.show()
+    entry = form.bodies.rows[0].file
+    entry.set_path(Path("riser.stl"))
+    shown.settle()
+    assert _visible(entry.edit) == "riser.stl"
 
 
 # -- labels, notes and layout ------------------------------------------------------------
