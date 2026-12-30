@@ -1114,14 +1114,13 @@ def _start_held(
 def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any
 ) -> None:
-    _activate(dialog)
     dialog.notes_label.setFocus()
-    stops = [qapp.focusWidget()]
+    stops = [dialog.focusWidget()]  # also when another window is active
     for _stop in range(20):
         _press(dialog, "Tab")
-        if qapp.focusWidget() is stops[0]:
+        if dialog.focusWidget() is stops[0]:
             break
-        stops.append(qapp.focusWidget())
+        stops.append(dialog.focusWidget())
 
     assert stops == [
         dialog.notes_label,
@@ -1149,7 +1148,10 @@ def test_after_stop_the_focus_is_on_the_message(
     def keep(_old: object, new: object) -> None:
         gained.append(new)
 
-    _activate(dialog)  # Qt reports a change of the focus only in the active window
+    # Qt reports a change of the focus only in the active window. Not _activate(), which waits for
+    # the desktop: another window can become the active one right after that.
+    with pytest.deprecated_call():
+        qapp.setActiveWindow(dialog)
     qapp.focusChanged.connect(keep)
     _press_button(dialog.end_button)
     qapp.focusChanged.disconnect(keep)

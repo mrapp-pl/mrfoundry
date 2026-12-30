@@ -1979,11 +1979,12 @@ def test_the_keyboard_selects_the_texts_of_the_panel(shown: _Window) -> None:
 def test_the_focus_goes_to_no_field_when_the_text_about_the_levels_hides(shown: _Window) -> None:
     panel = shown.panel
     shown.show(640, 400)
-    shown.window.activateWindow()
-    assert QTest.qWaitForWindowActive(shown.window), "the focus moves on only when active"
     panel.gate_level.edit.setText("10")
     panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
     panel.set_mold_top(MoldOrientation.from_axis("-z"), None)
+    # The focus moves on only in the active window, and another one may have become active.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(shown.window)
     panel.levels_check_label.setFocus()
     assert shown.window.focusWidget() is panel.levels_check_label
     panel.set_mold_top(MoldOrientation.from_axis("+z"), None)
@@ -1995,9 +1996,10 @@ def test_the_focus_goes_to_no_field_when_the_text_about_the_levels_hides(shown: 
 def test_the_focus_goes_to_no_field_when_the_reason_hides(shown: _Window) -> None:
     panel = shown.panel
     shown.show(640, 400)
-    shown.window.activateWindow()
-    assert QTest.qWaitForWindowActive(shown.window), "the focus moves on only when active"
     panel.set_calculation_state(False, "Reason")
+    # The focus moves on only in the active window, and another one may have become active.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(shown.window)
     panel.calculate_label.setFocus()
     assert shown.window.focusWidget() is panel.calculate_label
     panel.set_calculation_state(True, "")
