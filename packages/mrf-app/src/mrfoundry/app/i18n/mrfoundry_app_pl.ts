@@ -6019,6 +6019,14 @@ Powód, po angielsku: {reason}</translation>
         <translation>Trwają obliczenia symulacji. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi zmianami nie można zamknąć.</translation>
     </message>
     <message>
+        <source>Another program changed {name} after the simulation read it. The form shows the inputs that the simulation used.</source>
+        <translation>Inny program zmienił plik {name} po tym, jak symulacja go odczytała. Formularz pokazuje dane, których użyła symulacja.</translation>
+    </message>
+    <message>
+        <source>Another program changed {name}, and the file cannot be read now. The form shows the inputs from before that change. The reason, in English: {reason}</source>
+        <translation>Inny program zmienił plik {name} i nie można go teraz odczytać. Formularz pokazuje dane sprzed tej zmiany. Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
         <source>The inputs can be saved.</source>
         <translation>Dane można zapisać.</translation>
     </message>
