@@ -635,6 +635,34 @@ that cannot be read gives
 a message in that window. The 3D view of such a window has keys that move the camera, see
 [The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
 
+The box "Quantity" offers "Temperature", "Solid fraction" (not for an alloy without one) and
+"Solidification time". The last one is one picture for the whole run: when each metal voxel became fully
+solid, in seconds, as the results file holds it. The slider, the play button and the speed are off then:
+"One picture for the whole run: there is nothing to play." Metal that was not solid at the end of the run
+is red, with the line "Not solid at the end of the run" below the color range, and the line "Metal voxels"
+says how many voxels that is. [When each place froze](user/solidification.md#when-each-place-froze) explains
+the picture.
+
+**A file of an older solver.** The solver is the part of the program that calculates the temperatures, and
+it has a version number of its own. When it changes, the same inputs can give other times. The window then
+says below the player: "An older version of the solver calculated this run. Its times and temperatures can
+differ from those of today. Run the simulation again." Do not compare runs of different solver versions:
+run the older one again with the same inputs. The note appears for
+
+- every file of solver version 1, 2 or 3, and every file that does not say its version;
+- a file of version 4 with round or inclined walls. Version 5 corrects the contact between metal and mold
+  there. Three castings with such walls were solid 2.1 to 3.4 % later with version 5; one with all walls along
+  the grid was solid at the same time. The program cannot see the shape of the walls in the file. It compares
+  the area of the voxel faces with that of the metal surface, so the note can also appear where the
+  times hardly change: when a step of the casting does not lie on the edge of a voxel, or when the voxels
+  close a narrow gap. A file of version 4 that does not give these areas has the note, too.
+
+It does not appear for a file of version 5: version 6 changed the times by less than 0.4 % in all cases that
+were measured. Runs of these two versions are the exception: they can be compared.
+
+An old warning in the list below, that the voxel faces have a larger area than the surface, was true for
+that run. It stays there. The sheet of a run names the version of the solver method.
+
 The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
 plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
 table. The player moves the marker in both. They work on a computer that cannot show the 3D view, too. A
@@ -909,9 +937,10 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the
-  modulus lies and the share of the surface that is missing. For the other models, mostly those
-  drawn as several bodies, V is "counted in whole voxels", and a warning gives the reason and what
-  to do.
+  modulus lies and the share of the surface that is missing. For a model drawn as several
+  bodies that overlap, V can be "from the part of every voxel that is metal, estimated where bodies
+  overlap (see the warnings)"; a warning then gives the accuracy. For the other models V is "counted
+  in whole voxels", and a warning gives the reason and what to do.
 - **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
   volume of the model, in percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
@@ -953,8 +982,8 @@ columns "Step", "State" and "Reason", read only. What each state means is descri
 Appears at the bottom after Analysis > Find hot spots. It shows a note that the method is
 geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
 the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence of a hot spot:
-\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact or counted in
-whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
+\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact, estimated
+where bodies of the model overlap, or counted in whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r and how much larger the true radius can be because of the grid,
@@ -1068,9 +1097,10 @@ status bar and in the project list.
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; part of the cooling area lies in gaps narrower than a
   voxel between bodies that the voxel grid joins, so the modulus is too small if the bodies touch there
-  (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the
-  modulus is counted in whole
-  voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
+  (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the modulus
+  is counted in whole voxels, for example because voids overlap; bodies of the model overlap, so the
+  volume is estimated in part (the warning says how accurate it is); the surface is so large for the
+  voxel spacing that
   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
