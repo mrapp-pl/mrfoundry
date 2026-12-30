@@ -378,14 +378,16 @@ failed" and "Analysis could not be stored".
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
 processor cores, the memory and the OpenCL devices of the computer, and asks for a number of
 threads: "All available threads" (the default) or "Number of threads:" with a whole number from 1
-to the number available. The distance field of the analysis runs on that many threads; fewer leave
-more of the processor to other programs, and the result is the same
+to the number available. The distance field of the analysis and the solidification simulation run on
+that many threads; fewer leave more of the processor to other programs, and the results are the same
 ([Threads](user/computer-resources.md#threads)). OK keeps the choice, also for the next start of
 the app; Cancel changes nothing.
 
-**Analysis > Analyze** and **Check convergence (h/2)** read the number when they start. Find hot
-spots, Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
-available (for example after the settings were moved from another computer), both write a
+**Analysis > Analyze**, **Check convergence (h/2)** and the estimate and the run of the
+[solidification simulation](#solidification-simulation) read the number when they start. If it
+changes after the estimate, the simulation needs a new one. Find hot spots, Feeding routes and the
+`mrf` commands do not read the number. If the stored number is above the number available (for example
+after the settings were moved from another computer), each calculation that reads it writes a
 warning to the log; the dialog says so too and shows the reduced number, which OK then stores. The
 menu item is disabled while the app works.
 
@@ -464,7 +466,15 @@ change in the folder after the estimate is not noticed: press **Estimate** again
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
 several of these windows can be open to compare runs. It needs no project. A file that cannot be read gives
-a message in that window.
+a message in that window. The 3D view of such a window has keys that move the camera, see
+[The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
+
+The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
+plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
+table. The player moves the marker in both. They work on a computer that cannot show the 3D view, too. A
+file without thermocouples says there: "The file has no thermocouples. To record temperature curves, add
+[[thermocouples]] to the input file and run the simulation again."
+[Solidification simulation](user/solidification.md#in-the-app) explains how to read the curves.
 
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no
