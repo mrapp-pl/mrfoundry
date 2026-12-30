@@ -1355,6 +1355,10 @@
         <translation>{share} % powierzchni oddawania ciepła leży w szczelinach węższych niż woksel między bryłami, które siatka wokselowa łączy. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest poprawny. Jeśli bryły stykają się w tym miejscu, jest on za mały: bez tej powierzchni wynosi {joined} mm, przy czym szersze części szczelin nadal się liczą. Połącz bryły w jedną w programie CAD albo narysuj jedną z nich tak, żeby wchodziła w drugą, bez otworu na nią. Mniejszy rozmiar woksela tego nie poprawi.</translation>
     </message>
     <message>
+        <source>An older modulus method warned of cooling area in closed gaps between bodies of this model. Gaps no wider than the error of its facets count as contact now. The current analysis tells whether wider ones are left: if the bodies touch there, the solidification modulus is too small.</source>
+        <translation>Starsza metoda modułu ostrzegała o powierzchni oddawania ciepła w zamkniętych szczelinach między bryłami tego modelu. Szczeliny nie szersze niż błąd jego siatki trójkątów liczą się teraz jako styk. Aktualna analiza pokazuje, czy zostały szersze: jeśli bryły się w nich stykają, moduł krzepnięcia jest za mały.</translation>
+    </message>
+    <message>
         <source>An older modulus method warned of cooling area in closed gaps between bodies of this model. Gaps no wider than the error of its facets count as contact now. Run the analysis again to see whether wider ones are left: if the bodies touch there, the solidification modulus is too small.</source>
         <translation>Starsza metoda modułu ostrzegała o powierzchni oddawania ciepła w zamkniętych szczelinach między bryłami tego modelu. Szczeliny nie szersze niż błąd jego siatki trójkątów liczą się teraz jako styk. Uruchom analizę ponownie, aby sprawdzić, czy zostały szersze: jeśli bryły się w nich stykają, moduł krzepnięcia jest za mały.</translation>
     </message>
