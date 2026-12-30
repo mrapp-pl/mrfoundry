@@ -141,7 +141,7 @@ def write_solidification_sheet(
         FileExistsError: ``output`` exists and ``overwrite`` is false.
         PdfQtMissingError: a library that the PDF needs is missing.
         PdfFontsMissingError: Qt has no fonts for the PDF.
-        OSError: the file cannot be written.
+        OSError: the file cannot be written, or whether it is a file of the run cannot be checked.
     """
     sheet = outcome.sheet
     if isinstance(sheet, SheetFailure):
@@ -170,8 +170,10 @@ def _check_output(
         )
     if _same_file(output, request.inputs):
         raise ValueError(f"the output must differ from the input file: {output}")
-    if outcome.results is not None and _same_file(output, outcome.results):
-        raise ValueError(f"the output must differ from the results file: {output}")
+    # The two differ when the file that was written got a number in its name.
+    for results in (outcome.requested_results, outcome.results):
+        if results is not None and _same_file(output, results):
+            raise ValueError(f"the output must differ from the results file: {output}")
     target = Path(os.path.realpath(output))
     for folder in (request.profile, request.public_materials):
         if folder is not None and target.is_relative_to(os.path.realpath(folder)):

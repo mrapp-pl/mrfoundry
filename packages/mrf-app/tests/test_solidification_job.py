@@ -848,6 +848,7 @@ def test_a_failed_save_does_not_lose_the_texts_and_the_warnings(
     assert caught.value.outcome.results is None
     assert caught.value.outcome.rows.solid_after is not None
     assert caught.value.outcome.warnings[0].message.startswith("riser 1: ")
+    assert caught.value.outcome.requested_results == bench.results
     assert "<h3>Result</h3>" in _sheet(caught.value.outcome.sheet).html
     assert not job.stored
     assert bench.snapshot() == before

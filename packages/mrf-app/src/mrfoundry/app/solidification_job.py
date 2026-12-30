@@ -33,9 +33,9 @@ be there although ``job.stored`` is ``False``.
 
 **The page.** The child makes the sheet of the run (:mod:`mrfoundry.app.solidification_sheet`)
 before the go-ahead, because only the child has the run and its inputs, so
-:class:`ResultsNotSavedError` has it too. An error there loses neither the run nor its results file:
-the outcome then says why there is no page, and this process logs the traceback of the child, which
-has no log of its own.
+:class:`ResultsNotSavedError` has it too. An exception there loses neither the run nor its results
+file: the outcome then says why there is no page, and this process logs the traceback of the child,
+which has no log of its own.
 
 **The same inputs.** The run compares the project, the input file, the models that it names and the
 content of the profile with those of the estimate, and raises :class:`InputsChangedError` when one
@@ -211,6 +211,8 @@ class SolidificationOutcome:
         warnings: every warning of the run, also those of the estimate.
         results: the file that was written, which can have a number in its name (module
             docstring); ``None`` only in a :class:`ResultsNotSavedError`.
+        requested_results: the results file that was asked for. After a failed save, the file of an
+            earlier run can still be there.
         sheet: the finished page of the run, or why there is none.
             :func:`~mrfoundry.app.solidification_sheet.write_solidification_sheet` writes it.
     """
@@ -219,6 +221,7 @@ class SolidificationOutcome:
     warnings: tuple[AnalysisWarning, ...]
     sheet: SolidificationSheet | SheetFailure
     results: Path | None
+    requested_results: Path
 
 
 class ResultsNotSavedError(RuntimeError):
@@ -418,12 +421,18 @@ def _run_job(
             )
     prepared = _prepare(request, read, report)
     _require_room(results, prepared, read.given)
+    # Those of ``prepared``. Made before the run, so that an error here cannot lose it.
+    inputs = read.given.to_inputs(read.bodies.bodies)
     run = prepared.run(report_stage=report, report_progress=report, stop_requested=end.poll)
     # This job has read the models of the bodies, so the run does not know their warnings.
     run = replace(run, warnings=(*read.bodies.warnings, *run.warnings))
-    sheet = make_solidification_sheet(read.project, read.given.to_inputs(read.bodies.bodies), run)
+    sheet = make_solidification_sheet(read.project, inputs, run)
     outcome = SolidificationOutcome(
-        solidification_rows(run, decimal_point), run.warnings, sheet, results=None
+        solidification_rows(run, decimal_point),
+        run.warnings,
+        sheet,
+        results=None,
+        requested_results=results,
     )
 
     report.wait_for_go_ahead()

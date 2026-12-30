@@ -27,7 +27,15 @@ from mrfoundry.app.solidification_sheet import (
 
 SCREEN = "<!DOCTYPE html><title>t</title><p>screen \N{DEGREE SIGN}C</p>"
 PRINT = "<!DOCTYPE html><title>t</title><p>print \N{DEGREE SIGN}C</p>"
-FILES = ("cube.mrcast", "in.toml", "riser.stl", "r.h5", "profile/profile.toml", "public/a.toml")
+FILES = (
+    "cube.mrcast",
+    "in.toml",
+    "riser.stl",
+    "r.h5",
+    "r-2.h5",
+    "profile/profile.toml",
+    "public/a.toml",
+)
 
 
 class Run:
@@ -54,7 +62,8 @@ class Run:
             rows=cast(Any, None),  # not used
             warnings=(),
             sheet=SolidificationSheet(SCREEN, PRINT),
-            results=folder / "r.h5",
+            results=folder / "r-2.h5",
+            requested_results=folder / "r.h5",
         )
 
     def write(self, output: Path, **options: Any) -> None:
@@ -108,6 +117,7 @@ def test_a_real_pdf(run: Run) -> None:
         ("in.toml", "differ from the input file"),
         ("riser.stl", "differ from the model of a body"),
         ("r.h5", "differ from the results file"),
+        ("r-2.h5", "differ from the results file"),
         ("other.mrcast", "suffix of a project"),
         ("profile/profile.toml", "folder with materials"),
         ("profile/page.html", "folder with materials"),
@@ -138,6 +148,10 @@ def test_the_page_of_a_run_without_a_results_file_is_written(run: Run) -> None:
     run.write(run.folder / "page.html")
 
     assert (run.folder / "page.html").read_bytes() == SCREEN.encode("utf-8")
+    # The save failed, so the file of an earlier run is still there.
+    with pytest.raises(ValueError, match="differ from the results file"):
+        run.write(run.folder / "r.h5", overwrite=True)
+    assert (run.folder / "r.h5").read_bytes() == b"r.h5"
 
 
 def test_an_old_file_is_replaced_only_when_the_caller_says_so(run: Run) -> None:
