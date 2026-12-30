@@ -1825,8 +1825,9 @@ class MainWindow(QMainWindow):
 
         Without a job, unsaved changes of the project (or earlier analyses that its file may
         lack) are offered for saving first. When the user saves, the window closes once the save
-        has succeeded; when it fails, the window stays open. Unsaved gating inputs are asked
-        about last, so that closing again after the save does not ask twice.
+        has succeeded; when it fails, the window stays open. Unsaved gating inputs and those of
+        the solidification simulation are asked about last, so that closing again after the save
+        does not ask twice.
 
         The windows of the solidification simulation are children of this one. Qt does not ask
         them when their parent closes, so a job of theirs is asked about here.
@@ -1851,6 +1852,9 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         if not self.gating_input_panel.maybe_save_changes():
+            event.ignore()
+            return
+        if not main_window_solidification.close_input_form(self):
             event.ignore()
             return
         main_window_gating.close_gating(self)

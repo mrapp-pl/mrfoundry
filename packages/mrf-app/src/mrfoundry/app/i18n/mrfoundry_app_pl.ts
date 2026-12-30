@@ -4811,8 +4811,28 @@ wall [mm]</source>
         <translation>Projekt został zmieniony po tej symulacji. Wynik dotyczy projektu sprzed zmiany.</translation>
     </message>
     <message>
+        <source>Cannot edit the input file</source>
+        <translation>Nie można edytować pliku danych</translation>
+    </message>
+    <message>
+        <source>{name} cannot be read, so the form does not show it. Correct the file in a text editor, or choose another one.
+
+The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc formularz go nie pokazuje. Popraw plik w edytorze tekstu albo wybierz inny.
+
+Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>The input file was changed after this simulation. The result is for the inputs as they were before.</source>
+        <translation>Plik danych został zmieniony po tej symulacji. Wynik dotyczy danych sprzed zmiany.</translation>
+    </message>
+    <message>
         <source>The project was changed after the estimate. Estimate again before you start.</source>
         <translation>Projekt został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The input file was saved after the estimate. Estimate again before you start.</source>
+        <translation>Plik danych został zapisany po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>The number of threads was changed after the estimate. Estimate again before you start.</source>
@@ -4889,6 +4909,14 @@ wall [mm]</source>
     <message>
         <source>Results file:</source>
         <translation>Plik wyników:</translation>
+    </message>
+    <message>
+        <source>&amp;New file...</source>
+        <translation>&amp;Utwórz plik...</translation>
+    </message>
+    <message>
+        <source>E&amp;dit file...</source>
+        <translation>&amp;Edytuj plik...</translation>
     </message>
     <message>
         <source>not chosen</source>
@@ -5779,6 +5807,10 @@ wall [mm]</source>
     <message>
         <source>File: {name}</source>
         <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>The simulation is calculating. Until it has finished, the inputs cannot be changed, and this window does not close with unsaved changes.</source>
+        <translation>Trwają obliczenia symulacji. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi zmianami nie można zamknąć.</translation>
     </message>
     <message>
         <source>The inputs can be saved.</source>
