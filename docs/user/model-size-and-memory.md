@@ -1,18 +1,30 @@
 # Model size, memory and time
 
 How large a model the program has handled so far, how much memory it took and how long each step
-lasted. **Every number on this page is copied from a measurement page in
-[`docs/measurements/`](../measurements/); nothing here is estimated.** Each table names its source
-file and section. If a size is not listed, nobody has measured it.
+lasted. **The numbers on this page are copied from the measurement pages in
+[`docs/measurements/`](../measurements/). What was not measured but calculated or extrapolated is
+marked as such**, for example under
+[Memory for very large grids is an extrapolation](#memory-for-very-large-grids-is-an-extrapolation).
+Each table names its source file and section. If a size is not listed, nobody has measured it.
 
 **Read this first.**
 
-- **Machine.** All measurements ran on one development PC: Windows 11 Home, AMD Ryzen 5 4600H
-  (6 cores), 15.4 GB RAM (16 GB installed), several of them while other programs were running
-  tests on it ([gui-interactions.md](../measurements/gui-interactions.md#machine-and-conditions),
-  [project-io.md](../measurements/project-io.md#machine-and-caveats),
-  [hot-spots.md](../measurements/hot-spots.md#machine-and-conditions)). The times are therefore
-  indicative. TODO(source): the computer of a casting engineer is not known, so nobody has
+- **Machines.** The numbers come from different computers, so do not compare the times of one table
+  with those of another.
+  - One development PC: Windows 11 Home, AMD Ryzen 5 4600H (6 cores), 15.4 GB RAM (16 GB installed),
+    with other programs running on it. The numbers under
+    [The desktop app: how long it blocks](#the-desktop-app-how-long-it-blocks) and the table of times
+    under [Analysis and the project file](#analysis-and-the-project-file) are from this PC, and so are
+    the rows of [Largest sizes reached](#largest-sizes-reached) that do not say Linux
+    ([gui-interactions.md](../measurements/gui-interactions.md#machine-and-conditions),
+    [project-io.md](../measurements/project-io.md#machine-and-caveats)).
+  - Linux computers in the cloud (Intel Xeon, 4 cores, 16 GB RAM): the rows and paragraphs that say
+    Linux, and the section [Hot spots and feeding zones](#hot-spots-and-feeding-zones)
+    ([project-io.md](../measurements/project-io.md#mrf-analyze-peak-memory-on-main-2026-12-11-linux),
+    [hot-spots.md](../measurements/hot-spots.md#box-and-metal-2026-12-25)).
+  - A shared CI runner with Windows: [Start-up and installed size](#start-up-and-installed-size).
+
+  The times are indicative. TODO(source): the computer of a casting engineer is not known, so nobody has
   measured what the program needs on it. Do not read these numbers as a guarantee for your PC.
 - **Models.** The models were generated boxes, spheres, plates and cylinders, not real castings
   (real castings are not in the repository). A real casting with a more irregular surface can
@@ -127,8 +139,11 @@ These were measured on 2026-12-07 on Windows, before #378. The `mrf analyze` pea
 on `main` of 2026-12-11 (Linux) they were 413, 495 and 668 MiB at 128, 192 and 256 edge voxels
 ([project-io.md](../measurements/project-io.md#mrf-analyze-peak-memory-on-main-2026-12-11-linux)).
 
-Size of the stored distance field (`.npz`) for the same spheres: below 0.1 MiB at 32 edge voxels,
-1.0 MiB at 128, 4.4 MiB at 192 and 12.1 MiB at 256 (0.74 bytes per voxel at 256). **A sphere
+Size of the stored distance field (`.npz`) for the same spheres, measured on 2026-12-29 (Linux):
+below 0.1 MiB at 32 edge voxels, 1.9 MiB at 128, 7.9 MiB at 192 and 20.1 MiB at 256 (1.23 bytes per voxel
+at 256)
+([project-io.md](../measurements/project-io.md#size-of-the-stored-field-with-the-exact-distance-2026-12-29-linux)).
+Before analysis version 5 (2026-12-24) it was smaller, for example 12.1 MiB at 256. **A sphere
 compresses better than a real casting will, so do not read these file sizes as a forecast.** The
 bound that does not depend on the shape is the raw field, 4 bytes per voxel
 ([project-io.md](../measurements/project-io.md#machine-and-caveats)).

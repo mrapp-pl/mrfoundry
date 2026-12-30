@@ -136,6 +136,7 @@ def window(
     _finish_job(window)
     yield window
     window.set_language("en")  # the translator belongs to the application
+    window._file_may_lack_analyses = False  # closing must not ask about earlier analyses
     dispose_window(qapp, window)
 
 

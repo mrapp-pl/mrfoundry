@@ -34,7 +34,8 @@ project until File > Save.
 
 Analysis > Computation settings chooses a number of threads
 (:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``. The
-distance field of the analysis and of the convergence check runs on that many threads.
+distance field of the analysis and of the convergence check and the solidification simulation run
+on that many threads.
 
 The menus, the tool bar and the keyboard shortcuts are built in
 :mod:`mrfoundry.app.main_window_menus`.
@@ -445,6 +446,10 @@ class MainWindow(QMainWindow):
         # unsaved changes. Saving compares both with the file to see who changed a setting.
         self._saved_project: LoadedProject | None = None
         self._modified = False
+        # The file may lack analyses that the window lists: the project was not read back after an
+        # analysis (see main_window_analysis.on_analysis_failed). Unlike _analysis_failure, only
+        # reading, saving or replacing the project clears it.
+        self._file_may_lack_analyses = False
         # Called after the running save job has succeeded (see save_current_project).
         self._after_save: Callable[[], object] | None = None
         # Starts the failed job again, with the user's answer to a question its failure handler
@@ -692,7 +697,10 @@ class MainWindow(QMainWindow):
         main_window_solidification.retranslate_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
-            self.tr("Choose how many processor threads the distance field of the analysis uses")
+            self.tr(
+                "Choose how many processor threads the distance field and the solidification "
+                "simulation use"
+            )
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
         if self.plotter is not None:
@@ -1101,22 +1109,30 @@ class MainWindow(QMainWindow):
         """Whether the open project has changes that are not saved in its file."""
         return self._modified
 
+    @property
+    def _could_lose_changes(self) -> bool:
+        """Whether dropping the open project could lose something that its file does not hold.
+
+        That is an unsaved change, or earlier analyses that the file may lack.
+        """
+        return self._modified or self._file_may_lack_analyses
+
     def maybe_save_changes(self, then: Callable[[], object]) -> bool:
         """Offer to save unsaved changes of the open project, then call ``then``.
 
-        Without unsaved changes nothing is asked and ``then`` is called at once. Otherwise
-        the user saves, discards the changes, or cancels. Saving runs as a background job
-        (:meth:`save_current_project`) and ``then`` is called only after it has succeeded;
-        when it fails, the error dialog shows and nothing goes on. Discard calls ``then`` at
-        once. Returns whether ``then`` was called or will be after the save: ``False`` when
-        the user cancels or the save cannot start.
+        Earlier analyses that the file may lack count as such. Without any, nothing is asked and
+        ``then`` is called at once. Otherwise the user saves, discards the changes, or cancels.
+        Saving runs as a background job (:meth:`save_current_project`) and ``then`` is called only
+        after it has succeeded; when it fails, the error dialog shows and nothing goes on. Discard
+        calls ``then`` at once. Returns whether ``then`` was called or will be after the save:
+        ``False`` when the user cancels or the save cannot start.
 
         Unsaved gating inputs, which are in no project, are offered for saving before that.
         """
         if not self.gating_input_panel.maybe_save_changes():
             return False
         self.parting_plane_panel.commit_pending_input()
-        if not self._modified or self._project_path is None:
+        if not self._could_lose_changes or self._project_path is None:
             then()
             return True
         answer = self._ask_save_changes(self._project_path)
@@ -1295,6 +1311,7 @@ class MainWindow(QMainWindow):
         self._loaded_project = loaded
         self._saved_project = loaded
         self._modified = False
+        self._file_may_lack_analyses = False
         # _show_import sets their heights, once the model of the project is known.
         self._project_panels_appeared = loaded is not None and self._left_panel_heights.any_hidden()
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
@@ -1462,7 +1479,7 @@ class MainWindow(QMainWindow):
         return main_window_analysis.start_analysis(self, resolution)
 
     def choose_compute_settings_dialog(self) -> bool:
-        """Show the computation settings and store the choice for the next analyses."""
+        """Show the computation settings and store the choice for the next calculations."""
         return compute_settings_dialog.choose_compute_settings_dialog(self)
 
     def show_solidification_dialog(self) -> None:
@@ -1649,8 +1666,8 @@ class MainWindow(QMainWindow):
         idle = not self.is_busy
         self.analyze_action.setEnabled(idle and self._surface_mesh is not None)
         self._update_hot_spot_action()
-        # A running analysis keeps the threads it started with: with the entry disabled, a new
-        # choice cannot look as if it changed that analysis.
+        # A running analysis, convergence check or solidification simulation keeps the threads it
+        # started with: with the entry disabled, a new choice cannot look as if it changed that job.
         self.compute_settings_action.setEnabled(idle)
         for action in (
             self.new_project_action,
@@ -1797,10 +1814,10 @@ class MainWindow(QMainWindow):
         job ends. A running save is not waited for either: it may still fail, and the window
         must stay open then so the unsaved changes are not lost.
 
-        Without a job, unsaved changes of the project are offered for saving first. When
-        the user saves, the window closes once the save has succeeded; when it fails, the
-        window stays open. Unsaved gating inputs are asked about last, so that closing again
-        after the save does not ask twice.
+        Without a job, unsaved changes of the project (or earlier analyses that its file may
+        lack) are offered for saving first. When the user saves, the window closes once the save
+        has succeeded; when it fails, the window stays open. Unsaved gating inputs are asked
+        about last, so that closing again after the save does not ask twice.
 
         The windows of the solidification simulation are children of this one. Qt does not ask
         them when their parent closes, so a job of theirs is asked about here.
@@ -1815,7 +1832,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(refused)
             return
         self.parting_plane_panel.commit_pending_input()
-        if self._modified and self._project_path is not None:
+        if self._could_lose_changes and self._project_path is not None:
             answer = self._ask_save_changes(self._project_path)
             if answer == QMessageBox.StandardButton.Save:
                 event.ignore()

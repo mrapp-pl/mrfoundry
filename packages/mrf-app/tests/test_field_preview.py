@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 UiTranslation = Callable[[str, str, str], str]
 """Signature of ``ui_translation``: (language, context, English source) -> translation."""
@@ -189,7 +189,6 @@ def test_slice_follows_the_axis_and_the_slider(window: "MainWindow", wait_until:
         assert high == pytest.approx(position_m)
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_the_worker_does_not_block_the_event_loop(
     window: "MainWindow",
     wait_until: WaitUntil,
@@ -321,7 +320,6 @@ def test_polish_texts_after_switching(
     assert panel.windowTitle() == "Distance field"
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_failed_analysis_shows_a_warning(
     window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
 ) -> None:

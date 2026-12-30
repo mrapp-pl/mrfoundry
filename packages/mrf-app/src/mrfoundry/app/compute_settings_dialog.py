@@ -14,8 +14,11 @@ is the number of logical cores, unless the caller gives the number this process 
 neither is known, any number from 1 is accepted; where the operating system does not
 report the total memory, a custom value is not compared.
 
-The threads group says what uses the number: the distance field. The distance transforms run on
-:data:`mrfoundry.mesh.resolution.EDT_THREADS`. Change that text when another step uses the number.
+The threads group says what uses the number: the distance field, the checks of the analysis for
+narrow gaps (between bodies and within a body) and the solidification simulation. The distance
+transforms run on :data:`mrfoundry.mesh.resolution.EDT_THREADS`, and the convergence check makes its
+grids, with the gap checks that belong to them, on one thread. Change that text when another step
+uses the number.
 
 A choice that is not kept as given says so (AGENTS.md rule 11): a stored number of threads
 above the available count is shown reduced, with the warning of
@@ -62,6 +65,7 @@ from mrfoundry.app.compute_settings import (
 )
 from mrfoundry.app.hardware import HardwareInfo, detect_hardware
 from mrfoundry.app.hot_spot_cost import BYTES_PER_GIB
+from mrfoundry.app.main_window_solidification import update_state
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.app.shortcuts import without_mnemonic
@@ -367,7 +371,10 @@ class ComputeSettingsDialog(QDialog):
         )
         self.threads_box.setTitle(self.tr("Threads"))
         self.threads_hint_label.setText(
-            self.tr("The distance field uses this number of threads; the other steps use one.")
+            self.tr(
+                "The distance field, the narrow gap checks of the analysis and the solidification "
+                "simulation use this number of threads; the other steps use one."
+            )
         )
         self.all_threads_radio.setText(self.tr("&All available threads"))
         self.threads_radio.setText(self.tr("&Number of threads:"))
@@ -464,6 +471,8 @@ class ComputeSettingsDialog(QDialog):
 def choose_compute_settings_dialog(window: MainWindow) -> bool:
     """Show the stored settings with this computer's hardware; store the choice after OK.
 
+    The solidification window then drops an estimate that was made with another number of threads.
+
     The hardware is detected here, when the user opens the dialog, not when the app starts.
     Returns whether the user accepted the dialog; ``False`` while a background job
     runs. A failed write to the settings file is reported by
@@ -484,6 +493,7 @@ def choose_compute_settings_dialog(window: MainWindow) -> bool:
         if dialog.exec() != ComputeSettingsDialog.DialogCode.Accepted:
             return False
         save_compute_settings(settings, dialog.compute_settings)
+        update_state(window)
         return True
     finally:
         dialog.deleteLater()

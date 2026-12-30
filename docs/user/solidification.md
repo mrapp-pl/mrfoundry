@@ -106,6 +106,12 @@ and how much memory and time the run needs at most. A temperature that comes fro
 only after the run. Check the temperatures, the sand and the sizes first: a body of the wrong size has the
 wrong `unit`. Read the warnings, too.
 
+The line `casting volume on the voxel grid:` compares the casting that is simulated with your drawing. The
+simulation holds whole voxels, so a wall can become up to a voxel thicker or thinner. If the difference is
+too large for you, give a smaller `spacing_m`: more metal than drawn takes longer to freeze. A small
+difference is no proof that every wall is right, because one that is too thick and one that is too thin
+cancel each other. If the line says that the volume of the model is not available, a warning says why.
+
 The lines `material ...:` and `contact ...:` show the values of the profile that the run calculates with:
 density, latent heat, the temperatures at which the metal freezes, specific heat, thermal conductivity
 and heat transfer coefficients. **Compare them with your data sheets.** A number in another unit, such
@@ -139,7 +145,10 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
 ## Read the result
 
 - `result:` says first whether the run is complete. After `INCOMPLETE` the times below it are not those
-  of the whole casting.
+  of the whole casting. Look for the warning `the grid may be too coarse ...` before you give a later
+  `end_time_s`: too large voxels make the metal freeze too late, and then a later end only costs time.
+  The warning names a freezing time: only a casting that takes longer than that can do with your
+  voxels.
 - `all metal solid after:` is the time from the full mold until the last metal is solid.
 - `casting:` and a line `body ...:` for each riser and the gating system have the time of that body. A
   riser that is solid before the casting can no longer feed it, and a line `note on body ...:` says so. It
@@ -187,8 +196,8 @@ section between them can be solid long before. Add `--pockets` to the command to
 that were cut off from **every** riser while they were not solid. The run then takes longer; the estimate
 counts it. The window of the app does not show them yet.
 
-All values below are fictitious, so only compare the lines with each other. First a cube of 60 mm with a
-riser of 40 x 40 x 50 mm on it, which is too small:
+All values below are fictitious, so only compare the lines with each other. Both examples have voxels of
+2.5 mm (`spacing_m = 0.0025`). First a cube of 60 mm with a riser of 40 x 40 x 50 mm on it, which is too small:
 
 ```text
 casting: solid after 11.64 s, volume 216 cm3
@@ -255,6 +264,10 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
    says whether the direction comes from the input file or is the mold top of the project.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
    begins, which can take some seconds.
+   The estimate and the run use the number of threads of **Analysis > Computation settings**, by default all
+   available ones ([Threads](computer-resources.md#threads)); `mrf solidify` uses one unless you give
+   `--threads`. The result is the same with any number. If you change the number after the estimate, press
+   **Estimate** again, because the duration was measured with the old one.
 5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
    Ctrl-C in the terminal. **Cancel without a result** writes nothing.
 6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
@@ -262,12 +275,26 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
    of the run only, unless the input file asks for more times with `output_times_s`.
    The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
    at the time shown. It also works on a computer that cannot show the 3D view.
+   The 3D view has keys that move the camera, see
+   [The solidification results window](keyboard-shortcuts.md#the-solidification-results-window).
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare
 two runs. It is not available while the app works.
 
-The curves of thermocouples are only in the results file.
+**The curves of thermocouples** are in the same window. A thermocouple is a point of the input file whose
+temperature is recorded in every step ([All keys](#all-keys)). The tab "Temperature curves" plots the
+temperature in °C over the time in s, and the tab "Curve values" lists every recorded value.
+
+- Each curve has a number, which is on the curve, in the list beside the plot and in the table. Color
+  and dashes differ as well.
+- The vertical line in the plot and the pointer in the table mark the time that the player shows. The list
+  gives the values of the last step up to that time and names the time of that step. Nothing is calculated
+  between two steps.
+- **"voxel" beside a value** means that another material or an open surface is too near to interpolate. The
+  curve is then that of the voxel, not of the point. In the sand beside the metal it can be hundreds of kelvin
+  too low, so do not compare it with a measurement. The warnings below name these thermocouples.
+- Without `[[thermocouples]]` in the input file the tabs say that the file has none.
 
 **In the installed program** the window also asks for the folder of the public materials that a foundry
 profile builds on, because the installation does not contain them. Press **Choose public materials...** and
@@ -365,4 +392,4 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 | `bodies touch on the grid although the model has a gap` | The drawing leaves a gap that is narrower than a voxel, and the simulation closes it: a riser above it feeds the casting as if they were one piece. The message gives the width of the gap. If the bodies are meant to touch, close the gap in the drawing. |
 | `the metal cannot freeze` or `the metal cannot become fully solid` | The mold starts so hot that nothing can take the heat of the metal away. Often the pouring temperature was written in `mold_temperature_k`. A larger `end_time_s` does not help. If the mold really is that hot, give the side that cools it its condition (`[outer.sides...]`). |
 | `the outer mold cells warmed by up to ... K` | There are two reasons. With an open top, check first that the upper side of the mold has its condition ([step 2](#step-2-write-the-input-file)): a larger `sand_thickness_m` does not help there, because `mold_above_open_top_m` replaces it on that side. Otherwise the sand around the metal is too thin: give a larger `sand_thickness_m`. |
-| `all metal solid after: not reached` | The run ended first: give a larger `end_time_s`, unless a warning says that the metal cannot freeze. |
+| `all metal solid after: not reached` | The run ended first. If there is a warning `the grid may be too coarse ...`, smaller voxels can be the answer ([Read the result](#read-the-result)). Otherwise give a larger `end_time_s`, unless a warning says that the metal cannot freeze. |

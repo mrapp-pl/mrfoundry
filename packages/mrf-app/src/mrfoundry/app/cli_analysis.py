@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import math
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
@@ -27,7 +26,7 @@ from mrfoundry.app.cli_args import EXIT_OK, positive_length
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.separate_bodies_text import separate_bodies_line
 from mrfoundry.app.time_text import format_seconds, total_time_s
-from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm, mm_to_m
+from mrfoundry.core.units import format_significant, mm_to_m
 from mrfoundry.project import AnalysisRecord
 
 if TYPE_CHECKING:
@@ -35,7 +34,7 @@ if TYPE_CHECKING:
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.analysis.distance_analysis import DistanceAnalysis
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
-    from mrfoundry.mesh import FlatWall, VoxelGrid
+    from mrfoundry.mesh import VoxelGrid
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.mesh.volume_attribution import VolumeFallback
 
@@ -273,82 +272,53 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _flat_walls_lines(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> list[str]:
-    """The thickness of the flat walls on the grid (:mod:`mrfoundry.mesh.wall_thickness`).
+    """The thickness of the flat walls on the grid (:mod:`mrfoundry.app.flat_walls_text`).
 
     A number without a limit, so no warning. The first line says how much of the surface it covers,
     so that a model with curved or oblique walls is not taken for an exact one. A second line names
-    the walls that the grid misses, when there are any.
+    the walls that the grid misses, when there are any. The desktop app shows the same figures.
     """
-    from mrfoundry.app.wall_text import format_length_mm
-    from mrfoundry.mesh import better_spacing, flat_walls
+    from mrfoundry.app.flat_walls_text import FlatWallText, flat_walls_text
 
-    def place_text(wall: FlatWall) -> str:
-        start, end = format_length_mm(wall.start_m), format_length_mm(wall.end_m)
-        return f"from {'xyz'[wall.axis]} = {start} to {end} mm"
-
-    def area_text(area_m2: float) -> str:
-        return f"{format_significant(m2_to_cm2(area_m2), 3)} cm2"
+    def place_text(wall: FlatWallText) -> str:
+        return f"from {wall.axis} = {wall.start_mm} to {wall.end_mm} mm"
 
     title = "flat walls along the grid axes"
-    walls = flat_walls(grid, surface_mesh)
+    walls = flat_walls_text(grid, surface_mesh)
     lines = []
-    if not walls.on_grid:
+    if walls.share_percent is None:
         lines.append(f"{title}: none found, so no thickness error is stated")
-    elif (wall := walls.worst) is None:
+    elif (worst := walls.worst) is None:
         lines.append(
             f"{title}: no thickness error on the grid; these walls make up about "
-            f"{_percent(walls.surface_share)} of the surface"
+            f"{walls.share_percent} % of the surface"
         )
     else:
-        true_text, grid_text = map(format_length_mm, (wall.thickness_m, wall.grid_thickness_m))
-        if true_text == grid_text:
-            true_text, grid_text = (
-                format_significant(m_to_mm(value), _MORE_DIGITS)
-                for value in (wall.thickness_m, wall.grid_thickness_m)
-            )
         line = (
-            f"{title}: largest thickness error {_percent(abs(wall.error))}: the wall "
-            f"{place_text(wall)} is too {'thin' if wall.error < 0 else 'thick'} on the grid "
-            f"({true_text} mm thick, {grid_text} mm on the grid = {wall.voxels} "
-            f"voxel{'' if wall.voxels == 1 else 's'}, area {area_text(wall.area_m2)}); these walls "
-            f"make up about {_percent(walls.surface_share)} of the surface"
+            f"{title}: largest thickness error {worst.error_percent} %: the wall "
+            f"{place_text(worst.wall)} is too {'thin' if worst.too_thin else 'thick'} on the grid "
+            f"({worst.wall.thickness_mm} mm thick, {worst.grid_thickness_mm} mm on the grid = "
+            f"{worst.voxels} voxel{'' if worst.voxels == 1 else 's'}, area "
+            f"{worst.wall.area_cm2} cm2); these walls "
+            f"make up about {walls.share_percent} % of the surface"
         )
-        better = better_spacing(walls, grid, surface_mesh)
-        if better is not None:
+        if (better := walls.better) is not None:
             left = (
                 "no error"
-                if better.error == 0.0
-                else f"at most {_percent(better.error, up=True)} error"
+                if better.error_percent is None
+                else f"at most {better.error_percent} % error"
             )
-            cells = format_significant(better.cell_count / grid.mask.size, 2)
             line += (
-                f"; --spacing-mm {format_length_mm(better.spacing_m)} would leave {left} on them, "
-                f"with {cells} times as many voxels"
+                f"; --spacing-mm {better.spacing_mm} would leave {left} on them, "
+                f"with {better.cell_factor} times as many voxels"
             )
         lines.append(line)
-    if walls.missing:
-        largest = walls.missing[0]
-        thickness = f"{format_length_mm(largest.thickness_m)} mm thick"
+    if (missing := walls.largest_missing) is not None:
         lines.append(
-            f"flat walls missing on the grid: {len(walls.missing)}, the one with the largest area "
-            f"{place_text(largest)} ({thickness}, area {area_text(largest.area_m2)})"
+            f"flat walls missing on the grid: {walls.missing_count}, the one with the largest area "
+            f"{place_text(missing)} ({missing.thickness_mm} mm thick, area {missing.area_cm2} cm2)"
         )
     return lines
-
-
-_MORE_DIGITS = 8
-"""Significant digits of two thicknesses that are the same text with fewer (not a physical
-constant)."""
-
-
-def _percent(share: float, *, up: bool = False) -> str:
-    """A share with two digits, without decimals from 10 % on; with ``up`` never below ``share``."""
-    percent = 100.0 * share
-    digits = 0 if percent >= 10.0 or percent <= 0.0 else 1 - math.floor(math.log10(percent))
-    if up:
-        # A value that is exact but for rounding keeps its text.
-        percent = math.ceil(percent * 10.0**digits * (1.0 - 1e-9)) / 10.0**digits
-    return f"{percent:.0f} %" if percent >= 10.0 else f"{format_significant(percent, 2)} %"
 
 
 def _spacing_given(args: argparse.Namespace | None) -> bool:
@@ -363,9 +333,9 @@ def _print_analysis_notes(
 
     ``args`` is the command line, ``None`` for one without grid options. With ``--spacing-mm``
     the grid comes from that value alone, so a thinnest wall helps only instead of it. The
-    exception is a section next to a thicker one that has enough voxels: a finer spacing often
-    does not remove that warning, and the thickness of the section does next to ``--spacing-mm``.
-    Without ``--spacing-mm`` such a section needs no hint: its thickness would change the grid,
+    exception is a section next to a thicker one, or a narrow place, that has enough voxels: a finer
+    spacing often does not remove that warning, and its thickness does next to ``--spacing-mm``.
+    Without ``--spacing-mm`` neither needs a hint: the thickness would change the grid,
     which the warning calls fine enough.
     """
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
@@ -376,6 +346,7 @@ def _print_analysis_notes(
         UNRESOLVED_GAP_QUANTITY,
     )
     from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
+    from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
     from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
     from mrfoundry.mesh.resolution import (
         HIDDEN_SECTION_QUANTITY,
@@ -388,6 +359,7 @@ def _print_analysis_notes(
     estimate_quantities = {
         WALL_ESTIMATE_QUANTITY,
         HIDDEN_SECTION_QUANTITY,
+        NARROW_PLACE_QUANTITY,
         VOXELS_ACROSS_WALL_QUANTITY,
     }
     # Warnings that a finer spacing answers; some of them come without a hint of their own.
@@ -461,27 +433,37 @@ def _print_analysis_notes(
             file=err,
         )
     elif record.thinnest_wall_source == "estimated" and quantities & estimate_quantities:
-        only_section = not quantities & coarse_grid_quantities  # only HIDDEN_SECTION_QUANTITY
-        if (
-            only_section
-            and not _spacing_given(args)
-            and any(w.message.endswith(SECTION_RESOLVED) for w in record.warnings)
-        ):
-            return
+        doubts = quantities & (estimate_quantities | coarse_grid_quantities)
+        if not _spacing_given(args):
+            # These two ask for nothing, so the hint is about the others, if there are any.
+            doubts -= {
+                w.quantity
+                for w in record.warnings
+                if w.message.endswith((SECTION_RESOLVED, PLACE_RESOLVED))
+            }
+            if not doubts:
+                return
         if at_cell_limit:
             remedy = (
                 f"{FINER_NOT_POSSIBLE} for this model; if you know its thinnest wall, give it "
                 "with --thinnest-wall-mm"
             )
+        elif not _spacing_given(args) and doubts == {NARROW_PLACE_QUANTITY}:
+            # A finer spacing often leaves the estimate as it is; the thickness sets the spacing.
+            remedy = "if that place matters, give its thickness with --thinnest-wall-mm"
         elif not _spacing_given(args):
             remedy = (
                 "give the thinnest wall with --thinnest-wall-mm or the voxel spacing with "
                 "--spacing-mm"
             )
-        elif only_section:
+        elif not doubts & coarse_grid_quantities and not any(
+            w.quantity == NARROW_PLACE_QUANTITY and not w.message.endswith(PLACE_RESOLVED)
+            for w in record.warnings
+        ):
+            # Only a section, or a place that has enough voxels of the given spacing across it.
             remedy = (
-                "if the section next to a thicker one matters, keep --spacing-mm and add the "
-                "thickness of that section with --thinnest-wall-mm"
+                "if the thinner section or place matters, keep --spacing-mm and add its "
+                "thickness with --thinnest-wall-mm"
             )
         else:
             remedy = finer_spacing_or_wall_instead
@@ -506,6 +488,7 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     from mrfoundry.app.wall_text import (
         format_length_mm,
         voxels_across_significant_text,
+        wall_hidden_by_near_bodies,
         wall_not_determined,
     )
 
@@ -547,10 +530,12 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     spacing = edges[0] if len(set(edges)) == 1 else " x ".join(edges)
     print(f"{indent}spacing: {spacing} mm", file=out)
     if wall_not_determined(record.thinnest_wall_m, record.thinnest_wall_source, record.warnings):
-        print(
-            f"{indent}thinnest wall: not determined (part of the solid is not resolved)",
-            file=out,
+        reason = (
+            "separate bodies nearly touch"
+            if wall_hidden_by_near_bodies(record.warnings)
+            else "part of the solid is not resolved"
         )
+        print(f"{indent}thinnest wall: not determined ({reason})", file=out)
     elif record.thinnest_wall_m is None:
         print(f"{indent}thinnest wall: not found", file=out)
     else:

@@ -37,6 +37,8 @@ def test_a_job_module_does_not_load_the_model_panel(module: str) -> None:
     loaded = _loaded_by(f"mrfoundry.app.{module}")
     assert "mrfoundry.app.model_panel" not in loaded
     assert "PySide6.QtWidgets" not in loaded
+    # Its error is one of those that ``JobWorker`` knows by name.
+    assert "mrfoundry.app.toml_table" not in loaded
 
 
 def test_the_background_jobs_do_not_load_pyvista() -> None:
