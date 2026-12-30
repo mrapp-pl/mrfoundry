@@ -2,7 +2,7 @@
 
 The automatic voxel grid of `mrf analyze`, `mrf run` and the app. A given `--spacing-mm` keeps its grid. Solidification runs do not take the finer grids for the hot spots, but with an automatic spacing they use the new wall estimate, so they can get another grid: a finer one where main missed a thin wall. An invented cube of 80 mm with a spur of 17 x 6 x 3 mm gets 7.8 million cells instead of 0.5 million, as any casting with a 3 mm wall does. A plate with a fin, a cube with a rib and a stepped block keep their grids.
 
-1. **The estimate of the thinnest wall settles before the grid is refined further.** It is right on 426 of 432 invented walls, main on 340. Two are wrong without a warning (main: none): ribs of 4 mm with 9 and 10 degrees of draft, both given as 6.1 mm. That is against the width of the tip; the program defines thickness as the largest ball, which is 4.6 to 4.8 mm there. Main names a hidden section or a narrow place in many of its wrong runs; here nearly all these places are the estimate itself.
+1. **The estimate of the thinnest wall settles before the grid is refined further.** It is right on 431 of 432 invented walls, that is within its stated uncertainty, or within two voxels where it states none. The last one has a warning. (By an earlier count `main` was right on 340.) A drafted rib and a taper are measured at their narrow end. Main names a hidden section or a narrow place in many of its wrong runs; here nearly all these places are the estimate itself.
 2. **The first grid has at least 1 million cells** (`ANALYSIS_GRID_CELLS`), more where the wall needs them.
 3. **One second grid of up to 50 million cells** (`REFINED_GRID_CELLS`), only when the hot-spot search warns that maxima stay unclear on the first one. The command line, the window and the report say so. If the warning is still there, it stays.
 
@@ -26,7 +26,7 @@ A wheel with 12 hot spots by design, in 4 orientations: 12, 1, 1, 1 on main, 12 
 - `--convergence` exceeds the limit of 100 million cells and says so (28 of the 480 runs, 70 on main).
 - If Python runs out of memory in the second pass, the first result stays, with a new warning. If the operating system ends the process, there is no result, as before.
 
-**Surface samples:** the limit on the samples of the surface is 40 million instead of 4 million. With the old one, 5 of 32 public castings got the warning "the surface of the casting is large for this voxel spacing" only because the program chose the finer grid itself. The moduli of the zones change by at most 0.05 % on the two castings measured, and the search takes up to 3 s longer. This also holds for a very fine given spacing.
+**Surface samples:** the limit on the samples of the surface is 40 million instead of 4 million. With the old one, 5 of 32 public castings got the warning "the surface of the casting is large for this voxel spacing" only because the program chose the finer grid itself. The moduli of the zones change by at most 0.05 % on the two castings measured, with many narrow zones the change can be larger. The limit holds per body. A million samples take 0.3 to 1.3 s: an estimated 3 s more at most on the 5 castings of the warning, about 13 s more for a plate 16 voxels thick that fills the finer grid, and about 45 s more for a thin plate at the limit. This also holds for a very fine given spacing.
 
 **Stored projects** keep their results. A new analysis of the same model can give another grid, another number of hot spots and slightly other distances. The generator version is 26.
 
@@ -40,7 +40,7 @@ TODO: repeat after the merge of main. Trial branch with the branches for #1068 a
 
 **Comparison on 32 public castings** (made by another agent, 3b070f8e against d622bc25): no casting is worse than on `main` without a warning. The number of hot spots differs in 8. Finer grids confirm the new number in 6 of them; the other 2 have overlapping bodies, cannot be settled, and warn in both versions. Longest `mrf analyze`: 124 s (`main` 122 s). Highest memory: 4.1 GB (4.0 GB).
 Two known limits: one housing keeps 23 hot spots without a warning where grids of 0.14 to 0.17 mm give 25 (`main` misses the same two, r = 2.45 mm); and one gear link gets a wall of 0.28 mm, with the warning that it did not settle, where the thinnest parallel faces are 0.99 mm apart (`main` says 0.99 mm). The 0.28 mm is real: the narrow end of a blade-like edge that opens by about 21 degrees. Up to 23 degrees such an end counts as a wall, above that a warning names it. Whether it should count is open for partner A (#2321); a new test pins both sides.
-A drafted rib is given thicker than its tip; the user guide says so. A closed gap of 0.05 to 0.2 mm between two bodies still sends the grid to the cell limit, as on main (#3156); a branch on top of this one changes that.
+The wall of a drafted rib is the largest ball at its tip, so it reads slightly thicker than the tip; the user guide says so. A blunt end of a taper can still be missed without a warning, as on `main`: seen on 12 of about 4,460 runs with tapered bars, all long bars turned on the grid. A fix takes 3 of the 8 parts tried again out of that list (#2321). A closed gap of 0.05 to 0.2 mm between two bodies still sends the grid to the cell limit, as on main (#3156); a branch on top of this one changes that.
 
 ## Source of formulas and constants
 

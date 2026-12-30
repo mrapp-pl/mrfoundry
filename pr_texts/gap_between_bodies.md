@@ -52,7 +52,7 @@ Claude (helper session A16, for partner A).
 
 By an agent that did not write the change. It found a wrong wall for triangles that are not consistently oriented, two checks with different shares of closed gaps, a test that proved nothing and three inexact texts; all fixed. 655 random models with consistent triangles had no wrong wall without a warning; 340 of them were compared with the old version, and none got worse.
 
-A second agent checked these fixes. It found one more fault: with voids that overlap, a slot in a single body was taken for a gap between bodies, and its warning was missing. Fixed in 1de8f051, with tests for this and for three mutations that no test had caught. 130 more random models: no share above the tolerance without a warning. Left as it is: `mrf mesh` prints the share of closed gaps without saying that the gap between the bodies is accepted; the warning below it says that the bodies are joined.
+A second agent checked these fixes. It found one more fault: with voids that overlap, a slot in a single body was taken for a gap between bodies, and its warning was missing. Fixed in 1de8f051, with tests for this and for three mutations that no test had caught. A third round compared 83 models with an independent count of the gaps within each body: the shares were equal in all of them. It ran about 1,050 random models and found no silent gap. It named one argument that no test covered; it has a test now. 130 more random models: no share above the tolerance without a warning. Left as it is: `mrf mesh` prints the share of closed gaps without saying that the gap between the bodies is accepted; the warning below it says that the bodies are joined.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
