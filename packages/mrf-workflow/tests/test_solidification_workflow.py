@@ -2585,9 +2585,12 @@ def test_the_warnings_about_a_given_spacing_do_not_ask_for_the_thinnest_wall() -
         walled = prepare_solidification(mesh, replace(given, thinnest_wall_m=0.01))
         assert walled.domain.domain.spacing_m == prepared.domain.domain.spacing_m
         for run in (prepared, walled):
-            # The solver gives those of the domain again with its result.
+            # The solver gives those of the domain again, and the record keeps those of the grid.
             texts = [(w.quantity, w.message) for w in run.warnings]
             texts += [(w.quantity, w.message) for w in run.domain.warnings]
+            recorded = run._provenance["grid"]["generation"]["warnings"]
+            assert recorded
+            texts += [(w["quantity"], w["message"]) for w in recorded]
             for quantity, text in texts:
                 assert not re.search("(give|as|or) the thinnest wall", text)
                 if "give a finer voxel spacing" in text:
