@@ -25,9 +25,9 @@ Output, one of:
   ``--risers-only``, ``cad/casting_with_risers.step`` for the fused solid
   (:func:`mrfoundry.cad.add_cad_solid`, which reads every file back before it is stored). A
   file of the same name is replaced only with ``--force``; the casting solid is never
-  replaced. Riser files of an earlier run that are not in the file are kept. The project is
-  saved with its files and provenance, and ``modified_at`` is
-  updated. The specs are not stored in ``project.json``.
+  replaced, also with ``--risers-only``. Riser files of an earlier run that are not in the file
+  are kept. The project is saved with its files and provenance, and ``modified_at`` is updated.
+  The specs are not stored in ``project.json``.
 * with ``-o OUT.step``: one STEP file of the fused solid (or of the compound of the riser
   solids with ``--risers-only``), written with :func:`mrfoundry.cad.write_step` and read
   back as ``mrf export-step`` does. The project is not changed.
@@ -186,11 +186,20 @@ def _target_names(
                 "with its risers; choose another riser id"
             )
         names.append(FUSED_SOLID_NAME)
+    model = loaded.project.casting_model
+    # The name ``mrf import`` stores the solid of the model under; ``mrf export-step`` compares a
+    # solid of that name with the model, so it is kept free also when no solid is stored.
+    model_solid = None if model is None else f"{CAD_DIR}{PurePosixPath(model.path).name}"
     for name in names:
         if name == casting:
             raise ValueError(
                 f"{name!r} is the casting solid and is never replaced; choose another riser "
                 "id or another casting with --solid"
+            )
+        if name == model_solid:
+            raise ValueError(
+                f"{name!r} is the name of the solid of the casting model and is never replaced; "
+                "choose another riser id"
             )
         if name in loaded.files and not overwrite:
             raise FileExistsError(f"project file {name!r} already exists (use --force)")

@@ -1957,7 +1957,8 @@ only the riser solids, without reading the casting (so it cannot be given with `
 Without `-o`, the project gets `cad/<id>.step` for every riser and, unless `--risers-only`,
 `cad/casting_with_risers.step` for the casting fused with its risers. Every solid is read back
 before it is stored, with the check of `mrf export-step`. A file of the same name is replaced
-only with `--force`, and the casting solid is never replaced. Riser files of an earlier run
+only with `--force`, and the casting solid is never replaced: a riser whose `id` gives the file
+name of the STEP model of the project is an error, also with `--risers-only`. Riser files of an earlier run
 whose ids are not in the file are kept: `--force` does not remove them, although they are not
 part of the new `cad/casting_with_risers.step`. The project is saved with its
 other files and its provenance, and its modification time is updated. The riser specs are not

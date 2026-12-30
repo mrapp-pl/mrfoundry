@@ -262,6 +262,21 @@ def test_the_casting_solid_is_never_replaced(
     assert project.read_bytes() == before
 
 
+def test_the_solid_of_the_model_is_not_replaced_by_risers_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    project = _cube_project(tmp_path)
+    before = project.read_bytes()
+    risers = _riser_file(tmp_path, [_record("cube")])
+
+    assert main(["risers", str(project), str(risers), "--risers-only", "--force"]) == 1
+
+    assert (
+        "'cad/cube.step' is the name of the solid of the casting model" in capsys.readouterr().err
+    )
+    assert project.read_bytes() == before
+
+
 def test_a_casting_of_another_size_than_its_model_gets_no_risers(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
