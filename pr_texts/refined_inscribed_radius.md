@@ -6,7 +6,7 @@ Refs #1068
 
 - **Accuracy.** On the seven T0 solids the error is below 0.00001 voxel; the value at a voxel center is up to 0.87 voxel too low on the same grids. Five invented castings get the same radius on 1 and on 50 million cells, for example 8.585 mm for a housing instead of 7.885 and 8.449 mm.
 - **What is shown.** The command line, the app and the report give the new radius and, in brackets, the largest value at a voxel center.
-- **Warning.** The search ends at 0.001 voxel or after a fixed amount of work. In the second case a warning gives the possible error. Of 105 castings 2 get it (at most 0.007 mm). Sleeves, long pipes and flat faces in many small triangles get it more often (0.002 to 0.042 voxel). TODO: threshold as partner A decides, 0.001 or 0.05 voxel.
+- **Warning.** The search ends at 0.001 voxel or after a fixed amount of work. In the second case a warning gives the possible error. Of 105 castings 2 get it (at most 0.007 mm). Sleeves, long pipes and flat faces in many small triangles get it more often (0.002 to 0.042 voxel). Partner A decided on 2026-12-30: the warning starts at 0.05 voxel. The search still ends at 0.001 voxel, and the possible error is stored with every analysis (`max_distance_error_m`), so none of the 105 castings has the warning now.
 - **Time.** 0.04 to 0.9 s on the five castings; up to 9 s where the limit is reached.
 
 **What stays the same:** the distance field, the hot spots, the feeding zones, the modulus and the thinnest wall. The hot-spot check does not run the search. A field that is measured to voxel centers and not to the surface is not searched.

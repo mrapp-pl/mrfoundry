@@ -44,7 +44,7 @@ A wheel with 12 hot spots by design, in 4 orientations: 12, 1, 1, 1 on main, 12 
 
 ## How it was tested
 
-On 0d192f73, with main 31573ba4: ruff, mypy, lint-imports and the tests near the change clean. The suite ran on af3664f8, which holds this branch and the gap rule: 26,035 passed, none failed. TODO: repeat if main is merged again. Earlier trial branch with the branches for #1068 and #91 and the gap rule (2cb19dca): 25,165 passed, none failed. Measurements: `docs/measurements/data/thinnest-wall-2026-12-29`.
+TODO: numbers of the final head after the last merge of main. Earlier trial branch with the branches for #1068 and #91 and the gap rule (2cb19dca): 25,165 passed, none failed. Measurements: `docs/measurements/data/thinnest-wall-2026-12-29`.
 
 **Comparison on 32 public castings** (made by another agent, 3b070f8e against d622bc25): no casting is worse than on `main` without a warning. The number of hot spots differs in 8. Finer grids confirm the new number in 6 of them; the other 2 have overlapping bodies, cannot be settled, and warn in both versions. Longest `mrf analyze`: 124 s (`main` 122 s). Highest memory: 4.1 GB (4.0 GB).
 Two known limits: one housing keeps 23 hot spots without a warning where grids of 0.14 to 0.17 mm give 25 (`main` misses the same two, r = 2.45 mm); and one gear link gets a wall of 0.28 mm, with the warning that it did not settle, where the thinnest parallel faces are 0.99 mm apart (`main` says 0.99 mm). The 0.28 mm is real: the narrow end of a blade-like edge that opens by about 21 degrees. Up to 23 degrees such an end counts as a wall, above that a warning names it. Whether it should count is open for partner A (#2321); a new test pins both sides.
