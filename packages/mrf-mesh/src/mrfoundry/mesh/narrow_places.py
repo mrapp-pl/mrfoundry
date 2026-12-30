@@ -18,7 +18,8 @@ each. A ball that touches at one side only, or at the faces of a corner, is no n
 **Where the search starts.** The center of every triangle; the middle of every edge between two
 triangles of one plane, which is the center of a rectangle; samples along every edge that points
 into the metal, and its ends. The way into the metal is the normal there, or the mean of the normals
-around the edge or the corner.
+around the edge or the corner. A pin or a rib that is lower than wide is narrow only near its foot,
+so starts lie also on both faces beside every edge that points into the metal, close to the edge.
 
 **How it goes on.** A ball as wide as the limit asked about is laid against each start. Where it
 holds no other surface, no thinner place begins, and nearly all starts of a thick casting end here.
@@ -39,9 +40,9 @@ start can miss a place but cannot invent one.
 **Limits.** The place has to be reachable from a start: between two round faces that both have few
 triangles, or under a corner whose nearest face lies more than about 60 degrees off its mean normal,
 it can be missed. So can the crossing of two sharp, slender grooves, which lies between the samples
-of a long edge. A pin or a rib lower than it is wide is narrow only near its foot, where no start
-lies: it can go unnamed, and so do raised letters and small pips, which are no walls. A mark about
-half as tall as wide, or taller, can be named with its own width, mostly on a round body. The faces
+of a long edge. A pad, a pip or a raised letter lower than about half its width is no narrow place,
+because the ball between its sides reaches its top; a taller one is named with its own width, as is
+a pin or a rib. Only a rounded foot, or sides that lean by about 15 degrees, can hide it. The faces
 of a wall that tapers get a line where a start lies, not at the thin end. Where bodies overlap, the
 faces of one inside the other still cut the balls, so a thinner place there can go unnamed, or a
 thicker one is named. On a rough scanned surface a place can be a tip of the roughness. The sides of
@@ -108,6 +109,11 @@ _EDGE_MARGIN: Final = math.radians(0.1)
 """A line from an edge stays this far inside the angle between the normals of its two faces. A line
 along one of these normals is found from that face, and around the foot of a raised mark it runs in
 the plane the mark stands on. A numerical parameter."""
+
+_FOOT_SHARE: Final = 0.05
+"""A start on a face beside an edge that points into the metal lies this share of the triangle's
+height off the edge. The ball there is free when the pin or rib above the edge is about half as tall
+as wide. A numerical parameter."""
 
 _FIRST_BATCH: Final = 2048
 _BATCH_GROWTH: Final = 8
@@ -323,6 +329,7 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
     mean = normals[first] + normals[second]
     length = np.linalg.norm(mean, axis=1)
     into = ~flat & (height < 0.0) & (length > _SETTLED)
+    sides = [(first[into], opposite[pair[into]]), (second[into], opposite[pair[into] + 1])]
     edge, mean, owner_of = edge[into], mean[into] / length[into, None], first[into]
     # The mean encloses half the angle between the two normals with each of them.
     widest = np.arccos(np.minimum(0.5 * length[into], 1.0)) - _EDGE_MARGIN
@@ -330,9 +337,24 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
     count = np.clip(
         np.ceil(np.linalg.norm(b - a, axis=1) / limit_m * _SAMPLES_PER_LIMIT), 1, _MAX_EDGE_SAMPLES
     ).astype(np.int64)
+    count |= 1  # the middle of the edge is one of them: a square pin is narrow only there
     row = np.repeat(np.arange(len(edge)), count)
     along = (np.arange(len(row)) - np.repeat(np.cumsum(count) - count, count) + 0.5) / count[row]
-    points.append(a[row] + along[:, None] * (b - a)[row])
+    samples = a[row] + along[:, None] * (b - a)[row]
+
+    # Both faces beside such an edge, close to it: the sides of a pin or rib at its foot.
+    way = b - a
+    squared = _dot(way, way)
+    squared[squared == 0.0] = 1.0
+    for side, corner in sides:
+        aside = vertices[corner] - a
+        aside -= (_dot(aside, way) / squared)[:, None] * way
+        points.append(samples + _FOOT_SHARE * aside[row])
+        inward.append(normals[side[row]])
+        index.append(used[side[row]])
+    on_faces = sum(map(len, points))
+
+    points.append(samples)
     inward.append(mean[row])
     index.append(used[owner_of[row]])
 
@@ -351,7 +373,6 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
     inward.append(total[corners] / length[:, None])
     index.append(some[corners])
 
-    on_faces = len(points[0]) + len(points[1])
     count_all = sum(map(len, points))
     least_cosine = np.zeros(count_all)
     least_cosine[on_faces : on_faces + len(row)] = np.cos(np.maximum(widest, 0.0))[row]

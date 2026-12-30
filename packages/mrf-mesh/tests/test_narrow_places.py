@@ -205,6 +205,23 @@ def test_a_raised_mark_is_no_narrow_place(pose: tuple[float, float, float]) -> N
     assert place_in(turned_mesh, 0.03) is None
 
 
+@pytest.mark.parametrize("pose", POSES)
+@pytest.mark.parametrize("height_m", [0.0055, 0.007, 0.009])
+def test_a_square_pin_lower_than_wide_is_found_at_its_foot(
+    height_m: float, pose: tuple[float, float, float]
+) -> None:
+    mesh = on_a_block(0.01, height_m)
+    turn = trimesh.transformations.euler_matrix(*pose)  # type: ignore[no-untyped-call]
+    mesh = SurfaceMesh.from_arrays(mesh.vertices_m @ turn[:3, :3].T, mesh.faces)
+    place = place_in(mesh, 0.028)
+    assert place is not None
+    assert place.thickness_m == pytest.approx(0.01, rel=1e-6)
+
+
+def test_a_square_pin_lower_than_half_its_width_is_no_narrow_place() -> None:
+    assert place_in(on_a_block(0.01, 0.0045), 0.028) is None
+
+
 def test_a_round_raised_mark_is_no_narrow_place() -> None:
     # 2 mm wide and 1 mm tall, on a turned plate.
     profile = [(0.0, 0.0), (0.06, 0.0), (0.06, 0.05), (0.001, 0.05), (0.001, 0.051), (0.0, 0.051)]
@@ -350,7 +367,7 @@ def test_the_metal_between_two_crossing_bores_is_found(angle: float) -> None:
     place = place_in(crossing_bores(angle), 0.015)
     assert place is not None
     # 3 mm between the round bores; the flat facets take away up to 0.22 mm more metal.
-    assert 0.003 <= place.thickness_m <= 0.00325
+    assert 0.003 - 1e-9 <= place.thickness_m <= 0.00325
 
 
 def test_a_wide_limit_does_not_hide_a_much_thinner_place() -> None:
