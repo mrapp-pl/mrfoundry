@@ -371,8 +371,9 @@ The run uses the same safety factor for both kinds of steps.
 **The price is a small error in time:** the sand next to the box answers up to one long step late, so
 the metal freezes slightly too early. It matters most early in the run, so a long step is also never
 longer than 1 % of the time since pouring. The [measured](../measurements/long-mold-steps.md)
-difference is below 0.06 % in all cases, far less than the grid error below. It is not proved for
-every casting.
+difference is below 0.06 % in 14 cases of blocks and thin plates, and up to 0.34 % for thin plates in
+sand that warms through. That is less than the grid error below. No bound is proved for every
+casting.
 
 - Where long steps would save less than 10 % of the work, for example with little sand around the
   metal, the run takes equal steps as before. `RunSettings(long_mold_steps=False)` always does.
