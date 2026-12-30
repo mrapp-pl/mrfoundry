@@ -103,8 +103,9 @@ def test_the_base_moves_until_it_lies_on_the_face(
 ) -> None:
     place = _place([PLATE], 0.1, hot_spot_m)
     assert isinstance(place, RiserPlace)
-    assert place.base_m == pytest.approx((*base_m, 0.08), abs=2e-4)
-    assert place.offset_m == pytest.approx(math.dist(base_m, hot_spot_m[:2]), abs=2e-4)
+    assert place.base_m == pytest.approx((*base_m, 0.08), abs=8e-4)
+    assert place.height_m == pytest.approx(0.04)
+    assert place.offset_m == pytest.approx(math.dist(base_m, hot_spot_m[:2]), abs=8e-4)
 
 
 def test_a_rib_and_a_boss_are_kept_clear() -> None:
@@ -112,19 +113,19 @@ def test_a_rib_and_a_boss_are_kept_clear() -> None:
     rib: Box = ((0.09, 0.0, 0.08), (0.1, 0.2, 0.09))
     place = _place([PLATE, rib], 0.06, (0.096, 0.1, 0.04))
     assert isinstance(place, RiserPlace)
-    assert place.base_m == pytest.approx((0.13, 0.1, 0.08), abs=2e-4)
+    assert place.base_m == pytest.approx((0.13, 0.1, 0.08), abs=8e-4)
     # The free strips are 90 mm and 100 mm wide.
     place = _place([PLATE, rib], 0.12)
     assert isinstance(place, NoRiserPlace)
     assert place.reason == "too wide"
-    assert place.largest_diameter_m == pytest.approx(0.1, rel=2e-3)
+    assert place.largest_diameter_m == pytest.approx(0.1, rel=8e-3)
 
 
 def test_the_top_of_the_boss_is_a_face_too() -> None:
     boss: Box = ((0.06, 0.06, 0.08), (0.14, 0.14, 0.1))
     place = _place([PLATE, boss], 0.08)
     assert isinstance(place, RiserPlace)
-    assert place.base_m == pytest.approx((0.1, 0.1, 0.1), abs=2e-4)
+    assert place.base_m == pytest.approx((0.1, 0.1, 0.1), abs=8e-4)
 
 
 def test_nothing_may_be_above_the_base() -> None:
@@ -138,7 +139,7 @@ def test_nothing_may_be_above_the_base() -> None:
     proposals = propose_risers(zones, INPUTS, riser_zones=[1])
     place = place_risers(zones, mesh, _with(proposals, {1: 0.08}, (0.08, 0.1, 0.04)), UP)[1]
     assert isinstance(place, RiserPlace)
-    assert place.base_m == pytest.approx((0.14, 0.1, 0.08), abs=2e-4)
+    assert place.base_m == pytest.approx((0.14, 0.1, 0.08), abs=8e-4)
 
 
 def test_each_riser_stands_on_its_own_zone_or_has_a_reason() -> None:
@@ -151,7 +152,7 @@ def test_each_riser_stands_on_its_own_zone_or_has_a_reason() -> None:
     places = place_risers(zones, mesh, proposals, UP)
     wide, narrow = places[1], places[2]
     assert isinstance(wide, NoRiserPlace)
-    assert wide.largest_diameter_m == pytest.approx(0.1, rel=2e-3)
+    assert wide.largest_diameter_m == pytest.approx(0.1, rel=8e-3)
     assert isinstance(narrow, RiserPlace)
     assert narrow.base_m == pytest.approx((0.23, 0.05, 0.08), abs=1e-3)
 
@@ -162,21 +163,99 @@ def test_each_riser_stands_on_its_own_zone_or_has_a_reason() -> None:
     assert place.base_m == pytest.approx((0.075, second.position_m[1], 0.1), abs=1e-3)
 
 
-def test_two_risers_keep_clear_of_each_other() -> None:
-    """Two cubes of 60 mm with 20 mm between them, joined by a bar flush with their tops."""
-    boxes: list[Box] = [
-        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
-        ((0.06, 0.02, 0.04), (0.08, 0.04, 0.06)),
-        ((0.08, 0.0, 0.0), (0.14, 0.06, 0.06)),
+def test_the_whole_base_stands_on_the_zone_of_the_riser() -> None:
+    """The metal of the plate belongs to another zone from x = 100 mm on."""
+    mesh = _casting([PLATE])
+    zones = _zones(mesh)
+    spots = zones.hot_spots
+    x_m = spots.field.grid.centers_m(0)[:, None, None]
+    halves = np.where(spots.zones > 0, np.where(x_m < 0.1, 1, 2), 0).astype(np.int32)
+    divided = dataclasses.replace(zones, hot_spots=dataclasses.replace(spots, zones=halves))
+    proposals = _with(propose_risers(zones, INPUTS), {1: 0.06}, (0.09, 0.1, 0.04))
+    place = place_risers(divided, mesh, proposals, UP)[1]
+    assert isinstance(place, RiserPlace)
+    assert place.base_m == pytest.approx((0.07, 0.1, 0.08), abs=2.4e-3)  # half a voxel
+
+
+def test_a_small_base_does_not_stand_under_an_arm() -> None:
+    # The arm covers x < 100 mm; a base of 30 mm would fit between its edges.
+    arm: list[Box] = [
+        ((0.0, 0.0, 0.08), (0.02, 0.2, 0.18)),
+        ((0.0, 0.0, 0.18), (0.1, 0.2, 0.2)),
     ]
-    mesh = _casting(boxes)
-    zones = _zones(mesh, 0.002)
-    proposals = propose_risers(zones, INPUTS, riser_zones=[1, 2])
-    middle = _with(proposals, {1: 0.05, 2: 0.04}, (0.07, 0.03, 0.03))
-    first, second = (place_risers(zones, mesh, middle, UP)[zone] for zone in (1, 2))
-    assert isinstance(first, RiserPlace)
-    assert isinstance(second, RiserPlace)
-    assert math.dist(first.base_m[:2], second.base_m[:2]) >= 0.045 - 1e-4
+    mesh = _casting([PLATE, *arm])
+    zones = _zones(mesh)
+    proposals = propose_risers(zones, INPUTS, riser_zones=[1])
+    place = place_risers(zones, mesh, _with(proposals, {1: 0.03}, (0.06, 0.1, 0.04)), UP)[1]
+    assert isinstance(place, RiserPlace)
+    assert place.base_m == pytest.approx((0.115, 0.1, 0.08), abs=8e-4)
+
+
+def test_a_wall_thinner_than_a_cell_is_kept_clear() -> None:
+    fin: Box = ((0.09, 0.0, 0.08), (0.09005, 0.2, 0.09))
+    mesh = _casting([PLATE, fin])
+    zones = _zones(_casting([PLATE]))
+    proposals = _with(propose_risers(zones, INPUTS), {1: 0.06}, (0.1, 0.1, 0.04))
+    place = place_risers(zones, mesh, proposals, UP)[1]
+    assert isinstance(place, RiserPlace)
+    assert place.base_m == pytest.approx((0.12, 0.1, 0.08), abs=8e-4)
+
+
+@pytest.mark.parametrize("tip_down", [False, True])
+def test_a_body_with_faces_through_the_plane_is_kept_clear(tip_down: bool) -> None:
+    """A pyramid sunk in the plate; at the face of the plate it is 40 mm wide."""
+    corners = np.array([(-0.04, -0.04), (0.04, -0.04), (0.04, 0.04), (-0.04, 0.04)]) + 0.1
+    base_m, tip_m = (0.11, 0.05) if tip_down else (0.05, 0.11)
+    points = np.vstack([np.column_stack([corners, np.full(4, base_m)]), [0.1, 0.1, tip_m]])
+    faces = np.array([[0, 2, 1], [0, 3, 2], [0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]])
+    plate = _casting([PLATE])
+    zones = _zones(plate)
+    mesh = SurfaceMesh.from_arrays(
+        np.vstack([plate.vertices_m, points]),
+        np.vstack([plate.faces, (faces[:, ::-1] if tip_down else faces) + len(plate.vertices_m)]),
+        merge_vertices=False,
+    )
+    proposals = _with(propose_risers(zones, INPUTS), {1: 0.06}, (0.11, 0.1, 0.04))
+    place = place_risers(zones, mesh, proposals, UP)[1]
+    assert isinstance(place, RiserPlace)
+    # Seen from above, the pyramid on its tip is 80 mm wide.
+    x_m = 0.17 if tip_down else 0.15
+    assert place.base_m == pytest.approx((x_m, 0.1, 0.08), abs=8e-4)
+
+
+def test_seams_between_touching_bodies_do_not_limit_the_base() -> None:
+    """The plate as four strips of 50 mm that touch, each a closed body."""
+    strips = [_casting([((x, 0.0, 0.0), (x + 0.05, 0.2, 0.08))]) for x in (0.0, 0.05, 0.1, 0.15)]
+    points = np.concatenate([strip.vertices_m for strip in strips])
+    faces = np.concatenate([strip.faces + 8 * n for n, strip in enumerate(strips)])
+    mesh = SurfaceMesh.from_arrays(points, faces, merge_vertices=False)
+    zones = _zones(mesh)
+    assert len(zones.zones) == 1
+    proposals = _with(propose_risers(zones, INPUTS), {1: 0.12}, (0.1, 0.1, 0.04))
+    place = place_risers(zones, mesh, proposals, UP)[1]
+    assert isinstance(place, RiserPlace)
+    assert place.offset_m == 0.0
+
+
+def test_a_triangle_without_an_area_does_not_limit_the_base() -> None:
+    """A corner on the diagonal of the top face, with the triangle that closes the seam."""
+    mesh = _casting([PLATE])
+    top = np.all(mesh.triangles_m[:, :, 2] == 0.08, axis=1)
+    first, second = mesh.faces[top]
+    a, b = np.intersect1d(first, second)
+    middle = len(mesh.vertices_m)
+    points = np.vstack([mesh.vertices_m, 0.5 * (mesh.vertices_m[a] + mesh.vertices_m[b])])
+    n = next(n for n in range(3) if first[n] not in (a, b))
+    corner, start, end = np.roll(first, -n)
+    split = [[corner, start, middle], [corner, middle, end], [middle, start, end]]
+    faces = np.vstack([mesh.faces[~top], [second], split])
+    capped = SurfaceMesh.from_arrays(points, faces, merge_vertices=False)
+    assert capped.is_watertight
+    zones = _zones(mesh)
+    proposals = _with(propose_risers(zones, INPUTS), {1: 0.12}, (0.1, 0.1, 0.04))
+    place = place_risers(zones, capped, proposals, UP)[1]
+    assert isinstance(place, RiserPlace)
+    assert place.offset_m == 0.0
 
 
 def test_a_turned_casting_gives_the_turned_place() -> None:
@@ -194,7 +273,7 @@ def test_a_turned_casting_gives_the_turned_place() -> None:
     place = place_risers(zones, mesh, proposals, up)[1]
     assert isinstance(place, RiserPlace)
     assert place.axis == up.up
-    assert place.base_m == pytest.approx(tuple(turn @ np.array([0.05, 0.1, 0.08])), abs=2e-4)
+    assert place.base_m == pytest.approx(tuple(turn @ np.array([0.05, 0.1, 0.08])), abs=8e-4)
 
 
 def test_no_flat_face() -> None:

@@ -393,9 +393,11 @@ def _place_lines(zone: int, place: RiserPlace | NoRiserPlace) -> list[str]:
     if isinstance(place, RiserPlace):
         base = _POSITION_SEPARATOR.join(f"{m_to_mm(value):.1f}" for value in place.base_m)
         axis = _POSITION_SEPARATOR.join(format_significant(value) for value in place.axis)
+        side = "above" if place.height_m >= 0.0 else "below"
         return [
             f"place: center of the base at ({base}) mm, axis ({axis}), "
-            f"{m_to_mm(place.offset_m):.1f} mm beside the hot spot"
+            f"{m_to_mm(place.offset_m):.1f} mm beside and {m_to_mm(abs(place.height_m)):.1f} mm "
+            f"{side} the hot spot"
         ]
     if place.reason == "no size":
         return []

@@ -1401,11 +1401,13 @@ options:
   `feeds zones:` have no feed then. Possible ways out are a riser on a neck, a sleeve or a smaller margin.
 - **Place.** `place:` gives the center of the base and the axis, which points to the mold top. It needs the
   mold top of the project ([`mrf set-mold`](#mrf-set-mold)). The base lies as a whole on a flat face of the
-  zone that points to the mold top, with nothing of the casting above it, and clear of the other risers. Of
+  zone that points to the mold top, with nothing of the casting above it. Of
   all such places the program takes the one closest to the hot spot. That is its own choice, not a rule from
   the literature. **The metal between the base and the hot spot is not checked**: when no closer face has room,
-  the base can stand on a thin arm of the zone, which freezes before the hot spot. The base can stick out by
-  0.1 % of its radius, and the border to another zone is known to about half a voxel.
+  the base can stand on a thin arm of the zone, which freezes before the hot spot. Such a
+  place can also be lower than the hot spot; the line gives the difference in height. The base can stick out by
+  about 1 % of its radius, on a large face by up to 0.1 % of the size of the face, and the border to another
+  zone is known to about half a voxel.
 - **`no place:`** No such face has room for the base, and the line gives the largest diameter that fits, or the
   zone has no such face. The size above it is then only a result of the calculation. A curved or inclined
   face gives no place, although a riser can be fitted to it by hand. With `--cooling-faces bottom` or
@@ -1480,7 +1482,7 @@ riser on zone 2: hot spot at (228.7, 48.75, 48.75) mm
   feed volume available: 47.8306 cm3
   feed volume required: 23.7577 cm3
   minimum riser volume: 78.6667 cm3
-  place: center of the base at (229.4, 49.4, 80.0) mm, axis (0, 0, 1), 0.9 mm beside the hot spot
+  place: center of the base at (229.2, 49.2, 80.0) mm, axis (0, 0, 1), 0.7 mm beside and 31.2 mm above the hot spot
 zones without feed: none
 source keys: FakeMargin2000, FakeRatio2000, FakeRiser2000, FakeAlloy2000
 note: the feeding distance is not checked, because the program has no data with a source for it: a zone that is listed as fed can be too far from its riser
