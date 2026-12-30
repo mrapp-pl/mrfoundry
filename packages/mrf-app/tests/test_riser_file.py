@@ -25,8 +25,8 @@ _FULL = RiserSpec(
     kind="blind",
     dimensions=RiserDimensions(body_d_m=0.05, body_h_m=0.07, neck=RiserNeck(d_m=0.03, h_m=0.01)),
     placement=RiserPlacement(base_m=(1 / 3, 0.0, 0.1), axis=(0.6, 0.0, 0.8)),
-    sleeve_id="otulina_ą",
-    sources=(SourceRef(bibtex_key="Fixture2000", page="12"),),
+    sleeve_id="sleeve_a",
+    sources=(SourceRef(bibtex_key="Fixture2000", page="12, tab. ą"),),
 )
 
 

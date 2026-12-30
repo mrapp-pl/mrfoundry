@@ -10,10 +10,12 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox
 
+from mrfoundry.app import riser_panel
 from mrfoundry.app.input_entries import Entry
-from mrfoundry.app.input_file_replacement import Replace
+from mrfoundry.app.input_file_replacement import Replace, Unreadable
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.app.riser_file import read_riser_file, write_riser_file
 from mrfoundry.app.riser_panel import RiserPanel
@@ -27,6 +29,7 @@ from mrfoundry.app.riser_rows import (
 )
 from mrfoundry.core.constants import SourceRef
 from mrfoundry.core.risers import RiserDimensions, RiserNeck, RiserPlacement, RiserSpec
+from mrfoundry.core.units import m_to_mm, mm_to_m
 from mrfoundry.project import MoldOrientation
 
 pytestmark = pytest.mark.gui
@@ -36,11 +39,15 @@ _UP = MoldOrientation(up=(0.0, 0.0, 1.0))
 _SIDE = MoldOrientation(up=(1.0, 0.0, 0.0))
 _THIRD = 1 / 3
 """A length in meters that 15 digits round."""
+_DRIFTING = next(n / 997 for n in range(1, 997) if mm_to_m(m_to_mm(n / 997)) != n / 997)
+"""A length in meters that a conversion to millimeters and back changes."""
 
 _NECKED = RiserSpec(
     id="top",
     kind="blind",
-    dimensions=RiserDimensions(body_d_m=_THIRD, body_h_m=0.07, neck=RiserNeck(d_m=0.03, h_m=0.01)),
+    dimensions=RiserDimensions(
+        body_d_m=_THIRD, body_h_m=_DRIFTING, neck=RiserNeck(d_m=0.03, h_m=0.01)
+    ),
     placement=RiserPlacement(base_m=(_THIRD, -0.05, 0.1), axis=(0.6, 0.0, 0.8)),
     sleeve_id="sleeve_a",
     sources=(SourceRef(bibtex_key="Fixture2000", page="12"),),
@@ -234,15 +241,77 @@ def test_an_id_can_be_used_once(panel: RiserPanel) -> None:
     assert [spec.id for spec in panel.riser_specs()] == ["riser_1", "side"]
 
 
-def test_ten_decimals_are_enough_for_an_oblique_axis(panel: RiserPanel) -> None:
-    """What the message about the length of the axis advises."""
+def test_an_axis_of_any_length_is_shown_as_a_unit_vector_once_it_is_left(
+    panel: RiserPanel, qapp: QApplication
+) -> None:
     _add(panel)
     form = panel.forms[0]
-    for digits, valid in ((4, False), (10, True)):
-        for entry in form.axis:
-            entry.edit.setText(f"{1 / math.sqrt(3):.{digits}f}")
-        assert panel.is_complete is valid
-        assert ("at least 10 decimals" in form.axis_line.problem_label.text()) is not valid
+    panel.activateWindow()
+    x, y, z = (entry.edit for entry in form.axis)
+    for edit, text in ((x, "1"), (y, "0"), (z, "1")):
+        edit.setFocus()
+        qapp.processEvents()
+        edit.selectAll()
+        QTest.keyClicks(edit, text)
+    assert [edit.text() for edit in (x, y, z)] == ["1", "0", "1"], "not while it is typed"
+    half = math.sqrt(0.5)
+    assert panel.riser_specs()[0].placement.axis == pytest.approx((half, 0.0, half))
+    before = panel.riser_specs()
+    form.id.edit.setFocus()
+    qapp.processEvents()
+    assert [edit.text() for edit in (x, y, z)] == ["0.707106781186547", "0", "0.707106781186547"]
+    assert panel.riser_specs() == before
+
+
+def test_enter_and_a_save_show_the_unit_vector(panel: RiserPanel, tmp_path: Path) -> None:
+    _add(panel)
+    form = panel.forms[0]
+    form.axis[2].edit.setText("5")
+    QTest.keyClick(form.axis[2].edit, Qt.Key.Key_Return)
+    assert form.axis[2].edit.text() == "1"
+    form.axis[2].edit.setText("7")
+    assert panel.save_file(tmp_path / "risers.json")
+    assert form.axis[2].edit.text() == "1"
+    assert not panel.is_modified
+
+
+def test_a_zero_axis_is_refused(panel: RiserPanel) -> None:
+    _add(panel)
+    form = panel.forms[0]
+    form.axis[2].edit.setText("0")
+    assert form.axis_line.problem_label.text() == "The riser axis must not be the zero vector."
+    assert _bold(panel) == list(form.axis)
+
+
+def test_a_long_word_does_not_widen_the_panel(panel: RiserPanel, qapp: QApplication) -> None:
+    _add(panel, id="riser")
+    for _ in range(5):
+        qapp.processEvents()
+    width = panel.scroll_area.minimumWidth()
+    panel.forms[0].id.edit.setText("X" * 200)
+    for _ in range(5):
+        qapp.processEvents()
+    assert panel.scroll_area.minimumWidth() <= width + 100, "the field grows up to a limit"
+    assert "lowercase" in panel.forms[0].id_line.problem_label.text()
+
+
+def test_tab_goes_through_a_new_riser_in_order_and_delete_moves_the_focus(
+    panel: RiserPanel,
+) -> None:
+    _add(panel)
+    _add(panel)
+    first, second = panel.forms
+    stops = []
+    widget = first.id.editor
+    while widget is not panel.add_button:
+        if any(widget is entry.editor for form in panel.forms for entry in form.entries):
+            stops.append(widget)
+        widget = widget.nextInFocusChain()
+    assert stops == [entry.editor for form in panel.forms for entry in form.entries]
+    first.delete_button.click()
+    assert panel.focusWidget() is second.id.editor
+    second.delete_button.click()
+    assert panel.focusWidget() is panel.add_button
 
 
 # -- the list for the other parts of the window ----------------------------------------
@@ -307,9 +376,9 @@ def test_opening_and_saving_changes_nothing_in_a_record(
     assert not panel.is_modified
     assert panel.save_file(path)
     assert path.read_bytes() == before
-    panel.forms[0].body_h.edit.setText("75")
+    panel.forms[0].body_d.edit.setText("75")
     [changed] = panel.riser_specs()
-    assert changed.dimensions.body_d_m == _THIRD
+    assert changed.dimensions.body_h_m == _DRIFTING
     assert (changed.sleeve_id, changed.sources) == (_NECKED.sleeve_id, _NECKED.sources)
 
 
@@ -405,6 +474,35 @@ def test_changes_of_another_program_are_not_replaced_without_a_question(
     assert not panel.is_modified
 
 
+def test_a_file_changed_while_the_question_is_open_is_asked_about_again(
+    panel: RiserPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "risers.json"
+    write_riser_file(path, [_NECKED])
+    assert panel.open_file(path)
+    path.write_text("first", encoding="utf-8")
+    asked: list[object] = []
+
+    def answer(texts: object) -> Replace:
+        asked.append(texts)
+        path.write_text("second", encoding="utf-8")
+        return Replace.YES if len(asked) == 1 else Replace.CANCEL
+
+    monkeypatch.setattr(RiserPanel, "_ask_about_loss", staticmethod(answer))
+    assert not panel.save_file(path)
+    assert len(asked) == 2
+    assert path.read_text(encoding="utf-8") == "second"
+
+
+def test_a_file_that_cannot_be_read_is_asked_about(
+    panel: RiserPanel, dialogs: _Dialogs, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _add(panel)
+    monkeypatch.setattr(riser_panel, "present_bytes", lambda _path: Unreadable("no access"))
+    assert not panel.save_file(tmp_path / "risers.json")
+    assert "no access" in dialogs.losses[0]
+
+
 def test_an_added_suffix_asks_before_it_replaces_a_file(
     panel: RiserPanel, dialogs: _Dialogs, tmp_path: Path
 ) -> None:
@@ -450,7 +548,6 @@ def _every_message() -> list[RiserRowMessage]:
         {"id": "Bad", "kind": "side", "body_d_mm": None, "body_h_mm": -1.5, "neck_h_mm": None},
         {"kind": "", "body_d_mm": math.inf, "neck_d_mm": None, "base_mm": (None, 0.0, None)},
         {"base_mm": (math.nan, 0.0, 0.0), "axis": (0.0, 0.0, 0.0)},
-        {"axis": (0.0, 0.0, 0.5)},
         {"sleeve_id": 5},
     ]
     messages = list(duplicate_id_messages(["a", "a"]).values())

@@ -24,7 +24,7 @@ row was made from as ``original``, :func:`spec_from_row` takes every length that
 from it, so the round trip is exact for every spec.
 
 The module adds no numeric defaults (those belong to the riser rules) and does not normalize
-the axis: an axis that is not a unit vector is reported with the message of the spec.
+the axis: the spec does, so a row read back from it shows the unit vector.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from typing import Final, get_args
 from pydantic import ValidationError
 
 from mrfoundry.core.constants import SourceRef
-from mrfoundry.core.risers import RISER_ID_PATTERN, RiserKind, RiserSpec
+from mrfoundry.core.risers import RISER_ID_PATTERN, RiserKind, RiserPlacement, RiserSpec
 from mrfoundry.core.units import m_to_mm, mm_to_m
 
 __all__ = [
@@ -50,6 +50,7 @@ __all__ = [
     "duplicate_id_messages",
     "row_from_spec",
     "spec_from_row",
+    "unit_axis",
 ]
 
 _COMPONENTS: Final = ("x", "y", "z")
@@ -102,7 +103,7 @@ class RiserRow:
             Both neck fields are filled or both are empty.
         base_mm: ``x``, ``y`` and ``z`` of the base point in the coordinates of the casting
             model, mm.
-        axis: ``x``, ``y`` and ``z`` of the unit vector along the riser axis.
+        axis: ``x``, ``y`` and ``z`` of the direction of the riser axis, of any length but zero.
         sleeve_id: Id of the sleeve, carried unchanged from the spec; not a table column.
         sources: Citations of the spec, carried unchanged; not a table column.
     """
@@ -142,8 +143,6 @@ class RiserProblem(Enum):
     """``components`` of the base point or the axis are no finite numbers."""
     ZERO_AXIS = auto()
     """The axis is the zero vector; no values."""
-    NOT_UNIT_AXIS = auto()
-    """The axis has the length ``length``."""
     OTHER = auto()
     """What the spec says, as ``reason``: a text in English that this module does not know."""
 
@@ -193,8 +192,8 @@ def spec_from_row(
 
     Every wrong field gets a message, not only the first one; a field gets at most one
     message from these checks. A neck with only one of its two fields filled is a message for
-    the empty field. An axis that is not a unit vector is reported with the message of
-    :class:`~mrfoundry.core.risers.RiserPlacement`.
+    the empty field. A zero axis is reported with the message of
+    :class:`~mrfoundry.core.risers.RiserPlacement`, which normalizes any other axis.
 
     ``original`` is the spec that the row was made from, if there is one: a length that is still
     the one of its row is taken from it unchanged (see "Round trip" in the module docstring).
@@ -242,10 +241,20 @@ def spec_from_row(
         spec = RiserSpec.model_validate(data)
     except ValidationError as error:
         reported = {message.field for message in messages}
-        messages.extend(_spec_messages(error, reported, row))
+        messages.extend(_spec_messages(error, reported))
         return messages
     # A half-filled neck passes the spec as "no neck", but it is still an error of the row.
     return messages or spec
+
+
+def unit_axis(
+    axis: tuple[float | None, float | None, float | None],
+) -> tuple[float, float, float] | None:
+    """Return ``axis`` as the unit vector that a spec holds, or ``None`` if it is not valid."""
+    try:
+        return RiserPlacement.model_validate({"base_m": (0.0, 0.0, 0.0), "axis": axis}).axis
+    except ValidationError:
+        return None
 
 
 def duplicate_id_messages(ids: Sequence[str]) -> dict[int, RiserRowMessage]:
@@ -375,9 +384,7 @@ def _vector_messages(
     return []
 
 
-def _spec_messages(
-    error: ValidationError, reported: set[str], row: RiserRow
-) -> list[RiserRowMessage]:
+def _spec_messages(error: ValidationError, reported: set[str]) -> list[RiserRowMessage]:
     """Return one message per row field the spec rejected, skipping fields in ``reported``."""
     messages: list[RiserRowMessage] = []
     for detail in error.errors():
@@ -390,13 +397,8 @@ def _spec_messages(
             text = text[:1].upper() + text[1:] + "."
         else:
             text = f"{detail['msg']}."
-        if name == "axis" and detail["type"] == "value_error":  # its components are finite
-            length = math.hypot(*(value for value in row.axis if value is not None))
-            if length == 0.0:
-                messages.append(RiserRowMessage(name, text, RiserProblem.ZERO_AXIS))
-            else:
-                values = {"length": repr(length)}
-                messages.append(RiserRowMessage(name, text, RiserProblem.NOT_UNIT_AXIS, values))
+        if name == "axis" and detail["type"] == "value_error":
+            messages.append(RiserRowMessage(name, text, RiserProblem.ZERO_AXIS))
             continue
         messages.append(RiserRowMessage(name, text, RiserProblem.OTHER, {"reason": text}))
     return messages

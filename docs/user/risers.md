@@ -29,7 +29,7 @@ It needs an opened model. In a narrow window the "Workflow steps" panel is close
 | "Body diameter (mm)", "Body height (mm)" | The size of the cylindrical body. |
 | "Neck diameter (mm)", "Neck height (mm)" | The size of a cylindrical neck between the casting and the body. Fill both, or leave both empty for a riser without a neck. |
 | "Base point on the casting (mm)" | The center of the base of the neck, or of the body without a neck, in the coordinates of the model. |
-| "Axis from the casting into the riser (unit vector)" | The direction of the riser axis, a vector of length 1. |
+| "Axis from the casting into the riser" | The direction of the riser axis. Its length does not matter. |
 
 The size fields, the kind and the base point of a new riser are empty. What is missing or wrong is named
 below the fields, the labels of these fields are bold, and a line at the top of the panel says which
@@ -44,8 +44,9 @@ The axis of a new riser is the mold top of the project, and a note below it says
 the axis is empty. When you choose another mold top later, the axis does not change; the note then names
 both directions, so that you can check the axis.
 
-An oblique axis has to be a unit vector to about nine digits. Give each of its values with at least
-10 decimals: `0.7071` twice is refused, `0.7071067812` twice is accepted.
+The length of the vector does not matter, but it cannot be zero. When you leave the three fields, or press
+Enter in one of them, the panel shows the same direction with length 1: `1`, `0`, `1` becomes
+`0.707106781186547`, `0`, `0.707106781186547`. The file holds this unit vector.
 
 ## Save and open the list
 

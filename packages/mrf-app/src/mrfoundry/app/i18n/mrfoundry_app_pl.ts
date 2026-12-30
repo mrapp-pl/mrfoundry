@@ -4900,14 +4900,6 @@ wall [mm]</source>
         <translation>Oś nadlewu nie może być wektorem zerowym.</translation>
     </message>
     <message>
-        <source>The riser axis must be a unit vector, got length {length}.</source>
-        <translation>Oś nadlewu musi być wektorem jednostkowym, a jej długość wynosi {length}.</translation>
-    </message>
-    <message>
-        <source>Give an oblique axis with at least 10 decimals.</source>
-        <translation>Składowe osi ukośnej podaj z co najmniej 10 miejscami po przecinku.</translation>
-    </message>
-    <message>
         <source>The reason, in English: {reason}</source>
         <translation>Powód, po angielsku: {reason}</translation>
     </message>
@@ -5100,8 +5092,8 @@ wall [mm]</source>
         <translation>Punkt podstawy na odlewie (mm)</translation>
     </message>
     <message>
-        <source>Axis from the casting into the riser (unit vector)</source>
-        <translation>Oś od odlewu w głąb nadlewu (wektor jednostkowy)</translation>
+        <source>Axis from the casting into the riser</source>
+        <translation>Oś od odlewu w głąb nadlewu</translation>
     </message>
     <message>
         <source>Sleeve, kept from the file: {sleeve}</source>

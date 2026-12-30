@@ -10,6 +10,10 @@ give starts empty and is named as missing. Its axis starts as the mold top of th
 is one, and a note says so as long as the axis is still that direction. The axis never follows a
 later change of the mold top by itself; the note then names both.
 
+An axis of any length but zero is accepted, because the record holds the unit vector. The fields
+show that vector as soon as the user leaves the axis or presses Enter in it, not while the three values
+are being typed (:meth:`RiserPanel._show_unit_axes`).
+
 The list for the other parts of the window
 ------------------------------------------
 
@@ -90,10 +94,12 @@ from mrfoundry.app.riser_rows import (
     duplicate_id_messages,
     row_from_spec,
     spec_from_row,
+    unit_axis,
 )
 from mrfoundry.app.side_panel import (
     SelectableLabel,
     WrapAnywhereLabel,
+    break_long_words,
     fit_width_to_body,
     set_scrollable_body,
 )
@@ -111,6 +117,11 @@ _WRAP_WIDTH_PX = 260
 _FILE_SUFFIX = ".json"
 _COMPONENTS: Final = ("x", "y", "z")
 _NEW_ID = "riser_{number}"
+
+
+def _breakable(text: str, label: QLabel) -> str:
+    """``text`` for ``label``: a long word in it, such as an id, must not widen the panel."""
+    return break_long_words(text, label.fontMetrics(), _WRAP_WIDTH_PX)
 
 
 class _Line(QWidget):
@@ -153,7 +164,7 @@ class _Line(QWidget):
         for label, texts in ((self.problem_label, problems), (self.note_label, notes)):
             # One message can be about two of the fields.
             shown = dict.fromkeys(texts[entry] for entry in self.entries if entry in texts)
-            label.setText("\n".join(shown))
+            label.setText(_breakable("\n".join(shown), label))
             label.setVisible(bool(shown))
         for entry in self.entries:
             font = entry.label.font()
@@ -285,6 +296,14 @@ class _RiserForm(QWidget):
         for entry, value in zip(self.axis, mold_top.up, strict=True):
             entry.set_value(value, decimal_point)
 
+    def show_unit_axis(self, decimal_point: str) -> None:
+        """Show the axis as the unit vector of the record, if it is valid and has another length."""
+        x, y, z = (entry.value for entry in self.axis)
+        unit = unit_axis((x, y, z))
+        if unit is not None and unit != (x, y, z):
+            for entry, value in zip(self.axis, unit, strict=True):
+                entry.set_value(value, decimal_point)
+
     @property
     def has_axis_of_mold_top(self) -> bool:
         """Whether the axis is still the direction that :meth:`take_axis` filled in."""
@@ -332,6 +351,8 @@ class RiserPanel(QDockWidget):
         # Qt lays the fields out anew only after the change.
         self._width_timer = self._timer(self._fit_width)
         self._focus_timer = self._timer(self._show_focused)
+        # Qt tells that a field was left before the next one has the focus.
+        self._axis_timer = self._timer(self._show_left_axes)
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
@@ -455,6 +476,9 @@ class RiserPanel(QDockWidget):
         self.forms.append(form)
         form.changed.connect(self._on_changed)
         form.edited.connect(self._focus_timer.start)
+        for entry in form.axis:
+            entry.edit.editingFinished.connect(self._axis_timer.start)
+            entry.edit.returnPressed.connect(self._show_unit_axes)
         form.delete_button.clicked.connect(lambda: self.delete_riser(self.forms.index(form)))
         return form
 
@@ -486,6 +510,29 @@ class RiserPanel(QDockWidget):
     def _on_changed(self) -> None:
         if not self._loading:
             self._refresh()
+
+    def _show_left_axes(self) -> None:
+        """Show the unit vector of every axis that the user is not typing in."""
+        focused = self.focusWidget()
+        self._show_unit_axes(
+            except_for=next(
+                (f for f in self.forms if any(entry.edit is focused for entry in f.axis)), None
+            )
+        )
+
+    def _show_unit_axes(self, except_for: _RiserForm | None = None) -> None:
+        self._loading = True
+        try:
+            for form in self.forms:
+                if form is not except_for:
+                    form.show_unit_axis(self.decimal_point())
+        finally:
+            self._loading = False
+        self._refresh()
+
+    def entered(self) -> object:
+        """Everything entered, equal for equal inputs: tells whether something was typed since."""
+        return self._state()
 
     def _state(self) -> object:
         return tuple(form.state() for form in self.forms)
@@ -588,9 +635,8 @@ class RiserPanel(QDockWidget):
         }
         values["field"] = names.get(message.field, message.field)
         values["filled"] = names["neck_h_mm" if message.field == "neck_d_mm" else "neck_d_mm"]
-        for key in ("value", "length"):
-            if key in values:
-                values[key] = localize_number(values[key], self.decimal_point())
+        if "value" in values:
+            values["value"] = localize_number(values["value"], self.decimal_point())
         match message.problem:
             case RiserProblem.MISSING:
                 text = self.tr("The {field} is missing.")
@@ -621,11 +667,6 @@ class RiserPanel(QDockWidget):
                 text = self.tr("{components} of the {field} must be a finite number.")
             case RiserProblem.ZERO_AXIS:
                 text = self.tr("The riser axis must not be the zero vector.")
-            case RiserProblem.NOT_UNIT_AXIS:
-                unit = self.tr("The riser axis must be a unit vector, got length {length}.")
-                # The record takes a length of 1 with a relative tolerance of 1e-9 only.
-                hint = self.tr("Give an oblique axis with at least 10 decimals.")
-                text = f"{unit} {hint}"
             case RiserProblem.OTHER:
                 text = self.tr("The reason, in English: {reason}")
         return text.format(**values)
@@ -803,6 +844,7 @@ class RiserPanel(QDockWidget):
 
     def _can_save(self) -> bool:
         """Whether the list is complete; if not, say so and go to the first field to correct."""
+        self._show_unit_axes()  # the file holds these
         if self.forms and not self._wrong:
             return True
         self._note_lost_file()
@@ -995,13 +1037,13 @@ class RiserPanel(QDockWidget):
             form.neck_h.set_label(self.tr("Neck height (mm)"), riser)
             form.neck_line.caption.setText(self.tr("Neck: both values, or none for no neck"))
             base = self.tr("Base point on the casting (mm)")
-            axis = self.tr("Axis from the casting into the riser (unit vector)")
+            axis = self.tr("Axis from the casting into the riser")
             for line, caption in ((form.base_line, base), (form.axis_line, axis)):
                 line.caption.setText(caption)
                 for name, entry in zip(_COMPONENTS, line.entries, strict=True):
                     entry.set_label(name, f"{riser}, {caption}")
             kept = self._kept_text(form)
-            form.kept_note.setText(kept)
+            form.kept_note.setText(_breakable(kept, form.kept_note))
             form.kept_note.setVisible(bool(kept))
 
     def _kept_text(self, form: _RiserForm) -> str:

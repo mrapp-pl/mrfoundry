@@ -6,8 +6,9 @@ The panel is one more tab beside the gating panels, whose module looks after the
 width of all these tabs, and makes room for the 3D view when one of them is shown.
 
 The risers belong to a casting: when the window shows another one, the list is emptied. The user
-was asked about unsaved risers before (``MainWindow.maybe_save_changes``), and cannot enter new
-ones until the other casting is there.
+was asked about unsaved risers before (``MainWindow.maybe_save_changes``). They cannot enter new
+ones while the other casting is loaded, and are asked again about those entered while the project
+was saved before that (:func:`unless_risers_changed`).
 
 The other parts of the window take the risers from
 :meth:`~mrfoundry.app.riser_panel.RiserPanel.riser_specs` of ``window.riser_panel`` and follow its
@@ -16,7 +17,7 @@ signal ``risers_changed``.
 
 from __future__ import annotations
 
-from functools import partial
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QCoreApplication
@@ -34,6 +35,7 @@ __all__ = [
     "model_replaced",
     "retranslate_riser_action",
     "show_risers",
+    "unless_risers_changed",
     "update_risers",
 ]
 
@@ -46,7 +48,7 @@ def add_riser_panel(window: MainWindow) -> None:
     window.riser_panel = panel
     window.risers_action = QAction(window)
     window.risers_action.triggered.connect(lambda _checked=False: show_risers(window))
-    panel.toggleViewAction().triggered.connect(partial(_on_toggled, window))
+    panel.toggleViewAction().triggered.connect(lambda shown: _on_toggled(window, shown))
 
 
 def _on_toggled(window: MainWindow, shown: bool) -> None:
@@ -76,6 +78,21 @@ def update_risers(window: MainWindow) -> None:
     window.riser_panel.set_mold_top(window.mold_orientation)
     window.riser_panel.set_editable(not main_window_gating.is_loading(window))
     window.risers_action.setEnabled(window._import_result is not None)
+
+
+def unless_risers_changed(window: MainWindow, then: Callable[[], object]) -> Callable[[], object]:
+    """Return ``then`` for after a save: it first asks about risers that were changed meanwhile.
+
+    The panel stays editable during the save, after the question about unsaved risers.
+    """
+    asked_about = window.riser_panel.entered()
+
+    def go_on() -> None:
+        panel = window.riser_panel
+        if panel.entered() == asked_about or panel.maybe_save_changes():
+            then()
+
+    return go_on
 
 
 def model_replaced(window: MainWindow, result: ImportResult) -> None:

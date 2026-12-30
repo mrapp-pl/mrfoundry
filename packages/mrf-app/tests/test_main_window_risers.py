@@ -194,6 +194,48 @@ def test_another_project_can_not_be_opened_past_a_failed_save(session: _Session)
     assert len(window.riser_panel.forms) == 1
 
 
+def test_risers_typed_while_the_project_is_saved_are_asked_about(session: _Session) -> None:
+    window = session.start()
+    second = session.new_project("second")
+    first = session.new_project("first")
+    assert window.set_mold_top("-z")
+    session.answers = [_BUTTONS.Save, _BUTTONS.Cancel]
+    assert window.open_recent_project(second)
+    assert window.is_busy
+    session.add_riser()
+    session.finish_job()
+    assert window.project_path == first
+    assert len(window.riser_panel.forms) == 1
+    assert session.questions[-1] == "The risers have unsaved changes. Save them?"
+
+
+@pytest.mark.parametrize("panel_name", ["riser_panel", "gating_input_panel"])
+def test_the_view_menu_shows_the_panel_in_front_with_room_for_the_view(
+    session: _Session, panel_name: str
+) -> None:
+    window = session.start(language="pl")
+    session.new_project("first")
+    panel = getattr(window, panel_name)
+    panel.toggleViewAction().trigger()
+    session.settle()
+    assert not panel.visibleRegion().isEmpty()
+    assert _view_width_px(window) >= _USABLE_VIEW_PX
+    panel.toggleViewAction().trigger()
+    assert panel.isHidden()
+
+
+def test_the_window_gives_the_panel_the_decimal_separator_of_the_language(
+    session: _Session,
+) -> None:
+    window = session.start()
+    session.new_project("first")
+    session.add_riser()
+    window.riser_panel.forms[0].body_d.edit.setText("80.5")
+    window.set_language("pl")
+    session.settle()
+    assert window.riser_panel.forms[0].body_d.edit.text() == "80,5"
+
+
 def test_closing_the_window_offers_to_save_the_risers(session: _Session) -> None:
     window = session.start()
     session.new_project("first")
@@ -229,8 +271,12 @@ def test_the_risers_never_replace_the_open_project(
     errors: list[str] = []
     monkeypatch.setattr(QMessageBox, "exec", lambda box: errors.append(box.text()))
     assert not window.riser_panel.save_file(path)
-    assert path.read_bytes() == before
-    assert len(errors) == 1
+    window._project_path = other = session.folder / "project.json"  # whatever its name
+    other.write_bytes(before)
+    assert not window.riser_panel.save_file(other)
+    window._project_path = path
+    assert path.read_bytes() == other.read_bytes() == before
+    assert len(errors) == 2
 
 
 def test_a_covered_riser_field_gets_no_keys(session: _Session) -> None:
