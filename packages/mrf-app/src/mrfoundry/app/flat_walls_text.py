@@ -11,7 +11,8 @@ stored in a project. This module does not import Qt, and it loads the mesh modul
 comparison itself.
 
 Nothing here is a warning; only the proposal of a better spacing has a limit.
-:attr:`FlatWallsText.share_percent` belongs next to the error: curved and oblique walls are not compared.
+:attr:`FlatWallsText.share_percent` belongs next to the error: curved and oblique walls are
+not compared.
 """
 
 from __future__ import annotations
