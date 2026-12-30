@@ -833,7 +833,6 @@ def test_a_run_in_which_nothing_froze_is_drawn_in_one_color(
     )
     assert player.range_label.text() == "No values to show."
     assert not player.gap_label.isHidden()
-    _shown(qapp, window)
     _choose(window, "Temperature")
     assert len(window.plotter.scalar_bars) == 1
 
@@ -1598,6 +1597,23 @@ def _shown(qapp: QApplication, window: SolidificationResultsWindow) -> None:
     window.activateWindow()
     assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
     qapp.processEvents()
+
+
+@_needs_opengl
+def test_a_shown_picture_without_any_time_has_no_color_bar(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], stopped: Path
+) -> None:
+    """A shown view fits its color bar again when its size changes; here it has none."""
+    window = make_window(view_3d=True)
+    assert _open(qapp, window, stopped)
+    player = _choose(window, _TIME)
+    _shown(qapp, window)
+    _resize(qapp, window, 700, 700)
+    assert window.plotter is not None
+    assert len(window.plotter.scalar_bars) == 0
+    assert player.shown_legend_labels() == []
+    _choose(window, "Temperature")
+    assert len(window.plotter.scalar_bars) == 1
 
 
 def _press(qapp: QApplication, widget: QWidget, keys: str) -> None:
