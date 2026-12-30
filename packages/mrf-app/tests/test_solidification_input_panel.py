@@ -814,9 +814,14 @@ def test_a_file_that_cannot_be_read_is_only_replaced_after_a_question(
     assert path.read_text("utf-8") == FULL
     assert panel.is_modified
 
+    other = _write(tmp_path / "other.toml", REQUIRED)
+    assert not panel.save_file(other)
+    assert "other.toml cannot be read" in dialogs.losses[1]
+    assert other.read_text("utf-8") == REQUIRED
+
     dialogs.loss_answers = [QMessageBox.ButtonRole.AcceptRole]
     assert panel.save()
-    assert len(dialogs.losses) == 2
+    assert len(dialogs.losses) == 3
     assert read_solidification_input_file(path).spacing_m == 0.006
 
 
@@ -894,21 +899,27 @@ def test_unsaved_changes_are_asked_about(
     assert spacing.edit.text() == ""
 
 
-@pytest.mark.parametrize("failure", ["question canceled", "write failed"])
+@pytest.mark.parametrize(
+    "failure", ["question canceled", "other file not chosen", "first file not chosen", "write"]
+)
 def test_a_save_that_was_not_done_keeps_the_typed_inputs(
     shown: _Window, tmp_path: Path, dialogs: _Dialogs, failure: str
 ) -> None:
     panel = shown.panel
     folder = tmp_path / "inputs"
     folder.mkdir()
-    path = _write(folder / "in.toml", "# a note\n" + FULL)
     other = _write(tmp_path / "other.toml", REQUIRED)
-    assert panel.open_file(path)
+    path = None
+    if failure != "first file not chosen":
+        path = _write(folder / "in.toml", "# a note\n" + FULL)
+        assert panel.open_file(path)
     shown.show()
     spacing = panel.form.spacing
     spacing.edit.setText("6")
-    if failure == "write failed":
+    if failure == "write":
         shutil.rmtree(folder)
+    if failure == "other file not chosen":
+        dialogs.loss_answers = [QMessageBox.ButtonRole.ActionRole] * 3
 
     dialogs.answer = QMessageBox.StandardButton.Save
     ways_to_leave: list[Callable[[], bool]] = [
@@ -923,9 +934,13 @@ def test_a_save_that_was_not_done_keeps_the_typed_inputs(
         assert panel.is_modified
         assert spacing.edit.text() == "6"
     assert len(dialogs.questions) == 3
-    # The save itself asked, or said why it failed, each time.
-    asked = failure == "question canceled"
-    assert (len(dialogs.losses), len(dialogs.errors)) == ((3, 0) if asked else (0, 3))
+    # What the save itself showed, each time: a question, a message or a file dialog.
+    assert (len(dialogs.losses), len(dialogs.errors), len(dialogs.starts)) == {
+        "question canceled": (3, 0, 0),
+        "other file not chosen": (3, 0, 3),
+        "first file not chosen": (0, 0, 3),
+        "write": (0, 3, 0),
+    }[failure]
 
 
 # -- keyboard and screen reader ----------------------------------------------------------
