@@ -1,0 +1,257 @@
+"""``mrf propose-risers PROJECT``: a riser for every feeding zone group of a project.
+
+The command finds the hot spots and feeding zones of a stored analysis, as ``mrf hot-spots`` does,
+and prints the risers of :func:`mrfoundry.workflow.propose_risers`: the zone that carries each
+riser, the zones it feeds, its size and what decided it. This module has no formula of its own, and
+it stores nothing in the project.
+
+The values of the alloy, the riser type and the foundry practice have the option names of
+``mrf size-riser`` and no default (rules 2 and 4 in AGENTS.md); here the feed efficiency and the
+shrinkage are required too. ``--riser-zone N`` (repeatable) gives the zones instead of letting the
+program choose them; the zones that no riser feeds are then listed.
+
+Only a current analysis is used: one with a distance field, made from the present model by the
+present version of the method, by default the last of them. Any other ends the command with an error
+that asks for a new analysis, because a riser sized from it could be wrong and look right.
+
+The results go to stdout and the warnings to stderr: those stored with the analysis, of reading the
+model, of the zones, of the feeding routes and of the rules. A fed zone keeps the warning of its
+route about the Heuvers criterion, because the criterion compares radii and the choice of the risers
+compares moduli. Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line. This
+module does not import Qt.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Iterable
+from pathlib import Path
+from typing import TYPE_CHECKING, Final, TextIO
+
+from mrfoundry.app.cli_args import EXIT_OK, EXIT_USAGE
+from mrfoundry.app.cli_hot_spots import (
+    add_analysis_options,
+    hot_spot_position_text,
+    without_reworded_import,
+    zone_number,
+)
+from mrfoundry.app.cli_size_riser import (
+    COOLING_FACES,
+    SOURCE_OPTIONS,
+    SOURCE_REMEDY,
+    add_feed_options,
+    add_riser_options,
+    add_source_options,
+    check_lines,
+    cm3_text,
+    exponent_problem,
+    feed_input_texts,
+    mm_text,
+    riser_input_texts,
+    riser_lines,
+    source_keys_text,
+)
+from mrfoundry.app.cli_sources import warning_texts_with_one_source_line
+from mrfoundry.app.path_checks import path_is_file
+from mrfoundry.core.units import mm_to_m
+from mrfoundry.project import LoadedProject, load_project
+
+if TYPE_CHECKING:
+    from mrfoundry.workflow import ImportResult, ProposedRiser, RiserInputs
+
+_CURRENT: Final = (
+    "has a distance field and was made from the present model by this version of the program"
+)
+"""What an analysis needs, after "that"."""
+
+__all__ = ["add_propose_risers_parser", "run_propose_risers"]
+
+
+def add_propose_risers_parser(
+    commands: argparse._SubParsersAction[argparse.ArgumentParser],
+) -> None:
+    """Register ``propose-risers`` on the subparsers of the ``mrf`` parser."""
+    parser = commands.add_parser(
+        "propose-risers",
+        help="propose risers for the feeding zones of a stored analysis (nothing is stored)",
+        description=(
+            "Propose a cylindrical riser for every group of feeding zones of a project and print "
+            "the zones it feeds and its size by the modulus method, enlarged when it holds too "
+            "little metal. A riser feeds a zone when no neck between them solidifies before the "
+            "metal behind it. No value has a default: enter the ones of your alloy, riser type "
+            "and foundry practice, with the BibTeX keys of their sources. The feeding distance is "
+            "not checked. Nothing is written to the project."
+        ),
+    )
+    parser.add_argument("project", help="the .mrcast project file")
+    add_analysis_options(
+        parser, default_analysis="the last current one that stored a distance field"
+    )
+    parser.add_argument(
+        "--riser-zone",
+        type=zone_number,
+        action="append",
+        metavar="N",
+        help=(
+            "zone that carries a riser, as numbered by 'mrf hot-spots'; repeat for several "
+            "(default: the program chooses the zones)"
+        ),
+    )
+    add_riser_options(parser)
+    add_feed_options(parser, required=True)
+    add_source_options(parser)
+    parser.set_defaults(handler=run_propose_risers)
+
+
+def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """Run ``mrf propose-risers``; errors are raised as the exceptions ``cli.main`` reports."""
+    problem = exponent_problem(args)
+    if problem is not None:
+        print(f"error: {problem}", file=err)
+        return EXIT_USAGE
+
+    from mrfoundry.analysis.stored_analysis import with_casting_named
+    from mrfoundry.app.feeding_zone_rows import without_repeated_wall
+    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.workflow import (
+        FEEDING_DISTANCE_NOTE,
+        analyze_hot_spots,
+        import_casting_model_from_project,
+        load_distance_field,
+        propose_risers,
+    )
+
+    path = Path(args.project)
+    if not path_is_file(path):
+        raise FileNotFoundError(f"project file not found: {path}")
+    loaded = load_project(path)
+    imported = import_casting_model_from_project(loaded, build_reader_registry())
+    index = _current_analysis(loaded, imported, args.analysis)
+    record = loaded.project.analyses[index]
+    prominence_mm: float | None = args.min_prominence_mm
+    zones = analyze_hot_spots(
+        load_distance_field(loaded, record),
+        imported.mesh,
+        min_prominence_m=None if prominence_mm is None else mm_to_m(prominence_mm),
+    )
+    count = len(zones.zones)
+    for zone in args.riser_zone or ():
+        if not 1 <= zone <= count:
+            print(
+                f"error: riser zone {zone} is not a zone label of the analysis (1 to {count})",
+                file=err,
+            )
+            return EXIT_USAGE
+    proposals = propose_risers(zones, _inputs(args), riser_zones=args.riser_zone)
+
+    spacing_m = zones.hot_spots.field.grid.spacing_m
+    chosen_by = "the program" if args.riser_zone is None else "--riser-zone"
+    # Every text is made before the first one is printed, so an error leaves no partial output.
+    lines = [
+        f"risers for {path} (analysis {index + 1}, geometric method)",
+        *(f"input {text}" for text in (*riser_input_texts(args), *feed_input_texts(args))),
+        f"zones: {count}",
+        f"risers: {len(proposals.risers)} (zones chosen by {chosen_by})",
+        *(
+            line
+            for riser in proposals.risers
+            for line in _proposal_lines(riser, hot_spot_position_text(riser.position_m, spacing_m))
+        ),
+        f"zones without feed: {_labels(proposals.unfed_zones) or 'none'}",
+        source_keys_text(key for riser in proposals.risers for key in riser.source_keys),
+        f"note: {FEEDING_DISTANCE_NOTE}",
+    ]
+    stored = without_reworded_import(
+        without_repeated_wall(with_casting_named(record.warnings), zones.warnings),
+        imported.warnings,
+    )
+    for line in lines:
+        print(line, file=out)
+    texts = warning_texts_with_one_source_line(
+        (*stored, *imported.warnings, *zones.warnings, *proposals.warnings),
+        SOURCE_OPTIONS,
+        remedy=SOURCE_REMEDY,
+    )
+    for text in dict.fromkeys(text for _, text in texts):
+        print(f"warning: {text}", file=err)
+    return EXIT_OK
+
+
+def _current_analysis(loaded: LoadedProject, imported: ImportResult, requested: int | None) -> int:
+    """The index of the analysis to use; ``ValueError`` when it is missing or not current."""
+    from mrfoundry.app.analysis_version_text import (
+        analyzed_in_another_size,
+        newer_analysis_version,
+        old_distance_analysis_warnings,
+        predates_grid_checks,
+        surface_turned_since_stored,
+    )
+    from mrfoundry.app.workflow_status import current_analyses
+
+    analyses = loaded.project.analyses
+    if requested is not None and requested > len(analyses):
+        noun = "analysis" if len(analyses) == 1 else "analyses"
+        raise ValueError(f"the project has {len(analyses)} {noun}, no analysis {requested}")
+    usable = [
+        index
+        for index in current_analyses(loaded)
+        if analyses[index].results_file is not None
+        and not old_distance_analysis_warnings(analyses[index])
+        and newer_analysis_version(analyses[index]) is None
+        and not predates_grid_checks(analyses[index])
+        and analyzed_in_another_size(analyses[index], imported) is None
+        and not surface_turned_since_stored(analyses[index], imported)
+    ]
+    if requested is None:
+        if usable:
+            return usable[-1]
+        raise ValueError(f"the project has no analysis that {_CURRENT}; run 'mrf analyze' first")
+    if requested - 1 not in usable:
+        raise ValueError(
+            f"analysis {requested} is not one that {_CURRENT}; run 'mrf analyze' for a new one"
+        )
+    return requested - 1
+
+
+def _inputs(args: argparse.Namespace) -> RiserInputs:
+    from mrfoundry.workflow import RiserInputs, SourcedValue
+
+    top_cools, bottom_cools = COOLING_FACES[args.cooling_faces]
+    exponent: float | None = args.chvorinov_exponent
+    return RiserInputs(
+        margin=SourcedValue(args.margin, tuple(args.margin_source)),
+        margin_basis=args.margin_basis,
+        chvorinov_exponent=(
+            None
+            if exponent is None
+            else SourcedValue(exponent, tuple(args.chvorinov_exponent_source))
+        ),
+        height_to_diameter=SourcedValue(
+            args.height_to_diameter, tuple(args.height_to_diameter_source)
+        ),
+        top_cools=top_cools,
+        bottom_cools=bottom_cools,
+        feed_efficiency=SourcedValue(args.feed_efficiency, tuple(args.feed_efficiency_source)),
+        shrinkage=SourcedValue(args.shrinkage, tuple(args.shrinkage_source)),
+    )
+
+
+def _proposal_lines(riser: ProposedRiser, position: str) -> list[str]:
+    """The lines of one riser; those below the first are indented."""
+    texts = [
+        f"feeds zones: {_labels(riser.fed_zones)}",
+        f"zone modulus: {mm_text(riser.zone_modulus_m)} (zone {riser.sizing_zone})",
+        f"fed volume: {cm3_text(riser.fed_volume_m3)}",
+        f"required riser modulus: {mm_text(riser.required_modulus_m)}",
+        *riser_lines(riser.riser),
+        f"size decided by: {riser.decided_by}",
+        *check_lines(riser.feed_volume),
+    ]
+    return [
+        f"riser on zone {riser.zone}: hot spot at ({position}) mm",
+        *(f"  {text}" for text in texts),
+    ]
+
+
+def _labels(zones: Iterable[int]) -> str:
+    return ", ".join(str(zone) for zone in zones)

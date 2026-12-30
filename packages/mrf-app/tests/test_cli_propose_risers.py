@@ -1,0 +1,226 @@
+"""``mrf propose-risers``: the printed risers are those of ``propose_risers``, and the checks.
+
+Every number here is made up for the tests; none is a recommended value. The sizes themselves are
+checked against hand calculations in ``mrf-workflow/tests/test_risers.py``.
+"""
+
+from __future__ import annotations
+
+import io
+import shlex
+import sys
+from pathlib import Path
+
+import pytest
+
+from mrfoundry.app import cli
+from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.core.units import format_significant
+from mrfoundry.geometry.t0 import boxes_union_mesh
+from mrfoundry.project import load_project, save_project
+from mrfoundry.workflow import (
+    FEEDING_DISTANCE_NOTE,
+    RiserInputs,
+    SourcedValue,
+    analyze_hot_spots,
+    import_casting_model_from_project,
+    load_distance_field,
+    propose_risers,
+)
+
+CLI_DOC = Path(__file__).resolve().parents[3] / "docs" / "cli.md"
+
+VALUES = {
+    "--margin": "1.2",
+    "--margin-basis": "modulus",
+    "--height-to-diameter": "1.5",
+    "--cooling-faces": "top",
+    "--feed-efficiency": "0.2",
+    "--shrinkage": "0.05",
+}
+SOURCES = {
+    "--margin-source": "key_margin",
+    "--height-to-diameter-source": "key_ratio",
+    "--feed-efficiency-source": "key_efficiency",
+    "--shrinkage-source": "key_shrinkage",
+}
+INPUTS = RiserInputs(
+    margin=SourcedValue(1.2, ("key_margin",)),
+    margin_basis="modulus",
+    chvorinov_exponent=None,
+    height_to_diameter=SourcedValue(1.5, ("key_ratio",)),
+    top_cools=True,
+    bottom_cools=False,
+    feed_efficiency=SourcedValue(0.2, ("key_efficiency",)),
+    shrinkage=SourcedValue(0.05, ("key_shrinkage",)),
+)
+
+
+@pytest.fixture(scope="module")
+def dumbbell(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The casting of the example in docs/cli.md: two cubes joined by a thin bar."""
+    folder = tmp_path_factory.mktemp("risers")
+    boxes = [
+        ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)),
+        ((0.1, 0.04, 0.04), (0.2, 0.06, 0.06)),
+        ((0.2, 0.02, 0.02), (0.26, 0.08, 0.08)),
+    ]
+    boxes_union_mesh(boxes).export(folder / "dumbbell.stl")
+    project = folder / "dumbbell.mrcast"
+    model = str(folder / "dumbbell.stl")
+    assert cli.main(["import", model, "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", "2.5"]) == cli.EXIT_OK
+    return project
+
+
+def _argv(project: Path, *options: dict[str, str]) -> list[str]:
+    merged = {name: value for group in options for name, value in group.items()}
+    return ["propose-risers", str(project), *(part for item in merged.items() for part in item)]
+
+
+def _main(argv: list[str]) -> int:
+    """The exit code of ``mrf``, also when argparse ends the command."""
+    try:
+        return cli.main(argv)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else cli.EXIT_ERROR
+
+
+def test_the_printed_risers_are_those_of_the_function(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = dumbbell.read_bytes()
+    assert _main(_argv(dumbbell, VALUES, SOURCES)) == cli.EXIT_OK
+    captured = capsys.readouterr()
+
+    loaded = load_project(dumbbell)
+    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    field = load_distance_field(loaded, loaded.project.analyses[0])
+    risers = propose_risers(analyze_hot_spots(field, mesh), INPUTS).risers
+    assert len(risers) == 2
+    blocks = captured.out.split("\nriser on zone ")[1:]
+    assert len(blocks) == 2
+    for block, riser in zip(blocks, risers, strict=True):
+        lines = block.splitlines()
+        assert lines[0].startswith(f"{riser.zone}: hot spot at (")
+        for line in (
+            f"  feeds zones: {riser.zone}",
+            f"  zone modulus: {format_significant(riser.zone_modulus_m * 1e3)} mm "
+            f"(zone {riser.sizing_zone})",
+            f"  fed volume: {format_significant(riser.fed_volume_m3 * 1e6)} cm3",
+            f"  riser diameter: {format_significant(riser.riser.diameter_m * 1e3)} mm",
+            f"  riser height: {format_significant(riser.riser.height_m * 1e3)} mm",
+            f"  riser modulus: {format_significant(riser.riser.modulus_m * 1e3)} mm",
+            f"  riser volume: {format_significant(riser.riser.volume_m3 * 1e6)} cm3",
+            "  size decided by: modulus",
+            "  feed volume check: sufficient",
+        ):
+            assert line in lines
+    assert "zones without feed: none\n" in captured.out
+    assert captured.out.count(f"note: {FEEDING_DISTANCE_NOTE}") == 1
+    assert captured.err == ""
+    assert dumbbell.read_bytes() == before
+
+
+def test_the_values_without_a_source_have_one_warning(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _main(_argv(dumbbell, VALUES)) == cli.EXIT_OK
+    (line,) = capsys.readouterr().err.splitlines()
+    assert "these 4 values were given without a source" in line
+
+
+def test_given_riser_zones(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _main(_argv(dumbbell, VALUES, SOURCES, {"--riser-zone": "2"})) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "risers: 1 (zones chosen by --riser-zone)\n" in captured.out
+    assert "zones without feed: 1\n" in captured.out
+    assert "warning: zone 1 has no riser of its own" in captured.err
+
+    assert _main(_argv(dumbbell, VALUES, {"--riser-zone": "3"})) == cli.EXIT_USAGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "riser zone 3 is not a zone label of the analysis (1 to 2)" in captured.err
+
+
+@pytest.mark.parametrize("name", list(VALUES))
+def test_no_value_has_a_default(
+    dumbbell: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    values = {option: value for option, value in VALUES.items() if option != name}
+    assert _main(_argv(dumbbell, values)) == cli.EXIT_USAGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert name in captured.err
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"--margin-basis": "time"}, "--margin-basis time needs --chvorinov-exponent"),
+        ({"--chvorinov-exponent": "2"}, "is used only with --margin-basis time"),
+        ({"--chvorinov-exponent-source": "key"}, "is given without --chvorinov-exponent"),
+    ],
+)
+def test_the_exponent_goes_with_the_time_basis(
+    dumbbell: Path,
+    options: dict[str, str],
+    message: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert _main(_argv(dumbbell, VALUES, options)) == cli.EXIT_USAGE
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert message in captured.err
+
+
+def test_an_analysis_of_an_older_method_is_refused(
+    dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    loaded = load_project(dumbbell)
+    record = loaded.project.analyses[0]
+    old = record.model_copy(update={"version": "4"})
+    project = loaded.project.model_copy(update={"analyses": [record, old]})
+    path = tmp_path / "two.mrcast"
+    save_project(project, path, files=loaded.files)
+
+    assert _main(_argv(path, VALUES, {"--analysis": "2"})) == cli.EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "analysis 2 is not one that has a distance field and was made from" in captured.err
+
+    assert _main(_argv(path, VALUES)) == cli.EXIT_OK  # the last current one
+    assert "(analysis 1, geometric method)" in capsys.readouterr().out
+
+    assert _main(_argv(path, VALUES, {"--analysis": "3"})) == cli.EXIT_ERROR
+    assert "the project has 2 analyses, no analysis 3" in capsys.readouterr().err
+
+    save_project(loaded.project.model_copy(update={"analyses": [old]}), path, files=loaded.files)
+    assert _main(_argv(path, VALUES)) == cli.EXIT_ERROR
+    assert "run 'mrf analyze' first" in capsys.readouterr().err
+
+
+def _section() -> str:
+    section = CLI_DOC.read_text(encoding="utf-8").split("### `mrf propose-risers`")[1]
+    return section.split("\n### ")[0]
+
+
+def test_docs_show_the_help_of_the_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("COLUMNS", "80")
+    out = io.StringIO()
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "stdout", out)
+        with pytest.raises(SystemExit):
+            cli._parser().parse_args(["propose-risers", "--help"])
+    assert f"$ mrf propose-risers --help\n{out.getvalue()}```" in _section()
+
+
+def test_the_docs_example_prints_what_the_command_prints(
+    dumbbell: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(dumbbell.parent)
+    example = _section().replace("\\\n", " ").split("$ mrf propose-risers dumbbell")[1]
+    command, rest = f"mrf propose-risers dumbbell{example}".split("\n", 1)
+    assert _main(shlex.split(command)[1:]) == cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert rest.split("```")[0] == captured.out + captured.err

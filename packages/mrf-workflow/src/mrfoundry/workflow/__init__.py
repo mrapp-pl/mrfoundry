@@ -97,6 +97,13 @@ from mrfoundry.workflow.project_merge import (
     check_same_model,
     merge_stored_analyses,
 )
+from mrfoundry.workflow.risers import (
+    FEEDING_DISTANCE_NOTE,
+    ProposedRiser,
+    RiserInputs,
+    RiserProposals,
+    propose_risers,
+)
 from mrfoundry.workflow.solidification import (
     RISER_COMPARISON_LIMITS,
     STAGE_MATERIAL_DOMAIN,
@@ -136,6 +143,7 @@ __all__ = [
     "DISTANCE_REFERENCE_ARRAY",
     "ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY",
     "ENTERED_INGATE_AREA_QUANTITY",
+    "FEEDING_DISTANCE_NOTE",
     "IMPORT_STEP_NAME",
     "INGATE_ABOVE_METAL_QUANTITY",
     "INGATE_LEVEL_QUANTITY",
@@ -194,8 +202,11 @@ __all__ = [
     "PreparedSolidification",
     "ProjectMismatchError",
     "ProjectSetting",
+    "ProposedRiser",
     "RegionTimes",
     "RiserComparison",
+    "RiserInputs",
+    "RiserProposals",
     "RunEstimate",
     "RunLimits",
     "RunProgress",
@@ -235,6 +246,7 @@ __all__ = [
     "merge_stored_analyses",
     "modulus_record",
     "prepare_solidification",
+    "propose_risers",
     "read_distance_field",
     "require_casting_model_file",
     "run_distance_analysis",
