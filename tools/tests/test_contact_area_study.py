@@ -96,3 +96,21 @@ def test_the_table_has_one_line_for_each_casting_and_voxel_size() -> None:
     assert len(lines) == 3
     assert "-10.0 -> +2.0" in lines[2]
     assert "-5.0 -> +3.0" in lines[2]
+
+
+def test_the_error_of_an_oblique_slab_shrinks_with_the_voxels() -> None:
+    """The exact factor leaves no error that stays, only one that falls with the voxel size."""
+    reference = tool.slab_reference_s(300.0)
+    coarse, fine = (
+        tool.slab_time_s((2, 3, 6), voxel, 300.0) / reference - 1.0 for voxel in (0.0025, 0.00125)
+    )
+    assert 0.0 < fine < 0.7 * coarse < 0.01
+
+
+def test_a_slab_along_the_grid_takes_as_long_as_in_the_solver() -> None:
+    """Cut on all four sides, the plate of the solver is an endless slab too."""
+    plate = t0.plate(tool.SLAB_M, 0.02, 0.02).mesh
+    sand = (tool.SLAB_SAND_M, tool.SLAB_SAND_M)
+    sides = tuple(sand if axis == 0 else (0.0, 0.0) for axis in range(3))
+    solved = tool.last_time_s(tool.domain_of(plate, 0.0025, sides), 300.0)
+    assert tool.slab_time_s((1,), 0.0025, 300.0) == pytest.approx(solved, rel=2e-3)
