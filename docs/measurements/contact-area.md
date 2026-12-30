@@ -171,8 +171,8 @@ In brackets: how far the volume of the metal cells is from the true one.
 - The reference has an error of its own, since its walls lie along the grid at 1 mm. The bracket gives 249.3 s at 2 mm.
   The wheel gives 1.4 % more at 2 mm than at 1 mm, so its reference is good to about 1 % only.
 
-Metal cells that know how much metal they hold would remove most of this spread (issue #3131). The solver has them, but they
-are off by default: [Metal contents](metal-contents.md).
+Metal cells that know how much metal they hold would remove most of this spread (issue #3131). Since version 7 of the solver
+a run has them, but the tables on this page were made without them: [Metal contents](metal-contents.md).
 
 ## Walls along the grid
 

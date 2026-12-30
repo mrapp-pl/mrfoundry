@@ -2300,6 +2300,20 @@ def test_the_memory_with_longer_steps_in_the_mold_is_that_of_the_estimate(
     assert prepare_peak <= 1.02 * prepared.estimate.memory_bytes, prepare_peak / cells
 
 
+def test_the_memory_of_the_estimate_counts_the_metal_contents() -> None:
+    ball = t0.sphere(0.02).mesh
+    counted, full = (
+        prepare_solidification(ball, inputs(spacing_m=0.004, metal_contents=on))
+        for on in (True, False)
+    )
+    contents = counted.domain.metal_contents
+    assert contents is not None
+    # Those of the domain and those of the solver; other steps can need a little more too.
+    assert counted.estimate.memory_bytes - full.estimate.memory_bytes >= 2 * (
+        contents.cells.nbytes + contents.contents.nbytes
+    )
+
+
 def test_the_memory_of_the_estimate_counts_the_bodies_of_the_cells() -> None:
     # A plate with two risers; the box of the metal has 60 x 60 x 40 cells.
     plate = ((0.0, 0.0, 0.0), (0.6, 0.6, 0.2))

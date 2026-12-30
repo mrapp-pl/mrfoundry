@@ -109,9 +109,9 @@ The names in `workflow_provenance_json`, all of them required:
 - `estimate`: `cells`, `metal_cells`, `memory_bytes`, `time_step_s`, `time_steps` and `limiting_material`, as estimated before the run. The last three can be `null`. The estimated duration is left out: it is measured on the machine, and two equal runs should give equal files.
 - `bodies`: when each metal body froze, such as one of several risers: a list with one object per body, the casting first, or `null` when it is not known, because the result was loaded from a file of version 3. The names of an object:
   - `name` and `category` (`casting`, `riser` or `gating`) of the body.
-  - `volume_m3`: volume of the cells that the body keeps. A cell where bodies overlap counts only for the body that got it. `0` for a body without a cell.
+  - `volume_m3`: volume of the metal in the cells that the body keeps. From workflow version 3 on, a cell at the surface holds only the metal that the model has there, unless `metal_contents` is `false`; before, every cell counted as full. A cell where bodies overlap counts only for the body that got it. `0` for a body without a cell.
   - `last_solidification_time_s`: when its last cell became fully solid; `null` when part of it was not solid at the end, or when it has no cell.
-  - `unfinished_volume_m3`: volume of its cells that were not fully solid at the end.
+  - `unfinished_volume_m3`: volume of the metal in its cells that were not fully solid at the end.
 
 **Warnings of a workflow run.** `save_solidification_run` writes all warnings of the run to `warnings_json`, in the order of `SolidificationRun.warnings`. A warning of the import has a code that is not a `WarningCode`. It gets the code `low_confidence`, and its own code goes into the quantity, for example `import.not_watertight`. If its message names the model file, the file says "the model file" instead.
 

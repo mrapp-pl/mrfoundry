@@ -16,9 +16,9 @@ given with their module in `packages/mrf-solid/src/mrfoundry/solid/`.
 >   11 % too long on plates and 29 to 66 % too long on a cube at four voxels, and 1 to 3 % and 9 to
 >   22 % too long at eight. The more compact the body, the finer the grid it needs. These values
 >   need a wall that is a whole number of voxels thick; any other wall is up to a layer too thick
->   or too thin on the grid. In plates of 3.5, 3.9, 4.1 and 4.5 voxels the time was between 29 % too
->   short and 62 % too long. The closer the wall is to a whole number of voxels, the larger the
->   error can be.
+>   or too thin on the grid. The solver corrects the metal for that
+>   ([below](#metal-in-the-voxels-at-the-surface)). Without this correction (`metal_contents = false`)
+>   the time was between 29 % too short and 62 % too long in plates of 3.5, 3.9, 4.1 and 4.5 voxels.
 > - **Curved and oblique walls.** Their contact with the mold is too good on any grid, which makes
 >   the time too short: in the cases measured by up to 24 % on a sphere, 12 % on a cylinder and
 >   6 % on a cube turned by 45 degrees. Where the heated layer of the sand was at least 4 voxels
@@ -568,7 +568,8 @@ What follows from this:
   those of whole voxels. The heat balance is closed with the contents.
 - The largest step of a cell falls with its content. A cell with too little metal therefore takes some
   from the cells behind it (`MIN_STEP_SHARE`), which moves metal by one cell and loses none. Runs take
-  about a quarter more steps in the box around the metal.
+  about a quarter to a half more steps in the box around the metal, and two to three times as many when
+  a corner of a riser fills only a small part of a voxel, also on fine grids.
 - **A wall that fits the grid keeps every bit** of the result of version 6.
 - Every volume of metal in the results counts the contents; every number of cells counts voxels.
 - Where the surfaces of overlapping bodies pass through one voxel, their common volume is not known. The

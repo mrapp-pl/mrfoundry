@@ -180,7 +180,7 @@ def test_the_estimate_compares_the_volume_with_the_model_as_the_command_does(
         _command(bench, capsys, "--estimate-only"), "casting volume on the voxel grid: "
     )
     grid, text = printed.split(" cm3, ")
-    text, counted = text.removesuffix(" cm3").split(" cm3; the run counts the true metal in them, ")
+    text, counted = text.removesuffix(" cm3 of metal").split(" cm3; the run counts ")
     difference, model = text.split(" % from the model volume of ")
 
     english, polish = _both(
@@ -188,15 +188,15 @@ def test_the_estimate_compares_the_volume_with_the_model_as_the_command_does(
     )
 
     assert english == (
-        f"{grid} cm³, {difference} % from the model volume of {model} cm³; the run counts the true "
-        f"metal in them, {counted} cm³"
+        f"{grid} cm³, {difference} % from the model volume of {model} cm³; the run counts "
+        f"{counted} cm³ of metal"
     )
     grid, difference, model, counted = (
         text.replace(".", ",") for text in (grid, difference, model, counted)
     )
     assert polish == (
         f"{grid} cm³, {difference} % względem objętości modelu {model} cm³; symulacja liczy "
-        f"rzeczywistą ilość metalu w nich, {counted} cm³"
+        f"{counted} cm³ metalu"
     )
 
 
@@ -234,6 +234,21 @@ def test_a_model_volume_that_mrf_info_withholds_is_not_compared(
     assert _value(preview_lines(changed, "."), "• Casting volume in voxels: ") == (
         "64 cm³; the volume of the model is not known (see the warnings)"
     )
+
+
+def test_a_run_that_counts_every_voxel_as_full_says_so(
+    bench: Any, switcher: LanguageSwitcher
+) -> None:
+    for switch, shown in (("", False), ("metal_contents = false\n", True)):
+        bench.write(switch + fake.INPUTS)
+        request = SolidificationRequest(bench.project, bench.inputs, bench.profile)
+        preview = solidification_preview_job(request)(lambda _stage: None)
+        for language, text in (
+            ("en", "Every metal voxel counts as full."),
+            ("pl", "Każdy woksel metalu liczy się jako pełny."),
+        ):
+            switcher.set_language(language)
+            assert any(text in line for line in preview_lines(preview, ".")) is shown
 
 
 @pytest.mark.parametrize(

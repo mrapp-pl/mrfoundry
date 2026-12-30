@@ -103,7 +103,7 @@ class BodyRow:
     Attributes:
         name: name of the body in the inputs; that of the casting is fixed.
         category: casting, riser or gating.
-        volume_cm3: volume of its voxels.
+        volume_cm3: volume of its metal, as the run counts it.
         solid_after: when its last voxel became solid; ``None`` when it was not all solid at the
             end of the run, or has no voxel.
         unfinished_percent: share of its volume that was not solid at the end; ``None`` when it has

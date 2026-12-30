@@ -5305,8 +5305,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>{value}, z profilu odlewni</translation>
     </message>
     <message>
-        <source>{text}; the run counts the true metal in them, {volume} cm³</source>
-        <translation>{text}; symulacja liczy rzeczywistą ilość metalu w nich, {volume} cm³</translation>
+        <source>{text}; the run counts {volume} cm³ of metal</source>
+        <translation>{text}; symulacja liczy {volume} cm³ metalu</translation>
     </message>
     <message>
         <source>{coefficient} W/(m2*K), environment {temperature}, {source}</source>

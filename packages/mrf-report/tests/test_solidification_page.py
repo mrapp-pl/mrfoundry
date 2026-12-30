@@ -489,6 +489,18 @@ def test_the_size_of_separate_castings_has_the_gap_between_them() -> None:
     assert _row(out, "Volume of its voxels") == ["96 cm3"]
 
 
+def test_the_metal_that_the_run_counts_stands_beside_the_volume_of_the_voxels() -> None:
+    inputs = _inputs(settings=RunSettings(end_time_s=1.0), spacing_m=0.005)
+    run = run_solidification(t0.sphere(0.021).mesh, inputs, now=NOW)
+    out = render_solidification_section(inputs, run)
+    [voxels] = _row(out, "Volume of its voxels")
+    counted = f'data-si="{run.bodies[0].volume_m3!r} m3"'
+    assert voxels != _row(out, "Volume that the run counts")[0]
+    # The table of the bodies has the same volume, under the same name.
+    assert "<th>Volume that the run counts</th><th>Last voxel solid after</th>" in out
+    assert out.count(counted) == 2
+
+
 @pytest.mark.parametrize("model_m3", [None, 0.0, -1e-6, math.nan])
 def test_a_model_volume_that_is_not_known_is_named(
     simple: tuple[SolidificationInputs, SolidificationRun], model_m3: float | None
@@ -1002,6 +1014,7 @@ def test_a_wall_that_was_not_found_and_a_step_without_a_limit_are_named(
         ({"outer": OuterConditions({Side.X_MIN: Adiabatic()})}, "outer"),
         ({"thermocouples": (Thermocouple("a", (0.0, 0.0, 0.0)),)}, "thermocouples"),
         ({"bodies": (MoldAssemblyBody("a", BodyRole.RISER, RISER_MESH),)}, "bodies"),
+        ({"metal_contents": False}, "metal_contents"),
     ],
 )
 def test_the_inputs_of_another_run_are_refused(

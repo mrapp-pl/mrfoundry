@@ -122,8 +122,9 @@ wrong `unit`. Read the warnings, too.
 The line `casting volume on the voxel grid:` compares the voxels of the casting with your drawing. A voxel
 is metal as a whole or not at all, so on the grid a wall can be up to a voxel too thick or too thin. The
 run corrects the amount of metal for this: a voxel at the surface holds as much metal as the drawing has
-there. If that changes the volume, the end of the line gives the one that the run counts. It is nearly
-that of the model; the two can differ a little where a riser joins the casting. The shape still consists
+there. If that changes the volume, the end of the line gives the one that the run counts. For a casting
+alone it is that of the model. Where a riser joins the casting inside a voxel, all metal of that voxel
+counts for one of the two, so their volumes can be several percent off while the sum is right. The shape still consists
 of whole voxels, so if the difference on the grid is large, give a smaller `spacing_m`. A small difference
 is no proof that every wall is right, because one that is too thick and one that is too thin cancel each
 other. With `metal_contents = false` in the input file every metal voxel counts as full, and more metal
@@ -181,8 +182,8 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
 - A chill changes the time of the casting only if it cools the place that freezes last. To see what it
   does elsewhere, run once with and once without it, with a results file, and compare the fields
   there. A thermocouple in the metal above the chill shows the difference as a curve.
-- `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
-  coarse.
+- `volume` is the metal that the run counts, which is near the volume of the model on any grid. Whether
+  the voxels are too coarse shows in the line `casting volume on the voxel grid:`.
 - **Round and inclined walls** are shown on the grid as stairs, which have a larger area than the wall. The
   program makes up for it, so with fine voxels their times are about as exact as those of straight walls.
   With coarse voxels the times are normally too long: with 4 to 10 voxels across the part, 2 to 13 %
@@ -235,7 +236,7 @@ How to read a pocket:
 
 - **It is a place to look at, not a defect.** How much metal it lacks depends on the shrinkage of the
   alloy, which the simulation does not use.
-- The volume is that of the voxels that were not **fully** solid at that time, also where they were nearly
+- The volume is that of the metal in the voxels that were not **fully** solid at that time, also where they were nearly
   solid. It is not the size of a cavity. Metal of the gating system is not counted.
 - The times are those of the simulation, so all its warnings hold for the pockets too. **Repeat the run with
   a smaller voxel**: the pocket of the cube above has 19.5 cm3 with voxels of 5 mm, 14.25 cm3 with 2.5 mm and

@@ -730,7 +730,7 @@ def test_the_volume_on_the_grid_stands_beside_that_of_mrf_info(
     )
     lines = _lines(bench.solidify("--no-file", "--yes")[1])
     grid, text = lines["casting volume on the voxel grid"].split(" cm3, ")
-    text, counted = text.split("; the run counts the true metal in them, ")
+    text, counted = text.removesuffix(" of metal").split("; the run counts ")
     deviation, model = text.split(" % from the model volume of ")
     code, info, err = bench.main("info", bench.project)
     assert code == cli.EXIT_OK, err

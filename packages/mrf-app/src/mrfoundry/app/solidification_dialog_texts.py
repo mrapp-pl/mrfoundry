@@ -429,7 +429,7 @@ def _casting_volume(prepared: PreparedValues, decimal_point: str) -> str:
     if counted == on_grid:
         return text
     return QCoreApplication.translate(
-        "SolidificationDialog", "{text}; the run counts the true metal in them, {volume} cm³"
+        "SolidificationDialog", "{text}; the run counts {volume} cm³ of metal"
     ).format(text=text, volume=localize_number(counted, decimal_point))
 
 

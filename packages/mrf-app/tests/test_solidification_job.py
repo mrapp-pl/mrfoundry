@@ -515,7 +515,7 @@ def test_the_page_has_what_mrf_solidify_prints(
     assert _cells(page, "Size of its voxels") == [f"x {x} mm, y {y} mm, z {z} mm"]
     volume, percent, model_volume, counted = re.fullmatch(
         r"(\S+) cm3, (\S+ %) from the model volume of (\S+) cm3; "
-        r"the run counts the true metal in them, (\S+) cm3",
+        r"the run counts (\S+) cm3 of metal",
         printed["casting volume on the voxel grid"],
     ).groups()  # type: ignore[union-attr]
     assert float(percent.removesuffix(" %")) > 1.0
@@ -523,7 +523,7 @@ def test_the_page_has_what_mrf_solidify_prints(
     for label, text in (
         ("Volume of its voxels", volume),
         ("Volume of the model", model_volume),
-        ("Volume that the run counts: the true metal", counted),
+        ("Volume that the run counts", counted),
     ):
         (shown,) = _cells(page, label)
         assert f"{float(shown.removesuffix(' cm3')):.4g}" == text

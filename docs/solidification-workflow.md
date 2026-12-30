@@ -82,7 +82,7 @@ inputs = SolidificationInputs(
 A voxel is metal as a whole or not at all, so a wall that does not fit the grid has too much or too little metal there. The run corrects this: each metal voxel at the surface holds the metal that the model has there ([theory](theory/solidification-solver.md#metal-in-the-voxels-at-the-surface), [measured errors](measurements/metal-contents.md)). `metal_contents=False` switches it off, and then every metal voxel counts as full.
 
 - `PreparedSolidification.casting_volume_m3` is the volume of the casting that the run counts, and `casting_voxel_volume_m3` that of its voxels. Compare both with `model_volume_m3`.
-- The volumes of the bodies in the result count the true metal. A voxel at the joint of two metal bodies holds metal of both and counts for the body it belongs to, so the sum is right and the share of each can be a little off.
+- The volumes of the bodies in the result count this metal. A voxel at the joint of two metal bodies holds metal of both and counts for the body it belongs to, so the sum is right, but the volume of each can be off. With a riser of 60 x 50 mm on a shelf of 13 mm, the volume of the casting was between 4.2 % too small and 4.9 % too large at voxels of 3.3 to 5 mm.
 - Where the surfaces of overlapping bodies pass through one voxel, it counts as a whole, and the run warns when the metal can be off by more than 1 %.
 
 ## Estimate and limits
@@ -211,7 +211,7 @@ for body in run.bodies:
 ```
 
 - The casting comes first, then the other metal bodies in the order of the inputs. Chills, sleeves and cores are not in the list.
-- The volume is that of the voxels the body keeps. A voxel where two bodies overlap belongs to one of them only, so the volume can be smaller than that of the drawn body.
+- The volume is that of the metal in the voxels the body keeps. A voxel where two bodies overlap belongs to one of them only, so the volume can be smaller than that of the drawn body.
 - The time is `None` when part of the body was not solid at the end of the run, or when it has no voxel (`volume_m3` is 0; the run warns about it).
 - Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own; the run warns when the model of the casting or of one riser holds several bodies. Bodies that touch, or that a runner in the same model joins, count as one.
 
@@ -232,7 +232,7 @@ It is not a verdict:
 
 - It compares with the whole casting, not with the part that the riser is meant to feed. A small riser on a thin part can be solid before a thick part that belongs to another riser, and still do its work.
 - When the casting model holds several castings, it compares with the last of them. A riser can then be `before` the casting although its own casting was solid first. The run warns about such a model.
-- A small difference can come from the voxel grid alone, and so can its sign, because a riser and the casting get a little more or less volume in voxels than they are drawn with. Repeat the run with a smaller voxel.
+- A small difference can come from the voxel grid alone, and so can its sign, because a riser and the casting get a little more or fewer voxels than they are drawn with. Repeat the run with a smaller voxel.
 - It does not cover the riser necks, the feeding distance or centerline porosity. A riser that is solid after the casting can still fail to feed it, for example because its neck froze early.
 
 The comparison is not in the results file, because it follows from the times there: `compare_risers_with_casting([BodyTimes(**body) for body in result.workflow_provenance["bodies"]], result.end_time_s)`. Check first that both are there: `bodies` is `None` when the result comes from a file of format version 3, and `workflow_provenance` is `None` for a file of version 2 or one written by `save_solidification_result`.

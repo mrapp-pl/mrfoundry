@@ -727,11 +727,12 @@ class RegionTimes:
 
     Attributes:
         category: casting, riser or gating.
-        volume_m3: volume of its cells.
+        volume_m3: volume of the metal in its cells, as the run counts it: with
+            :attr:`SolidificationInputs.metal_contents` a cell at the surface is not always full.
         last_solidification_time_s: when its last cell became fully solid; ``None`` when part of
             it was not solid at the end of the run. If the run ended before all metal was solid, a
             region that was solid by then can still have melted again later.
-        unfinished_volume_m3: volume of the cells that were not fully solid at the end.
+        unfinished_volume_m3: that of the cells that were not fully solid at the end.
     """
 
     category: MaterialCategory
@@ -745,19 +746,20 @@ class BodyTimes:
     """When one metal body froze, such as one of several risers.
 
     The body has the cells it keeps in the domain: a cell where bodies overlap counts only for the
-    body that got it. The volume is that of these cells. It is not the volume of the drawn body,
-    and two overlapping bodies do not count their common part twice. Bodies that come in one file,
-    such as two risers in one mesh, are one body with one time.
+    body that got it. The volume is that of the metal in these cells, with all metal of a cell where
+    two bodies meet. It is not the volume of the drawn body, and two overlapping bodies do not count
+    their common part twice. Bodies that come in one file, such as two risers in one mesh, are one
+    body with one time.
 
     Attributes:
         name: name of the body; :data:`CASTING_BODY_NAME` for the casting.
         category: casting, riser or gating.
-        volume_m3: volume of its cells; 0 for a body without a cell, which a warning of the domain
-            names.
+        volume_m3: volume of the metal in its cells, as in :class:`RegionTimes`; 0 for a body
+            without a cell, which a warning of the domain names.
         last_solidification_time_s: when its last cell became fully solid, as in
             :class:`RegionTimes`; ``None`` when part of it was not solid at the end of the run, or
             when it has no cell.
-        unfinished_volume_m3: volume of the cells that were not fully solid at the end.
+        unfinished_volume_m3: that of the cells that were not fully solid at the end.
     """
 
     name: str
@@ -1531,7 +1533,8 @@ def _true_metal_told(
     domain: GeneratedMaterialDomain, on_grid: Sequence[RuleWarning]
 ) -> tuple[GeneratedMaterialDomain, list[RuleWarning]]:
     """The warnings that the voxels of a metal body differ in volume from its model, with a note
-    that the run does not use that volume."""
+    that the run does not use that volume. The record of the grid in the provenance keeps the
+    plain text: it is about the grid alone."""
     metal = tuple(f"body {name!r}: " for name in domain.metal_bodies)
 
     def told(warning: RuleWarning, *, is_metal: bool) -> RuleWarning:

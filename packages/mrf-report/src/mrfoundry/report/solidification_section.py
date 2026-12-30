@@ -343,7 +343,13 @@ def _last_place(run: SolidificationRun, last_s: float) -> str:
 
 def _bodies_table(run: SolidificationRun) -> str:
     table = _columns(
-        ("Body", "Kind", "Volume of its voxels", "Last voxel solid after", "Volume not solid"),
+        (
+            "Body",
+            "Kind",
+            "Volume that the run counts",
+            "Last voxel solid after",
+            "Volume not solid",
+        ),
         (
             (
                 _e(body.name),
@@ -397,7 +403,7 @@ def _casting_table(run: SolidificationRun, model_volume_m3: float | None) -> str
             *(
                 []
                 if run.domain.metal_contents is None
-                else [("Volume that the run counts: the true metal", _volume(casting.volume_m3))]
+                else [("Volume that the run counts", _volume(casting.volume_m3))]
             ),
         ]
     )

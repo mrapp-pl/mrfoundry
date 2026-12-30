@@ -1222,7 +1222,7 @@ def _grid_volume(prepared: PreparedSolidification) -> str:
     # Written as in the line "casting:" of the result, the model volume as mrf info writes it.
     text = f"{format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS)} cm3"
     in_run = f"{format_significant(m3_to_cm3(prepared.casting_volume_m3), _RESULT_DIGITS)} cm3"
-    counted = "" if in_run == text else f"; the run counts the true metal in them, {in_run}"
+    counted = "" if in_run == text else f"; the run counts {in_run} of metal"
     model_m3 = prepared.model_volume_m3
     if model_m3 is None or model_m3 <= 0.0:  # as mrf info withholds it
         return f"{text}; volume of the model not available (see the warnings){counted}"
