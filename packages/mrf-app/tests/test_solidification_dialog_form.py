@@ -515,7 +515,7 @@ def test_unsaved_changes_of_another_file_stop_nothing(
 
 @pytest.mark.parametrize("way", ["path", "hard link", "symbolic link"])
 def test_the_same_file_reached_in_another_way_is_the_same_file(
-    dialog: SolidificationDialog, bench: Any, language: str, way: str
+    dialog: SolidificationDialog, bench: Any, answers: _Answers, language: str, way: str
 ) -> None:
     form = _edit(dialog, bench)
     form.form.spacing.edit.setText("10")
@@ -534,6 +534,9 @@ def test_the_same_file_reached_in_another_way_is_the_same_file(
     dialog.set_inputs(other)
 
     assert _refuses(dialog, language)
+    dialog.edit_inputs_button.click()  # brings the changes to the front
+    assert answers.questions == []
+    assert form.form.spacing.edit.text() == "10"
     form.form.spacing.edit.setText(_SPACING_MM[language])
     assert not _refuses(dialog, language)
 

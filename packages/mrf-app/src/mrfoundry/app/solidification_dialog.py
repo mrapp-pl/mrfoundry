@@ -443,7 +443,7 @@ class SolidificationDialog(QWidget):
         if path is None or self.is_busy:
             return
         form = self._form()
-        if form.is_modified and form.path == path:
+        if self._form_has_newer_inputs():
             self._form_project = self._files_project
             _bring_to_front(form)  # the inputs that are being edited
             return
