@@ -29,6 +29,7 @@ def test_the_package_re_exports_the_compiled_module() -> None:
         "climb_to_covered",
         "cover_with_spheres",
         "cpp_standard",
+        "fill_order",
         "steepest_ascent",
     ]
 
