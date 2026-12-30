@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
-from mrfoundry.native import basin_passes, steepest_ascent
+from mrfoundry.native import basin_passes, basins_of_ways, steepest_ascent
 
 OFFSETS = [
     (i, j, k) for i, j, k in itertools.product((-1, 0, 1), repeat=3) if (i, j, k) != (0, 0, 0)
@@ -225,3 +225,53 @@ def test_a_bad_argument_is_an_error() -> None:
         steepest_ascent(values, mask[0], None, lengths)
     with pytest.raises(ValueError, match="values_m must be C-contiguous"):
         steepest_ascent(np.asfortranarray(values), mask, None, lengths)
+
+
+# --- the ends of the ways -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.int64])
+@pytest.mark.parametrize("count", [0, 1, 2, 50, 3000])
+def test_every_voxel_gets_the_end_of_its_way(
+    count: int, dtype: type[np.int32] | type[np.int64]
+) -> None:
+    rng = np.random.default_rng(count)
+    for ends in {min(count, 1), min(count, 7), count}:
+        # Each voxel points to one before it in a random order; the first ones point to themselves.
+        order = rng.permutation(count)
+        ways = np.empty(count, dtype=dtype)
+        for place, voxel in enumerate(order):
+            back = int(rng.integers(max(0, place - 3), place)) if place >= ends else place
+            ways[voxel] = order[back]
+        roots = np.flatnonzero(ways == np.arange(count))
+        last = ways.copy()
+        while not np.array_equal(last, ways[last]):
+            last = ways[last]
+        before = ways.copy()
+        found = basins_of_ways(ways)
+        assert found.dtype == np.int32
+        np.testing.assert_array_equal(found, np.searchsorted(roots, last))
+        np.testing.assert_array_equal(ways, before)
+
+
+def test_a_long_way_is_followed_to_its_end() -> None:
+    count = 1_000_000
+    ways = np.minimum(np.arange(1, count + 1), count - 1)
+    assert not basins_of_ways(ways).any()
+
+
+@pytest.mark.parametrize(
+    ("ways", "message"),
+    [([1, 0], "back to itself"), ([0, 2, 3, 1], "back to itself"), ([0, 2], "out"), ([-1], "out")],
+)
+def test_ways_without_an_end_are_refused(ways: list[int], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        basins_of_ways(np.array(ways))
+
+
+def test_ways_of_another_type_are_refused() -> None:
+    call: Callable[..., object] = basins_of_ways
+    with pytest.raises(TypeError, match="next"):
+        call(np.zeros(3))
+    with pytest.raises(ValueError, match="next"):
+        call(np.zeros((2, 2), dtype=np.int64))

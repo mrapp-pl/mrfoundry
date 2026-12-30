@@ -99,7 +99,8 @@ def _take_focus_from_cancel_button(window: "MainWindow") -> None:
     Qt would give it to the next widget, where a second press of the space bar does something else.
     """
     view = window.centralWidget()
-    if view is not None and window.cancel_job_button.hasFocus():
+    # Not hasFocus(): a job can also end while the user is in another window.
+    if view is not None and window.focusWidget() is window.cancel_job_button:
         view.setFocus()
 
 
