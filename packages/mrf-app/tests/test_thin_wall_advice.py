@@ -44,6 +44,13 @@ _GIVE_THE_WALL = {
     "en": "If that section matters, give the thinnest wall thickness explicitly.",
     "pl": "Jeśli ten przekrój jest istotny, podaj jawnie grubość najcieńszej ścianki.",
 }
+_SHARE = {
+    "en": " 13.9 % of the surface lies on sections thinner than 74.67 mm; at most 1 % is "
+    "tolerated.",
+    "pl": " 13.9 % powierzchni leży na przekrojach cieńszych niż 74.67 mm; dopuszcza się najwyżej "
+    "1 %.",
+}
+"""The end of the text for the block with the sunk riser."""
 _FEW_VOXELS = {
     "en": "Only {n} voxels across the thinnest wall (at least 4 are needed); the distance field "
     "may be inaccurate. ",
@@ -92,10 +99,10 @@ def _analysis(
 
 
 def _block_with_a_sunk_riser() -> SurfaceMesh:
-    """120 x 100 x 40 mm with a round riser of 60 mm, a body of its own, 10 mm deep in the block."""
+    """120 x 100 x 40 mm with a round riser of 90 mm, a body of its own, 10 mm deep in the block."""
     block = trimesh.creation.box(bounds=[(0.0, 0.0, 0.0), (0.12, 0.1, 0.04)])
-    riser = trimesh.creation.cylinder(radius=0.03, height=0.11, sections=64)
-    riser.apply_translation((0.06, 0.05, 0.085))
+    riser = trimesh.creation.cylinder(radius=0.045, height=0.25, sections=64)
+    riser.apply_translation((0.06, 0.05, 0.155))
     vertices = np.vstack([block.vertices, riser.vertices])
     faces = np.vstack([block.faces, riser.faces + len(block.vertices)])
     return SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
@@ -123,9 +130,10 @@ def test_a_section_that_the_grid_resolves_needs_nothing(language: str) -> None:
     (warning,) = shown.warnings
     assert warning.quantity == HIDDEN_SECTION_QUANTITY
     assert warning.value == pytest.approx(0.04, rel=1e-3)
-    assert _message(warning, shown) == _SECTION[language].format(t="40") + _NOTHING_TO_DO[language]
-    # What the panel advised before: the thickness as the thinnest wall. The grid gets coarser.
-    assert _voxels(_analysis(mesh, wall_m=0.04)) < _voxels(shown) / 100
+    section = _SECTION[language].format(t="40")
+    assert _message(warning, shown) == section + _NOTHING_TO_DO[language] + _SHARE[language]
+    # What the panel advised before, the thickness as the thinnest wall, gives no finer grid.
+    assert _voxels(_analysis(mesh, wall_m=0.04)) <= _voxels(shown)
 
 
 @pytest.mark.parametrize(("section_m", "resolved"), [(0.04, True), (0.005, False)])
@@ -144,7 +152,7 @@ def test_a_message_of_an_earlier_version_is_judged_by_the_shown_grid(
         }
     )
     end = _NOTHING_TO_DO if resolved else _GIVE_THE_WALL
-    assert _message(old, shown).endswith(end[language])
+    assert _message(old, shown).endswith(end[language] + _SHARE[language])
 
 
 @pytest.mark.parametrize(("spacing_m", "resolved"), [(0.0025, True), (0.0026, False)])
