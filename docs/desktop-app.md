@@ -791,8 +791,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Flat walls along the grid axes**: how thick the grid makes the walls between two flat faces along
   its axes. The line names the wall with the largest relative thickness error, with its true
   thickness, the thickness on the grid and its area, and says how much of the surface these walls
-  make up. Curved and oblique walls are not compared. It is information, not a warning: there is no
-  limit for it. Another line can propose an "Explicit voxel spacing" that fits these walls better.
+  make up. Curved and oblique walls are not compared. It is information, not a warning. From an
+  error of 0.5 % on, another line can propose an "Explicit voxel spacing" that fits these walls better.
   When a warning says that separate bodies nearly touch, that line is there only for a spacing below
   the narrowest gap, because any other could join the bodies. Without it, a finer spacing below the
   gap may still fit the walls better. A line that starts with "Flat walls missing on the grid" names
@@ -828,9 +828,10 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   wrong. When a newer version of the program stored the analysis, the panel says "Computed with a
   newer version of mrFOUNDRY (distance analysis v7, this program v6). Update mrFOUNDRY.", and the
   same for the modulus method. These lines do not ask for a new analysis, which would only add a
-  result of an older method. Use the model of the whole casting: [the modulus of a half model is too
-  small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
-  says so.
+  result of an older method. A modulus of a newer modulus method also has the warning sign (⚠) in the
+  column, with the same line in its tooltip. Use the model of the whole casting: [the modulus of a half
+  model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and
+  no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the

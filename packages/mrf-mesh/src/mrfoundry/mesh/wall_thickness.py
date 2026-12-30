@@ -3,7 +3,8 @@
 With the bounding-box alignment only the outer faces of a model lie on voxel faces. An inner wall
 is as thick on the grid as the number of voxel centers inside it, so its thickness can be wrong by
 up to one voxel edge although enough voxels lie across it (issue #2480). This module states that
-error. It is a number and not a check: there is no limit, and no warning comes from it.
+error. It is a number and not a check: no warning comes from it. Only the proposal of a better
+spacing has a limit (:data:`LEAST_ERROR_TO_IMPROVE`).
 
 **Method.** Every flat face perpendicular to a grid axis is sampled at the columns of voxel centers
 along that axis, with the sampling points of the voxel fill (:mod:`mrfoundry.mesh.voxelization`,
@@ -29,6 +30,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -44,7 +46,14 @@ from mrfoundry.mesh.generate import MAX_CELLS
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 from mrfoundry.mesh.voxelization import sample_shift_m
 
-__all__ = ["BetterSpacing", "FlatWall", "FlatWalls", "better_spacing", "flat_walls"]
+__all__ = [
+    "LEAST_ERROR_TO_IMPROVE",
+    "BetterSpacing",
+    "FlatWall",
+    "FlatWalls",
+    "better_spacing",
+    "flat_walls",
+]
 
 
 @dataclass(frozen=True)
@@ -148,6 +157,13 @@ class BetterSpacing:
     cell_count: int
 
 
+LEAST_ERROR_TO_IMPROVE: Final = 0.005
+"""Relative thickness error below which :func:`better_spacing` proposes no other spacing.
+
+Our own threshold for a text, not a physical constant and not from a source: an error of 0.5 % is
+0.05 mm on a wall of 10 mm, and a finer grid for it can take eight times as many voxels (issue
+#3249). The error itself is still stated."""
+
 _SPACING_DIGITS = 4
 """Significant digits of a proposed spacing, so that it can be typed (not a physical constant)."""
 
@@ -207,10 +223,11 @@ def better_spacing(
 
     Returns:
         The coarsest of several spacings with the same largest error. ``None`` when no spacing has
-        a smaller error than ``grid``, or only one with more than ``MAX_CELLS`` cells.
+        a smaller error than ``grid``, or only one with more than ``MAX_CELLS`` cells, and when the
+        largest error on ``grid`` is below :data:`LEAST_ERROR_TO_IMPROVE`.
     """
     worst = walls.worst
-    if worst is None:
+    if worst is None or abs(worst.error) < LEAST_ERROR_TO_IMPROVE:
         return None
     bounds = surface_mesh.bounds_m
     axes = np.array([wall.axis for wall in walls.on_grid])
