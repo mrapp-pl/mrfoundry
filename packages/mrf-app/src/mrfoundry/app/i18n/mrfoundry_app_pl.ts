@@ -6174,6 +6174,22 @@ Powód, po angielsku: {reason}</translation>
         <translation>Udział fazy stałej</translation>
     </message>
     <message>
+        <source>Solidification time</source>
+        <translation>Czas krzepnięcia</translation>
+    </message>
+    <message>
+        <source>One picture for the whole run: there is nothing to play.</source>
+        <translation>Jeden obraz dla całej symulacji: nie ma czego odtwarzać.</translation>
+    </message>
+    <message>
+        <source>Not solid at the end of the run</source>
+        <translation>Metal niezakrzepły na końcu symulacji</translation>
+    </message>
+    <message>
+        <source>Not solid at the end of the run: {count} of {total}.</source>
+        <translation>Niezakrzepłe na końcu symulacji: {count} z {total}.</translation>
+    </message>
+    <message>
         <source>{file} is still being read. Close the window when it has been read.</source>
         <translation>Trwa wczytywanie pliku {file}. Zamknij okno, gdy się zakończy.</translation>
     </message>
@@ -6525,12 +6541,24 @@ Powód, po angielsku: {reason}</translation>
         <translation>Woksele metalu w tej klatce: od {low} {unit} do {high} {unit}</translation>
     </message>
     <message>
+        <source>Metal voxels: no values.</source>
+        <translation>Woksele metalu: brak wartości.</translation>
+    </message>
+    <message>
+        <source>Metal voxels: lowest {low} {unit}, highest {high} {unit}.</source>
+        <translation>Woksele metalu: od {low} {unit} do {high} {unit}.</translation>
+    </message>
+    <message>
         <source>No values to show.</source>
         <translation>Brak wartości do pokazania.</translation>
     </message>
     <message>
         <source>Color range over all frames: {low}{dash}{high} {unit}</source>
         <translation>Zakres kolorów dla wszystkich klatek: {low}{dash}{high} {unit}</translation>
+    </message>
+    <message>
+        <source>Color range: {low}{dash}{high} {unit}</source>
+        <translation>Zakres kolorów: {low}{dash}{high} {unit}</translation>
     </message>
 </context>
 <context>
