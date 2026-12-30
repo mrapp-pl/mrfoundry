@@ -401,9 +401,15 @@ def _is_metal(
 ) -> NDArray[np.bool_]:
     """Whether every voxel ``[first, stop)`` of each column is metal; true for an empty range."""
     metal = np.ones(len(column), dtype=bool)
-    for offset in range(int((stop - first).max(initial=0))):
-        open_ = np.flatnonzero(metal & (first + offset < stop))
-        metal[open_] = columns[column[open_], first[open_] + offset]
+    asked = np.flatnonzero(first < stop)
+    if len(asked) == 0:
+        return metal
+    cells, start = columns.reshape(-1), column[asked] * columns.shape[1]
+    # Each range and what lies between it and the next one; only the first of the two is used.
+    ends = np.stack([start + first[asked], start + stop[asked]], axis=1).reshape(-1)
+    past = ends == len(cells)  # an end has to be the index of a cell, so the last one is apart
+    ends[past] -= 1
+    metal[asked] = np.logical_and.reduceat(cells, ends)[0::2] & (cells[-1] | ~past[1::2])
     return metal
 
 

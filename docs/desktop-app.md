@@ -438,7 +438,8 @@ project: the result is only in the results file." [Solidification simulation](us
   to write; the app adds `.h5` to a name without a suffix.
   When another project is opened, both files have to be chosen again, so that no project is calculated
   with the inputs of another one or replaces its result. This holds after **File > Save as** too, because
-  the new file is a project of its own; the shown result goes too, and stays in its results file. Another input file drops the results file. The profile stays.
+  the new file is a project of its own; the shown result stays then. The result of the project before goes
+  when another one is opened. Another input file drops the results file. The profile stays.
 - **Estimate** reads the files and calculates nothing yet. The window then shows the voxels, the memory and
   the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. "Casting volume in voxels" compares the volume of the casting on the grid with that
@@ -469,13 +470,18 @@ project: the result is only in the results file." [Solidification simulation](us
   results file with `-sheet.html`, in the same folder. The file types and names work as in
   [Report](#report). The sheet can only be made right after the run, so it can be saved only as long as the
   window shows the result: "Save the sheet now if you need it: it cannot be made later from the results
-  file." Closing this window keeps the result; a new estimate or run, another input file, profile or project
-  and the end of the app do not.
+  file." Closing this window and **File > Save as** keep the result; a new estimate or run, another input file,
+  profile or project and the end of the app do not.
   The app asks about an unsaved sheet only when the results file of the run was not written, because the
   sheet is then all that is left: "The results file of the last simulation was not written, and its sheet is
   not saved. The sheet cannot be made later. Go on without it?" After No, the window keeps the result and the
-  input file that it had, also when the form has just saved another one. It does not ask when another project is
-  opened, after **File > Save as** or when **File > Foundry profile** changes the profile.
+  input file that it had, also when the form has just saved another one. The app asks the same before it opens
+  another project or a model, makes a new project, or changes the profile with **File > Foundry profile**. The
+  question comes after you have chosen the file or folder and before the one about unsaved changes. After No,
+  the project and the profile stay as they were, and the window of the simulation is in front, so that you can
+  save the sheet. The app also asks when you open the same project again, because the file can
+  have been replaced; if it was not, the result stays. There is no question about a profile that the window does not use, because you chose another
+  one there.
   The button is disabled without a result, while the app calculates, and when no sheet could be made; the
   window then gives the reason. The sheet never replaces a project, a file that the run read, its results file
   or a file in the folders of the profile and the public materials.
@@ -489,7 +495,8 @@ An estimate fits only the saved project: with unsaved changes the window says "T
 changes. The simulation reads the file, so save the project first." After a saved change, or when an
 analysis was stored in the project, it drops the estimate and asks for a new one. A save that leaves the file
 as it was keeps the estimate. The first save of a file from an older version changes the file. A result
-stays, with "View results". If the casting model, the mold top or the alloy is another one, the window says "The project was changed after this simulation. The result is for
+stays, with "View results". It also stays after **File > Save as**, which clears the input file and the results
+file for the new project. If the casting model, the mold top or the alloy is another one, the window says "The project was changed after this simulation. The result is for
 the project as it was before." The sheet is still that of the simulation, too: "The sheet of this simulation
 does not show the change either." The warnings, the missing inputs and the reasons of errors are in English, as
 the command prints them.
@@ -722,6 +729,10 @@ Describes the imported file, one item per line:
   is withheld because it could be too large. It can happen when very many triangles that face
   opposite ways lie close together in the same planes, for example between many neighboring
   bodies with small gaps, and more easily when the triangles are long and thin.
+  The same text is shown for a model of more than one closed surface when the import warnings report
+  an inconsistent orientation or inverted normals and no overlap, because the search needs correct
+  normals. A single hollow body that is completely inside out keeps its area, and so does a single
+  body with a flat sheet beside it that has consistent orientation.
 - "Volume: \<volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
   available (the surface is not watertight)" for an open surface, and "Volume: not available
   (see the import warnings)" when the volume would be wrong, for example after an inconsistent
