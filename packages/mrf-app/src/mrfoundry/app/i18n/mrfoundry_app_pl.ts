@@ -1387,6 +1387,10 @@
         <translation>Jeśli szczeliny są zamierzone, podaj rozmiar woksela mniejszy niż najwęższa z nich: siatka rozdzieli wtedy bryły.</translation>
     </message>
     <message>
+        <source>If the gap is meant, no voxel spacing within the cell limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies.</source>
+        <translation>Jeśli szczelina jest zamierzona, żaden rozmiar woksela mieszczący się w limicie liczby komórek nie daje pewności, że siatka rozdzieli bryły: zlikwiduj szczelinę albo pogódź się z tym, że siatka połączy bryły.</translation>
+    </message>
+    <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns that the distances can be too large.</source>
         <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega, że odległości mogą być za duże.</translation>
     </message>
@@ -4321,6 +4325,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Liczba odwróconych trójkątów: {count}.</translation>
     </message>
     <message>
+        <source>Faces of the model do not meet near the point x = {x} mm, y = {y} mm, z = {z} mm: the gap between them is {gap} mm wide there. Rebuild this joint in CAD.</source>
+        <translation>Ściany modelu nie stykają się w pobliżu punktu x = {x} mm, y = {y} mm, z = {z} mm: szczelina między nimi ma tam szerokość {gap} mm. Zbuduj to połączenie na nowo w programie CAD.</translation>
+    </message>
+    <message>
         <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>
         <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>
@@ -4789,6 +4797,10 @@ wall [mm]</source>
     <message>
         <source>The project has unsaved changes. The simulation reads the file, so save the project first.</source>
         <translation>Projekt ma niezapisane zmiany. Symulacja czyta plik, więc najpierw zapisz projekt.</translation>
+    </message>
+    <message>
+        <source>The inputs in the form have unsaved changes. The simulation reads the file, so save or discard them first.</source>
+        <translation>Dane w formularzu mają niezapisane zmiany. Symulacja czyta plik, więc najpierw je zapisz lub odrzuć.</translation>
     </message>
     <message>
         <source>Please wait until the current operation has finished.</source>

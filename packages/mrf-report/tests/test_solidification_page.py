@@ -1098,6 +1098,16 @@ def test_the_print_variant_has_every_exact_si_value_in_the_text(
     assert not re.search(r"<thead><tr><th>[^<]*</th></tr></thead>", page)
 
 
+def test_every_table_with_a_header_row_repeats_it_after_a_page_break(
+    full: tuple[SolidificationInputs, SolidificationRun],
+) -> None:
+    for page in (_page(*full), _page(*full, for_print=True)):
+        # A row with more than one <th> is a header row; a label is the only <th> of its row.
+        headers = re.findall(r"(<thead>)?<tr>(?:<th[^>]*>[^<]*</th>){2,}</tr>", page)
+        assert headers
+        assert all(headers)
+
+
 def test_the_report_package_does_not_load_the_solver() -> None:
     """Every command that writes a project report would pay for it (#2690)."""
     code = "import sys, mrfoundry.report; print('mrfoundry.solid' in sys.modules)"
