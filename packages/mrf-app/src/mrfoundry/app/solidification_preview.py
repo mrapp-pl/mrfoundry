@@ -3,8 +3,8 @@
 :func:`solidification_preview_job` gives the estimate of
 :func:`~mrfoundry.app.solidification_job.solidification_estimate_job` and, from the same files and
 the same grid, what ``mrf solidify`` prints before a run: the inputs with the size of every body,
-the size of the casting and of the voxels, and the values of the materials. A wrong unit or a wrong
-material shows there. The estimate alone does not have them.
+the size and the volume of the casting, the size of the voxels and what set it, and the values of
+the materials. A wrong unit or a wrong material shows there. The estimate alone does not have them.
 
 It uses the steps of :mod:`mrfoundry.app.solidification_job`, so that nothing is read or prepared a
 second time. This module loads neither Qt nor PyVista, has no formula and no default for a physical
@@ -33,6 +33,7 @@ from mrfoundry.core.materials import ResolvedMaterial, ScalarProperty, TableProp
 from mrfoundry.mesh import MaterialDomain, OpenTop
 from mrfoundry.project import LoadedProject, MoldOrientation
 from mrfoundry.workflow import MissingInputsError, PreparedSolidification
+from mrfoundry.workflow.solidification import CASTING_BODY_NAME, SpacingSource
 
 __all__ = [
     "ALLOY",
@@ -132,7 +133,10 @@ class PreparedValues:
         pour: the pouring temperature.
         mold: the temperature of the mold.
         casting_size_m: size of the casting in voxels along x, y and z.
+        casting_volume_m3: volume of the voxels of the casting.
+        model_volume_m3: volume of the casting model; ``None`` when it is not known.
         spacing_m: size of a voxel along x, y and z.
+        spacing_source: what set that size.
         materials: the values of the materials on the grid and of the contacts there.
         up: the direction that is up; ``None`` without an open top, where it changes nothing.
     """
@@ -140,7 +144,10 @@ class PreparedValues:
     pour: StartTemperature
     mold: StartTemperature
     casting_size_m: tuple[float, float, float]
+    casting_volume_m3: float
+    model_volume_m3: float | None
     spacing_m: tuple[float, float, float]
+    spacing_source: SpacingSource
     materials: tuple[MaterialValues, ...]
     up: UpDirection | None
 
@@ -239,6 +246,7 @@ def _preview_job(
         assert read.resolver is not None  # without one, the materials are missing
         assert read.resolver.materials is not None  # the same
         domain = prepared.domain.domain
+        (casting,) = (body for body in prepared.domain.bodies if body.name == CASTING_BODY_NAME)
         pour, mold = (
             StartTemperature(used.value_k, tuple(used.source_keys), used.origin == "profile")
             for used in (prepared._pour, prepared._mold)
@@ -247,7 +255,10 @@ def _preview_job(
             pour=pour,
             mold=mold,
             casting_size_m=casting_size_m(domain),
+            casting_volume_m3=casting.cell_count * domain.cell_volume_m3,
+            model_volume_m3=prepared.model_volume_m3,
             spacing_m=domain.spacing_m,
+            spacing_source=prepared.spacing_source,
             materials=_materials(read.given, domain, read.resolver.materials),
             up=_up(read.given, prepared.domain.open_tops),
         )
