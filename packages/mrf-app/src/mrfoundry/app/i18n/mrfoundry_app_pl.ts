@@ -5421,6 +5421,14 @@ Powód, po angielsku: {reason}</translation>
         <translation>Stało się to podczas zapisywania pliku wyników. Pliku {file} może nie być albo może to być nadal wcześniejszy plik, który miał zostać zastąpiony: przed użyciem sprawdź jego czas zapisu.</translation>
     </message>
     <message>
+        <source>The project file now holds another casting model than the one in the main window, so nothing was calculated. To keep the analyses listed in the main window, first save the project under another name there (File &gt; Save as), then estimate again. Opening the project again without that drops them.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż ten w oknie głównym, więc niczego nie obliczono. Aby zachować analizy wymienione w oknie głównym, najpierw zapisz tam projekt pod inną nazwą (Plik &gt; Zapisz jako), a potem oszacuj ponownie. Ponowne otwarcie projektu bez tego je usunie.</translation>
+    </message>
+    <message>
+        <source>The project file now holds another casting model than the one in the main window, so nothing was calculated. Open the project again in the main window, then estimate again.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż ten w oknie głównym, więc niczego nie obliczono. Otwórz projekt ponownie w oknie głównym, a potem oszacuj ponownie.</translation>
+    </message>
+    <message>
         <source>{file} was changed after the estimate. Estimate again before you start.</source>
         <translation>{file}: zawartość zmieniła się po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>

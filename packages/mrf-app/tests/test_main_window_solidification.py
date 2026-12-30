@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from mrfoundry.app import cli
+from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.compute_settings import ComputeSettings, save_compute_settings
 from mrfoundry.app.solidification_job import SolidificationEstimate, solidification_run_job
 from mrfoundry.app.solidification_preview import solidification_preview_job
@@ -482,3 +484,182 @@ def test_a_change_of_the_threads_is_not_named_after_a_later_canceled_estimate(
 
     assert _THREADS_CHANGED not in dialog.message_label.text()
     assert "Estimate the run first." in dialog.message_label.text()
+
+
+# -- a project file that another program replaced or deleted -------------------------------------
+
+_REFUSED = (
+    "The project file now holds another casting model than the one in the main window, so nothing "
+    "was calculated. "
+)
+_KEEP_ANALYSES = (
+    "To keep the analyses listed in the main window, first save the project under another name "
+    "there (File > Save as), then estimate again. Opening the project again without that drops "
+    "them."
+)
+_REOPEN = "Open the project again in the main window, then estimate again."
+
+
+@pytest.fixture
+def asked(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The texts of the questions of the main window, which are all answered with Cancel."""
+    from PySide6.QtWidgets import QMessageBox
+
+    texts: list[str] = []
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        texts.append(text)
+        return QMessageBox.StandardButton.Cancel
+
+    def execute(box: QMessageBox) -> int:
+        texts.append(box.text())
+        box.escapeButton().click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    monkeypatch.setattr(QMessageBox, "exec", execute)
+    return texts
+
+
+def _analyze(qapp: QApplication, window: MainWindow) -> None:
+    assert window.start_analysis(AnalysisResolution(spacing_mm=5.0))
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+    assert window._loaded_project is not None
+    assert len(window._loaded_project.project.analyses) == 1
+
+
+def _import_over(bench: Any, model: str) -> None:
+    """Replace the project file as another program does, by a new project of ``model``."""
+    for args in (
+        ("import", bench.folder / model, "-o", bench.project, "--unit", "mm", "--force"),
+        ("set-alloy", bench.project, "--alloy", helpers.fake.ALLOY, "--profile", bench.profile),
+    ):
+        assert cli.main([str(arg) for arg in args]) == cli.EXIT_OK
+
+
+def _end_of_job(qapp: QApplication, dialog: SolidificationDialog) -> str:
+    helpers.wait_until(qapp, lambda: not dialog.is_busy)
+    return dialog.message_label.text()
+
+
+@pytest.mark.parametrize("analyzed", [True, False])
+@pytest.mark.parametrize("job", ["estimate", "run"])
+def test_another_casting_in_the_file_is_not_simulated_and_no_analysis_is_lost(
+    qapp: QApplication, window: MainWindow, bench: Any, asked: list[str], job: str, analyzed: bool
+) -> None:
+    dialog = _open(qapp, window, bench)
+    if analyzed:
+        _analyze(qapp, window)
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+    if job == "run":
+        _estimate(qapp, dialog)
+    _import_over(bench, "chill.stl")
+
+    assert dialog.estimate() if job == "estimate" else dialog.start()
+    text = _end_of_job(qapp, dialog)
+
+    assert text == _REFUSED + (_KEEP_ANALYSES if analyzed else _REOPEN)
+    assert not dialog.can_start
+    assert not bench.results.exists()
+    went_on: list[bool] = []
+    assert window.maybe_save_changes(lambda: went_on.append(True)) is not analyzed
+    assert went_on == ([] if analyzed else [True])
+    assert len(asked) == analyzed
+    if analyzed:
+        assert "now holds another casting model, so only this window still holds" in asked[0]
+        assert not window.close()
+
+
+@pytest.mark.parametrize("analyzed", [True, False])
+@pytest.mark.parametrize("job", ["estimate", "run"])
+def test_a_deleted_project_file_drops_no_analysis_without_a_question(
+    qapp: QApplication, window: MainWindow, bench: Any, asked: list[str], job: str, analyzed: bool
+) -> None:
+    dialog = _open(qapp, window, bench)
+    if analyzed:
+        _analyze(qapp, window)
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+    if job == "run":
+        _estimate(qapp, dialog)
+    bench.project.unlink()
+
+    assert dialog.estimate() if job == "estimate" else dialog.start()
+    assert "The project cube.mrcast was not found." in _end_of_job(qapp, dialog)
+
+    assert window.maybe_save_changes(lambda: None) is not analyzed
+    assert len(asked) == analyzed
+    if analyzed:
+        assert "may no longer hold all earlier analyses" in asked[0]
+
+
+def test_the_same_casting_with_other_settings_is_estimated_and_nothing_is_asked(
+    qapp: QApplication, window: MainWindow, bench: Any, asked: list[str]
+) -> None:
+    dialog = _open(qapp, window, bench)
+    _analyze(qapp, window)
+    dialog.set_inputs(bench.inputs)
+    assert cli.main(["set-mold", str(bench.project), "--top", "+x"]) == cli.EXIT_OK
+
+    _estimate(qapp, dialog)
+
+    assert window.maybe_save_changes(lambda: None)
+    assert asked == []
+
+
+def test_an_estimate_finds_that_the_file_of_the_same_casting_lacks_an_analysis(
+    qapp: QApplication, window: MainWindow, bench: Any, asked: list[str]
+) -> None:
+    before = bench.project.read_bytes()
+    dialog = _open(qapp, window, bench)
+    _analyze(qapp, window)
+    dialog.set_inputs(bench.inputs)
+    bench.project.write_bytes(before)  # another program has put the older state back
+
+    _estimate(qapp, dialog)
+
+    assert not window.maybe_save_changes(lambda: None)
+    assert "may no longer hold all earlier analyses" in asked[0]
+
+
+@pytest.mark.parametrize("lost", ["replaced", "deleted"])
+def test_nothing_is_asked_once_the_file_is_back(
+    qapp: QApplication, window: MainWindow, bench: Any, asked: list[str], lost: str
+) -> None:
+    dialog = _open(qapp, window, bench)
+    _analyze(qapp, window)
+    dialog.set_inputs(bench.inputs)
+    content = bench.project.read_bytes()
+    if lost == "replaced":
+        _import_over(bench, "chill.stl")
+    else:
+        bench.project.unlink()
+    assert dialog.estimate()
+    _end_of_job(qapp, dialog)
+    assert not dialog.can_start
+
+    bench.project.write_bytes(content)
+    _estimate(qapp, dialog)
+
+    assert window.maybe_save_changes(lambda: None)
+    assert asked == []
+
+
+def test_the_refusal_follows_the_language(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    dialog = _open(qapp, window, bench)
+    _analyze(qapp, window)
+    dialog.set_inputs(bench.inputs)
+    _import_over(bench, "chill.stl")
+    assert dialog.estimate()
+    _end_of_job(qapp, dialog)
+
+    window.set_language("pl")
+    qapp.processEvents()
+    text = dialog.message_label.text()
+    window.set_language("en")  # the language is that of the whole test process
+
+    assert "inny model odlewu" in text
+    assert "(Plik > Zapisz jako)" in text

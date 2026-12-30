@@ -42,6 +42,11 @@ which has no log of its own.
 content of the profile with those of the estimate, and raises :class:`InputsChangedError` when one
 is another: the user agreed to the estimate of the old ones. The public materials are not compared.
 
+**The open project.** With :attr:`SolidificationRequest.held`, both jobs compare the casting model
+in the file with that of the project the window shows, on the content that they then use, and raise
+:class:`~mrfoundry.app.report_export.ProjectReplacedError` when another program has put another one
+there. Other analyses and settings in the file are no reason to refuse it.
+
 No physical value has a default here. The errors are those of the workflow and the readers, with
 their own texts. This module loads neither Qt nor PyVista, which the child does not need.
 """
@@ -57,14 +62,19 @@ import secrets
 import shutil
 import tempfile
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from multiprocessing import get_context
 from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Any
 
-from mrfoundry.app.child_jobs import ChildJob, _name_temporary_paths, _temporary_folder
+from mrfoundry.app.child_jobs import (
+    ChildJob,
+    _name_temporary_paths,
+    _temporary_folder,
+    require_same_model,
+)
 from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.cli_solidify import (
@@ -174,6 +184,8 @@ class SolidificationRequest:
         public_materials: folder of the public materials; ``None`` for that of the source checkout,
             which an installed program does not have.
         threads: processor threads of the run. They do not change the result.
+        held: the project that the window shows; the file must hold its casting model. Of its files
+            only the model is kept. ``None`` takes whatever model the file holds.
     """
 
     project: Path
@@ -181,12 +193,21 @@ class SolidificationRequest:
     profile: Path | None = None
     public_materials: Path | None = None
     threads: int = 1
+    held: LoadedProject | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         for name in ("project", "inputs", "profile", "public_materials"):
             path = getattr(self, name)
             if path is not None:
                 object.__setattr__(self, name, Path(path).absolute())
+        if self.held is not None:  # it goes to the child and back, without its stored fields
+            model = self.held.project.casting_model
+            files = {
+                name: content
+                for name, content in self.held.files.items()
+                if model is not None and name == model.path
+            }
+            object.__setattr__(self, "held", replace(self.held, files=files))
 
 
 @dataclass(frozen=True)
@@ -283,6 +304,7 @@ class SolidificationRunJob(ChildJob[SolidificationOutcome]):
             InputsChangedError: a file is not that of the estimate any more.
             FileExistsError: the results file exists already.
             ProjectMissingError: the project file is gone.
+            ProjectReplacedError: it holds another casting model than ``held`` of the request.
             ResultsFolderMissingError: the folder for the results file is gone.
             ResultsFolderNotWritableError: that folder has no write permission, or its disk is
                 read-only.
@@ -473,7 +495,10 @@ class _Read:
 
 
 def _read(request: SolidificationRequest, report_stage: StageReporter) -> _Read:
-    """Read all files of ``request``; the hashes are those of the content that was read."""
+    """Read all files of ``request``; the hashes are those of the content that was read.
+
+    The project must hold the casting model of ``request.held``.
+    """
     registry = build_reader_registry()
     if not path_exists(request.project):
         raise ProjectMissingError(errno.ENOENT, "project file not found", str(request.project))
@@ -482,6 +507,8 @@ def _read(request: SolidificationRequest, report_stage: StageReporter) -> _Read:
     ):  # opening a named pipe would wait forever; the reader names a folder itself
         raise OSError(errno.EINVAL, "not a regular file", str(request.project))
     project, project_hash = read_project_once(request.project)
+    if request.held is not None:
+        require_same_model(project, request.held)
     hashes: list[tuple[Path, str | None]] = [(request.project, project_hash)]
     # The readers take a path, so the content is hashed before and after they read it.
     before = [(request.inputs, _file_hash(request.inputs))]
