@@ -37,6 +37,13 @@ struct OuterFaceGroup {
     double resistance = 0.0;
 };
 
+// Faces between two cells along one axis whose contact resistance differs from that of their pair
+// of materials.
+struct OwnContacts {
+    std::vector<std::int64_t> cells;  // flat index of the cell on the lower side, ascending
+    std::vector<double> resistance;
+};
+
 // Temperature and enthalpy of all cells, in C order. Cells outside the domain may hold anything.
 struct OldState {
     const double* enthalpy = nullptr;
@@ -52,13 +59,15 @@ class ConductionStep {
 public:
     // `material_ids` holds one value for each cell of the grid, in C order, and is not kept.
     // `contact_resistance` is a symmetric matrix over pairs of material IDs, `contact_size` rows
-    // of `contact_size` values, infinite for ID 0. Throws std::invalid_argument for anything a
-    // step could not compute with.
+    // of `contact_size` values, infinite for ID 0. `own_contacts` has the faces across x, y and z
+    // that have a resistance of their own. Throws std::invalid_argument for anything a step could
+    // not compute with.
     ConductionStep(const std::array<std::size_t, 3>& grid_shape, const std::uint8_t* material_ids,
                    const std::array<double, 3>& spacing,
                    const std::vector<MaterialCurves>& materials,
                    std::vector<double> contact_resistance, std::size_t contact_size,
-                   const std::vector<OuterFaceGroup>& outer_faces);
+                   const std::vector<OuterFaceGroup>& outer_faces,
+                   const std::array<OwnContacts, 3>& own_contacts);
 
     [[nodiscard]] const std::array<std::size_t, 3>& shape() const noexcept { return shape_; }
 
@@ -116,6 +125,12 @@ private:
         std::size_t cell;
         std::size_t group;
     };
+    // A face with a contact resistance of its own: from cell z of a row to the next one along the
+    // axis.
+    struct OwnContact {
+        std::size_t z;
+        double resistance;
+    };
     // Neighboring cells of one material in a row, up to the cell before `end`.
     struct Run {
         std::size_t end;
@@ -131,6 +146,9 @@ private:
     void add_material(const MaterialCurves& curves);
     void add_rows(const std::uint8_t* material_ids);
     void add_outer_faces(const std::vector<OuterFaceGroup>& groups);
+    void add_own_contacts(std::size_t axis, const OwnContacts& contacts);
+    void heat_through_own_contacts(std::size_t row, std::size_t axis, const CellRow& lower,
+                                   const CellRow& upper, double* heat) const;
     [[nodiscard]] Workspace make_workspace() const;
     [[nodiscard]] std::string where(std::size_t cell) const;
     [[nodiscard]] std::uint8_t material_id_at(std::size_t cell) const;
@@ -163,6 +181,10 @@ private:
     std::vector<FaceGroup> face_groups_;
     std::vector<OuterFace> outer_faces_;         // by cell, then by group
     std::vector<std::size_t> plane_first_face_;  // of each x, and the end
+    // For each axis, by row and then by z; and the first one of each row, and the end. The latter
+    // is empty for an axis without such faces.
+    std::array<std::vector<OwnContact>, 3> own_contacts_;
+    std::array<std::vector<std::size_t>, 3> row_first_contact_;
 };
 
 }  // namespace mrfoundry::native

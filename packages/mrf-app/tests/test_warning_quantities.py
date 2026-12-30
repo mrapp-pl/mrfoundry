@@ -684,7 +684,7 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
     # The comparison of two grids does not run at the limit: h/2 would exceed it.
     names -= {name for name in names if "convergence" in name or "offset" in name}
     # That of the grid of casting and mold, which has a limit of its own.
-    names.discard("voxel_interface_area_ratio_uncertainty")
+    names.discard("contact_area_ratio")
     translator = QTranslator()
     if language == "pl":
         assert translator.load(str(translation_binary("pl")))

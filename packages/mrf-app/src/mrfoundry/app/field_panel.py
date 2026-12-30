@@ -69,6 +69,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_SAMPLED_QUANTITY,
     VolumeFallback,
 )
+from mrfoundry.analysis.stored_analysis import OLDER_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     GRID_CHECKS_QUANTITY,
@@ -143,6 +144,7 @@ from mrfoundry.mesh.material_domain import (
     BODY_GAP_OPENED_QUANTITY,
     BODY_ORIENTATION_QUANTITY,
     BODY_WITHOUT_METAL_QUANTITY,
+    CONTACT_AREA_RATIO_QUANTITY,
     CUT_BODY_QUANTITY,
     CUT_GAP_QUANTITY,
     DISPUTED_CELLS_QUANTITY,
@@ -1644,6 +1646,13 @@ class FieldPanel(QDockWidget):
                 modulus=self.mm(given_m) if given_m is not None else "?",
                 joined=self.mm(warning.value),
             )
+        if warning.quantity == OLDER_CLOSED_GAPS_QUANTITY:
+            return self.tr(
+                "An older modulus method warned of cooling area in closed gaps between bodies "
+                "of this model. Gaps no wider than the error of its facets count as contact "
+                "now. Run the analysis again to see whether wider ones are left: if the bodies "
+                "touch there, the solidification modulus is too small."
+            )
         if warning.quantity == MODULUS_CONTACT_GAPS_QUANTITY and warning.value:
             given_m = warning.valid_min
             if not given_m:
@@ -2006,8 +2015,17 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "The triangles of a body are not consistently oriented, so overlapping parts of it "
                 "cancel out. If it is a metal body, the surface of the metal towards the mold is "
-                "not known either. Repair the model."
+                "not known either, and the solidification times of curved and oblique walls can be "
+                "too short. Repair the model."
             )
+        if warning.quantity == CONTACT_AREA_RATIO_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The voxel faces between the metal and the mold have {ratio} times the area of the "
+                "metal surface, also after the correction for curved and oblique walls. A "
+                "solidification simulation takes the heat transfer coefficient there wrong by "
+                "this factor. Give a finer voxel spacing."
+            ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
+        # Results of older versions still have this one and the one on its uncertainty below.
         if warning.quantity == INTERFACE_AREA_RATIO_QUANTITY and warning.value is not None:
             return self.tr(
                 "The voxel faces between the metal and the mold have {ratio} times the area of the "

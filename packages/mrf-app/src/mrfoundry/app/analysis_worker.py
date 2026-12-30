@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
-from functools import partial
 from pathlib import Path
 
 from mrfoundry.app.analysis_resolution import AnalysisResolution
@@ -196,13 +195,17 @@ def project_analysis_job(
     error, :attr:`ChildJob.stored` tells whether the analysis is in the file.
     """
 
+    def finish(run: DistanceAnalysisRun, flat_walls: FlatWallsText | None) -> ProjectAnalysis:
+        # The path the child saved to: a relative ``project`` could name another file by now.
+        return _read_back(run.project_path, held, run, flat_walls)
+
     return project_analysis_in_child(
         project,
         held,
         resolution.spacing_m,
         resolution.thinnest_wall_m,
         analysis_threads() if threads is None else threads,
-        partial(_read_back, project, held),
+        finish,
     )
 
 

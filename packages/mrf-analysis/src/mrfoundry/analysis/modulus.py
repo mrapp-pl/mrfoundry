@@ -327,8 +327,9 @@ overlapping bodies where the overlap ends, so that each sample point stands for 
 wholly on a second copy or not at all; version 17 counts the shared curved surface of bodies near
 the origin once also where the facets of both do not line up; version 18 takes the exact volume of
 bodies that touch, also where the rounding of an STL file lets them cross, instead of counting
-voxels; version 20 takes the volume of overlapping bodies from the volume fractions and sample lines
-(module docstring, "Volume")."""
+voxels; version 19 counts gaps between bodies that are no wider than the recorded error of the
+facets of a STEP import as contact; version 20 takes the volume of overlapping bodies from the
+volume fractions and sample lines (module docstring, "Volume")."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""

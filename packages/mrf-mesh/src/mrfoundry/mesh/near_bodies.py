@@ -712,6 +712,26 @@ def _state(pair: NearBodies) -> str:
     return _JOINED if pair.joined else _KEPT_APART
 
 
+def counts_as_contact(gap_m: float, contact_gap_m: float) -> bool:
+    """Whether a gap between two bodies can count as contact in the modulus.
+
+    ``gap_m`` is the smallest distance between the two, as in :class:`NearBodies`, and
+    ``contact_gap_m`` the width of :func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`. Where the
+    bodies are farther apart than that, their surface counts as cooling all the same.
+    """
+    return gap_m * (1.0 - _GAP_TOLERANCE) <= contact_gap_m
+
+
+def contact_note(contact_gap_m: float) -> str:
+    """What a gap that counts as contact means, for a message about feeding across it."""
+    width = format_significant(m_to_mm(contact_gap_m), _GAP_DIGITS)
+    return (
+        f"where a gap is at most {width} mm wide, the error of the facets of this model, the "
+        "modulus takes it for contact: its surface does not count as cooling surface, but no metal "
+        "flows across it"
+    )
+
+
 def gap_spacing_exceeds_limit(
     gap_mm: str,
     bounds_m: NDArray[np.float64],
@@ -785,26 +805,6 @@ def _gap_mm(gap_m: float) -> str:
     return format_significant(m_to_mm(gap_m), _GAP_DIGITS)
 
 
-def counts_as_contact(gap_m: float, contact_gap_m: float) -> bool:
-    """Whether a gap between two bodies can count as contact in the modulus.
-
-    ``gap_m`` is the smallest distance between the two, as in :class:`NearBodies`, and
-    ``contact_gap_m`` the width of :func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`. Where the
-    bodies are farther apart than that, their surface counts as cooling all the same.
-    """
-    return gap_m * (1.0 - _GAP_TOLERANCE) <= contact_gap_m
-
-
-def contact_note(contact_gap_m: float) -> str:
-    """What a gap that counts as contact means, for a message about feeding across it."""
-    width = format_significant(m_to_mm(contact_gap_m), _GAP_DIGITS)
-    return (
-        f"where a gap is at most {width} mm wide, the error of the facets of this model, the "
-        "modulus takes it for contact: its surface does not count as cooling surface, but no metal "
-        "flows across it"
-    )
-
-
 def near_bodies_warning(
     pairs: tuple[NearBodies, ...],
     spacing_m: tuple[float, float, float],
@@ -819,9 +819,8 @@ def near_bodies_warning(
     the advice to give a finer spacing. With ``gap_spacing_possible=False`` a finer grid is
     possible, but not one with voxel edges smaller than the narrowest gap, or with a voxel diagonal
     smaller than it where that is the advice (:func:`only_diagonal_too_long`). The caller finds this
-    out with :func:`gap_spacing_exceeds_limit`.
-    ``contact_gap_m`` is the width up to which the modulus takes a gap for contact, 0 when it takes
-    none (:func:`counts_as_contact`).
+    out with :func:`gap_spacing_exceeds_limit`. ``contact_gap_m`` is the width up to which the
+    modulus takes a gap for contact, 0 when it takes none (:func:`counts_as_contact`).
     """
     if not pairs:
         return None

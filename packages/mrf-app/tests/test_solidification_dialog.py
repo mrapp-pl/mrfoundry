@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import importlib
+import os
 import re
 import shutil
 import sys
@@ -23,6 +24,7 @@ import pytest
 
 from mrfoundry.app import cli, solidification_job
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
+from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.project import MoldOrientation, MoldUpAxis, load_project, save_project
 from mrfoundry.solid import load_solidification_result
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE
@@ -134,6 +136,18 @@ def _hold_run(monkeypatch: pytest.MonkeyPatch, bench: Any, point: str) -> None:
 
     make = bench.held(solidification_job.solidification_run_job, point)
     monkeypatch.setattr(solidification_dialog, "solidification_run_job", make)
+
+
+def _hold_estimate(monkeypatch: pytest.MonkeyPatch, bench: Any) -> None:
+    """Hold every estimate in the middle until ``bench.let_go()``.
+
+    A test that cancels one also needs ``real_child_process``: in the worker thread, a job that has
+    started refuses the cancel.
+    """
+    from mrfoundry.app import solidification_dialog
+
+    make = bench.held(solidification_preview_job, STAGE_MATERIAL_DOMAIN)
+    monkeypatch.setattr(solidification_dialog, "solidification_preview_job", make)
 
 
 def _is_held(dialog: SolidificationDialog) -> bool:
@@ -322,6 +336,23 @@ def test_every_missing_input_is_shown_and_no_run_can_start(
     assert "because inputs are missing" in dialog.message_label.text()
     assert not dialog.start_button.isEnabled()
     assert dialog.start() is False
+
+
+def test_a_missing_contact_that_only_the_grid_shows_is_named(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    fake = helpers.fake
+    (bench.profile / "materials" / f"contact_{fake.CHILL}.toml").unlink()
+
+    _estimate(qapp, dialog, bench)
+
+    assert dialog.message_text() == "The run cannot start, because inputs are missing."
+    lines = dialog.details_text.toPlainText().splitlines()
+    head = lines.index("Missing inputs, in English (1):")
+    assert lines[head + 1].endswith(
+        f"interface of {fake.ALLOY} and {fake.CHILL}: heat_transfer_coefficient_w_per_m2_k"
+    )
+    assert not dialog.start_button.isEnabled()
 
 
 @pytest.mark.parametrize(
@@ -677,6 +708,96 @@ def test_a_file_made_during_the_run_is_kept_and_the_window_says_so(
     assert "The results file out-2.h5 was written." in text
     assert "Another program made out.h5" in text
     assert dialog._written == bench.folder / "out-2.h5"
+    asked, opened = _view_results(monkeypatch, dialog, "No")
+    assert (asked, opened) == ([], [bench.folder / "out-2.h5"])
+    (bench.folder / "out-2.h5").write_bytes(OLD)
+    asked, opened = _view_results(monkeypatch, dialog, "No")
+    assert (len(asked), opened) == (1, [])
+
+
+def _view_results(
+    monkeypatch: pytest.MonkeyPatch,
+    dialog: SolidificationDialog,
+    answer: str,
+    during: Callable[[], object] = lambda: None,
+) -> tuple[list[str], list[Path]]:
+    """Press "View results"; the questions, each answered with ``answer``, and the opened files."""
+    opened: list[Path] = []
+    asked = _answer(monkeypatch, answer, during)
+    connection = dialog.results_requested.connect(opened.append)
+    dialog.show_results_button.click()
+    dialog.results_requested.disconnect(connection)
+    return asked, opened
+
+
+@pytest.mark.parametrize("change", ["size", "time"])
+def test_a_results_file_changed_after_the_run_is_opened_only_after_a_question(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    _run(qapp, dialog, bench)
+    summary = dialog.details_text.toPlainText()
+    before = bench.results.stat()
+    if change == "size":
+        bench.results.write_bytes(OLD)
+        os.utime(bench.results, ns=(before.st_atime_ns, before.st_mtime_ns))
+    else:
+        os.utime(bench.results, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+
+    for answer in ("No", "Yes"):
+        asked, opened = _view_results(monkeypatch, dialog, answer)
+        assert asked == [
+            "The results file out.h5 was changed after this simulation. It may hold another "
+            "simulation than the one that this window shows. Open it anyway?"
+        ]
+        assert opened == ([bench.results] if answer == "Yes" else [])
+        assert dialog.message_label.text() == RUN_IS_SAVED
+        assert dialog.details_text.toPlainText() == summary
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_results_file_written_through_a_link_opens_without_a_question(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    overwrite: bool,
+) -> None:
+    target = bench.folder / "target.h5"
+    try:
+        bench.results.symlink_to(target)
+    except OSError:
+        pytest.skip("this user cannot make links")
+    if overwrite:
+        target.write_bytes(OLD)
+        _answer(monkeypatch, "Yes")
+    _run(qapp, dialog, bench)
+    assert bench.results.is_symlink()
+
+    assert _view_results(monkeypatch, dialog, "No") == ([], [bench.results])
+    target.write_bytes(OLD)
+    asked, opened = _view_results(monkeypatch, dialog, "No")
+    assert (len(asked), opened) == (1, [])
+
+
+def test_a_deleted_results_file_is_left_to_the_player(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run(qapp, dialog, bench)
+    bench.results.unlink()
+    assert _view_results(monkeypatch, dialog, "No") == ([], [bench.results])
+
+
+def test_a_result_dropped_during_the_question_is_not_opened(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run(qapp, dialog, bench)
+    bench.results.write_bytes(OLD)
+    asked, opened = _view_results(monkeypatch, dialog, "Yes", dialog._clear_result)
+    assert (len(asked), opened) == (1, [])
 
 
 def test_a_changed_input_file_needs_a_new_estimate(
@@ -1078,10 +1199,12 @@ def test_a_missing_project_is_named(
 
 @pytest.mark.real_child_process
 def test_a_canceled_estimate_says_nothing_about_a_results_file(
-    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _hold_estimate(monkeypatch, bench)
     dialog.set_inputs(bench.inputs)
     dialog.estimate()
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
     dialog.cancel()
     _end(qapp, dialog)
 
@@ -1350,14 +1473,17 @@ def test_after_stop_the_focus_is_on_the_message(
     assert dialog.message_label.text() == RUN_IS_SAVED
 
 
+@pytest.mark.real_child_process
 def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
-    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _hold_estimate(monkeypatch, bench)
     dialog.set_inputs(bench.inputs)
     _activate(dialog)
     dialog.notes_label.setFocus()
 
     _press_button(dialog.estimate_button)
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
     assert dialog.focusWidget() is dialog.message_label
     _press_button(dialog.cancel_button)
     assert dialog.focusWidget() is dialog.message_label
@@ -1365,6 +1491,7 @@ def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
     assert dialog.focusWidget() is dialog.message_label
     assert "The estimate was canceled." in dialog.message_label.text()
 
+    bench.let_go()
     _press_button(dialog.estimate_button)
     _end(qapp, dialog)
     assert dialog.focusWidget() is dialog.message_label
