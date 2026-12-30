@@ -13,7 +13,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
 from mrfoundry.geometry.model_readers import StlReader, SurfaceMeshReadResult
-from mrfoundry.geometry.shells import ParitySurface, ShellRole, find_shells
+from mrfoundry.geometry.shells import ShellRole, SingleShellInside, find_shells
 from mrfoundry.geometry.triangle_orientation import (
     RELATED_SHELL_MAJORITY,
     orient_triangles,
@@ -564,7 +564,7 @@ def test_a_shell_without_volume_does_not_hide_the_side_of_the_others() -> None:
     np.testing.assert_array_equal(signs[:12], 1)
     # It has the outside on both sides, whichever of them is taken.
     centers, index = with_sheet.triangles_m.mean(axis=1), np.arange(14)
-    inside = ParitySurface(with_sheet).has_inside_behind(centers, index, signs)
+    inside = SingleShellInside(with_sheet, signs)(centers, index)
     np.testing.assert_array_equal(inside, index < 12)
 
 
@@ -574,20 +574,31 @@ def test_edges_without_exactly_two_triangles_tell_no_side() -> None:
     assert outward_signs(_joined(BLOCK, SHARED_EDGE)) is None
 
 
-def test_the_parity_rule_tells_the_side_of_the_inside() -> None:
-    mesh = _joined(BLOCK, SUNK_RISER)
+def test_only_the_inside_of_a_single_shell_counts() -> None:
+    third = _box([0.05, 0.03, 0.03], [0.15, 0.05, 0.06])
+    mesh = _flipped(_joined(BLOCK, SUNK_RISER, third, VOID, merge=False), [3, 14, 27, 40])
     outward = outward_signs(mesh)
     assert outward is not None
-    centers = mesh.triangles_m.mean(axis=1)
-    index = np.arange(len(centers))
-    parity = ParitySurface(mesh)
-    found = parity.has_inside_behind(centers, index, outward)
-    # The sides of the riser inside the block have the empty overlap behind them.
-    sunk = (index >= 12) & (centers[:, 2] < 0.04) & (centers[:, 2] > 0.0)
-    assert not found[sunk].any()
-    assert found[:12][np.abs(centers[:12, 0] - 0.06) > 0.05].all()
-    np.testing.assert_array_equal(
-        parity.has_inside_behind(centers, index, -outward), parity(centers, index) & ~found
+    inside = SingleShellInside(mesh, outward)
+    points = np.array(
+        [
+            [0.0, 0.04, 0.02],  # the block alone
+            [0.03, 0.04, 0.005],  # a side of the riser in the block: the empty overlap
+            [0.03, 0.04, 0.08],  # the riser alone
+            [0.07, 0.03, 0.035],  # the third body in both others, which parity fills
+            [0.15, 0.04, 0.05],  # the third body alone
+            [0.02, 0.04, 0.02],  # the void
+        ]
     )
-    none = np.zeros((0, 3))
-    assert len(parity.has_inside_behind(none, np.zeros(0, dtype=np.int64), outward)) == 0
+    corners = mesh.triangles_m
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    axes = np.argmax(np.abs(normals), axis=1)
+    faces = []
+    for part, axis, point in zip((0, 1, 1, 2, 2, 3), (0, 0, 0, 1, 0, 0), points, strict=True):
+        rows = np.arange(12 * part, 12 * part + 12)
+        level = np.isclose(corners[rows, 0, axis], point[axis])
+        faces.append(rows[(axes[rows] == axis) & level][0])
+    found = inside(points, np.array(faces))
+    np.testing.assert_array_equal(found, [True, False, True, False, True, False])
+    assert not SingleShellInside(mesh, -outward)(points, np.array(faces))[[0, 2, 4]].any()
+    assert len(inside(np.zeros((0, 3)), np.zeros(0, dtype=np.int64))) == 0

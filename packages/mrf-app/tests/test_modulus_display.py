@@ -423,8 +423,9 @@ def test_the_orientation_warning_says_when_thin_sections_were_not_checked(
         assert absent not in panel.warnings_text()
     in_part = _translated(
         f"{start}Thin sections were only checked in part: a thin wall between an outer surface and "
-        "a void was not looked for, nor were small narrow places. Such parts can be missing from "
-        "the grid, and an estimated thinnest wall can be too large. Repair the orientation in CAD."
+        "a void, between two voids or inside a void was not looked for, nor were small narrow "
+        "places. Such parts can be missing from the grid, and an estimated thinnest wall can be "
+        "too large. Repair the orientation in CAD."
     )
     checked = warning.model_copy(update={"message": f"x; {THIN_SECTIONS_WITHOUT_VOIDS}: y"})
     panel.set_result(_shown(_record(warnings=[checked], thinnest_wall_source="estimated")))

@@ -741,48 +741,65 @@ class ParitySurface:
         _require_finite(points, "points")
         if len(points) == 0:
             return np.zeros(0, dtype=bool)
-        front, back = self._sides(points, face_index)
-        separates: NDArray[np.bool_] = front != back
+        front, back = _enclosures_beside(self._mesh, self._geometry, points, face_index)
+        separates: NDArray[np.bool_] = (front - back) % 2 != 0
         return separates
 
-    def has_inside_behind(
-        self,
-        points_m: NDArray[np.float64],
-        face_index: NDArray[np.int64],
-        outward: NDArray[np.int8],
-    ) -> NDArray[np.bool_]:
-        """Whether the inside lies on one side of each point only, and on the one given.
 
-        Args:
-            points_m: Points on the surface, shape ``(n, 3)``.
-            face_index: The triangle of each point.
-            outward: For every triangle, 1 where the inside is expected behind its normal and -1
-                where it is expected in front of it.
-        """
+class SingleShellInside:
+    """Which points on a surface have the inside of their own closed shell, and of no other, behind
+    them.
+
+    There the parity rule has the inside too, and nothing on the other side. Where shells overlap,
+    lie inside each other or touch, a point is left out: the parity rule does not fill an overlap of
+    two bodies, and one of three is thinner than each of them.
+
+    Args:
+        mesh: A closed surface mesh; its triangles need not be consistently oriented.
+        outward: 1 for every triangle whose normal, as listed, points out of its own shell, and -1
+            for the others.
+    """
+
+    def __init__(self, mesh: SurfaceMesh, outward: NDArray[np.int8]) -> None:
+        self._mesh = mesh
+        # Turned, so that every shell counts as one around the points inside it.
+        turned = outward[:, None] < 0
+        faces = np.where(turned, mesh.faces[:, ::-1], mesh.faces)
+        self._outward = outward
+        self._geometry = _ShellGeometry(mesh.vertices_m, faces, mesh.vertices_m[faces], 1.0)
+
+    def __call__(
+        self, points_m: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> NDArray[np.bool_]:
+        """One flag per point; the arguments and errors are those of :class:`MaterialBoundary`."""
         points = np.asarray(points_m, dtype=np.float64)
         _require_finite(points, "points")
         if len(points) == 0:
             return np.zeros(0, dtype=bool)
-        front, back = self._sides(points, face_index)
-        behind = outward[face_index] > 0
-        expected: NDArray[np.bool_] = (front != back) & (back == behind)
-        return expected
+        front, back = _enclosures_beside(self._mesh, self._geometry, points, face_index)
+        behind = self._outward[face_index] > 0
+        inner, outer = np.where(behind, back, front), np.where(behind, front, back)
+        single: NDArray[np.bool_] = (inner == 1) & (outer == 0)
+        return single
 
-    def _sides(
-        self, points: NDArray[np.float64], face_index: NDArray[np.int64]
-    ) -> tuple[NDArray[np.bool_], NDArray[np.bool_]]:
-        """Whether the inside lies just in front of the triangle of each point, and just behind."""
-        diagonal = self._mesh.diagonal_m
-        corners = self._geometry.triangles[face_index]
-        normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-        lengths = np.linalg.norm(normals, axis=1)
-        lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
-        off = self._mesh.contact_tolerance_m * normals / lengths[:, None]
-        front, back = (
-            _enclosures(points + side, self._geometry, diagonal, keep_columns=True) % 2 != 0
-            for side in (off, -off)
-        )
-        return front, back
+
+def _enclosures_beside(
+    mesh: SurfaceMesh,
+    geometry: _ShellGeometry,
+    points: NDArray[np.float64],
+    face_index: NDArray[np.int64],
+) -> tuple[NDArray[np.int64], NDArray[np.int64]]:
+    """:func:`_enclosures` just in front of the triangle of each point, and just behind it."""
+    corners = mesh.triangles_m[face_index]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    lengths = np.linalg.norm(normals, axis=1)
+    lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
+    off = mesh.contact_tolerance_m * normals / lengths[:, None]
+    front, back = (
+        _enclosures(points + side, geometry, mesh.diagonal_m, keep_columns=True)
+        for side in (off, -off)
+    )
+    return front, back
 
 
 def on_material_boundary(

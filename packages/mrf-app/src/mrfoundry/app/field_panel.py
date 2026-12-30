@@ -1393,9 +1393,9 @@ class FieldPanel(QDockWidget):
                 "mesh are not consistently oriented, so the volume of the model is not known. "
                 "Where bodies overlap, the voxel grid is empty, whatever its spacing. Thin "
                 "sections were only checked in part: a thin wall between an outer surface and a "
-                "void was not looked for, nor were small narrow places. Such parts can be missing "
-                "from the grid, and an estimated thinnest wall can be too large. Repair the "
-                "orientation in CAD."
+                "void, between two voids or inside a void was not looked for, nor were small "
+                "narrow places. Such parts can be missing from the grid, and an estimated thinnest "
+                "wall can be too large. Repair the orientation in CAD."
             )
         if (
             warning.quantity == SURFACE_ORIENTATION_QUANTITY

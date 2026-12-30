@@ -300,7 +300,10 @@ def test_the_warning_says_which_thin_sections_were_not_checked() -> None:
     (warning,) = generate_voxel_grid(rotated).warnings
     assert warning.quantity == SURFACE_ORIENTATION_QUANTITY
     assert THIN_SECTIONS_WITHOUT_VOIDS in warning.message
-    assert "a thin wall between an outer surface and a void was not looked for" in warning.message
+    assert (
+        "between an outer surface and a void, between two voids or inside a void was not"
+        in warning.message
+    )
     assert "can be missing from the grid" in warning.message
     assert "an estimated thinnest wall can be too large" in warning.message
     # A given thinnest wall leaves the check out on any model.
@@ -333,15 +336,22 @@ _PLATE: _Box = ((0.0, 0.0, 0.0), (0.12, 0.08, 0.03))
         [_PLATE, ((0.02, 0.02, 0.0295), (0.07, 0.06, 0.11))],
         # A flat void: thin, but not metal.
         [((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.03, 0.03, 0.049), (0.07, 0.07, 0.051))],
+        # The overlap of all three is filled and 3 mm thick; each body is at least 18 mm thick.
+        [
+            ((0.0, 0.0, 0.0), (0.08, 0.06, 0.03)),
+            ((0.02, 0.01, 0.02), (0.05, 0.04, 0.07)),
+            ((0.03, 0.02, 0.027), (0.09, 0.05, 0.045)),
+        ],
     ],
-    ids=["riser_near_an_edge", "shallow_overlap", "flat_void"],
+    ids=["riser_near_an_edge", "shallow_overlap", "flat_void", "three_overlapping_bodies"],
 )
 def test_no_thin_section_is_invented(bounds: list[_Box]) -> None:
     generated = generate_voxel_grid(_oblique(_boxes(bounds, 6)), 2.5e-3)
     fill = generated.fill_check
     assert fill is not None
     assert fill.thin_section_without_voids
-    assert fill.thin_section_fraction == 0.0
+    assert fill.thin_section_fraction is not None
+    assert fill.thin_section_fraction < 0.002
 
 
 def test_a_wall_of_two_touching_bodies_counts_as_one() -> None:

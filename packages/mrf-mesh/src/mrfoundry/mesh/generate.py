@@ -276,6 +276,7 @@ from mrfoundry.geometry.shells import (
     ParitySurface,
     ShellRole,
     ShellStructure,
+    SingleShellInside,
     find_shells,
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -861,18 +862,14 @@ def _narrow_limit_m(estimate: WallEstimate) -> float:
     return estimate.thickness_m - WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
 
 
-def _shell_sides(surface_mesh: SurfaceMesh, parity: ParitySurface) -> ShellSides | None:
+def _shell_sides(surface_mesh: SurfaceMesh) -> ShellSides | None:
     """The inside of the shells of a mesh that is not consistently oriented; ``None`` where its
     edges do not tell it."""
     outward = outward_signs(surface_mesh)
     if outward is None:
         return None
-
-    def has_inside(points: NDArray[np.float64], index: NDArray[np.int64]) -> NDArray[np.bool_]:
-        return parity.has_inside_behind(points, index, outward)
-
     inward = -outward[:, None] * _unit_normals(surface_mesh.triangles_m)
-    return ShellSides(inward, has_inside)
+    return ShellSides(inward, SingleShellInside(surface_mesh, outward))
 
 
 @dataclass(frozen=True)
@@ -948,9 +945,8 @@ class _FillSource:
         has_material: BoundaryTest | None = None
         shell_sides: ShellSides | None = None
         if weights is None:
-            parity = ParitySurface(surface_mesh)
-            on_boundary = parity
-            shell_sides = _shell_sides(surface_mesh, parity)
+            on_boundary = ParitySurface(surface_mesh)
+            shell_sides = _shell_sides(surface_mesh)
         else:
             crossed = crossed_shells(surface_mesh, structure)
             if len(structure.shells) > 1 or crossed.any():

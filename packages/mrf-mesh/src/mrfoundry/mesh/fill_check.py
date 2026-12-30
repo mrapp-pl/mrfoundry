@@ -62,12 +62,13 @@ was filled from:
 
 **Unknown orientation.** Where the triangles are not consistently oriented, their directions do not
 tell the material side. Every closed shell has an inside all the same, so the thin-section measure
-takes that side (:class:`ShellSides`, issue #2660), and only the points where the parity rule, which
-fills the grid, has the inside there and not on the other side. It finds a thin fin that is a body
-of its own or part of one. It leaves the faces of a void out, whose shell encloses no material, so
-it does not see a thin wall between an outer surface and a void, and the warning says so. Taking the
-side from the parity rule alone instead invents walls: the rule leaves the overlap of two bodies
-empty, and what remains beside it can be thin.
+takes that side (:class:`ShellSides`, issue #2660), and only the points where that shell is the
+only one around the material. It finds a thin fin that is a body of its own or part of one. It
+leaves out the faces of a void, whose shell encloses no material, and a body inside a void. So it
+does not see a thin wall between an outer surface and a void, between two voids or inside a void,
+and the warning says so. Taking the side from the parity rule alone instead invents walls: the rule
+leaves the overlap of two bodies empty and fills that of three, and both what remains beside the
+first and the second can be thinner than each body.
 
 The surface is sampled deterministically: points spread over the triangles in proportion to
 their area (systematic sampling of the cumulative area) with barycentric coordinates from
@@ -280,8 +281,8 @@ class FillCheck:
         thin_section_skipped: Whether the caller asked for the thin-section measure but it was
             not taken, because the material side of the triangles is not known.
         thin_section_without_voids: Whether that measure leaves out the faces of voids (module
-            docstring, "Unknown orientation"), so that walls between an outer surface and a void
-            are not in it.
+            docstring, "Unknown orientation"), so that walls beside and inside a void are not in
+            it.
     """
 
     voxel_volume_m3: float
@@ -465,7 +466,7 @@ class ShellSides:
 
     Attributes:
         inward_normals: Unit normal of every triangle, pointing into its own shell.
-        has_inside: Which surface points have the inside of the grid's fill rule on that side only.
+        has_inside: Which surface points have the inside of that shell, and of no other, there.
     """
 
     inward_normals: NDArray[np.float64]
@@ -1333,9 +1334,10 @@ def fill_check_warnings(check: FillCheck, *, finer_possible: bool = True) -> lis
             )
         elif check.thin_section_without_voids:
             thin_text = (
-                f"{THIN_SECTIONS_WITHOUT_VOIDS}: a thin wall between an outer surface and a void "
-                "was not looked for, nor were small narrow places, so such parts can be missing "
-                "from the grid and an estimated thinnest wall can be too large; "
+                f"{THIN_SECTIONS_WITHOUT_VOIDS}: a thin wall between an outer surface and a "
+                "void, between two voids or inside a void was not looked for, nor were small "
+                "narrow places, so such parts can be missing from the grid and an estimated "
+                "thinnest wall can be too large; "
             )
         warnings.append(
             RuleWarning(
