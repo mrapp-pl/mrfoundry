@@ -71,6 +71,8 @@ from typing import Final
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.sparse import coo_array
+from scipy.sparse.csgraph import connected_components
 
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -134,6 +136,10 @@ the plane the mark stands on. A numerical parameter."""
 _FOOT_SHARE: Final = 0.05
 """A start beside a foot lies this share of the triangle's height off the edge. The ball there is
 free when the pin or rib is about half as tall as wide. A numerical parameter."""
+
+_LEAST_FOOT_SHARE: Final = 1e-3
+"""The least such share, where the triangle is narrow, and then the least distance from its corners
+as a share of the edge. A numerical parameter."""
 
 _FIRST_BATCH: Final = 2048
 _BATCH_GROWTH: Final = 8
@@ -352,7 +358,7 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
     # The mean encloses half the angle between the two normals with each of them.
     widest = np.arccos(np.minimum(0.5 * length[into], 1.0)) - _EDGE_MARGIN
     a, b = vertices[edge[:, 0]], vertices[edge[:, 1]]
-    row, along = _samples(_sample_count(b - a, limit_m))
+    row, along = _samples(_sample_count(np.linalg.norm(b - a, axis=1), limit_m))
     points.append(a[row] + along[:, None] * (b - a)[row])
     inward.append(mean[row])
     index.append(used[owner_of[row]])
@@ -403,21 +409,26 @@ def _foot_starts(
     height = _dot(vertices[two[1]] - vertices[edge[:, 0]], normals[one[0]])
     foot = (_dot(normals[one[0]], normals[two[0]]) < _OPPOSITE_COSINE) & (height < 0.0)
     a, way = vertices[edge[foot, 0]], vertices[edge[foot, 1]] - vertices[edge[foot, 0]]
-    # An odd number has the middle of the edge: a square pin is narrow only there.
-    row, along = _samples(_sample_count(way, limit_m) | 1)
+    sides = normals[one[0][foot]], normals[two[0][foot]]
+    row, along = _on_straight_edges(edge[foot], a, way, sides, limit_m)
     points, side, reach = [], [], []
     for owner, corner in (one, two):
         up = vertices[corner[foot]] - a
         across = _dot(up, way) / _dot(way, way)
         up -= across[:, None] * way
         # Not beyond the other two edges: a start outside its triangle lies in the air or the metal.
-        least = (_FOOT_SHARE * across)[row]
-        inside = np.clip(along, least, least + 1.0 - _FOOT_SHARE)
-        points.append(a[row] + inside[:, None] * way[row] + _FOOT_SHARE * up[row])
+        across = across[row]
+        least = np.maximum(across, 1.0 - across) * _LEAST_FOOT_SHARE
+        inside = np.clip(along, least, 1.0 - least)
+        share = np.minimum(
+            np.minimum(inside / np.maximum(across, inside), _FOOT_SHARE),
+            (1.0 - inside) / np.maximum(1.0 - across, 1.0 - inside),
+        )
+        points.append(a[row] + inside[:, None] * way[row] + share[:, None] * up[row])
         side.append(owner[foot][row])
         size = np.linalg.norm(up, axis=1)
         least_height = LEAST_HEIGHT_VOXELS * np.linalg.norm(up * np.array(spacing_m), axis=1) / size
-        reach.append((np.maximum(least_height / size - _FOOT_SHARE, 0.0)[:, None] * up)[row])
+        reach.append(np.maximum((least_height / size)[row] - share, 0.0)[:, None] * up[row])
     of_side = np.concatenate(side)
     count = len(of_side)
     return _Starts(
@@ -428,6 +439,57 @@ def _foot_starts(
         np.zeros(count),
         np.concatenate(reach),
     )
+
+
+def _on_straight_edges(
+    edge: NDArray[np.int64],
+    a: NDArray[np.float64],
+    way: NDArray[np.float64],
+    sides: tuple[NDArray[np.float64], NDArray[np.float64]],
+    limit_m: float,
+) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+    """Samples of the whole straight edges between two planes, however the mesh divides them: the
+    piece of each, and how far along the piece it lies (0 to 1).
+
+    An odd number has the middle of the whole edge: a square pin is narrow only there.
+    """
+    count = len(edge)
+    length = np.linalg.norm(way, axis=1)
+    unit = way / length[:, None]
+    piece = np.tile(np.arange(count), 2)
+    order = np.argsort(edge.T.ravel(), kind="stable")
+    vertex, piece = edge.T.ravel()[order], piece[order]
+    pairs = [np.zeros((0, 2), dtype=np.int64)]
+    for step in range(1, len(vertex)):
+        same = np.flatnonzero(vertex[step:] == vertex[:-step])
+        if len(same) == 0:
+            break
+        p, q = piece[same], piece[same + step]
+        (n1, n2), flat = sides, _FLAT_COSINE
+        straight = np.abs(_dot(unit[p], unit[q])) >= flat
+        straight &= ((_dot(n1[p], n1[q]) >= flat) & (_dot(n2[p], n2[q]) >= flat)) | (
+            (_dot(n1[p], n2[q]) >= flat) & (_dot(n2[p], n1[q]) >= flat)
+        )
+        pairs.append(np.stack([p[straight], q[straight]], axis=1))
+    p, q = np.concatenate(pairs).T
+    joined = coo_array((np.ones(len(p)), (p, q)), shape=(count, count))
+    wholes, whole = connected_components(joined, directed=False)
+    _, first = np.unique(whole, return_index=True)
+    # The wholes one after another on a line, and on it the pieces and the samples.
+    direction = unit[first][whole]
+    ahead = _dot(way, direction) > 0.0
+    begin = _dot(np.where(ahead[:, None], a, a + way) - a[first][whole], direction)
+    least = np.full(wholes, np.inf)
+    np.minimum.at(least, whole, begin)
+    whole_m = np.bincount(whole, length, wholes)
+    offset = np.cumsum(whole_m) - whole_m
+    begin += offset[whole] - least[whole]
+    order = np.argsort(begin, kind="stable")
+    of_whole, share = _samples(_sample_count(whole_m, limit_m) | 1)
+    place = offset[of_whole] + share * whole_m[of_whole]
+    row = order[np.maximum(np.searchsorted(begin[order], place, side="right") - 1, 0)]
+    along = np.clip((place - begin[row]) / length[row], 0.0, 1.0)
+    return row, np.where(ahead[row], along, 1.0 - along)
 
 
 def _shared_edges(
@@ -450,8 +512,8 @@ def _shared_edges(
     return ends[pair], first, second
 
 
-def _sample_count(way: NDArray[np.float64], limit_m: float) -> NDArray[np.int64]:
-    count = np.ceil(np.linalg.norm(way, axis=1) / limit_m * _SAMPLES_PER_LIMIT)
+def _sample_count(length_m: NDArray[np.float64], limit_m: float) -> NDArray[np.int64]:
+    count = np.ceil(length_m / limit_m * _SAMPLES_PER_LIMIT)
     return np.clip(count, 1, _MAX_EDGE_SAMPLES).astype(np.int64)
 
 

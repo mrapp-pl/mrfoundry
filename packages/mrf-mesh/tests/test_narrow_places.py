@@ -274,6 +274,40 @@ def test_a_square_pin_lower_than_wide_is_found_at_its_foot(
     assert place.thickness_m == pytest.approx(0.01, rel=1e-6)
 
 
+@pytest.mark.parametrize("cuts", [(0.4,), (0.2,), (0.03,), (0.1, 0.45, 0.6)])
+@pytest.mark.parametrize("pose", POSES)
+def test_a_low_square_pin_is_found_however_the_mesh_divides_its_foot(
+    pose: tuple[float, float, float], cuts: tuple[float, ...]
+) -> None:
+    mesh = on_a_block(0.01, 0.007)
+    vertices, faces = mesh.vertices_m.tolist(), mesh.faces.tolist()
+    low, high = 0.055, 0.065
+    foot = {
+        i
+        for i, (x, y, z) in enumerate(vertices)
+        if z == 0.05 and all(low - 1e-9 < one < high + 1e-9 for one in (x, y))
+    }
+    assert len(foot) == 4
+    for x_or_y, at in itertools.product((0, 1), (low, high)):
+        ends = [i for i in foot if vertices[i][x_or_y] == pytest.approx(at)]
+        a, b = sorted(ends, key=lambda i: vertices[i][1 - x_or_y])
+        start, way = np.array(vertices[a]), np.array(vertices[b]) - np.array(vertices[a])
+        new = range(len(vertices), len(vertices) + len(cuts))
+        vertices += [(start + cut * way).tolist() for cut in cuts]
+        for face in [f for f in faces if a in f and b in f]:
+            faces.remove(face)
+            (c,) = set(face) - {a, b}
+            chain = [a, *new, b]
+            forward = face[(face.index(a) + 1) % 3] == b
+            faces += [[p, q, c] if forward else [q, p, c] for p, q in itertools.pairwise(chain)]
+    turn = trimesh.transformations.euler_matrix(*pose)  # type: ignore[no-untyped-call]
+    divided = SurfaceMesh.from_arrays(np.array(vertices) @ turn[:3, :3].T, np.array(faces))
+    assert divided.is_watertight
+    place = low_place_in(divided, 0.028, (0.002, 0.002, 0.002))
+    assert place is not None
+    assert place.thickness_m == pytest.approx(0.01, rel=1e-6)
+
+
 def test_every_start_beside_a_foot_lies_on_its_triangle() -> None:
     # A void with slanted faces: the corners of its triangles do not lie above the edges opposite.
     void = trimesh.creation.box((0.02, 0.02, 0.02))
