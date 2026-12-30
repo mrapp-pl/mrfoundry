@@ -724,9 +724,10 @@ Describes the imported file, one item per line:
   bodies with small gaps, and more easily when the triangles are long and thin.
   The same text is shown for a model of more than one closed surface when the import warnings report
   an inconsistent orientation or inverted normals and no overlap, because the search needs correct
-  normals. The area is still shown when the bodies are clearly apart, that is, when the bounding
-  boxes of no two bodies touch or overlap. A single hollow body that is completely inside out keeps its area, and so does a single
-  body with a flat sheet beside it that has consistent orientation.
+  normals. The area is still shown when the bodies are clearly apart, that is, when none of them is
+  hollow and the bounding boxes of no two bodies touch or overlap. A single hollow body that is
+  completely inside out keeps its area, and so does a single body with a flat sheet beside it that
+  has consistent orientation.
 - "Volume: \<volume> cm³": the enclosed volume, in cubic centimeters. It reads "Volume: not
   available (the surface is not watertight)" for an open surface, and "Volume: not available
   (see the import warnings)" when the volume would be wrong, for example after an inconsistent

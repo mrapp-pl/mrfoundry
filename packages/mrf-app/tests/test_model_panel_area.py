@@ -410,6 +410,10 @@ _SHEET_BESIDE_THE_BLOCK = trimesh.Trimesh(
     [(200, 20, 40), (220, 20, 40), (200, 40, 40)], [(0, 1, 2), (0, 2, 1)], process=False
 )
 
+_SHEET_BESIDE_THE_WEDGE = trimesh.Trimesh(
+    [(95, 55, 20), (115, 55, 20), (95, 75, 20)], [(0, 1, 2), (0, 2, 1)], process=False
+)
+
 
 def _with_wrong_normals(
     tmp_path: Path, parts: tuple[Any, ...], turned: slice, code: ImportWarningCode
@@ -480,6 +484,19 @@ def _with_wrong_normals(
             slice(12),
             ImportWarningCode.INVERTED,
             id="two of three touch, block inside out",
+        ),
+        # The void reaches the outside of its body, so 4 cm2 of each lie on each other.
+        pytest.param(
+            (_RISER_BESIDE, _BLOCK, _void((40, 20, 20), (20, 40, 20))),
+            slice(12),
+            ImportWarningCode.INVERTED,
+            id="void at the wall of a block, separate riser inside out",
+        ),
+        pytest.param(
+            (_RISER_BESIDE, _BLOCK, _VOID_IN_THE_BLOCK),
+            slice(12),
+            ImportWarningCode.INVERTED,
+            id="hollow block, separate riser inside out",
         ),
     ],
 )
@@ -558,13 +575,14 @@ def test_a_single_body_with_wrong_normals_keeps_the_area(
             "616",
             id="both inside out",
         ),
-        # The void of a consistently oriented body is no second body: 40 cm2 more.
+        # 264 cm2 of the riser, 2 * 48 + (12 + 8 + 14.42) * 4 = 233.7 cm2 of the wedge, and 4 cm2 of
+        # both sides of the flat sheet, which is no body and may lie in the box of one.
         pytest.param(
-            (_RISER_BESIDE, _BLOCK, _VOID_IN_THE_BLOCK),
+            (_RISER_BESIDE, _WEDGE, _SHEET_BESIDE_THE_WEDGE),
             slice(12),
             ImportWarningCode.INVERTED,
-            "656",
-            id="riser inside out beside a hollow block",
+            "501.7",
+            id="flat sheet in the box of a wedge",
         ),
     ],
 )

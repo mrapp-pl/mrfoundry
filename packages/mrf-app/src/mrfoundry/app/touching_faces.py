@@ -403,7 +403,8 @@ def contacts_cannot_be_checked(result: ImportResult) -> bool:
     ``INCONSISTENT_WINDING`` and ``INVERTED``), and after the first of them the import has not
     looked for overlaps either. So the area may count faces inside the metal, unless the bodies
     are clearly apart (:func:`_bodies_may_meet`). The area of a single body does not depend on
-    the orientation of its triangles.
+    the orientation of its triangles. Whether one body runs through itself is not known after
+    ``INCONSISTENT_WINDING`` either, for a single body as for several.
     """
     codes = {w.code for w in result.warnings}
     if codes.isdisjoint({ImportWarningCode.INCONSISTENT_WINDING, ImportWarningCode.INVERTED}):
@@ -420,36 +421,40 @@ _may_meet: weakref.WeakKeyDictionary[SurfaceMesh, bool] = weakref.WeakKeyDiction
 
 
 def _bodies_may_meet(mesh: SurfaceMesh) -> bool:
-    """Whether the bounding boxes of two bodies of a closed surface overlap or nearly touch.
+    """Whether a surface of several bodies has two closed shells whose bounding boxes nearly meet.
 
-    Bodies whose boxes are apart by more than the contact tolerance along one axis cannot touch or
-    overlap, whatever their normals. Boxes that are not say nothing: the bodies may be apart.
+    Shells whose boxes are apart by more than the contact tolerance along one axis cannot touch or
+    overlap, whatever their normals. Boxes that are not say nothing: the shells may be apart.
 
     A body with voids is a single body, but only consistently oriented shells tell a void from a
-    body: in any other surface every closed shell counts as a body, so a hollow one has a box
-    inside another. A flat shell of a consistently oriented surface is no body: it encloses nothing
-    (as in :func:`mrfoundry.geometry.separate_bodies.metal_bodies`), and the import names it as
-    overlapping when its faces lie on or in the metal.
+    body: in any other surface every closed shell counts as a body. Beside another body the voids
+    are compared too, because a void can touch the outside of its body or another void. The box of
+    a void meets that of its body, so the answer is then always yes. A flat shell of a consistently
+    oriented surface is no body: it encloses nothing (as in
+    :func:`mrfoundry.geometry.separate_bodies.metal_bodies`), and the import names it as overlapping
+    when its faces lie on or in the metal.
     """
     from mrfoundry.geometry.shells import ShellRole, find_shells
 
     structure = find_shells(mesh)
-    bodies = [shell for shell in structure.shells if shell.role is ShellRole.BODY]
-    if len(bodies) < 2:
+    shells = structure.shells
+    if sum(shell.role is ShellRole.BODY for shell in shells) < 2:
         return False
     corners = mesh.triangles_m
     tolerance_m = mesh.contact_tolerance_m
     if structure.oriented:
         a, b, c = np.moveaxis(corners, 1, 0)
         triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
-        bodies = [
+        shells = tuple(
             shell
-            for shell in bodies
+            for shell in shells
             if abs(shell.volume_m3) > tolerance_m * float(triangle_m2[shell.face_indices].sum())
-        ]
-    low = np.array([corners[shell.face_indices].min(axis=(0, 1)) for shell in bodies])
-    high = np.array([corners[shell.face_indices].max(axis=(0, 1)) for shell in bodies])
-    for k in range(len(bodies) - 1):
+        )
+        if sum(shell.role is ShellRole.BODY for shell in shells) < 2:
+            return False
+    low = np.array([corners[shell.face_indices].min(axis=(0, 1)) for shell in shells])
+    high = np.array([corners[shell.face_indices].max(axis=(0, 1)) for shell in shells])
+    for k in range(len(shells) - 1):
         gap_m = np.maximum(low[k + 1 :] - high[k], low[k] - high[k + 1 :]).max(axis=1)
         if np.any(gap_m <= tolerance_m):
             return True
