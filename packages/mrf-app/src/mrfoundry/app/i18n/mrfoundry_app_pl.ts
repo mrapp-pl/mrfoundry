@@ -5473,6 +5473,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Plik wyników zająłby do {size} MB, a największy dozwolony ma {limit} MB. Podaj w pliku danych mniej wartości output_times_s lub termopar, krótszy end_time_s albo większy spacing_m.</translation>
     </message>
     <message>
+        <source>There is not enough free disk space in the folder for temporary files, {folder}. Free some space on its disk, then try again.</source>
+        <translation>W folderze plików tymczasowych {folder} jest za mało wolnego miejsca. Zwolnij miejsce na dysku z tym folderem i spróbuj ponownie.</translation>
+    </message>
+    <message>
         <source>There is not enough free disk space for the results file.</source>
         <translation>Na dysku jest za mało wolnego miejsca na plik wyników.</translation>
     </message>
