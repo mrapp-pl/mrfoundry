@@ -11,10 +11,10 @@ because it sees the same change on both sides. The result has to be the same.
 | Step | Branch | Head | Conflicts | Version to raise in this PR |
 |---|---|---|---|---|
 | 1 | #2673 `fix/thin-slits-as-contact` | 6b659b5d | none | `MODULUS_METHOD_VERSION` 18 to **19** (not done yet) |
-| 2 | #3046 `fix/interface-area-with-contact-gaps` | d61aab8e | none | none |
+| 2 | #3046 `fix/interface-area-with-contact-gaps` | d61aab8e, later d71df584 | none, later 2 files | `FEEDING_METHOD_VERSION` 5 to **6** (done in d71df584) |
 | 3 | #1070 `fix/volume-of-overlapping-bodies` | b2770090 | 2 files | `MODULUS_METHOD_VERSION` to **20** (not done yet) |
 | 4 | #2528 `feat/far-surface-to-nearest-region` | 0967c14d | 9 files | `MODULUS_METHOD_VERSION` to **21** (not done yet) |
-| 5 | #3204 `feat/one-warning-per-thin-neck` | 57054551 | none | `FEEDING_METHOD_VERSION` 5 to 6 (done) |
+| 5 | #3204 `feat/one-warning-per-thin-neck` | 57054551 | none | `FEEDING_METHOD_VERSION` to **7** (the branch says 6, **git shows no conflict**) |
 | 6 | `feat/variant-c-with-m0` | 4751a052 | 2 test files | `ANALYSIS_VERSION` 6 to 7, `GENERATOR_VERSION` 24 to 26 (done; 25 is not used) |
 | 7 | `feat/gap-between-bodies-asks-for-no-finer-grid` | 2f660b4e | none | `GENERATOR_VERSION` to 27 (done) |
 | 8 | `feat/true-metal-in-surface-cells` | a6cd0f38 | 5 files | `SOLVER_VERSION` 4 to 6 (done: two steps, #2408 and the longer time steps) |
@@ -24,6 +24,15 @@ docstring of `MODULUS_METHOD_VERSION` and the number in
 `packages/mrf-analysis/tests/test_modulus_internal_surface.py` (`test_the_internal_area_is_recorded`).
 
 ## What to do in each step
+
+**Step 2 (#3046), head d71df584.** It came after the rehearsal: the warnings about feeding across a gap now say
+when the modulus takes that gap for contact. It was merged onto the end state; the solutions are in
+`step-2-later.diff`, all of them "keep both".
+
+- With `main` (#3210): `near_bodies.py` and `generate.py`. `near_bodies_warning` gets both new parameters,
+  `gap_spacing_possible` and `contact_gap_m`.
+- With step 4 (#2528): the imports of `test_feeding_zone_panel.py`.
+- #3204 has to raise `FEEDING_METHOD_VERSION` to 7. Both branches write 6, so git merges them silently.
 
 **Step 3 (#1070).** `closed_gaps.py`, module docstring: the paragraph about the recorded error of a STEP import
 (#2673) and the new accuracy figures (#1070) both stay. `feeding_zone_rows.py`: one import with all four names.

@@ -1,0 +1,120 @@
+diff --git a/packages/mrf-app/tests/test_feeding_zone_panel.py b/packages/mrf-app/tests/test_feeding_zone_panel.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-app/tests/test_feeding_zone_panel.py
+index 13bfb395b..0b208f582 100644
+--- a/packages/mrf-app/tests/test_feeding_zone_panel.py
++++ b/packages/mrf-app/tests/test_feeding_zone_panel.py
+@@ -29,17 +29,13 @@ from mrfoundry.core.validity import RuleWarning, WarningCode
+ from mrfoundry.geometry import SurfaceMesh, t0
+ from mrfoundry.mesh import VolumeFallback, VolumeMethod
+ from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
+-<<<<<<< 58628d1c7 (Merge remote-tracking branch 'origin/main' into wip/merge-rehearsal-2)
++from mrfoundry.project import ProvenanceStep
+ from mrfoundry.workflow import (
+     STAGE_HOT_SPOTS,
+     STAGE_ZONE_MODULI,
+     analyze_casting_model,
+     analyze_hot_spots,
+ )
+-=======
+-from mrfoundry.project import ProvenanceStep
+-from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
+->>>>>>> d71df5842 (fix(mesh,analysis,app): keep the note on contact gaps to the modulus (#3046))
+ from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
+ 
+ if TYPE_CHECKING:
+diff --git a/packages/mrf-mesh/src/mrfoundry/mesh/generate.py b/packages/mrf-mesh/src/mrfoundry/mesh/generate.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-mesh/src/mrfoundry/mesh/generate.py
+index 66e49df7b..1bd4b0544 100644
+--- a/packages/mrf-mesh/src/mrfoundry/mesh/generate.py
++++ b/packages/mrf-mesh/src/mrfoundry/mesh/generate.py
+@@ -1902,7 +1902,6 @@ def generate_voxel_grid(
+         near,
+         grid.spacing_m,
+         finer_possible=finer_possible,
+-<<<<<<< 58628d1c7 (Merge remote-tracking branch 'origin/main' into wip/merge-rehearsal-2)
+         gap_spacing_possible=not near
+         or not gap_spacing_exceeds_limit(
+             narrowest_gap_mm(near),
+@@ -1911,9 +1910,7 @@ def generate_voxel_grid(
+             padding_voxels=padding_voxels,
+             max_cells=max_cells,
+         ),
+-=======
+         contact_gap_m=contact_gap_m(surface_mesh),
+->>>>>>> d71df5842 (fix(mesh,analysis,app): keep the note on contact gaps to the modulus (#3046))
+     )
+     if near_warning is not None:
+         warnings.append(near_warning)
+diff --git a/packages/mrf-mesh/src/mrfoundry/mesh/near_bodies.py b/packages/mrf-mesh/src/mrfoundry/mesh/near_bodies.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-mesh/src/mrfoundry/mesh/near_bodies.py
+index 0ad860d8c..5c398fd67 100644
+--- a/packages/mrf-mesh/src/mrfoundry/mesh/near_bodies.py
++++ b/packages/mrf-mesh/src/mrfoundry/mesh/near_bodies.py
+@@ -111,13 +111,10 @@ __all__ = [
+     "NearBodies",
+     "NearBodiesText",
+     "closed_gap_share_within_bodies",
+-<<<<<<< 58628d1c7 (Merge remote-tracking branch 'origin/main' into wip/merge-rehearsal-2)
+-    "gap_spacing_exceeds_limit",
+-    "narrowest_gap_mm",
+-=======
+     "contact_note",
+     "counts_as_contact",
+->>>>>>> d71df5842 (fix(mesh,analysis,app): keep the note on contact gaps to the modulus (#3046))
++    "gap_spacing_exceeds_limit",
++    "narrowest_gap_mm",
+     "near_bodies",
+     "near_bodies_warning",
+     "nearest_bodies",
+@@ -713,7 +710,6 @@ def _state(pair: NearBodies) -> str:
+     return _JOINED if pair.joined else _KEPT_APART
+ 
+ 
+-<<<<<<< 58628d1c7 (Merge remote-tracking branch 'origin/main' into wip/merge-rehearsal-2)
+ def gap_spacing_exceeds_limit(
+     gap_mm: str,
+     bounds_m: NDArray[np.float64],
+@@ -755,7 +751,8 @@ def narrowest_gap_mm(pairs: tuple[NearBodies, ...]) -> str:
+ 
+ def _gap_mm(gap_m: float) -> str:
+     return format_significant(m_to_mm(gap_m), _GAP_DIGITS)
+-=======
++
++
+ def counts_as_contact(gap_m: float, contact_gap_m: float) -> bool:
+     """Whether a gap between two bodies can count as contact in the modulus.
+ 
+@@ -774,7 +771,6 @@ def contact_note(contact_gap_m: float) -> str:
+         "modulus takes it for contact: its surface does not count as cooling surface, but no metal "
+         "flows across it"
+     )
+->>>>>>> d71df5842 (fix(mesh,analysis,app): keep the note on contact gaps to the modulus (#3046))
+ 
+ 
+ def near_bodies_warning(
+@@ -782,23 +778,16 @@ def near_bodies_warning(
+     spacing_m: tuple[float, float, float],
+     *,
+     finer_possible: bool = True,
+-<<<<<<< 58628d1c7 (Merge remote-tracking branch 'origin/main' into wip/merge-rehearsal-2)
+     gap_spacing_possible: bool = True,
+-=======
+     contact_gap_m: float = 0.0,
+->>>>>>> d71df5842 (fix(mesh,analysis,app): keep the note on contact gaps to the modulus (#3046))
+ ) -> RuleWarning | None:
+     """The one warning about all pairs, the narrowest gap first; ``None`` without a pair.
+ 
+     With ``finer_possible=False`` the cell limit set the grid: the warning then says so instead of
+-<<<<<<< 58628d1c7 (Merge remote-tracking branch 'origin/main' into wip/merge-rehearsal-2)
+     the advice to give a finer spacing. With ``gap_spacing_possible=False`` a finer grid is
+     possible, but not one with voxel edges smaller than the narrowest gap
+-    (:func:`gap_spacing_exceeds_limit`).
+-=======
+-    the advice to give a finer spacing. ``contact_gap_m`` is the width up to which the modulus takes
+-    a gap for contact, 0 when it takes none (:func:`counts_as_contact`).
+->>>>>>> d71df5842 (fix(mesh,analysis,app): keep the note on contact gaps to the modulus (#3046))
++    (:func:`gap_spacing_exceeds_limit`). ``contact_gap_m`` is the width up to which the modulus
++    takes a gap for contact, 0 when it takes none (:func:`counts_as_contact`).
+     """
+     if not pairs:
+         return None
