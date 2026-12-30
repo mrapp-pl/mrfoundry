@@ -486,6 +486,10 @@ and `mrf hot-spots` give next to each neck radius how much smaller or larger the
 say so when the grid cannot tell a neck from two parts that do not touch. For a neck on a feeding
 route neither is more than half a voxel diagonal, and a finer grid lowers this limit.
 
+Both also give every compared neck on the two grids, with its radius at `h` and `h / 2`, the change and
+the largest change that the grids explain, whatever the result of the check: the app in a table, and
+`mrf hot-spots` in the `neck match:` lines, which add the true radii that each grid allows.
+
 Two grids can agree and both be wrong: a hot spot that neither grid resolves, for example a junction
 of walls next to a thicker section, is missing on both. When the comparison finds no difference but
 the finer grid (h/2) has a warning, the app therefore says "Result: no difference found, but not
@@ -686,12 +690,18 @@ opens at the bottom of the window. It shows:
   are counted in whole voxels (see the warnings)." says [how they were taken](#how-the-volume-is-taken);
   before any run: "No hot spots yet. Use Analysis > Find hot spots.";
 - the check box "Show markers in the 3D view" (on by default);
-- the zone table, with the columns Zone, "Hot spot x; y; z (mm)", "r (mm)", "Prominence (mm)",
+- the zone table, with the columns Zone, "Hot spot x; y; z (mm)", "r (mm)", "Larger by up to (mm)"
+  (how much larger than `r` the true radius can be because of the voxel grid), "Prominence (mm)",
   "V (cm³)", "M (mm)", "Cooling surface (cm²)", "Contact area (cm²)", "k = r/M" and "Warnings"
   (the number of warnings of the zone). The columns are those of
   [How to read the table](#how-to-read-the-table); a value that does not exist is an em dash.
-  The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Wysokość maksimum (mm)",
-  "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia;
+  The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Większy o najwyżej (mm)", "Wysokość
+  maksimum (mm)", "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia. When
+  it is not known how much larger the radius can be, that column has em dashes and a line below the
+  table says why:
+  "Uncertainty of r not known: the distances were not measured to the surface." or "Uncertainty of r not
+  known for this analysis: it was stored by another version of mrFOUNDRY, or with another surface or size
+  of the model.";
 - the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
   spots, in mm):", as a table, or "Necks: no two zones touch.". The columns are "Zone A", "Zone B",
   "Neck radius (mm)", "Smaller by up to (mm)" and "Larger by up to (mm)" (how far the true radius can
@@ -731,6 +741,16 @@ result (see [Not yet](#not-yet)). New zones remove both results too.
   center of the position region at h/2) against its limit (half the sum of the two voxel
   diagonals), not by the shift. Where the geometry does not fix one position, for example on
   the mid-plane of a plate, the shift can exceed the limit while the offset stays within it.
+  Below the text, the table "Necks at h and h/2" has one row for each compared neck, also when the
+  check finds no difference. Its columns are (Polish headers in parentheses) "Zones at h" (Strefy przy h),
+  "Zones at h/2" (Strefy przy h/2), "Neck radius at h (mm)" (Promień przewężenia przy h (mm)), "Neck
+  radius at h/2 (mm)" (Promień przewężenia przy h/2 (mm)), "Change (mm)" (Zmiana (mm)), "Limit (mm)"
+  (Granica (mm)), Result (Wynik): "agrees", "differs" or "not checked", and Note (Uwaga). A radius is an
+  em dash when the two zones do not touch on that grid. The change is that of the widest way between
+  the zones; when it leads through other zones, the note gives it: "Widest way between the zones: N
+  mm at h, N mm at h/2." The note is "Joined on one grid only." or "No limit is known." when there is
+  no limit. The check finds the zones at h again, so for an analysis that another version stored their
+  numbers can differ from those of the zone table. A casting with many necks has a long table, which scrolls by itself.
   The status bar shows the stage of the job.
 - **Feeding routes** (Polish: "Drogi zasilania") needs at least one row chosen in the zone
   table; several rows can be chosen (Ctrl+click). The chosen zones are the riser zones;
@@ -823,6 +843,9 @@ and has the buttons Yes and No (No is the default). Its text gives:
   126 440, or with more than 9 650 330 cells in the box is outside the measured sizes;
 - at the end, "Each figure comes from one computer only and is a rough guide: a
   slower computer takes longer. Continue?".
+
+When the grid at h/2 would have more than 100 million cells, the check cannot run. The app then does
+not ask: it says so at once, in a message titled "Convergence check failed".
 
 The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
 the hot spots on both, and the comparison

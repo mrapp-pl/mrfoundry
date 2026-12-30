@@ -35,9 +35,9 @@ analysis provenance (and, unless ``--no-field``, the distance field) in the proj
 desktop app calls the same function when a project is open. The thinnest wall it prints is
 the one value decided by the grid generator (``--thinnest-wall-mm`` as given, or the
 estimate refined until it settles, with its stated uncertainty when it has at least four
-voxels across it, or "not determined" when the grid does not resolve the whole solid); the
-desktop app shows the same value from the same stored record, formatted by
-:mod:`mrfoundry.app.wall_text`. Warnings do not change the exit code.
+voxels across it, or "not determined" when the grid does not resolve the whole solid or
+separate bodies nearly touch); the desktop app shows the same value from the same stored
+record, formatted by :mod:`mrfoundry.app.wall_text`. Warnings do not change the exit code.
 
 ``mrf import`` of a STEP file also stores the solid in the ``cad/`` folder of the project
 (:func:`mrfoundry.app.step_export.store_casting_solid`); an STL import has no solid.

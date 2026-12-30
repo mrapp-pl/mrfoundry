@@ -23,11 +23,13 @@ from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.background_jobs import Job, JobWorker, RegistrySource
 from mrfoundry.app.child_jobs import (
     ChildJob,
+    flat_walls_of,
     model_analysis_in_child,
     project_analysis_in_child,
     require_same_model,
 )
 from mrfoundry.app.cli_analysis import analysis_threads
+from mrfoundry.app.flat_walls_text import FlatWallsText
 from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import AnalysisRecord, LoadedProject, load_project, save_project
@@ -44,6 +46,7 @@ from mrfoundry.workflow import (
 __all__ = [
     "AnalysisJob",
     "AnalysisWorker",
+    "ModelAnalysis",
     "ProjectAnalysis",
     "analyze_model",
     "analyze_project",
@@ -71,12 +74,28 @@ class ProjectAnalysis:
             had replaced it by an older state.
         put_back_error: Why ``put_back`` could not be written, so that only ``loaded`` holds
             them and not the file; ``None`` when they are in the file.
+        flat_walls: The figures about the flat walls on the grid, which the project does not hold;
+            ``None`` if they could not be calculated.
     """
 
     run: DistanceAnalysisRun
     loaded: LoadedProject
     put_back: tuple[AnalysisRecord, ...] = ()
     put_back_error: Exception | None = None
+    flat_walls: FlatWallsText | None = None
+
+
+@dataclass(frozen=True, eq=False)
+class ModelAnalysis:
+    """An analysis of a model without a project.
+
+    Attributes:
+        result: The workflow's result.
+        flat_walls: As in :class:`ProjectAnalysis`.
+    """
+
+    result: CastingModelAnalysis
+    flat_walls: FlatWallsText | None = None
 
 
 def analyze_project(
@@ -113,10 +132,15 @@ def analyze_project(
         )
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
-    return _read_back(project, held, run)
+    return _read_back(project, held, run, flat_walls_of(run.analysis, _log.warning))
 
 
-def _read_back(project: Path, held: LoadedProject, run: DistanceAnalysisRun) -> ProjectAnalysis:
+def _read_back(
+    project: Path,
+    held: LoadedProject,
+    run: DistanceAnalysisRun,
+    flat_walls: FlatWallsText | None,
+) -> ProjectAnalysis:
     """Read the project after ``run`` was stored, and put back analyses the file has lost.
 
     There is no file lock: another program may have replaced the file by an older state while the
@@ -132,7 +156,7 @@ def _read_back(project: Path, held: LoadedProject, run: DistanceAnalysisRun) -> 
     stored = loaded.project.analyses
     put_back = tuple(record for record in merged.project.analyses if record not in stored)
     if not put_back:
-        return ProjectAnalysis(run=run, loaded=loaded)
+        return ProjectAnalysis(run=run, loaded=loaded, flat_walls=flat_walls)
     # The merge prefers the versions of ``held``, but the ones of the new analysis are newer.
     versions = {**merged.provenance.tool_versions, **loaded.provenance.tool_versions}
     provenance = merged.provenance.model_copy(update={"tool_versions": versions})
@@ -148,7 +172,13 @@ def _read_back(project: Path, held: LoadedProject, run: DistanceAnalysisRun) -> 
             project.name,
             len(put_back),
         )
-    return ProjectAnalysis(run=run, loaded=merged, put_back=put_back, put_back_error=put_back_error)
+    return ProjectAnalysis(
+        run=run,
+        loaded=merged,
+        put_back=put_back,
+        put_back_error=put_back_error,
+        flat_walls=flat_walls,
+    )
 
 
 def project_analysis_job(
@@ -182,27 +212,29 @@ def analyze_model(
     report_stage: StageReporter,
     *,
     threads: int | None = None,
-) -> CastingModelAnalysis:
+) -> ModelAnalysis:
     """Analyze a surface mesh without a project; nothing is stored.
 
     ``threads`` is as in :func:`analyze_project`.
     """
-    return analyze_casting_model(
+    result = analyze_casting_model(
         mesh,
         resolution.spacing_m,
         thinnest_wall_m=resolution.thinnest_wall_m,
         parallel=analysis_threads() if threads is None else threads,
         report_stage=report_stage,
     )
+    return ModelAnalysis(result, flat_walls_of(result.analysis, _log.warning))
 
 
 def model_analysis_job(
     mesh: SurfaceMesh, resolution: AnalysisResolution, *, threads: int | None = None
-) -> ChildJob[CastingModelAnalysis]:
+) -> ChildJob[ModelAnalysis]:
     """:func:`analyze_model` in a child process."""
     return model_analysis_in_child(
         mesh,
         resolution.spacing_m,
         resolution.thinnest_wall_m,
         analysis_threads() if threads is None else threads,
+        ModelAnalysis,
     )

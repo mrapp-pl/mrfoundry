@@ -1094,7 +1094,9 @@ def test_tab_goes_down_the_window(
     def expected() -> list[QWidget]:
         player = window.player
         assert player is not None
-        view = [] if window.plotter is None else [window.plotter]
+        view: list[QWidget] = [window.tabs]
+        if window.plotter is not None:
+            view.append(window.plotter)
         controls: list[QWidget] = [
             player.slider,
             player.frame_values_label,

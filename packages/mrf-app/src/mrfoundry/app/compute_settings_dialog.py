@@ -14,9 +14,11 @@ is the number of logical cores, unless the caller gives the number this process 
 neither is known, any number from 1 is accepted; where the operating system does not
 report the total memory, a custom value is not compared.
 
-The threads group says what uses the number: the distance field and the solidification simulation.
-The distance transforms run on :data:`mrfoundry.mesh.resolution.EDT_THREADS`. Change that text when
-another step uses the number.
+The threads group says what uses the number: the distance field, the checks of the analysis for
+narrow gaps (between bodies and within a body) and the solidification simulation. The distance
+transforms run on :data:`mrfoundry.mesh.resolution.EDT_THREADS`, and the convergence check makes its
+grids, with the gap checks that belong to them, on one thread. Change that text when another step
+uses the number.
 
 A choice that is not kept as given says so (AGENTS.md rule 11): a stored number of threads
 above the available count is shown reduced, with the warning of
@@ -370,8 +372,8 @@ class ComputeSettingsDialog(QDialog):
         self.threads_box.setTitle(self.tr("Threads"))
         self.threads_hint_label.setText(
             self.tr(
-                "The distance field and the solidification simulation use this number of threads; "
-                "the other steps use one."
+                "The distance field, the narrow gap checks of the analysis and the solidification "
+                "simulation use this number of threads; the other steps use one."
             )
         )
         self.all_threads_radio.setText(self.tr("&All available threads"))
