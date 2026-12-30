@@ -25,6 +25,7 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs, main_window_analysis, main_window_mold
+from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
 from mrfoundry.app.main_window_analysis import FAILURES_ABOUT_THE_FILE
 from mrfoundry.app.main_window_settings import (
@@ -32,7 +33,7 @@ from mrfoundry.app.main_window_settings import (
     conflict_text,
     tell_settings_changed,
 )
-from mrfoundry.app.main_window_unsaved import note_file_error
+from mrfoundry.app.main_window_unsaved import note_file_error, save_is_refused
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (
@@ -174,8 +175,30 @@ def open_project(window: "MainWindow", path: Path) -> bool:
         JOB_OPEN_PROJECT,
         partial(background_jobs.open_project, path, window._reader_registry),
         on_success=window._on_project_opened,
-        on_failure=partial(window._show_project_error, path),
+        on_failure=partial(window._on_open_project_failed, path),
     )
+
+
+def on_open_project_failed(window: "MainWindow", path: Path, error: BaseException) -> None:
+    """Show why the project ``path`` was not opened; the window keeps the open project.
+
+    When ``path`` is the file of the open project, the error can tell that only the window still
+    holds the analyses it lists.
+    """
+    if _is_open_project(window, path):
+        note_file_error(window, error)
+    window._show_project_error(path, error)
+
+
+def _is_open_project(window: "MainWindow", path: Path) -> bool:
+    """Whether ``path`` names the file of the open project, also when that file is gone."""
+    held = window._project_path
+    if held is None:
+        return False
+    try:
+        return path == held or _same_file(path, held)
+    except OSError:  # one of them cannot be checked
+        return False
 
 
 def on_project_opened(window: "MainWindow", opened: object) -> None:
@@ -253,10 +276,10 @@ def mark_analyses_unsaved(window: "MainWindow") -> None:
 
     Call it when a save has failed. After an analysis whose project was not read back, perhaps
     only the window holds them, and its dialog advised to save the project to keep them. Not when
-    the file is known to hold another casting model: an unsaved change is saved before the next
-    analysis, and that save would be refused each time.
+    the file is known to hold another casting model or no readable project: an unsaved change is
+    saved before the next analysis, and that save would be refused each time.
     """
-    if window._file_may_lack_analyses and not window._file_holds_another_model:
+    if window._file_may_lack_analyses and not save_is_refused(window):
         window._set_modified(True)
 
 
@@ -339,6 +362,7 @@ def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
     """
     window._file_may_lack_analyses = False
     window._file_holds_another_model = False
+    window._file_is_no_project = False
     if window._analysis_failure in FAILURES_ABOUT_THE_FILE:
         window._analysis_failure = None
     window._loaded_project = loaded
