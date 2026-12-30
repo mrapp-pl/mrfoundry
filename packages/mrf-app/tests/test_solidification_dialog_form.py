@@ -1122,7 +1122,11 @@ def _damage(bench: Any, damage: str) -> None:
 def _find_damaged(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, damage: str, job: str
 ) -> SolidificationInputPanel:
-    """Open the form, damage its file and let an estimate or a run find that out."""
+    """Open the form, damage its file and let an estimate or the start of a run find that out.
+
+    An estimate fails in its job. A run does not get that far: Start compares the file with the one
+    of the estimate first and drops the estimate.
+    """
     form = _edit(dialog, bench)
     if job == "run":
         _estimate(qapp, dialog)
@@ -1130,7 +1134,12 @@ def _find_damaged(
     _damage(bench, damage)
     (dialog.start_button if job == "run" else dialog.estimate_button).click()
     _end(qapp, dialog)
-    assert dialog._error is not None
+    if job == "run":
+        assert dialog._inputs_changed_outside
+        assert dialog._error is None
+        assert not dialog.can_start
+    else:
+        assert dialog._error is not None
     assert dialog._outcome is None
     return form
 
