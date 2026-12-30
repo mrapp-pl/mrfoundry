@@ -183,6 +183,10 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
   With coarse voxels the times are normally too long: with 4 to 10 voxels across the part, 2 to 13 %
   in examples with made-up materials. The program warns when the area is still wrong by more than 10 %. Give
   smaller voxels then.
+- When bodies of an STL file touch on a round face, a riser neck in its hole for example, that warning can
+  come although the area is right: the thin slits between the facets of the two bodies count as surface, so
+  the factor in the warning is too small. Smaller voxels do not help. Join the bodies in CAD, or use a STEP
+  file, where slits as thin as the error of the facets are left out.
 - **Read every warning.** The most important one says that the grid is coarse for the heat that the
   sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
