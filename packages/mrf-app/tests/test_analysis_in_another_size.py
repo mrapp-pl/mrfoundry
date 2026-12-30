@@ -6,10 +6,12 @@ then the model file and its hash in the analysis become those of the box in its 
 model is invented.
 """
 
+import gc
 import hashlib
 import json
 import re
 import time
+import weakref
 import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -30,6 +32,7 @@ from mrfoundry.app.analysis_version_text import (
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.report_export import render_loaded_report_html
 from mrfoundry.app.workflow_status import current_field_analysis
+from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import Alignment, layout_voxel_grid
 from mrfoundry.project import AnalysisRecord, load_project
 from mrfoundry.report import html
@@ -229,6 +232,46 @@ def test_one_axis_is_enough_and_a_margin_of_one_voxel_is_left(make: Make) -> Non
     assert [differs(cells[0] + more) for more in (-2, -1, 0, 2, 4)] == [
         True, False, False, False, True
     ]  # fmt: skip
+
+
+@pytest.fixture
+def measured(monkeypatch: pytest.MonkeyPatch) -> list[SurfaceMesh]:
+    """The surface of every read of ``SurfaceMesh.bounds_m``, which goes through all vertices."""
+    original = SurfaceMesh.bounds_m
+    assert isinstance(original, property)
+    read = original.fget
+    assert read is not None
+    surfaces: list[SurfaceMesh] = []
+
+    def counted(mesh: SurfaceMesh) -> object:
+        surfaces.append(mesh)
+        return read(mesh)
+
+    monkeypatch.setattr(SurfaceMesh, "bounds_m", property(counted))
+    return surfaces
+
+
+def test_the_size_of_a_surface_is_read_once(make: Make, measured: list[SurfaceMesh]) -> None:
+    """Issue #3306: every analysis asks for it, and another surface has a size of its own."""
+    record, imported = _read(make(_old))
+    vertices = np.array(imported.mesh.vertices_m)
+    larger = replace(imported, mesh=replace(imported.mesh, vertices_m=vertices * 2.0))
+    measured.clear()
+    for _ in range(3):
+        for model, factor in ((imported, 1e-3), (larger, 2e-3)):
+            size = analyzed_in_another_size(record, model)
+            assert size is not None
+            assert size.model_m == pytest.approx([side * factor for side in SIDES_MM])
+    assert [id(mesh) for mesh in measured] == [id(imported.mesh), id(larger.mesh)]
+
+
+def test_the_kept_size_does_not_keep_the_surface(make: Make) -> None:
+    record, imported = _read(make(_old))
+    assert analyzed_in_another_size(record, imported) is not None
+    surface = weakref.ref(imported.mesh)
+    del imported
+    gc.collect()
+    assert surface() is None
 
 
 def test_hot_spots_of_a_grid_outside_the_model_give_the_size_as_the_reason(
@@ -512,6 +555,33 @@ def test_the_panels_say_it_and_ask_once_for_a_new_analysis(
     ):
         assert "Obliczono dla modelu w innym rozmiarze: siatka wokselowa ma wymiary 0,06" in text
         assert text.lower().count("uruchom analizę ponownie") == 1
+
+
+@pytest.mark.gui
+def test_more_stored_analyses_do_not_measure_the_model_again(
+    open_window: OpenWindow, make: Make, tmp_path: Path, measured: list[SurfaceMesh]
+) -> None:
+    """Issue #3306: the window stood still longer with every stored analysis."""
+    one = make(_old)
+    several = tmp_path / "several.mrcast"
+    several.write_bytes(one.read_bytes())
+    for _ in range(3):
+        assert cli.main(["analyze", str(several), "--spacing-mm", "10"]) == cli.EXIT_OK
+
+    reads_on_opening = []
+    for project, analyses in ((one, 1), (several, 4)):
+        measured.clear()
+        window = open_window(project)
+        assert window.project_panel.analyses_list.topLevelItemCount() == analyses
+        surface = window.surface_mesh
+        reads_on_opening.append(sum(mesh is surface for mesh in measured))
+
+        measured.clear()
+        window.set_language("pl")
+        assert "w innym rozmiarze" in "\n".join(_tool_tip(window, 0))
+        window.set_language("en")
+        assert measured == []
+    assert reads_on_opening[0] == reads_on_opening[1] > 0
 
 
 @pytest.mark.gui

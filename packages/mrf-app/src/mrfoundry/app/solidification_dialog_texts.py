@@ -59,9 +59,9 @@ from mrfoundry.app.solidification_preview import (
     StartTemperature,
     UpDirection,
 )
-from mrfoundry.app.solidification_rows import estimate_rows
+from mrfoundry.app.solidification_rows import estimate_rows, time_cell
 from mrfoundry.app.solidification_sheet import SheetFailure
-from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts
+from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts, time_text
 from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import UNLOADED_PATH_MESSAGE, MaterialLoadError
 from mrfoundry.core.profile import MATERIALS_DIR, ProfileLoadError, ProfileResolutionError
@@ -111,6 +111,10 @@ _MODEL_OF_BODY = "differ from the model of "
 _BETWEEN_LAYERS = ("in the loaded layers", "the public layer")
 """In the message of an error in a material of the profile that is about the public materials too:
 a contact names a material that neither has, or a value must agree with the public one."""
+
+
+_OUT_OF_SPACE_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
+"""A full disk, and a used-up disk quota, which is common on a network folder."""
 
 
 def run_stage_text(stage: str) -> str:
@@ -177,6 +181,7 @@ def preview_lines(
                     may_end_earlier=estimate.stop_when_solid,
                 )
             ),
+            *(_BULLET + text for text in _preparation_texts(preview, decimal_point)),
             _BULLET
             + QCoreApplication.translate(
                 "SolidificationDialog", "Time steps up to the end of the run: {count} of {step} s"
@@ -185,7 +190,8 @@ def preview_lines(
             + QCoreApplication.translate(
                 "SolidificationDialog",
                 "The memory is that of the simulation only. The program needs several hundred MB "
-                "more.",
+                "more, and much more for a model with many triangles: more than 3 GB for 1.3 "
+                "million triangles in a measurement.",
             ),
             "",
         ]
@@ -209,6 +215,19 @@ def preview_lines(
             ),
         ]
     return lines
+
+
+def _preparation_texts(preview: SolidificationPreview, decimal_point: str) -> list[str]:
+    """The time before the simulation, which the duration of the estimate does not count."""
+    if preview.preparation_s is None:
+        return []
+    return [
+        QCoreApplication.translate(
+            "SolidificationDialog",
+            "Before the simulation, the model is prepared again. That comes on top of the "
+            "duration: about {duration}, as for this estimate.",
+        ).format(duration=time_text(time_cell(preview.preparation_s, decimal_point)))
+    ]
 
 
 def _folder_name(folder: Path) -> str:
@@ -727,6 +746,11 @@ def _folders(results: Path) -> set[str]:
     return folders
 
 
+def _is_out_of_space(error: BaseException) -> bool:
+    """Whether the disk is full, or the part of it that the user may fill (a quota)."""
+    return isinstance(error, OSError) and error.errno in _OUT_OF_SPACE_ERRNOS
+
+
 def _reason(error: BaseException, decimal_point: str) -> str:
     if isinstance(error, InputsChangedError):
         return QCoreApplication.translate(
@@ -771,14 +795,14 @@ def _reason(error: BaseException, decimal_point: str) -> str:
             "Give fewer output_times_s or thermocouples, a shorter end_time_s or a larger "
             "spacing_m in the input file.",
         ).format(size=size, limit=limit)
-    if isinstance(error, TemporaryFolderError) and error.errno == errno.ENOSPC:
+    if isinstance(error, TemporaryFolderError) and _is_out_of_space(error):
         # The whole path: nobody chose this folder in the window, and its disk is what matters.
         return QCoreApplication.translate(
             "SolidificationDialog",
             "There is not enough free disk space in the folder for temporary files, {folder}. "
             "Free some space on its disk, then try again.",
         ).format(folder=error.filename)
-    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+    if _is_out_of_space(error):
         return QCoreApplication.translate(
             "SolidificationDialog", "There is not enough free disk space for the results file."
         )
@@ -861,7 +885,7 @@ def sheet_error_reason(error: Exception) -> str:
         return QCoreApplication.translate(
             "SolidificationDialog", "The folder was not found. Choose another one."
         )
-    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+    if _is_out_of_space(error):
         return QCoreApplication.translate(
             "SolidificationDialog", "There is not enough free disk space for the sheet."
         )

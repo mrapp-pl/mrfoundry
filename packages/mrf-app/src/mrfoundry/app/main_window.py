@@ -455,12 +455,15 @@ class MainWindow(QMainWindow):
         # lacks them (see main_window_unsaved). Unlike _analysis_failure, only reading, saving or
         # replacing the project clears it.
         self._file_may_lack_analyses = False
-        # A job found that the file holds another casting model, so File > Save is refused.
+        # A job found that the file holds another casting model, or that it cannot be read as a
+        # project, so File > Save is refused (main_window_unsaved.save_is_refused).
         self._file_holds_another_model = False
+        self._file_is_no_project = False
         # Called after the running save job has succeeded (see save_current_project).
         self._after_save: Callable[[], object] | None = None
         # Starts the failed job again, with the user's answer to a question its failure handler
-        # asked; called when the failed job has ended (see main_window_jobs.finish_job).
+        # asked, or the save that the user chose before a project is opened again; called when the
+        # job has ended (see main_window_jobs.finish_job).
         self._retry_job: Callable[[], bool] | None = None
         self._mold_top_actor: pv.Actor | None = None
         self._parting_plane_actor: pv.Actor | None = None
@@ -1061,6 +1064,12 @@ class MainWindow(QMainWindow):
         """Open the project ``path``: show its casting model and list its analyses."""
         return main_window_project.open_project(self, path)
 
+    def _on_open_project_failed(self, path: Path, error: BaseException) -> None:
+        main_window_project.on_open_project_failed(self, path, error)
+
+    def _on_open_project_read(self, ask: bool, opened: object) -> None:
+        main_window_project.on_open_project_read(self, ask, opened)
+
     def _on_project_opened(self, opened: object) -> None:
         main_window_project.on_project_opened(self, opened)
 
@@ -1079,9 +1088,10 @@ class MainWindow(QMainWindow):
     def _save_to_go_on(self, then: Callable[[], object]) -> bool:
         """Save as the question "Unsaved changes" offers, and call ``then`` once that succeeded.
 
-        A file that holds another casting model is not overwritten: then this is File > Save as.
+        A file that holds another casting model, or that cannot be read as a project, is not
+        overwritten: then this is File > Save as.
         """
-        if self._file_holds_another_model:
+        if main_window_unsaved.save_is_refused(self):
             return self._save_as_then(then)
         return self.save_current_project(then=then)
 
@@ -1146,7 +1156,8 @@ class MainWindow(QMainWindow):
         after it has succeeded; when it fails, the error dialog shows and nothing goes on. Discard
         calls ``then`` at once. Returns whether ``then`` was called or will be after the save:
         ``False`` when the user cancels or the save cannot start. When the file holds another
-        casting model, the save is File > Save as; cancelling its file dialog cancels here too.
+        casting model or cannot be read as a project, the save is File > Save as; cancelling its
+        file dialog cancels here too.
 
         Unsaved gating inputs, which are in no project, are offered for saving before that. The
         first question is about the sheet of a simulation whose results file was not written: a user
@@ -1173,7 +1184,7 @@ class MainWindow(QMainWindow):
 
         That is the unsaved changes, earlier analyses that the file may lack, or both.
         """
-        if self._file_holds_another_model:
+        if main_window_unsaved.save_is_refused(self):
             return main_window_unsaved.ask_save_as(self, path)
         if not main_window_unsaved.only_analyses_in_doubt(self):
             text = self.tr("The project {name} has unsaved changes. Save them?")
@@ -1349,6 +1360,7 @@ class MainWindow(QMainWindow):
         self._modified = False
         self._file_may_lack_analyses = False
         self._file_holds_another_model = False
+        self._file_is_no_project = False
         # _show_import sets their heights, once the model of the project is known.
         self._project_panels_appeared = loaded is not None and self._left_panel_heights.any_hidden()
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
@@ -1567,7 +1579,7 @@ class MainWindow(QMainWindow):
 
     def show_gating_inputs(self) -> None:
         """Show the panel for the inputs of the gating calculation."""
-        main_window_gating.show_gating_inputs(self)
+        main_window_gating.open_gating_inputs(self)
 
     def calculate_gating(self) -> bool:
         """Calculate the gating system with the inputs of the panel, in the background."""
@@ -1592,7 +1604,7 @@ class MainWindow(QMainWindow):
 
     def _on_gating_inputs_toggled(self, shown: bool) -> None:
         if shown:
-            main_window_gating.show_gating_inputs(self)
+            main_window_gating.open_gating_inputs(self)
 
     def _on_gating_result_toggled(self, shown: bool) -> None:
         if shown:

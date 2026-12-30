@@ -444,7 +444,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Details:** `<file> uses project schema version N, but this version of mrFOUNDRY supports up
   to version M; update mrFOUNDRY to open it`
 - **Cause:** the file was written by a newer release (`NewerSchemaVersionError`).
-- **What to do:** install the newer release.
+- **What to do:** install the newer release. If the project is still open in the window, first use **File > Save as...**
+  with a new file name, as in [The project file is damaged](#the-project-file-is-damaged): it keeps
+  the analyses that the window lists.
 
 ### The project cannot be upgraded
 
@@ -546,8 +548,13 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **What to do:** if the project is still open in the window, do not restore a copy yet. **File >
   Save** fails with this same reason, but **File > Save as...** with a new file name writes a
   complete project with all analyses that the window lists. "Analyses not merged" then says that the
-  damaged file could not be read; that is expected. If the project is not open, restore the file
-  from a copy; analyses made after that copy are lost.
+  damaged file could not be read; that is expected. If you close the window or open a project or a
+  model without that, and the window lists analyses, the app asks "Unsaved changes": "The project file
+  \<name> can no longer be read as a project, so perhaps only this window still holds the analyses it
+  lists. Save the project under another name to keep them?" **Save as...** saves them to a new file,
+  Discard drops them, and Cancel changes nothing. The app asks only after it has found the damage, for
+  example when you analyzed, saved or exported; an estimate of the simulation does not count. If the project is not open, restore the file from a
+  copy; analyses made after that copy are lost.
 
 ### The project file cannot be read
 
@@ -573,6 +580,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   limit of M bytes (while reading '...')` (`ArchiveTooLargeError`).
 - **Cause:** the limit on the uncompressed size is 2 GiB (`DEFAULT_MAX_UNCOMPRESSED_BYTES` in
   `archive.py`); it protects against decompression bombs.
+- **What to do:** If the project is still open in the window, first use **File > Save as...**
+  with a new file name, as in [The project file is damaged](#the-project-file-is-damaged): it keeps
+  the analyses that the window lists.
 
 ### The analysis finished, but its result is too large to store
 
@@ -953,6 +963,18 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   most places there is no warning, so its absence does not prove that the bodies are joined. The
   modulus of a feeding zone next to such a gap is too small in the same way, without a warning of
   its own.
+- "An older modulus method warned of cooling area in closed gaps between bodies of this model. ..."
+  stands with the feeding zones of an analysis that an earlier version stored. The zones have the
+  modulus of today, so the values of the old warning do not fit them. Run the analysis again.
+- "N % of the surface lies in gaps between bodies that are no wider than the error of
+  the facets of this model. ..." Only for STEP models. Two bodies that touch along a curved face get
+  facets that do not fit exactly, with gaps up to a thousandth of the diagonal of the model between
+  them. The program takes gaps that narrow for contact, so their surface does not cool. If a gap is
+  real, the modulus shown is too large, and the warning gives the one with that surface. The
+  warning comes when that surface is more than 1 % of the whole. The distance field and the
+  feeding routes do not follow this rule: bodies that touch nowhere stay separate there, and the
+  warning that they nearly touch can appear as well. Join bodies that belong together into one in
+  the CAD program.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See

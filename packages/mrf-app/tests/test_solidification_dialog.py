@@ -24,9 +24,10 @@ import pytest
 
 from mrfoundry.app import cli, solidification_job
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
+from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.project import MoldOrientation, MoldUpAxis, load_project, save_project
 from mrfoundry.solid import load_solidification_result
-from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE
+from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE, TemporaryFolderError
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
@@ -135,6 +136,18 @@ def _hold_run(monkeypatch: pytest.MonkeyPatch, bench: Any, point: str) -> None:
 
     make = bench.held(solidification_job.solidification_run_job, point)
     monkeypatch.setattr(solidification_dialog, "solidification_run_job", make)
+
+
+def _hold_estimate(monkeypatch: pytest.MonkeyPatch, bench: Any) -> None:
+    """Hold every estimate in the middle until ``bench.let_go()``.
+
+    A test that cancels one also needs ``real_child_process``: in the worker thread, a job that has
+    started refuses the cancel.
+    """
+    from mrfoundry.app import solidification_dialog
+
+    make = bench.held(solidification_preview_job, STAGE_MATERIAL_DOMAIN)
+    monkeypatch.setattr(solidification_dialog, "solidification_preview_job", make)
 
 
 def _is_held(dialog: SolidificationDialog) -> bool:
@@ -277,8 +290,10 @@ def test_the_estimate_shows_the_memory_the_warnings_the_inputs_and_the_materials
     assert preview is not None
     assert preview.estimate.estimate is not None
     assert f"Voxels: {preview.estimate.estimate.cells}," in text
-    assert "The program needs several hundred MB more." in text
+    assert "The program needs several hundred MB more, and much more for a model with" in text
+    assert "more than 3 GB for 1.3 million triangles" in text
     assert "Duration on this computer: at most about" in text
+    assert "Before the simulation, the model is prepared again." in text
     assert len(preview.estimate.warnings) > 1
     for warning in preview.estimate.warnings:
         assert warning.message.replace(" (TODO(source))", "") in text
@@ -323,6 +338,23 @@ def test_every_missing_input_is_shown_and_no_run_can_start(
     assert "because inputs are missing" in dialog.message_label.text()
     assert not dialog.start_button.isEnabled()
     assert dialog.start() is False
+
+
+def test_a_missing_contact_that_only_the_grid_shows_is_named(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    fake = helpers.fake
+    (bench.profile / "materials" / f"contact_{fake.CHILL}.toml").unlink()
+
+    _estimate(qapp, dialog, bench)
+
+    assert dialog.message_text() == "The run cannot start, because inputs are missing."
+    lines = dialog.details_text.toPlainText().splitlines()
+    head = lines.index("Missing inputs, in English (1):")
+    assert lines[head + 1].endswith(
+        f"interface of {fake.ALLOY} and {fake.CHILL}: heat_transfer_coefficient_w_per_m2_k"
+    )
+    assert not dialog.start_button.isEnabled()
 
 
 @pytest.mark.parametrize(
@@ -1169,10 +1201,12 @@ def test_a_missing_project_is_named(
 
 @pytest.mark.real_child_process
 def test_a_canceled_estimate_says_nothing_about_a_results_file(
-    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _hold_estimate(monkeypatch, bench)
     dialog.set_inputs(bench.inputs)
     dialog.estimate()
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
     dialog.cancel()
     _end(qapp, dialog)
 
@@ -1441,14 +1475,17 @@ def test_after_stop_the_focus_is_on_the_message(
     assert dialog.message_label.text() == RUN_IS_SAVED
 
 
+@pytest.mark.real_child_process
 def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
-    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _hold_estimate(monkeypatch, bench)
     dialog.set_inputs(bench.inputs)
     _activate(dialog)
     dialog.notes_label.setFocus()
 
     _press_button(dialog.estimate_button)
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
     assert dialog.focusWidget() is dialog.message_label
     _press_button(dialog.cancel_button)
     assert dialog.focusWidget() is dialog.message_label
@@ -1456,6 +1493,7 @@ def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
     assert dialog.focusWidget() is dialog.message_label
     assert "The estimate was canceled." in dialog.message_label.text()
 
+    bench.let_go()
     _press_button(dialog.estimate_button)
     _end(qapp, dialog)
     assert dialog.focusWidget() is dialog.message_label
@@ -1577,6 +1615,46 @@ def test_the_texts_of_errors_that_no_run_gives_here(qapp: QApplication) -> None:
     hot = ValueError("the run goes from 20 K; SymmetryPlane")
     assert "are in K, not in °C" in error_message(hot, ".")
     assert 'condition of kind "symmetry_plane"' in error_detail(hot)[1]
+
+
+@pytest.mark.parametrize("name", ["ENOSPC", "EDQUOT"])
+@pytest.mark.parametrize(
+    ("place", "text"),
+    [
+        ("results", "There is not enough free disk space for the results file."),
+        (
+            "temporary",
+            "There is not enough free disk space in the folder for temporary files, folder. Free "
+            "some space on its disk, then try again.",
+        ),
+        ("sheet", "There is not enough free disk space for the sheet."),
+    ],
+)
+def test_a_full_disk_and_a_used_up_quota_have_the_same_text(
+    qapp: QApplication, name: str, place: str, text: str
+) -> None:
+    from mrfoundry.app.solidification_dialog_texts import error_message, sheet_error_reason
+
+    code = getattr(errno, name)
+
+    if place == "results":
+        shown = error_message(OSError(code, "x"), ".")
+    elif place == "temporary":
+        shown = error_message(TemporaryFolderError(code, "x", "folder"), ".")
+    else:
+        shown = sheet_error_reason(OSError(code, "x"))
+
+    assert shown == text
+
+
+def test_another_error_of_a_file_does_not_name_the_disk_space(qapp: QApplication) -> None:
+    from mrfoundry.app.solidification_dialog_texts import error_message, sheet_error_reason
+
+    general = "A file operation failed (disk, permissions, or the file is in use)."
+
+    assert error_message(OSError(errno.EIO, "x"), ".") == general
+    assert error_message(TemporaryFolderError(errno.EIO, "x", "folder"), ".") == general
+    assert sheet_error_reason(OSError(errno.EIO, "x")) == general
 
 
 def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
@@ -1776,7 +1854,8 @@ def test_the_window_follows_the_language(
     assert "Temperatura zalewania: 1000 K (726,85 °C), źródła: FakePour2000" in text
     assert "Strona x_min: brak przepływu ciepła" in text
     assert "ciepło utajone 50000 J/kg" in text
-    assert "Program potrzebuje kilkuset MB więcej." in text
+    assert "Program potrzebuje kilkuset MB więcej, a dla modelu z wieloma" in text
+    assert "Przed symulacją model jest przygotowywany ponownie." in text
     assert "zachowaj" in dialog.end_button.text()
     assert "bez wyniku" in dialog.cancel_button.text()
 

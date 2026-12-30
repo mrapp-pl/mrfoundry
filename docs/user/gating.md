@@ -98,6 +98,11 @@ button replaces what is in these fields, also a value that you typed.
 - **Filters.** The profile gives the filter data. Enter the number of filters yourself.
 - **Changes by hand.** When you change a number that came from the profile, its source key is removed,
   because the number is no longer that of the profile.
+- **A changed profile.** The app reads the profile again when you open the panel with **Analysis > Gating
+  inputs** or the **View** menu. If somebody changed the profile while the panel is open, choose **Analysis >
+  Gating inputs** again to be offered the new values. [Foundry profile](../desktop-app.md#foundry-profile)
+  lists every time at which it is read. Values that are already in the fields stay, with the source key
+  of the revision they came from.
 
 Without a profile the panel says so, and you enter every value yourself.
 
@@ -413,6 +418,11 @@ After Cancel, the panel shows "Unsaved changes" if another program changed the f
 changed nothing in the panel. To take over the changes of the other program, choose Cancel, load the
 file again and answer the question about unsaved changes with Discard. The inputs in the panel are then
 replaced by those of the file.
+
+When a save fails, the panel also looks at the file whose name it shows. If that file is gone (for example
+because its folder was renamed), was changed by another program or cannot be read, the panel shows "Unsaved
+changes" too, and it also does so after Cancel if that file cannot be read. If the file is gone, save the
+inputs again, if needed to another file: they may be in no file.
 
 ## Worked example
 

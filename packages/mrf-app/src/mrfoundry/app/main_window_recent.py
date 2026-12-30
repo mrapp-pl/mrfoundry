@@ -13,6 +13,7 @@ handle its entries. The stored list itself is kept by
 :mod:`mrfoundry.app.recent_projects`.
 """
 
+import errno
 import logging
 from functools import partial
 from pathlib import Path
@@ -29,6 +30,7 @@ from mrfoundry.app.error_texts import (
     plain_box_text,
     show_error_dialog,
 )
+from mrfoundry.app.main_window_unsaved import note_open_error
 from mrfoundry.app.path_checks import path_exists
 
 if TYPE_CHECKING:
@@ -46,7 +48,8 @@ def open_recent_project(window: "MainWindow", path: Path) -> bool:
     """Open the recent project ``path`` as File > Open project opens a chosen file.
 
     Unsaved changes of the open project are offered for saving first. When ``path`` no
-    longer exists, a message says so and it is removed from the list instead. When the
+    longer exists, a message says so and it is removed from the list instead; if it is the open
+    project, only the window still holds its analyses (:func:`note_open_error`). When the
     check itself fails (for example permission denied on a parent folder, a name that is
     too long, or a network share that cannot be reached), a message names the path and
     the reason, and the entry stays in the list: the folder may be reachable again
@@ -71,6 +74,7 @@ def open_recent_project(window: "MainWindow", path: Path) -> bool:
         )
         return False
     if not exists:
+        note_open_error(window, path, FileNotFoundError(errno.ENOENT, "not found", str(path)))
         stored_projects.remove_recent_project(window._settings, path)
         window._update_recent_menu()
         QMessageBox.warning(
