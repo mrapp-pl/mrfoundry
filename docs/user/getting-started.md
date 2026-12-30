@@ -173,7 +173,7 @@ file, and the old file is not changed. The status bar says "Project saved: \<fil
 ([Save as](../desktop-app.md#save-as)). On Windows the shortcut of Save as is Ctrl+Shift+S, and
 the shortcut of **File > Quit** is Ctrl+Q; on other systems both use the system's standard keys
 ([Keyboard shortcuts](keyboard-shortcuts.md)). Quit and its shortcut are disabled while the app
-works, and Quit asks whether to save as above.
+works, and Quit asks about saving, as described above.
 
 ## 7. Export the report
 
