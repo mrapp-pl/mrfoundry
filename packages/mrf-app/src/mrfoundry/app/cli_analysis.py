@@ -242,12 +242,12 @@ def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
 def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.workflow import ANALYSIS_STEP_NAME
 
-    project, record, _ = _run_analysis_step(args, err)
+    project, record, analysis = _run_analysis_step(args, err)
     print(f"pipeline: {ANALYSIS_STEP_NAME}", file=out)
     print(f"ran {project}", file=out)
     _print_analysis(record, out, "")
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
-    _print_analysis_notes(record, err, args)
+    _print_analysis_notes(record, err, args, None if analysis is None else analysis.grid)
     return EXIT_OK
 
 
@@ -267,7 +267,7 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     print(f"timings: {timings}", file=out)
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
-    _print_analysis_notes(record, err, args)
+    _print_analysis_notes(record, err, args, None if analysis is None else analysis.grid)
     return EXIT_OK
 
 
@@ -327,7 +327,10 @@ def _spacing_given(args: argparse.Namespace | None) -> bool:
 
 
 def _print_analysis_notes(
-    record: AnalysisRecord, err: TextIO, args: argparse.Namespace | None = None
+    record: AnalysisRecord,
+    err: TextIO,
+    args: argparse.Namespace | None = None,
+    grid: VoxelGrid | None = None,
 ) -> None:
     """Print the warnings of an analysis and the hint that names the options to use.
 
@@ -337,7 +340,11 @@ def _print_analysis_notes(
     spacing often does not remove that warning, and its thickness does next to ``--spacing-mm``.
     Without ``--spacing-mm`` neither needs a hint: the thickness would change the grid,
     which the warning calls fine enough.
+
+    ``grid`` is the grid of the analysis. With it, no hint advises a voxel spacing for a gap between
+    bodies that the cell limit would refuse (:mod:`mrfoundry.app.near_bodies_advice`).
     """
+    from mrfoundry.app.near_bodies_advice import gap_spacing_exceeds_cell_limit
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
     from mrfoundry.mesh.fill_check import (
         FINER_NOT_POSSIBLE,
@@ -421,12 +428,22 @@ def _print_analysis_notes(
         and record.thinnest_wall_source == "estimated"
         and record.thinnest_wall_m is None
     ):
-        otherwise = (
-            f"{FINER_NOT_POSSIBLE} for this model"
-            if at_cell_limit
-            else "otherwise give a voxel spacing smaller than the narrowest gap with --spacing-mm "
-            "(the thinnest wall does not change this)"
-        )
+        if grid is not None and any(
+            gap_spacing_exceeds_cell_limit(warning.message, grid)
+            for warning in record.warnings
+            if warning.quantity == NEAR_BODIES_QUANTITY
+        ):
+            otherwise = (
+                "if the gap is meant, no voxel spacing within the cell limit is sure to keep the "
+                "bodies apart: close the gap, or accept that the grid joins the bodies"
+            )
+        elif at_cell_limit:
+            otherwise = f"{FINER_NOT_POSSIBLE} for this model"
+        else:
+            otherwise = (
+                "otherwise give a voxel spacing smaller than the narrowest gap with --spacing-mm "
+                "(the thinnest wall does not change this)"
+            )
         print(
             "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
             f"them in CAD; {otherwise}",
