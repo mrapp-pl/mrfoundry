@@ -1406,6 +1406,8 @@ def attribute_label_arrays(
     The results equal those of separate calls. The samples of the surface, the cut
     surface and the voxels around the samples do not depend on the labels and are found once (once
     per body and once for the whole casting when only some of the arrays divide it).
+
+    The arrays are not checked: a negative label gives a wrong result.
     """
     if deflection_m is None:
         # The meshes made from the surface have no record of its import.
@@ -1661,7 +1663,7 @@ def _label_ranges_around(
             label = labels[neighbor].astype(kind, copy=False)
             label[beyond] = 0
             np.maximum(high, label, out=high)
-            label -= kind.type(1)
+            label -= 1
             np.minimum(low, label, out=low)
     none = np.iinfo(np.int64).max
     return [

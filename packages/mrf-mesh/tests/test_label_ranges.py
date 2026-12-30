@@ -27,6 +27,7 @@ def by_definition(labels: NDArray[np.integer[Any]], cells: NDArray[np.int64]) ->
 
 
 def check(arrays: Sequence[NDArray[np.integer[Any]]], cells: NDArray[np.int64]) -> None:
+    cells.flags.writeable = False
     ranges = _label_ranges_around(arrays, cells, np.array(arrays[0].shape, dtype=np.int64))
     assert len(ranges) == len(arrays)
     for labels, (highest, lowest) in zip(arrays, ranges, strict=True):
@@ -34,7 +35,7 @@ def check(arrays: Sequence[NDArray[np.integer[Any]]], cells: NDArray[np.int64]) 
         assert (highest.tolist(), lowest.tolist()) == by_definition(labels, cells)
 
 
-@pytest.mark.parametrize("kind", ["u1", "i1", "u2", "i2", "u4", "i4", "i8"])
+@pytest.mark.parametrize("kind", ["u1", "i1", "u2", "i2", "u4", "i4", "i8", ">i4", ">u2"])
 def test_every_integer_type_up_to_its_largest_label(kind: str) -> None:
     rng = np.random.default_rng(7)
     largest = np.iinfo(kind).max
