@@ -17,7 +17,7 @@ decimal millimeters (``0.05`` m, ``0.0125`` m), but a float in meters may come b
 rounding step away (multiplying by 1000 and dividing by 1000 round twice).
 
 The module adds no numeric defaults (those belong to the riser rules) and does not normalize
-the axis: an axis that is not a unit vector is reported with the message of the spec.
+the axis: the spec does, so a row read back from it shows the unit vector.
 """
 
 from __future__ import annotations
@@ -87,7 +87,7 @@ class RiserRow:
             Both neck fields are filled or both are empty.
         base_mm: ``x``, ``y`` and ``z`` of the base point in the coordinates of the casting
             model, mm.
-        axis: ``x``, ``y`` and ``z`` of the unit vector along the riser axis.
+        axis: ``x``, ``y`` and ``z`` of the direction of the riser axis, of any length but zero.
         sleeve_id: Id of the sleeve, carried unchanged from the spec; not a table column.
         sources: Citations of the spec, carried unchanged; not a table column.
     """
@@ -140,8 +140,8 @@ def spec_from_row(row: RiserRow) -> RiserSpec | list[RiserRowMessage]:
 
     Every wrong field gets a message, not only the first one; a field gets at most one
     message from these checks. A neck with only one of its two fields filled is a message for
-    the empty field. An axis that is not a unit vector is reported with the message of
-    :class:`~mrfoundry.core.risers.RiserPlacement`.
+    the empty field. A zero axis is reported with the message of
+    :class:`~mrfoundry.core.risers.RiserPlacement`, which normalizes any other axis.
     """
     messages = _row_messages(row)
     neck = _neck(row)

@@ -164,27 +164,23 @@ def test_half_filled_neck_with_a_bad_value_gives_both_messages() -> None:
     assert _fields(_row(neck_d_mm=-1.0, neck_h_mm=None)) == ["neck_d_mm", "neck_h_mm"]
 
 
-@pytest.mark.parametrize(
-    "axis",
-    [(0.0, 0.0, 2.0), (0.6, 0.0, 0.6), (1.0, 1.0, 1.0)],
-)
-def test_non_unit_axis_is_reported_as_the_spec_reports_it(
-    axis: tuple[float, float, float],
-) -> None:
-    [message] = _messages(_row(axis=axis))
-    assert message.field == "axis"
-    length = math.hypot(*axis)
-    assert message.text == f"The riser axis must be a unit vector, got length {length!r}."
+@pytest.mark.parametrize("length", [0.5, 1.001, 3.0])
+def test_an_axis_of_another_length_becomes_the_unit_vector_of_the_spec(length: float) -> None:
+    spec = spec_from_row(_row(axis=(0.0, 0.6 * length, -0.8 * length)))
+
+    assert isinstance(spec, RiserSpec)
+    assert spec.placement.axis == pytest.approx((0.0, 0.6, -0.8))
+    assert row_from_spec(spec).axis == spec.placement.axis
+
+
+def test_an_empty_sleeve_id_is_a_message() -> None:
+    assert _fields(_row(sleeve_id="")) == ["sleeve_id"]
 
 
 def test_zero_axis_is_a_message() -> None:
     [message] = _messages(_row(axis=(0.0, 0.0, 0.0)))
     assert message.field == "axis"
     assert message.text == "The riser axis must not be the zero vector."
-
-
-def test_axis_is_not_normalized() -> None:
-    assert isinstance(spec_from_row(_row(axis=(0.0, 0.0, 0.5))), list)
 
 
 @pytest.mark.parametrize("value", NON_FINITE)
@@ -197,7 +193,7 @@ def test_non_finite_base_and_axis_are_one_message_each(value: float) -> None:
 
 
 def test_every_wrong_field_gets_a_message() -> None:
-    row = _row(id="Bad", kind="side", body_d_mm=0.0, neck_h_mm=None, axis=(0.0, 0.0, 3.0))
+    row = _row(id="Bad", kind="side", body_d_mm=0.0, neck_h_mm=None, axis=(0.0, 0.0, 0.0))
     assert _fields(row) == ["id", "kind", "body_d_mm", "neck_h_mm", "axis"]
 
 
