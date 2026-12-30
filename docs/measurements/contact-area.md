@@ -145,8 +145,9 @@ In brackets: how far the volume of the metal cells is from the true one.
 | 77 about (1, 2, 3) | -2.4 -> +3.0 |
 
 - **The gain at these voxel sizes is small.** In the 22 runs of the bracket and the housing at 2.5 and 1.67 mm the
-  typical error (root mean square) falls from 3.1 to 2.6 %, and the mean error goes from -2.0 to +1.5 %. In 8 of them the error gets larger. The error of
-  the metal in the grid stays, and before it was hidden in part by the error of the area.
+  typical error (root mean square) falls from 3.1 to 2.6 %, and the mean error goes from -2.0 to
+  +1.5 %. In 8 of them the error gets larger. The error of the metal in the grid stays, and before it was hidden in part
+  by the error of the area.
 - **The reason for the factors is another one: without them a finer grid does not help.** The bracket turned 30 degrees
   about x and 20 about z has an error of -4.0, -4.0 and -4.2 % at 2.5, 1.67 and 1.25 mm without the factors, and of
   +1.1, +1.1 and +0.8 % with them.
