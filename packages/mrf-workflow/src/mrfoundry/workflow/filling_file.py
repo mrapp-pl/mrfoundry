@@ -6,8 +6,8 @@ project, as the results of a solidification do. It holds two fields on the grid,
 grid, and one JSON document with everything else, so another program can read it without this
 module.
 
-Both need h5py, the extra ``results`` of ``mrf-solid``; the module can be imported without it. The
-errors are those of :mod:`mrfoundry.solid.results_file`.
+Both need h5py, the extra ``results`` of ``mrf-workflow``; the module can be imported without it.
+The errors are those of :mod:`mrfoundry.solid.results_file`.
 
 The reader reads the file into memory first, up to a limit. It checks how every dataset is stored
 and how long every list may be before it uses their data, so a file cannot lead to other files, and
@@ -308,7 +308,7 @@ def require_h5py() -> None:
     if h5py is None:
         raise ImportError(
             "the results file of the order of filling needs h5py, the extra 'results' of "
-            f"mrf-solid ({_H5PY_ERROR})",
+            f"mrf-workflow ({_H5PY_ERROR})",
             name="h5py",
         ) from _H5PY_ERROR
 

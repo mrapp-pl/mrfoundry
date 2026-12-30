@@ -45,7 +45,7 @@ def preview() -> FillPreview:
         SurfaceMesh.from_arrays(solid.vertices, solid.faces),
         (0.0, 0.0, 1.0),
         1e-5,
-        [FillIngate((0.0, 0.0, 0.0), 1e-4)],
+        [FillIngate((0.0, 0.0, 0.018), 1e-4)],
         gravity_m_per_s2=9.81,
         spacing_m=0.005,
     )
@@ -76,7 +76,7 @@ def test_everything_comes_back(preview: FillPreview, path: Path) -> None:
         "gravity_m_per_s2": 9.81,
         "ingates": (
             {
-                "point_m": (0.0, 0.0, 0.0),
+                "point_m": (0.0, 0.0, 0.018),
                 "area_m2": 1e-4,
                 "center_m": order.ingates[0].center_m,
                 "flow_share": 1.0,
@@ -90,6 +90,7 @@ def test_everything_comes_back(preview: FillPreview, path: Path) -> None:
         "last_places": tuple(asdict(place) for place in order.last_places),
     }
     assert summary.ingates[0].center_m != summary.ingates[0].point_m
+    assert summary.largest_fall_m > 0
     # The flat casting has a limit without an upper bound, which must come back as infinity.
     assert summary.warnings == preview.warnings
     assert len(summary.warnings) >= 2
