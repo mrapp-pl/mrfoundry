@@ -6207,7 +6207,7 @@ Powód, po angielsku: {reason}</translation>
     </message>
     <message>
         <source>An older version of the solver calculated this run. Its times and temperatures can differ from those of today. Run the simulation again.</source>
-        <translation>Tę symulację obliczyła starsza wersja solvera. Jej czasy i temperatury mogą się różnić od obliczanych dzisiaj. Uruchom symulację ponownie.</translation>
+        <translation>Tę symulację obliczyła starsza wersja solvera. Jej czasy i temperatury mogą się różnić od tych, które daje obecna wersja. Uruchom symulację ponownie.</translation>
     </message>
     <message>
         <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>

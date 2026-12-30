@@ -743,7 +743,7 @@ def test_a_file_of_an_older_solver_says_so(
     qapp.processEvents()
     assert (
         "Tę symulację obliczyła starsza wersja solvera. Jej czasy i temperatury mogą się różnić od "
-        "obliczanych dzisiaj. Uruchom symulację ponownie."
+        "tych, które daje obecna wersja. Uruchom symulację ponownie."
     ) in window.notes_label.text().split("\n")
     switcher.set_language("en")
     qapp.processEvents()

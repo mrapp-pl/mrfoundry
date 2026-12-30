@@ -209,8 +209,8 @@ def older_solver_can_differ(version: int | None, area_ratios: Sequence[float | N
             does not tell.
 
     A run about which the file does not say enough counts as one that can differ. The ratios are a
-    hint and no proof: a gap that the grid closes changes them too, and a closed gap and a round
-    wall in one region could cancel each other.
+    hint and no proof: a gap that the grid closes and a step that does not lie on a face of the
+    voxels change them too, and a closed gap and a round wall in one region could cancel each other.
     """
     # When SOLVER_VERSION goes up, decide for which of the older runs the new method changes the
     # times enough to tell the user, and what in the file shows such a run. Then set
@@ -223,7 +223,8 @@ def older_solver_can_differ(version: int | None, area_ratios: Sequence[float | N
         return True
     if version == 4:
         # Version 5 corrects the contact conductance of round and inclined walls, whose voxel faces
-        # have more area than the wall. Walls along the grid have the ratio 1 and the same times.
+        # have more area than the wall. Walls on the faces of the voxels have the ratio 1 and the
+        # same times.
         return not area_ratios or any(
             ratio is None or not abs(ratio - 1.0) <= INTERFACE_AREA_RTOL for ratio in area_ratios
         )

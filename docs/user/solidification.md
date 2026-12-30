@@ -313,6 +313,7 @@ temperatures. A newer one can give other times for the same inputs. If the windo
 the solver calculated this run. Its times and temperatures can differ from those of today. Run the simulation
 again.", do that before you compare the file with a newer one. The note can also appear for a run whose
 times would not change; [the page about the app](../desktop-app.md#solidification-simulation) says when.
+Versions 5 and 6 differ so little that the window says nothing, and their runs can be compared.
 
 **The curves of thermocouples** are in the same window. A thermocouple is a point of the input file whose
 temperature is recorded in every step ([All keys](#all-keys)). The tab "Temperature curves" plots the
