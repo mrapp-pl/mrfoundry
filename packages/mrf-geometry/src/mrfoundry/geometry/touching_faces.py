@@ -79,9 +79,10 @@ def check_touching_faces(mesh: SurfaceMesh) -> TouchingFaces:
     of the other; a plane near a border in one component of each grid can be missed, and the
     area is then given as before); only triangles of one group that face opposite ways are
     compared (:func:`_find_overlap`). It takes seconds for a million triangles. The work is
-    limited, so that no model takes long: if the limit is reached, the answer is ``STOPPED``. That
-    takes hundreds of long, thin triangles of both kinds that meet at one point or lie interleaved
-    at a small distance.
+    limited, so that no model takes long: if the limit is reached, the answer is ``STOPPED``.
+    Hundreds of long, thin triangles of both kinds that meet at one point or lie interleaved at a
+    small distance reach it, and so can two finely divided faces that touch, in a model of about a
+    million triangles.
 
     Curved faces that touch are found only where their triangles lie in one plane. A pin in a
     bore whose surface is divided into other facets is missed, and the area is then given.

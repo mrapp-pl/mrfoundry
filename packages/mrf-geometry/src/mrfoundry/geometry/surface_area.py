@@ -32,7 +32,8 @@ class SurfaceAreaProblem(StrEnum):
     RUNS_THROUGH_ITSELF = "runs_through_itself"
     """The surface runs through itself: parts of it lie inside the metal."""
     BODIES_TOUCH = "bodies_touch"
-    """Separate bodies touch: the faces where they touch lie inside the metal."""
+    """Separate bodies touch: the faces where they touch lie inside the metal. Voids that touch each
+    other, or the outside of their body, count too: those faces bound no metal."""
     NOT_CHECKED = "not_checked"
     """Bodies may touch or overlap, but it could not be checked: the search reached its work limit,
     or the normals of the bodies are wrong and the bodies are not clearly apart."""
@@ -48,8 +49,9 @@ def surface_area_problem(
         warnings: All warnings of its import. Overlaps are not looked for here: the import has
             done it. An overlap is named before a surface that runs through itself.
 
-    The area of an open surface is given: it is the area of the surface that is there. Bodies that
-    touch on curved faces are found only where their triangles lie in one plane
+    The area of an open surface is given unchecked. So is that of a single body whose triangles do
+    not face the same way, though the import has not looked whether it runs through itself. Bodies
+    that touch on curved faces are found only where their triangles lie in one plane
     (:func:`~mrfoundry.geometry.touching_faces.check_touching_faces`).
 
     The search takes seconds for a million triangles. Its answer is kept as long as the mesh.

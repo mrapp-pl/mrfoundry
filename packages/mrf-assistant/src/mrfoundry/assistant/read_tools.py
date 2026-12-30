@@ -304,8 +304,9 @@ class ModelSummary(ToolOutput):
     is_watertight: bool
     surface_area_m2: SquareMeters | None = Field(
         description=(
-            "Area of the surface of the casting; null when it would count faces inside the metal, "
-            "or may count them. A warning then gives the reason."
+            "Area of the surface of the casting; null, with a warning that gives the reason, when "
+            "bodies touch or overlap or this could not be checked. The area of a surface that is "
+            "not watertight is given unchecked."
         )
     )
     volume_m3: CubicMeters | None = Field(
@@ -325,7 +326,7 @@ _NO_SURFACE_AREA: Final[Mapping[SurfaceAreaProblem, str]] = {
         "separate bodies overlap, and the area of the model counts faces inside the metal"
     ),
     SurfaceAreaProblem.BODIES_TOUCH: (
-        "separate bodies touch, and the area of the model counts the faces between them"
+        "separate bodies or voids touch, and the area of the model counts the faces between them"
     ),
     SurfaceAreaProblem.RUNS_THROUGH_ITSELF: (
         "the surface runs through itself, and the area of the model counts faces inside the metal"

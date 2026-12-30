@@ -6,9 +6,10 @@ for the window and ``mrf info``, and in ``mrfoundry.geometry.surface_area`` and
 tests fail when the two differ. They can go when ``mrf-app`` uses the rule of ``mrf-geometry``.
 """
 
+import ast
 import dataclasses
 import importlib
-import itertools
+import inspect
 import sys
 from pathlib import Path
 from typing import Any
@@ -64,6 +65,10 @@ _FROM_THE_BOTTOM = _box((30, 10, 0), (90, 70, 120))
 _BESIDE = _box((125, 10, 0), (185, 70, 80))
 _VOID = _box((40, 30, 10), (80, 50, 30))
 _VOID.invert()
+_SECOND_VOID = _box((80, 30, 10), (100, 50, 30))
+_SECOND_VOID.invert()
+_FAR = _box((200, 0, 0), (260, 60, 60))
+_HALF_MM_AWAY = _box((120.5, 10, 0), (180, 70, 80))
 
 
 @pytest.mark.parametrize(
@@ -80,6 +85,9 @@ _VOID.invert()
         ((_BLOCK, _BESIDE), slice(12), None),
         ((_BLOCK, _ON_TOP), slice(6), SurfaceAreaProblem.NOT_CHECKED),
         ((_BLOCK, _ON_TOP), slice(12), SurfaceAreaProblem.NOT_CHECKED),
+        ((_BLOCK, _VOID, _FAR), slice(24, 36), SurfaceAreaProblem.NOT_CHECKED),
+        ((_BLOCK, _HALF_MM_AWAY), slice(12), None),
+        ((_BLOCK, _VOID, _SECOND_VOID), slice(0), SurfaceAreaProblem.BODIES_TOUCH),
         # The import takes the reversed void for a body in the block.
         ((_BLOCK, _VOID, _BESIDE), slice(24), SurfaceAreaProblem.BODIES_OVERLAP),
     ],
@@ -95,6 +103,9 @@ _VOID.invert()
         "apart, one inside out",
         "touching, half of one turned",
         "touching, one inside out",
+        "hollow, beside one inside out",
+        "half a millimeter apart, one inside out",
+        "voids that touch",
         "hollow and inside out, beside another",
     ],
 )
@@ -158,22 +169,37 @@ def test_both_searches_have_the_same_limits_and_tolerances() -> None:
     assert constants(app_search) == constants(geometry_search)
 
 
-@pytest.mark.parametrize("limit", [0, 200, 2_000, 20_000])
-def test_both_searches_stop_at_the_same_work(monkeypatch: pytest.MonkeyPatch, limit: int) -> None:
-    """Discs in rings: long triangles in one plane, apart and touching, straight and turned."""
-    for module in (app_search, geometry_search):
-        monkeypatch.setattr(module, "_BASE_WORK_LIMIT", limit)
-        monkeypatch.setattr(module, "_WORK_PER_TRIANGLE", 0)
-    for radius_mm, angle_rad in itertools.product((49.0, 49.9, 50.5), (0.0, 0.6)):
-        ring = trimesh.creation.annulus(r_min=50, r_max=80, height=10, sections=200)
-        disc = trimesh.creation.cylinder(radius=radius_mm, height=10, sections=200)
-        disc.apply_translation((0, 0, 10))
-        joined = trimesh.util.concatenate([ring, disc])
-        assert isinstance(joined, trimesh.Trimesh)
-        turn = trimesh.transformations.rotation_matrix(angle_rad, (1, 0, 0))  # type: ignore[no-untyped-call]
-        joined.apply_transform(turn)
-        mesh = SurfaceMesh(vertices_m=joined.vertices * 1e-3, faces=joined.faces)
-        first, second = (
-            module.check_touching_faces(mesh).value for module in (app_search, geometry_search)
-        )
-        assert first == second
+def _code(function: Any) -> str:
+    """The code of a function or class without docstrings, comments and local imports."""
+    (tree,) = ast.parse(inspect.getsource(function)).body
+    assert isinstance(tree, ast.FunctionDef | ast.ClassDef)
+    tree.name = tree.name.lstrip("_")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.ClassDef):
+            node.body = [
+                line
+                for line in node.body
+                if not isinstance(line, ast.ImportFrom)
+                and not (isinstance(line, ast.Expr) and isinstance(line.value, ast.Constant))
+            ]
+    return ast.unparse(tree)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "check_touching_faces",
+        "_ranges",
+        "_Outlines",
+        "_find_overlap",
+        "_kind_counts",
+        "_any_pair_in_regions",
+        "_bodies_may_meet",
+    ],
+)
+def test_both_searches_have_the_same_code(name: str) -> None:
+    """Few models tell apart two searches that differ in a tolerance or a rounding, so the code
+    is compared. After a change of one of them: change the other one too, or let ``mrf-app`` import
+    the functions of ``mrfoundry.geometry.touching_faces``."""
+    in_geometry = "bodies_may_meet" if name == "_bodies_may_meet" else name
+    assert _code(getattr(app_search, name)) == _code(getattr(geometry_search, in_geometry))

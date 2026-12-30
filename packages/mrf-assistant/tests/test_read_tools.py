@@ -397,7 +397,7 @@ BESIDE_THE_BLOCK = (0.125, 0.01, 0.0)
 @pytest.mark.parametrize(
     ("low_m", "turned", "reason", "has_volume"),
     [
-        (ON_THE_BLOCK, slice(0), "separate bodies touch,", True),
+        (ON_THE_BLOCK, slice(0), "separate bodies or voids touch,", True),
         (IN_THE_BLOCK, slice(0), "separate bodies overlap,", False),
         (ON_THE_BLOCK, slice(12), "it could not be checked whether separate bodies touch", False),
     ],
@@ -454,7 +454,7 @@ def test_the_answer_says_why_there_is_no_surface_area(tmp_path: Path) -> None:
     )
     assert result.answer is not None
     assert "volume of the model: 672 cm" in result.answer.text
-    assert "the surface area is not given: separate bodies touch" in result.answer.text
+    assert "the surface area is not given: separate bodies or voids touch" in result.answer.text
 
 
 def _expected(context: ToolContext) -> FeedingZoneAnalysis:
