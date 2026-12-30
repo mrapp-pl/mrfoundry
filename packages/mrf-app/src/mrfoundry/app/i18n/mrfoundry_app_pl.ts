@@ -473,11 +473,11 @@
     </message>
     <message>
         <source>Zone {farther}, farther from the riser, measures {excess} mm thicker than zone {nearer}, too little for this voxel grid to tell which is thicker (limit {limit} mm). If it is thicker, padding the necks alone is not enough.</source>
-        <translation>Strefa {farther}, dalsza od nadlewu, jest w pomiarze grubsza o {excess} mm niż strefa {nearer}, a to za mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica {limit} mm). Jeśli jest grubsza, samo pogrubienie przewężeń nie wystarczy.</translation>
+        <translation>Strefa {farther}, dalsza od nadlewu, jest w pomiarze grubsza o {excess} mm niż strefa {nearer}, a to za mało, żeby ta siatka wokselowa rozstrzygnęła, która jest grubsza (granica {limit} mm). Jeśli jest grubsza, samo pogrubienie przewężeń nie wystarczy.</translation>
     </message>
     <message>
         <source>Because of the voxel grid the deficit on this route can be larger, by at most {error} mm.</source>
-        <translation>Z powodu siatki wokseli niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
+        <translation>Z powodu siatki wokselowej niedobór na tej drodze może być większy, o co najwyżej {error} mm.</translation>
     </message>
     <message>
         <source>The deficits come from the old distance field, so the padding of the necks can be too small.</source>
@@ -513,15 +513,15 @@
     </message>
     <message>
         <source>But zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies. If it is meant to feed this casting, do not pad a neck: merge them in CAD and repeat the analysis.</source>
-        <translation>Jednak strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami. Jeśli ma zasilać ten odlew, nie pogrubiaj przewężenia: połącz bryły w programie CAD i powtórz analizę.</translation>
+        <translation>Jednak strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema oddzielnymi bryłami. Jeśli ma zasilać ten odlew, nie pogrubiaj przewężenia: połącz bryły w programie CAD i powtórz analizę.</translation>
     </message>
     <message>
         <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
-        <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
+        <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema oddzielnymi bryłami, które siatka wokselowa rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
     </message>
     <message>
         <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone} lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
-        <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone} leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema osobnymi bryłami, które siatka wokseli rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
+        <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone} leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema oddzielnymi bryłami, które siatka wokselowa rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
     </message>
     <message>
         <source>Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more than one); there is no default.</source>
@@ -557,11 +557,11 @@
     </message>
     <message>
         <source>Both grids join separate bodies that have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: see the warnings about the bodies.</source>
-        <translation>Obie siatki łączą osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zlikwiduj szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenia o tych bryłach.</translation>
+        <translation>Obie siatki łączą oddzielne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zlikwiduj szczelinę w programie CAD albo odwzoruj ją na siatce wokselowej: zobacz ostrzeżenia o tych bryłach.</translation>
     </message>
     <message>
         <source>The grid at {grid} joins separate bodies that have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD or resolve it with the voxel grid: see the warning about the bodies.</source>
-        <translation>Siatka przy {grid} łączy osobne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zlikwiduj szczelinę w CAD albo odwzoruj ją na siatce wokseli: zobacz ostrzeżenie o tych bryłach.</translation>
+        <translation>Siatka przy {grid} łączy oddzielne bryły, między którymi w modelu jest szczelina, więc ten wynik dotyczy połączonego kształtu. Zlikwiduj szczelinę w programie CAD albo odwzoruj ją na siatce wokselowej: zobacz ostrzeżenie o tych bryłach.</translation>
     </message>
     <message>
         <source>Result: the hot spots depend on the grid.</source>
@@ -745,7 +745,7 @@
     </message>
     <message>
         <source>How much larger than r the true radius can be because of the voxel grid; empty when it is not known</source>
-        <translation>O ile prawdziwy promień może być większy od r z powodu siatki wokseli; puste, gdy nie jest to znane</translation>
+        <translation>O ile prawdziwy promień może być większy od r z powodu siatki wokselowej; puste, gdy nie jest to znane</translation>
     </message>
     <message>
         <source>Prominence (mm)</source>
@@ -821,7 +821,7 @@
     </message>
     <message>
         <source>How much smaller than the neck radius the true radius can be because of the voxel grid</source>
-        <translation>O ile prawdziwy promień może być mniejszy od promienia przewężenia z powodu siatki wokseli</translation>
+        <translation>O ile prawdziwy promień może być mniejszy od promienia przewężenia z powodu siatki wokselowej</translation>
     </message>
     <message>
         <source>Larger by up to (mm)</source>
@@ -829,7 +829,7 @@
     </message>
     <message>
         <source>How much larger than the neck radius the true radius can be because of the voxel grid</source>
-        <translation>O ile prawdziwy promień może być większy od promienia przewężenia z powodu siatki wokseli</translation>
+        <translation>O ile prawdziwy promień może być większy od promienia przewężenia z powodu siatki wokselowej</translation>
     </message>
     <message>
         <source>Note</source>
@@ -1064,7 +1064,7 @@
     </message>
     <message>
         <source>Thinnest wall: not determined (separate bodies nearly touch)</source>
-        <translation>Najcieńsza ścianka: nie wyznaczono (osobne bryły prawie się stykają)</translation>
+        <translation>Najcieńsza ścianka: nie wyznaczono (oddzielne bryły prawie się stykają)</translation>
     </message>
     <message>
         <source>Thinnest wall: not determined (part of the solid is not resolved)</source>
@@ -1192,11 +1192,11 @@
     </message>
     <message>
         <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers.</source>
-        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości.</translation>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokselowej, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości.</translation>
     </message>
     <message>
         <source>Stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers. Run the analysis again.</source>
-        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości. Uruchom analizę ponownie.</translation>
+        <translation>Zapisano, zanim dodano jedno ze sprawdzeń siatki wokselowej, więc może brakować ostrzeżenia; brak tego sprawdzenia nie zmienia wartości. Uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>The analysis was stored before mrFOUNDRY turned triangles that face the wrong way at import, and the model has such triangles: the modulus, the hot spots, the feeding zones and their moduli, the necks, the feeding routes and the padding advice can be wrong. Run the analysis again.</source>
@@ -1268,11 +1268,11 @@
     </message>
     <message>
         <source>The surface mesh is not the one the voxel grid was made from. Run the analysis again on this model.</source>
-        <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli. Uruchom analizę ponownie dla tego modelu.</translation>
+        <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokselowa. Uruchom analizę ponownie dla tego modelu.</translation>
     </message>
     <message>
         <source>The surface mesh is not the one the voxel grid was made from.</source>
-        <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli.</translation>
+        <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokselowa.</translation>
     </message>
     <message>
         <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate. Give a finer voxel spacing.</source>
@@ -1328,7 +1328,7 @@
     </message>
     <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the metal on both sides counts as one. Bodies that touch on a curved face can leave such gaps between them: merge them in CAD. If the gaps are real, give a finer voxel spacing.</source>
-        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a metal po obu stronach liczy się jako jedna całość. Bryły, które stykają się na zakrzywionej powierzchni, mogą zostawiać między sobą takie szczeliny: połącz je w CAD. Jeśli szczeliny są prawdziwe, podaj mniejszy rozmiar woksela.</translation>
+        <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a metal po obu stronach liczy się jako jedna całość. Bryły, które stykają się na zakrzywionej powierzchni, mogą zostawiać między sobą takie szczeliny: połącz je w programie CAD. Jeśli szczeliny są prawdziwe, podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>{share} % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid joins. If the gaps are real, the solidification modulus of {modulus} mm holds. If the bodies touch there, it is too small: without that area it is {joined} mm, where wider parts of the gaps still count. Join the bodies into one in the CAD program, or draw one of them so that it reaches into the other, without a hole for it. A finer voxel spacing does not correct this.</source>
@@ -1340,15 +1340,15 @@
     </message>
     <message>
         <source>Separate bodies of the model lie less than one voxel diagonal ({diagonal} mm) apart, or touch or overlap and meet in a sharp notch, so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. {finer} Merge the bodies in CAD if they form one casting.</source>
-        <translation>Osobne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub zachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. {finer} Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+        <translation>Oddzielne bryły modelu leżą bliżej siebie niż jedna przekątna woksela ({diagonal} mm) albo stykają się lub nachodzą na siebie, tworząc ostry karb, więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. {finer} Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>Bodies of the model that touch or overlap meet in a sharp notch or leave slits between them, narrower than one voxel diagonal ({diagonal} mm), so the distance field of the whole casting is measured to voxel centers outside it and not to its surface: distances can be too large by up to about one voxel diagonal, and by more next to gaps, holes, voids and notches that the grid does not resolve. Merge the bodies in CAD if they form one casting.</source>
-        <translation>Bryły modelu, które stykają się lub zachodzą na siebie, tworzą ostry karb albo zostawiają między sobą szczeliny węższe niż jedna przekątna woksela ({diagonal} mm), więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Połącz bryły w CAD, jeśli tworzą jeden odlew.</translation>
+        <translation>Bryły modelu, które stykają się lub nachodzą na siebie, tworzą ostry karb albo zostawiają między sobą szczeliny węższe niż jedna przekątna woksela ({diagonal} mm), więc pole odległości całego odlewu jest mierzone do środków wokseli na zewnątrz, a nie do jego powierzchni: odległości mogą być za duże nawet o około jedną przekątną woksela, a obok szczelin, otworów, pustek i karbów, których siatka nie odwzorowuje, jeszcze bardziej. Połącz bryły w programie CAD, jeśli tworzą jeden odlew.</translation>
     </message>
     <message>
         <source>Separate bodies of the casting model nearly touch but have a gap between them (pairs of bodies: {count}).</source>
-        <translation>Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina (par brył: {count}).</translation>
+        <translation>Oddzielne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina (par brył: {count}).</translation>
     </message>
     <message>
         <source>{gap} mm at ({place}) mm: bodies joined by the grid</source>
@@ -1384,7 +1384,7 @@
     </message>
     <message>
         <source>If bodies belong together, such as a riser and its casting, close the gap and merge them in CAD.</source>
-        <translation>Jeśli bryły stanowią całość, na przykład nadlew i odlew, zlikwiduj szczelinę i połącz je w CAD.</translation>
+        <translation>Jeśli bryły stanowią całość, na przykład nadlew i odlew, zlikwiduj szczelinę i połącz je w programie CAD.</translation>
     </message>
     <message>
         <source>If the gaps are meant, give a voxel spacing smaller than the narrowest one: the grid then keeps the bodies apart.</source>
@@ -1396,7 +1396,7 @@
     </message>
     <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns that the distances can be too large.</source>
-        <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega, że odległości mogą być za duże.</translation>
+        <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: oddzielne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega, że odległości mogą być za duże.</translation>
     </message>
     <message>
         <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable.</source>
@@ -1424,11 +1424,11 @@
     </message>
     <message>
         <source>The metal is only about {thickness} mm thick at ({place}) mm, a narrow place found on the surface of the model and not on the voxel grid, so the thinnest-wall estimate is too large there. The voxels are small enough for that place, so nothing has to be done for the grid.</source>
-        <translation>Metal ma tylko około {thickness} mm grubości w punkcie ({place}) mm. To wąskie miejsce znaleziono na powierzchni modelu, a nie na siatce wokseli, więc szacunek najcieńszej ścianki jest tam za duży. Woksele są wystarczająco małe dla tego miejsca, więc siatka nie wymaga zmian.</translation>
+        <translation>Metal ma tylko około {thickness} mm grubości w punkcie ({place}) mm. To wąskie miejsce znaleziono na powierzchni modelu, a nie na siatce wokselowej, więc szacunek najcieńszej ścianki jest tam za duży. Woksele są wystarczająco małe dla tego miejsca, więc siatka nie wymaga zmian.</translation>
     </message>
     <message>
         <source>The metal is only about {thickness} mm thick at ({place}) mm, a narrow place found on the surface of the model and not on the voxel grid, so the thinnest-wall estimate is too large there. If that place matters, give its thickness as the thinnest wall.</source>
-        <translation>Metal ma tylko około {thickness} mm grubości w punkcie ({place}) mm. To wąskie miejsce znaleziono na powierzchni modelu, a nie na siatce wokseli, więc szacunek najcieńszej ścianki jest tam za duży. Jeśli to miejsce jest istotne, podaj jego grubość jako najcieńszą ściankę.</translation>
+        <translation>Metal ma tylko około {thickness} mm grubości w punkcie ({place}) mm. To wąskie miejsce znaleziono na powierzchni modelu, a nie na siatce wokselowej, więc szacunek najcieńszej ścianki jest tam za duży. Jeśli to miejsce jest istotne, podaj jego grubość jako najcieńszą ściankę.</translation>
     </message>
     <message>
         <source>{share} % of the surface lies on sections thinner than {thickness} mm; at most {limit} % is tolerated.</source>
@@ -1448,7 +1448,7 @@
     </message>
     <message>
         <source>The solidification modulus cannot be checked: parts of the model overlap, and the voxel grid counts more overlap than the parts have volume, so the voxel volume has no reference volume.</source>
-        <translation>Nie można sprawdzić modułu krzepnięcia: części modelu nachodzą na siebie, a siatka wokseli liczy większą część wspólną, niż wynosi objętość tych części, więc nie ma objętości odniesienia dla objętości wokselowej.</translation>
+        <translation>Nie można sprawdzić modułu krzepnięcia: części modelu nachodzą na siebie, a siatka wokselowa liczy większą część wspólną, niż wynosi objętość tych części, więc nie ma objętości odniesienia dla objętości wokselowej.</translation>
     </message>
     <message>
         <source>Repair the model.</source>
@@ -1488,7 +1488,7 @@
     </message>
     <message>
         <source>A body is too thin for the grid at the plane where metal is cut, so it has no voxels there. Use a finer grid.</source>
-        <translation>Bryła jest zbyt cienka dla siatki przy płaszczyźnie, w której przecięty jest metal, więc nie ma tam wokseli. Użyj gęstszej siatki.</translation>
+        <translation>Bryła jest zbyt cienka dla siatki przy płaszczyźnie, w której przecięty jest metal, więc nie ma tam wokseli. Użyj drobniejszej siatki.</translation>
     </message>
     <message>
         <source>On a side with a sand thickness of 0 one metal body ends with a flat face at the middle of another. If that face is the plane of symmetry, the calculated times are wrong: cut all metal bodies there. If it is not, ignore this warning.</source>
@@ -1500,7 +1500,7 @@
     </message>
     <message>
         <source>Two bodies touch on the grid although the model has a gap narrower than a voxel between them. Heat flows between them as if there were no gap. If the gap is meant, use a finer grid. If a round body is meant to be sunk into the other one by less than about three voxels, ignore this.</source>
-        <translation>Dwie bryły stykają się na siatce, choć w modelu jest między nimi szczelina węższa niż woksel. Ciepło przepływa między nimi tak, jakby szczeliny nie było. Jeśli szczelina jest zamierzona, użyj gęstszej siatki. Jeśli okrągła bryła ma być zagłębiona w drugiej o mniej niż około trzy woksele, zignoruj to ostrzeżenie.</translation>
+        <translation>Dwie bryły stykają się na siatce, choć w modelu jest między nimi szczelina węższa niż woksel. Ciepło przepływa między nimi tak, jakby szczeliny nie było. Jeśli szczelina jest zamierzona, użyj drobniejszej siatki. Jeśli okrągła bryła ma być zagłębiona w drugiej o mniej niż około trzy woksele, zignoruj to ostrzeżenie.</translation>
     </message>
     <message>
         <source>On the grid a chill, a sleeve, a riser or gating has no contact with the casting. Check its position and the length unit.</source>
@@ -1524,23 +1524,23 @@
     </message>
     <message>
         <source>The model of the casting holds {count} separate bodies. They have one common solidification time, that of the last one, so a body that is solid earlier does not show. If they belong to one casting, join them in CAD, and delete stray fragments. If they are separate castings, every riser is compared with that one time: it can be reported as solid before the casting although its own casting was solid first. A results file has the time of every voxel.</source>
-        <translation>Model odlewu zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać bryły, która zakrzepła wcześniej. Jeśli należą do jednego odlewu, połącz je w programie CAD, a zbędne fragmenty usuń. Jeśli to osobne odlewy, każdy nadlew jest porównywany z tym jednym czasem: program może podać, że nadlew zakrzepł przed odlewem, choć jego własny odlew zakrzepł pierwszy. Plik wyników zawiera czas każdego woksela.</translation>
+        <translation>Model odlewu zawiera oddzielne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać bryły, która zakrzepła wcześniej. Jeśli należą do jednego odlewu, połącz je w programie CAD, a zbędne fragmenty usuń. Jeśli to osobne odlewy, każdy nadlew jest porównywany z tym jednym czasem: program może podać, że nadlew zakrzepł przed odlewem, choć jego własny odlew zakrzepł pierwszy. Plik wyników zawiera czas każdego woksela.</translation>
     </message>
     <message>
         <source>The model of riser {name} holds {count} separate bodies. They have one common solidification time, that of the last one, so a riser that is solid earlier does not show. Give each riser a file of its own.</source>
-        <translation>Model nadlewu {name} zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać nadlewu, który zakrzepł wcześniej. Podaj każdy nadlew w osobnym pliku.</translation>
+        <translation>Model nadlewu {name} zawiera oddzielne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać nadlewu, który zakrzepł wcześniej. Podaj każdy nadlew w osobnym pliku.</translation>
     </message>
     <message>
         <source>The model of one riser holds {count} separate bodies. They have one common solidification time, that of the last one, so a riser that is solid earlier does not show. Give each riser a file of its own.</source>
-        <translation>Model jednego nadlewu zawiera osobne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać nadlewu, który zakrzepł wcześniej. Podaj każdy nadlew w osobnym pliku.</translation>
+        <translation>Model jednego nadlewu zawiera oddzielne bryły ({count}). Mają one wspólny czas krzepnięcia, czyli czas ostatniej z nich, więc nie widać nadlewu, który zakrzepł wcześniej. Podaj każdy nadlew w osobnym pliku.</translation>
     </message>
     <message>
         <source>Calculated with the model in another size: the voxel grid measures {grid} mm, the model as it is read today {model} mm. Do not use the results. Run the analysis again.</source>
-        <translation>Obliczono dla modelu w innym rozmiarze: siatka wokseli ma wymiary {grid} mm, a model wczytany dzisiaj {model} mm. Nie używaj tych wyników. Uruchom analizę ponownie.</translation>
+        <translation>Obliczono dla modelu w innym rozmiarze: siatka wokselowa ma wymiary {grid} mm, a model wczytany dzisiaj {model} mm. Nie używaj tych wyników. Uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>Calculated with the model in another size: the voxel grid measures {grid} mm, the model as it is read today {model} mm. Do not use the results.</source>
-        <translation>Obliczono dla modelu w innym rozmiarze: siatka wokseli ma wymiary {grid} mm, a model wczytany dzisiaj {model} mm. Nie używaj tych wyników.</translation>
+        <translation>Obliczono dla modelu w innym rozmiarze: siatka wokselowa ma wymiary {grid} mm, a model wczytany dzisiaj {model} mm. Nie używaj tych wyników.</translation>
     </message>
     <message>
         <source>An additional calculation of the solidification simulation failed after its last step, so its results and warnings are missing. The times and temperatures of the simulation itself are not affected.</source>
@@ -1552,7 +1552,7 @@
     </message>
     <message>
         <source>The bodies of the surface mesh cannot be told apart. Where they touch or overlap, faces inside the casting count as casting surface, so the cooling area can be too large and the solidification modulus too small. Join the bodies into one in the CAD program, or close the surface and repair the orientation of the triangles.</source>
-        <translation>Nie można rozdzielić brył siatki powierzchni. Tam, gdzie się stykają lub nakładają, ściany wewnątrz odlewu liczą się jako powierzchnia odlewu, więc powierzchnia oddawania ciepła może być za duża, a moduł krzepnięcia za mały. Połącz bryły w jedną w programie CAD albo zamknij powierzchnię i napraw orientację trójkątów.</translation>
+        <translation>Nie można rozdzielić brył siatki powierzchniowej. Tam, gdzie się stykają lub nachodzą na siebie, ściany wewnątrz odlewu liczą się jako powierzchnia odlewu, więc powierzchnia oddawania ciepła może być za duża, a moduł krzepnięcia za mały. Połącz bryły w jedną w programie CAD albo zamknij powierzchnię i napraw orientację trójkątów.</translation>
     </message>
     <message>
         <source>The solidification modulus is undefined: the region touches no casting surface.</source>
@@ -1592,11 +1592,11 @@
     </message>
     <message>
         <source>There is a gap of {gap} mm between two separate bodies here. If they form one casting, such as a riser and the part it feeds, merge them in CAD and repeat the analysis. If the gap is meant, no metal flows across it.</source>
-        <translation>Między dwiema osobnymi bryłami jest tu szczelina o szerokości {gap} mm. Jeśli bryły tworzą jeden odlew, na przykład nadlew i zasilana przez niego część, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, metal przez nią nie dopłynie.</translation>
+        <translation>Między dwiema oddzielnymi bryłami jest tu szczelina o szerokości {gap} mm. Jeśli bryły tworzą jeden odlew, na przykład nadlew i zasilana przez niego część, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, metal przez nią nie dopłynie.</translation>
     </message>
     <message>
         <source>The route from this feeding zone to the riser leads across a gap between two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its own riser or put a chill on it.</source>
-        <translation>Droga zasilania z tej strefy do nadlewu prowadzi przez szczelinę między dwiema osobnymi bryłami, które siatka wokseli połączyła. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, metal przez nią nie dopłynie: daj części za nią własny nadlew albo zastosuj ochładzalnik.</translation>
+        <translation>Droga zasilania z tej strefy do nadlewu prowadzi przez szczelinę między dwiema oddzielnymi bryłami, które siatka wokselowa połączyła. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, metal przez nią nie dopłynie: daj części za nią własny nadlew albo zastosuj ochładzalnik.</translation>
     </message>
     <message>
         <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
@@ -1616,11 +1616,11 @@
     </message>
     <message>
         <source>The largest deficit on the feeding route of a zone changes by {change} mm between the two voxel spacings, more than the voxel grid explains. A route leads across a gap between two separate bodies that the grid joined, and padding does not close a gap. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, give the zone a riser of its own.</source>
-        <translation>Największy niedobór na drodze zasilania strefy zmienia się między dwoma rozmiarami woksela o {change} mm, bardziej niż wyjaśnia to siatka wokseli. Droga prowadzi przez szczelinę między dwiema osobnymi bryłami, które siatka połączyła, a pogrubienie przewężeń nie zamknie szczeliny. Jeśli bryły tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
+        <translation>Największy niedobór na drodze zasilania strefy zmienia się między dwoma rozmiarami woksela o {change} mm, bardziej niż wyjaśnia to siatka wokselowa. Droga prowadzi przez szczelinę między dwiema oddzielnymi bryłami, które siatka połączyła, a pogrubienie przewężeń nie zamknie szczeliny. Jeśli bryły tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
     </message>
     <message>
         <source>A feeding zone is fed at one voxel spacing and unfed at the other, because its route leads across a gap between two separate bodies that only one of the grids joins. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, give the zone a riser of its own.</source>
-        <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie, bo jej droga zasilania prowadzi przez szczelinę między dwiema osobnymi bryłami, które łączy tylko jedna z siatek. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
+        <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie, bo jej droga zasilania prowadzi przez szczelinę między dwiema oddzielnymi bryłami, które łączy tylko jedna z siatek. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
     </message>
     <message>
         <source>The change of the feeding between the two voxel spacings was not checked (zones: {count}).</source>
@@ -1760,7 +1760,7 @@
     </message>
     <message>
         <source>The solidification modulus is unreliable: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted. The triangles of the model are not consistently oriented, so the voxel grid is empty where bodies overlap, whatever its spacing, and the modulus can be too large or too small. Repair the orientation in CAD.</source>
-        <translation>Moduł krzepnięcia jest niewiarygodny: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone. Trójkąty modelu nie mają zgodnej orientacji, więc tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela, a moduł może być za duży albo za mały. Popraw orientację w programie CAD.</translation>
+        <translation>Moduł krzepnięcia jest niepewny: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone. Trójkąty modelu nie mają zgodnej orientacji, więc tam, gdzie bryły nachodzą na siebie, siatka wokselowa jest pusta niezależnie od rozmiaru woksela, a moduł może być za duży albo za mały. Popraw orientację w programie CAD.</translation>
     </message>
     <message>
         <source>An ingate lies at the metal level or above it, so no metal flows through it. It is left out and has no velocity; a calculated flow is divided among the ingates below the metal level, if there are any. The pour time, the choke and the element areas from the gating ratio do not take this into account.</source>
