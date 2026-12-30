@@ -75,7 +75,11 @@ import edt
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.analysis.edt_field import (
+    EDT_ROUNDING_EPS_OFFSET,
+    EDT_ROUNDING_EPS_PER_VOXEL,
+    DistanceField,
+)
 from mrfoundry.analysis.hot_spots import (
     _OFFSETS,
     _STRUCTURE_26,
@@ -121,10 +125,9 @@ SPHERE_LEVELS: Final = 6
 next smaller one, so its radius is low by at most ``(1 - CORE_LEVEL) r / 5``, 10 % of ``r``.
 Step 3 adds what they miss: 12 radii changed the moduli by up to 0.2 %."""
 
-_DISTANCE_DOUBT: Final = 1e-5
-"""How close to a sphere, as a share of its squared radius, a voxel is in doubt. The distance
-transform that decides then has an error of about 1e-6 of the distance; this is ten times as wide.
-A software setting: it changes the time and not the block."""
+_MOST_SEARCHED: Final = 100
+"""Voxels in doubt of one zone for which the radii in question are looked up; with more of them the
+distance transform is asked for every radius. A software setting: it changes the time only."""
 
 _IN_DOUBT: Final = 2
 _COVERED: Final = 3
@@ -186,9 +189,8 @@ def zone_blocks(analysis: HotSpotAnalysis) -> NDArray[np.int32]:
         largest = np.zeros(core.shape, dtype=np.uint8)
         largest[core] = np.searchsorted(levels_m, field.values_m[place][core], side="right")
         cores.append((spot, levels_m + reach_m, place, largest))
-        inside = cover_with_spheres(largest, levels_m + reach_m, spacing, _DISTANCE_DOUBT).reshape(
-            core.shape
-        )
+        doubt = _distance_doubt(radius + reach_m, spacing)
+        inside = cover_with_spheres(largest, levels_m + reach_m, spacing, doubt).reshape(core.shape)
         np.copyto(covered[place], inside, where=analysis.zones[place] == spot.zone)
 
     ascent = analysis.ascent
@@ -196,45 +198,88 @@ def zone_blocks(analysis: HotSpotAnalysis) -> NDArray[np.int32]:
         ascent = _steepest_ascent_codes(field, _body_grid(field))
     met = _climb(field, ascent, covered)
     # Most voxels in doubt climb into the block anyway. Where the block depends on one, the distance
-    # transform decides, so that the block does not depend on the way it was found.
-    open_ = np.argwhere((met == _IN_DOUBT) & (covered == _IN_DOUBT))
-    if len(open_):
-        zone_of = analysis.zones[tuple(open_.T)]
-        for spot, reaches_m, place, largest in cores:
-            mine = open_[zone_of == spot.zone]
-            if not len(mine):
-                continue
-            start = [along.start for along in place]
-            centers = np.argwhere(largest)
-            reach_of = reaches_m[largest[tuple(centers.T)] - 1]
-            for cell in mine:
-                held = _holds(centers, reach_of, cell - start, grid.spacing_m)
-                covered[tuple(cell)] = _COVERED if held else 0
+    # transform decides, with the rounding it has always had.
+    in_question = (met == _IN_DOUBT) & (covered == _IN_DOUBT)
+    if in_question.any():
+        _decide(analysis, ascent, cores, in_question, covered)
         met = _climb(field, ascent, covered)
     blocks: NDArray[np.int32] = np.where(met == _COVERED, analysis.zones, 0).astype(np.int32)
     return blocks
 
 
-def _holds(
-    centers: NDArray[np.int64],
-    reach_m: NDArray[np.float64],
-    cell: NDArray[np.int64],
-    spacing_m: tuple[float, float, float],
-) -> bool:
-    """Whether one of the spheres holds ``cell``, by the distance transform. ``centers`` and
-    ``cell`` are indices of voxels, and ``reach_m`` is the radius around each center."""
-    away_m2 = np.sum(((centers - cell) * np.asarray(spacing_m)) ** 2, axis=1)
-    for reach in np.unique(reach_m[away_m2 <= reach_m**2 * (1.0 + _DISTANCE_DOUBT)]):
-        # The centers that can be the nearest one of this sphere or of a larger one.
-        able = np.flatnonzero(reach_m >= reach)
-        able = able[away_m2[able] <= away_m2[able].min() * (1.0 + _DISTANCE_DOUBT)]
-        near = np.vstack([centers[able], cell])
-        low = near.min(axis=0)
-        box = np.zeros(near.max(axis=0) - low + 1, dtype=bool)
-        box[tuple((near[:-1] - low).T)] = True
-        if _within(box, float(reach), spacing_m)[tuple(cell - low)]:
-            return True
-    return False
+def _distance_doubt(distance_m: float, spacing: NDArray[np.float64]) -> float:
+    """Bound on the relative rounding error of the square of a distance up to ``distance_m`` that
+    the distance transform gives: twice that of the distance."""
+    voxels = distance_m / float(spacing.min())
+    eps = float(np.finfo(np.float32).eps)  # the type in which the transform computes
+    return 2.0 * eps * (EDT_ROUNDING_EPS_OFFSET + EDT_ROUNDING_EPS_PER_VOXEL * voxels)
+
+
+def _decide(
+    analysis: HotSpotAnalysis,
+    ascent: NDArray[np.uint8],
+    cores: list[tuple[HotSpot, NDArray[np.float64], _Box, NDArray[np.uint8]]],
+    in_question: NDArray[np.bool_],
+    covered: NDArray[np.uint8],
+) -> None:
+    """Set ``covered`` of the voxels ``in_question`` by the distance transform.
+
+    The rounding of the transform depends on the box of cells that it gets. Every box here is
+    therefore the one that a search with transforms alone takes: first the spheres of the smallest
+    radius around the whole core, then each larger radius around the voxels that do not climb to
+    those.
+    """
+    grid = analysis.field.grid
+    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
+    asked = [core for core in cores if in_question[core[2]].any()]
+    first = np.zeros(grid.shape, dtype=np.uint8)
+    for spot, reaches_m, place, largest in asked:
+        held = _within(largest > 0, float(reaches_m[0]), grid.spacing_m)
+        first[place][held & (analysis.zones[place] == spot.zone)] = _COVERED
+    left = grid.mask & (_climb(analysis.field, ascent, first) != _COVERED)
+    for spot, reaches_m, place, largest in asked:
+        here = in_question[place] & (analysis.zones[place] == spot.zone)
+        if not here.any():
+            continue
+        held = here & (first[place] == _COVERED)
+        rest = left[place] & (analysis.zones[place] == spot.zone)
+        for i in _radii_in_question(largest, reaches_m, here & rest, spacing):
+            reach = float(reaches_m[i])
+            centers = largest > i
+            # Only the voxels that a sphere can reach, and only the centers that reach them.
+            near = _widened(_bounds(centers), reach, spacing, largest.shape)
+            if not rest[near].any():
+                continue
+            near = _inside(near, _bounds(rest[near]))
+            wide = _widened(near, reach, spacing, largest.shape)
+            held[wide] |= (here & rest)[wide] & _within(centers[wide], reach, grid.spacing_m)
+        covered[place][here] = np.where(held[here], _COVERED, 0)
+
+
+def _radii_in_question(
+    largest: NDArray[np.uint8],
+    reaches_m: NDArray[np.float64],
+    here: NDArray[np.bool_],
+    spacing: NDArray[np.float64],
+) -> list[int]:
+    """Which spheres above the smallest radius can hold a voxel of ``here``, by their number."""
+    cells = np.argwhere(here)
+    if not len(cells):
+        return []
+    centers = np.argwhere(largest)
+    of_center = largest[tuple(centers.T)]
+    radii = range(1, int(of_center.max()))
+    if len(cells) > _MOST_SEARCHED:
+        return list(radii)
+    limit_m2 = reaches_m**2 + _distance_doubt(float(reaches_m[-1]), spacing) * reaches_m[-1] ** 2
+    found: set[int] = set()
+    for cell in cells:
+        away_m2 = np.sum(((centers - cell) * spacing) ** 2, axis=1)
+        close = away_m2 <= limit_m2[-1]
+        found.update(
+            i for i in radii if np.any((of_center[close] > i) & (away_m2[close] <= limit_m2[i]))
+        )
+    return sorted(found)
 
 
 def _climb(
