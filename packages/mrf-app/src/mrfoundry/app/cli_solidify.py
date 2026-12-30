@@ -300,8 +300,8 @@ def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
         help=(
             "do not start a run that is estimated to need more memory, in MB (10^6 bytes); making "
             "the voxel grid of thin walls can take nearly twice as much before the run is refused, "
-            "and the memory for the triangles of the model is not counted: with more than a "
-            "million it can be gigabytes"
+            "and the memory for the triangles of the casting and the bodies is not counted: with "
+            "more than a million it can be gigabytes"
         ),
     )
     parser.add_argument(

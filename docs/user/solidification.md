@@ -142,13 +142,16 @@ stops with a message. It stops as early as it can, so the message can name a par
 reach nearly twice the limit, and the program itself needs up to about 0.4 GB on top, most of it when
 the model is a STEP file. The line `estimate memory` leaves out the program itself, too.
 
-**A model with many triangles needs much more than that.** Neither the limit nor the line
-`estimate memory` counts the memory for reading and checking its surface, and a run that the limit
-refuses has already used it. We measured the whole command with two invented STL models: it took 0.46 GB
-with about 194,000 triangles, where the line said 27.8 MB, and 2.2 GB with about 1.3 million, where it
-said 102.3 MB. Your model can need more. If the memory is not enough, export the STL file with fewer
-triangles. A larger voxel size helps less: with voxels of 10 mm instead of 5 mm the larger model still
-took 1.5 GB.
+**Many triangles need much more than that**, in the casting or in the file of a riser or another body.
+Neither the limit nor the line `estimate memory` counts the memory for reading and checking the surfaces,
+and a run that the limit refuses can already have used it. We measured the whole command with
+`--estimate-only` on invented castings from STL files. A plate with about 12,000 triangles took 0.19 GB,
+and the same plate with about 194,000 took 0.46 GB; the line said 27.8 MB both times. A larger plate with
+about 1.3 million triangles took 2.2 GB, and the line said 102.3 MB. Your model can need more.
+
+If the memory is not enough, export the STL file with fewer triangles. For the casting, import that file
+again with `mrf import`; the project keeps the old model until then. A larger voxel size helps less: with
+voxels of 10 mm instead of 5 mm the plate with 1.3 million triangles still took 1.5 GB.
 
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
