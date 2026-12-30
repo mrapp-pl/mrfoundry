@@ -19,7 +19,10 @@ from OCP.TopoDS import TopoDS_Shape
 
 from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_QUANTITY, MODULUS_METHOD_VERSION
-from mrfoundry.analysis.stored_analysis import FIRST_CONTACT_GAP_MODULUS_VERSION
+from mrfoundry.analysis.stored_analysis import (
+    FIRST_CONTACT_GAP_MODULUS_VERSION,
+    OLDER_CLOSED_GAPS_QUANTITY,
+)
 from mrfoundry.app import cli
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.assistant.call_log import CallLog
@@ -129,6 +132,7 @@ def test_the_command_does_not_contradict_the_contact(
     captured = capsys.readouterr()
     assert ("M with the gaps = " in captured.out) == (model == "neck")
     assert (OLD_MESSAGE in captured.err) is kept
+    assert ("an older modulus method warned" in captured.err) is not kept
 
 
 @CASES
@@ -146,6 +150,8 @@ def test_the_assistant_does_not_contradict_the_contact(
     messages = [warning.message for warning in result.warnings]
     assert any("not in the cooling area" in text for text in messages) == (model == "neck")
     assert any(OLD_MESSAGE in text for text in messages) is kept
+    replaced = [w for w in result.warnings if w.quantity == OLDER_CLOSED_GAPS_QUANTITY]
+    assert len(replaced) == (0 if kept else 1)
 
 
 @pytest.mark.gui
@@ -170,6 +176,7 @@ def test_the_panel_does_not_contradict_the_contact(
     panel = FeedingZonePanel()
     panel.set_analysis(zones, record.warnings, record)
     assert (OLD_MESSAGE in panel.warnings_text()) is kept
+    assert ("an older modulus method warned" in panel.warnings_text()) is not kept
 
 
 def test_the_version_of_the_contact_is_known() -> None:

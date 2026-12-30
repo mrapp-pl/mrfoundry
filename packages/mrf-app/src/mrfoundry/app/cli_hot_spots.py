@@ -229,7 +229,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     """
     from mrfoundry.analysis.stored_analysis import (
         with_casting_named,
-        without_closed_gaps_of_contact,
+        with_closed_gaps_of_today,
     )
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
@@ -344,7 +344,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     if other_size is not None:
         stored = without_past_import_warnings(stored, imported.warnings)
-    stored = without_closed_gaps_of_contact(
+    stored = with_closed_gaps_of_today(
         stored, record, (w for zone in result.zones for w in zone.warnings)
     )
     turned = surface_turned_since_stored(record, imported)
