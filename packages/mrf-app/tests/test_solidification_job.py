@@ -6,9 +6,12 @@ machine.
 """
 
 import errno
+import hashlib
 import importlib
+import logging
 import multiprocessing
 import os
+import re
 import shutil
 import signal
 import stat
@@ -44,6 +47,7 @@ from mrfoundry.app.solidification_job import (
     solidification_run_job,
 )
 from mrfoundry.app.solidification_rows import solidification_rows
+from mrfoundry.app.solidification_sheet import SheetFailure, SolidificationSheet
 from mrfoundry.app.solidification_texts import stage_text
 from mrfoundry.app.solver_process import (
     PROCESS_NAME,
@@ -53,6 +57,8 @@ from mrfoundry.app.solver_process import (
 )
 from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.project import load_project
+from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY, build_versions
+from mrfoundry.report.solidification_page import render_solidification_page
 from mrfoundry.solid import load_solidification_result
 from mrfoundry.solid.results_file import ResultsFileTooLargeError
 from mrfoundry.workflow import (
@@ -413,7 +419,131 @@ def test_the_child_loads_neither_qt_nor_the_3d_view(bench: Bench) -> None:
     modules = ChildJob(helpers.modules_after, (real._job, *real._args), list)(_no_stage)
 
     assert "mrfoundry.app.solidification_job" in modules
+    # The page was made there, and the module that writes a PDF was not loaded.
+    assert "mrfoundry.report.solidification_page" in modules
+    assert "mrfoundry.app.report_pdf" not in modules
     assert not {"PySide6", "pyvista", "vtkmodules", "OCP"} & set(modules)
+
+
+# --- the page of the run ------------------------------------------------------------------------
+
+
+_PREPARED_AT = re.compile(r"(?<=Run prepared at</th><td>)[^<]+")
+
+
+def _sheet(sheet: SolidificationSheet | SheetFailure) -> SolidificationSheet:
+    assert isinstance(sheet, SolidificationSheet), sheet
+    return sheet
+
+
+def test_the_outcome_has_the_page_for_the_screen_and_for_a_pdf(bench: Bench) -> None:
+    sheet = _sheet(bench.run_job()(_no_stage).sheet)
+
+    run = _direct(bench)
+    given = read_solidification_input_file(bench.inputs)
+    bodies = given.load_bodies(build_reader_registry())
+    versions = build_versions()
+    loaded = load_project(bench.project)
+    model = loaded.project.casting_model
+    assert model is not None
+    sha256 = hashlib.sha256((bench.folder / "cube.stl").read_bytes()).hexdigest()
+    for page, for_print in ((sheet.html, False), (sheet.print_html, True)):
+        expected = render_solidification_page(
+            given.to_inputs(bodies.bodies),
+            replace(run, warnings=(*bodies.warnings, *run.warnings)),
+            project_name=loaded.project.name,
+            build_commit=versions[BUILD_COMMIT_KEY],
+            app_version=versions[APP_VERSION_KEY],
+            model_path=model.path,
+            model_sha256=sha256,
+            model_length_unit="mm",
+            model_scale_to_m=0.001,
+            model_unit_assumed=False,
+            for_print=for_print,
+        )
+        # The two runs were not prepared at the same moment.
+        assert _PREPARED_AT.sub("", page) == _PREPARED_AT.sub("", expected)
+        assert _PREPARED_AT.search(page)
+        assert sha256 in page
+    assert sheet.html != sheet.print_html
+
+
+def test_the_page_says_that_the_unit_of_an_stl_was_assumed(bench: Bench) -> None:
+    bench.project.unlink()
+    _make_project(bench, bench.folder / "cube.stl")
+
+    sheet = _sheet(solidification_run_job(bench.estimate(), bench.results)(_no_stage).sheet)
+
+    for page in (sheet.html, sheet.print_html):
+        assert page.count(">Input length unit</th><td>mm, assumed (scale to meters ") == 1
+
+
+def test_the_page_says_that_the_unit_of_a_step_file_was_assumed(step_bench: Bench) -> None:
+    """Only a warning of the run says so, not the import step of the project."""
+    folder = step_bench.folder
+    text, count = re.subn(
+        r"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT\(\(#\d+\)\)\s*"
+        r"GLOBAL_UNIT_ASSIGNED_CONTEXT\s*\(\(#\d+,#\d+,#\d+\)\)",
+        "",
+        (folder / "cube.step").read_text(encoding="latin-1"),
+    )
+    assert count == 1
+    (folder / "no-unit.step").write_text(text, encoding="latin-1", newline="")
+    bench = Bench(folder)
+    bench.project, bench.results = folder / "no-unit.mrcast", folder / "no-unit.h5"
+    _make_project(bench, folder / "no-unit.step")
+
+    sheet = _sheet(solidification_run_job(bench.estimate(), bench.results)(_no_stage).sheet)
+
+    assert sheet.html.count(">Input length unit</th><td>mm, assumed (scale to meters ") == 1
+
+
+def _make_project(bench: Bench, model: Path) -> None:
+    """A project of ``model``, imported without a unit."""
+    for args in (
+        ("import", model, "-o", bench.project),
+        ("set-alloy", bench.project, "--alloy", fake.ALLOY, "--profile", bench.profile),
+    ):
+        assert cli.main([str(arg) for arg in args]) == cli.EXIT_OK
+
+
+def test_an_error_in_the_page_loses_neither_the_run_nor_its_file(
+    bench: Bench, caplog: pytest.LogCaptureFixture
+) -> None:
+    job = bench.run_job()
+    job._args = (job._job, False, *job._args)
+    job._job = helpers.fail_in_the_sheet
+
+    with caplog.at_level(logging.ERROR, logger=solidification_job.__name__):
+        outcome = job(_no_stage)
+
+    assert isinstance(outcome.sheet, SheetFailure)
+    assert outcome.sheet.reason == "ValueError: no page today"
+    assert outcome.rows.solid_after is not None
+    assert outcome.results == bench.results
+    load_solidification_result(bench.results)
+    (record,) = caplog.records
+    message = record.getMessage()
+    assert "Traceback (most recent call last)" in message
+    assert "in fail\n" in message
+    assert message.rstrip().endswith("ValueError: no page today")
+
+
+def test_an_error_in_the_page_is_logged_when_the_save_fails_too(
+    bench: Bench, caplog: pytest.LogCaptureFixture
+) -> None:
+    job = bench.run_job()
+    job._args = (job._job, True, *job._args)
+    job._job = helpers.fail_in_the_sheet
+
+    with (
+        caplog.at_level(logging.ERROR, logger=solidification_job.__name__),
+        pytest.raises(ResultsNotSavedError) as caught,
+    ):
+        job(_no_stage)
+
+    assert isinstance(caught.value.outcome.sheet, SheetFailure)
+    assert [r.getMessage().count("ValueError: no page today") for r in caplog.records] == [2]
 
 
 @pytest.fixture(scope="module")
@@ -575,6 +705,10 @@ def test_a_run_that_is_ended_early_keeps_its_result(bench: Bench) -> None:
     assert {report.step_count for report in progress} == {1}  # held in the first step
     assert outcome.rows.stopped
     assert outcome.rows.solid_after is None
+    sheet = _sheet(outcome.sheet)
+    for page in (sheet.html, sheet.print_html):
+        assert ">Stopped before its end time by the user</th><td><strong>yes</strong>" in page
+        assert "<strong>no: the run ended before all metal was solid</strong>" in page
     stored = load_solidification_result(bench.results)
     assert stored.stopped_by_caller
     messages = [warning.message for warning in outcome.warnings]
@@ -714,6 +848,8 @@ def test_a_failed_save_does_not_lose_the_texts_and_the_warnings(
     assert caught.value.outcome.results is None
     assert caught.value.outcome.rows.solid_after is not None
     assert caught.value.outcome.warnings[0].message.startswith("riser 1: ")
+    assert caught.value.outcome.requested_results == bench.results
+    assert "<h3>Result</h3>" in _sheet(caught.value.outcome.sheet).html
     assert not job.stored
     assert bench.snapshot() == before
     assert bench.folders() == ["profile"]
