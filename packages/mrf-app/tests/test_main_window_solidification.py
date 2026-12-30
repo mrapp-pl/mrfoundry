@@ -614,11 +614,7 @@ def test_a_project_file_that_is_no_project_drops_no_analysis_without_a_question(
     dialog._results = bench.results
     if job == "run":
         _estimate(qapp, dialog)
-    if found == "damaged":
-        bench.project.write_bytes(bench.project.read_bytes()[:200])
-    else:
-        bench.project.unlink()
-        bench.project.mkdir()
+    _lose(bench, found)
 
     assert dialog.estimate() if job == "estimate" else dialog.start()
     _end_of_job(qapp, dialog)
@@ -688,7 +684,19 @@ def test_an_estimate_finds_that_the_file_of_the_same_casting_lacks_an_analysis(
     assert "may no longer hold all earlier analyses" in asked[0]
 
 
-@pytest.mark.parametrize("lost", ["replaced", "deleted"])
+def _lose(bench: Any, lost: str) -> None:
+    """Another program replaces, deletes or damages the project file."""
+    if lost == "replaced":
+        _import_over(bench, "chill.stl")
+    elif lost == "damaged":
+        bench.project.write_bytes(bench.project.read_bytes()[:200])
+    else:
+        bench.project.unlink()
+        if lost == "folder":
+            bench.project.mkdir()
+
+
+@pytest.mark.parametrize("lost", ["replaced", "deleted", "damaged", "folder"])
 def test_nothing_is_asked_once_the_file_is_back(
     qapp: QApplication, window: MainWindow, bench: Any, asked: list[str], lost: str
 ) -> None:
@@ -696,17 +704,42 @@ def test_nothing_is_asked_once_the_file_is_back(
     _analyze(qapp, window)
     dialog.set_inputs(bench.inputs)
     content = bench.project.read_bytes()
-    if lost == "replaced":
-        _import_over(bench, "chill.stl")
-    else:
-        bench.project.unlink()
+    _lose(bench, lost)
     assert dialog.estimate()
     _end_of_job(qapp, dialog)
     assert not dialog.can_start
 
+    if lost == "folder":
+        bench.project.rmdir()
     bench.project.write_bytes(content)
     _estimate(qapp, dialog)
 
+    assert window.maybe_save_changes(lambda: None)
+    assert asked == []
+
+
+@pytest.mark.parametrize("lost", ["damaged", "folder"])
+def test_a_run_that_was_refused_needs_a_new_estimate_which_finds_the_repaired_file(
+    qapp: QApplication, window: MainWindow, bench: Any, asked: list[str], lost: str
+) -> None:
+    """A run reports nothing about the project, so it must not follow without an estimate."""
+    dialog = _open(qapp, window, bench)
+    _analyze(qapp, window)
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+    _estimate(qapp, dialog)
+    content = bench.project.read_bytes()
+    _lose(bench, lost)
+    assert dialog.start()
+    _end_of_job(qapp, dialog)
+    assert not dialog.can_start
+
+    if lost == "folder":
+        bench.project.rmdir()
+    bench.project.write_bytes(content)
+    _estimate(qapp, dialog)
+
+    assert dialog.can_start
     assert window.maybe_save_changes(lambda: None)
     assert asked == []
 
@@ -730,21 +763,26 @@ def test_the_refusal_follows_the_language(
     assert "(Plik > Zapisz jako)" in text
 
 
-@pytest.mark.parametrize("lost", ["replaced", "deleted"])
+@pytest.mark.parametrize("lost", ["replaced", "deleted", "damaged", "folder"])
 def test_the_refusal_goes_when_the_main_window_has_used_the_file_again(
     qapp: QApplication, window: MainWindow, bench: Any, lost: str
 ) -> None:
     dialog = _open(qapp, window, bench)
     dialog.set_inputs(bench.inputs)
     content = bench.project.read_bytes()
-    if lost == "replaced":
-        _import_over(bench, "chill.stl")
-    else:
-        bench.project.unlink()
+    _lose(bench, lost)
     assert dialog.estimate()
     text = _end_of_job(qapp, dialog)
-    assert (_REFUSED if lost == "replaced" else "was not found") in text
+    texts = {
+        "replaced": _REFUSED,
+        "deleted": "was not found",
+        "damaged": "is damaged",
+        "folder": "is a folder",
+    }
+    assert texts[lost] in text
 
+    if lost == "folder":
+        bench.project.rmdir()
     bench.project.write_bytes(content)
     _analyze(qapp, window)
 

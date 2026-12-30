@@ -588,11 +588,11 @@ def on_analysis_failed(
     log_error(_log, "analysis", error)
     failure = _analysis_failure(window, error)
     window._analysis_failure = failure
-    if failure in _FAILURES_WITHOUT_READING_BACK and holds_earlier_analyses(window):
-        window._file_may_lack_analyses = True
-    if failure is AnalysisFailure.STORED_NOT_SHOWN:
-        # The job has read and written the file, so what was found before it no longer holds.
+    if failure in _FAILURES_WITHOUT_READING_BACK:
+        # The job has read the file before it stored the result: what was found earlier is over.
         window._file_holds_another_model = window._file_is_no_project = False
+        if holds_earlier_analyses(window):
+            window._file_may_lack_analyses = True
     note_file_error(window, error)
     window.statusBar().showMessage(window.status_text())
     if isinstance(error, AnalysisTooLargeToStoreError):

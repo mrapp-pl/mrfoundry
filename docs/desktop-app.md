@@ -349,7 +349,9 @@ changes" before it opens a project or a model, creates a new project or closes, 
 or another analysis ends with all of them in the file. Save keeps the earlier analyses; Discard
 drops the ones that the file lacks. [Export report](#report) asks too. What kept the app from
 reading the file can also make the save (or **Save as**) fail. The title bar then marks the project
-as changed. Choose Cancel when the app asks, remove the cause and save again.
+as changed. Choose Cancel when the app asks, remove the cause and save again. If the file can no
+longer be read as a project, **File > Save** is refused: use **File > Save as...** with a new name,
+then analyze again there.
 
 After "No new analysis", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses. **File > Save as...** with a new name keeps

@@ -182,8 +182,7 @@ class SolidificationDialog(QWidget):
     """A job found that the project file is gone, holds another casting model than the open one or
     cannot be read as a project.
 
-    Sent before :attr:`busy_changed` with the error. An ``IsADirectoryError`` can also be about
-    another file of the job, so the receiver has to look at the project file."""
+    Sent before :attr:`busy_changed` with the error."""
     _progress_reported = Signal(object)
     """The progress of the run, sent from the thread of the worker."""
 
@@ -456,7 +455,7 @@ class SolidificationDialog(QWidget):
             before is None
             or casting != simulated_casting(before)
             # The main window has just read or written the file, with its own casting model.
-            or isinstance(self._error, (ProjectMissingError, ProjectReplacedError))
+            or self._is_about_project(self._error)
         ):
             self._clear_result()  # an error can be about what was changed
 
@@ -931,10 +930,7 @@ class SolidificationDialog(QWidget):
         self._update_open_form()
         if isinstance(received, SolidificationPreview):
             self.project_read.emit(received.project)
-        elif isinstance(
-            received,
-            (ProjectMissingError, ProjectReplacedError, ProjectFileError, IsADirectoryError),
-        ):
+        elif self._is_about_project(received):
             self.project_refused.emit(received)
         self.busy_changed.emit()
         self.job_ended.emit(isinstance(received, (SolidificationPreview, SolidificationOutcome)))
@@ -948,8 +944,15 @@ class SolidificationDialog(QWidget):
             self._unsure_file = self._results
             if self._results is not None and _is_file(self._results):
                 self._written = self._results  # so that the user can look at it
-        if isinstance(error, (InputsChangedError, ProjectMissingError, ProjectReplacedError)):
+        if isinstance(error, InputsChangedError) or self._is_about_project(error):
             self._preview = None
+
+    def _is_about_project(self, error: object) -> bool:
+        """Whether ``error`` tells that the project file is not the open project any more."""
+        return isinstance(error, (ProjectMissingError, ProjectReplacedError, ProjectFileError)) or (
+            # The error of a folder in place of the file; an input file can be a folder, too.
+            isinstance(error, IsADirectoryError) and error.filename == str(self._project)
+        )
 
     def _request_results(self) -> None:
         if self._written is not None:

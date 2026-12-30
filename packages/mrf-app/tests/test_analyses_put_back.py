@@ -1725,11 +1725,13 @@ def test_the_advice_after_a_result_in_a_spoiled_file_is_save_as(
 
 
 @pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
 def test_the_advice_forgets_a_damage_that_was_repaired_before_the_analysis(
     window: "MainWindow",
     project: Path,
     boxes: _Boxes,
     monkeypatch: pytest.MonkeyPatch,
+    title: str,
 ) -> None:
     from mrfoundry.app.error_texts import describe_error
 
@@ -1740,12 +1742,10 @@ def test_the_advice_forgets_a_damage_that_was_repaired_before_the_analysis(
     project.write_bytes(complete)
     boxes.shown.clear()
 
-    error = _analyze_without_reading_back(window, monkeypatch, _NOT_SHOWN)
+    error = _analyze_without_reading_back(window, monkeypatch, title)
 
-    text = _UNREAD_TEXTS[_NOT_SHOWN] + _SAVE_AND_REOPEN[_NOT_SHOWN]
-    assert boxes.shown == [
-        (_NOT_SHOWN, text.format(name=project.name, reason=describe_error(error)))
-    ]
+    text = _UNREAD_TEXTS[title] + _SAVE_AND_REOPEN[title]
+    assert boxes.shown == [(title, text.format(name=project.name, reason=describe_error(error)))]
     boxes.shown.clear()
     assert not _leave(window, monkeypatch, "close")
     assert boxes.shown == [(_UNSAVED, _IN_DOUBT.format(name=project.name))]
