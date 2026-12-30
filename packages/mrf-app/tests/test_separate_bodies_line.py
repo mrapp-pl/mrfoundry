@@ -1,6 +1,7 @@
 """The line about separate bodies of ``mrf import``, ``mrf info`` and ``mrf analyze`` (#3043)."""
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from mrfoundry.app import cli
 from mrfoundry.app.separate_bodies_text import separate_bodies_line
 from mrfoundry.geometry import SurfaceMesh, shells
 from mrfoundry.geometry.surface_mesh import check_surface_mesh
+from mrfoundry.project import ProvenanceStep
 
 type Box = tuple[tuple[float, float, float], tuple[float, float, float]]
 
@@ -82,6 +84,30 @@ def test_limits_do_not_name_the_wrong_body_as_the_largest() -> None:
     assert _line(bars + cubes) == (
         "separate bodies: 5, the largest of at most 16 cm3 and the smallest of at most 10 cm3"
     )
+
+
+@pytest.mark.parametrize(
+    ("deflection_m", "line"),
+    [
+        (None, "separate bodies: 2, of 320 cm3 and 8 cm3"),
+        (0.000005, "separate bodies: 2, of 320 cm3 and 8 cm3"),
+        (0.00002, None),
+    ],
+)
+def test_a_gap_within_the_tessellation_error_of_a_step_file_does_not_separate(
+    deflection_m: float | None, line: str | None
+) -> None:
+    # A gap of 0.01 mm between two bodies that touch in CAD (issue #2673).
+    model = _model([BLOCK, ((20.0, 20.0, 40.01), (40.0, 40.0, 60.01))])
+    mesh = SurfaceMesh.from_arrays(model.vertices / 1000.0, model.faces)
+    if deflection_m is not None:
+        step = ProvenanceStep(
+            name="import",
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+            parameters={"reader_linear_deflection_m": deflection_m},
+        )
+        mesh = mesh.with_import("mm", step)
+    assert separate_bodies_line(mesh, ()) == line
 
 
 def test_the_overlaps_are_searched_once(monkeypatch: pytest.MonkeyPatch) -> None:
