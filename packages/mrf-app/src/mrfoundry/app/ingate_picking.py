@@ -26,8 +26,11 @@ not turn the camera at all. A press with Shift, Ctrl or Alt goes to the camera a
 A picker belongs to one drawn model. When the actor of that model leaves the 3D view, also
 because the view closes, the picker removes its markers and everything it listens with
 (:meth:`IngatePicker.remove`). Only one picker of a view may be in the mode at a time: two
-would both answer Esc, and then Qt gives it to neither. The points are never stored, and
-nothing is calculated here.
+would both answer Esc, and then Qt gives it to neither. So a picker that starts stops the others of
+its view. The points are never stored, and nothing is calculated here.
+
+:class:`~mrfoundry.app.thermocouple_picking.ThermocouplePicker` is built on this one. It changes
+what a click does and how a marker looks.
 """
 
 from __future__ import annotations
@@ -102,6 +105,9 @@ class IngatePicker(QObject):
     """The user deleted the point with this number; the later numbers moved up."""
     active_changed = Signal(bool)
     """The pick mode was switched on or off."""
+
+    _edits_markers = True
+    """Whether the user can select, drag and delete a marker in the 3D view."""
 
     def __init__(self, plotter: QtInteractor, model_actor: pv.Actor) -> None:
         """Prepare the picker for the model drawn as ``model_actor`` in ``plotter``.
@@ -315,7 +321,7 @@ class IngatePicker(QObject):
         if shown:
             self._labels = self._plotter.add_point_labels(
                 list(shown.values()),
-                [str(number) for number in shown],
+                [self._label_text(number) for number in shown],
                 font_size=_LABEL_FONT_SIZE,
                 show_points=False,
                 shape=None,
@@ -324,6 +330,10 @@ class IngatePicker(QObject):
                 render=False,
                 reset_camera=False,
             )
+
+    def _label_text(self, number: int) -> str:
+        """The text beside the marker of the point with this number."""
+        return str(number)
 
     # -- the pick mode -------------------------------------------------------------------
 
@@ -338,7 +348,7 @@ class IngatePicker(QObject):
         return self._active
 
     def start(self) -> None:
-        """Switch the pick mode on and focus the 3D view.
+        """Switch the pick mode on, and that of any other picker of the view off; focus the view.
 
         Raises:
             RuntimeError: The model of this picker is no longer shown.
@@ -347,6 +357,8 @@ class IngatePicker(QObject):
             raise RuntimeError("the model of this ingate picker is no longer shown")
         if self._active:
             return
+        for other in self._plotter.findChildren(IngatePicker):
+            other.stop()
         self._active = True
         self._plotter.installEventFilter(self)
         self._plotter.setCursor(Qt.CursorShape.CrossCursor)
@@ -403,7 +415,11 @@ class IngatePicker(QObject):
             return self._on_move(cast(QMouseEvent, event))
         if kind == QEvent.Type.MouseButtonRelease:
             return self._on_release(cast(QMouseEvent, event))
-        if kind == QEvent.Type.KeyPress and cast(QKeyEvent, event).key() in _DELETE_KEYS:
+        if (
+            self._edits_markers
+            and kind == QEvent.Type.KeyPress
+            and cast(QKeyEvent, event).key() in _DELETE_KEYS
+        ):
             if self._selected is not None:
                 self.delete_point(self._selected)
             return True
@@ -418,7 +434,7 @@ class IngatePicker(QObject):
             return False
         if event.buttons() != Qt.MouseButton.LeftButton:
             return False  # another button is already moving the camera
-        marker, _point = self._pick(event.position(), with_markers=True)
+        marker, _point = self._pick(event.position(), with_markers=self._edits_markers)
         self._press = _Press(event.clone(), marker)
         return True
 
@@ -458,10 +474,14 @@ class IngatePicker(QObject):
             self._select(press.marker)
             return True
         # Where the button went down: the few pixels of a shaky click do not count.
-        _marker, point_m = self._pick(press.event.position(), with_markers=False)
+        self._on_click(press.event.position())
+        return True
+
+    def _on_click(self, position: QPointF) -> None:
+        """Add the point of the casting that is seen at ``position``, if there is one."""
+        _marker, point_m = self._pick(position, with_markers=False)
         if point_m is not None:
             self._add_point(point_m)
-        return True
 
     def _give_press_to_camera(self) -> None:
         """Pass a held back press on to the camera; a marker keeps its press."""
@@ -476,6 +496,12 @@ class IngatePicker(QObject):
             self.points_changed.emit()
             self.point_placed.emit(self._numbers[press.marker], self._points[press.marker])
 
+    def _pixel(self, position: QPointF) -> tuple[float, float]:
+        """Return the pixel of VTK at ``position`` of the view."""
+        # VTK counts device pixels from the bottom left corner of the view.
+        scale = self._plotter.devicePixelRatioF()
+        return position.x() * scale, (self._plotter.height() - position.y() - 1) * scale
+
     def _pick(self, position: QPointF, *, with_markers: bool) -> tuple[int | None, Point | None]:
         """Return the marker or the point of the casting that is seen at ``position``.
 
@@ -483,11 +509,7 @@ class IngatePicker(QObject):
         does not count, even where its sphere reaches through a thin wall. Everything else in
         the 3D view is ignored. In a wireframe the space between the lines counts as the casting.
         """
-        plotter = self._plotter
-        # VTK counts device pixels from the bottom left corner of the view.
-        scale = plotter.devicePixelRatioF()
-        x_px = position.x() * scale
-        y_px = (plotter.height() - position.y() - 1) * scale
+        x_px, y_px = self._pixel(position)
         seen = (
             [index for index in range(len(self._points)) if not self._is_hidden(index)]
             if with_markers

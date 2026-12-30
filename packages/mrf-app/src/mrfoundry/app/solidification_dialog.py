@@ -189,6 +189,9 @@ class SolidificationDialog(QWidget):
     profile_used = Signal(object, object)
     """A job with a foundry profile ended, and was not canceled: the folder of the profile and the
     hash of the content that was read, or ``None`` for the hash when the job failed."""
+    form_opened = Signal(object)
+    """The :class:`~mrfoundry.app.solidification_input_panel.SolidificationInputPanel` has inputs
+    to work on, for the project that is open now."""
     _progress_reported = Signal(object)
     """The progress of the run, sent from the thread of the worker."""
 
@@ -541,6 +544,7 @@ class SolidificationDialog(QWidget):
         form = self._form()
         if self._form_has_newer_inputs():
             self._form_project = self._files_project
+            self.form_opened.emit(form)
             _bring_to_front(form)  # the inputs that are being edited
             return
         # Before the form asks about its changes or is shown: it has nothing to show then.
@@ -562,6 +566,7 @@ class SolidificationDialog(QWidget):
             self._is_opening_inputs = False
         if is_open:
             self._form_project = self._files_project
+            self.form_opened.emit(self._form())
         return is_open
 
     def _show_unreadable(self, path: Path, error: SolidificationInputFileError) -> None:

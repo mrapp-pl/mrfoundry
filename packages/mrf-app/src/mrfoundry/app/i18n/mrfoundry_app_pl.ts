@@ -4333,6 +4333,22 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>Results files (*.h5);;All files (*)</source>
         <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
     </message>
+    <message>
+        <source>The main window has no 3D view on this computer, so type the coordinates.</source>
+        <translation>Okno główne nie ma na tym komputerze widoku 3D, więc wpisz współrzędne.</translation>
+    </message>
+    <message>
+        <source>To place a thermocouple in the 3D view, open the project of the simulation in the main window.</source>
+        <translation>Aby wskazać termoparę w widoku 3D, otwórz projekt symulacji w oknie głównym.</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the project file that the simulation reads, so no thermocouple can be placed in the 3D view.</source>
+        <translation>Okno główne pokazuje inny model odlewu niż plik projektu, który czyta symulacja, dlatego termopar nie można wskazać w widoku 3D.</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the one for which these inputs were opened, so no thermocouple can be placed in the 3D view.</source>
+        <translation>Okno główne pokazuje inny model odlewu niż ten, dla którego otwarto te dane, dlatego termopar nie można wskazać w widoku 3D.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -6022,6 +6038,26 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>{axis} (mm)</source>
         <translation>{axis} (mm)</translation>
+    </message>
+    <message>
+        <source>{row}: this depth leaves the metal again. Straight below the clicked place the metal is {thickness} mm thick. Enter a smaller depth; until then the point is on the surface.</source>
+        <translation>{row}: ta głębokość wychodzi z powrotem poza metal. Prosto pod klikniętym miejscem metal ma grubość {thickness} mm. Wpisz mniejszą głębokość; do tego czasu punkt leży na powierzchni.</translation>
+    </message>
+    <message>
+        <source>Counts from the place that you click next in the 3D view.</source>
+        <translation>Liczy się od miejsca, które klikniesz jako następne w widoku 3D.</translation>
+    </message>
+    <message>
+        <source>Click the place on the casting in the main window. A click beside the casting changes nothing, and another click on it moves the point. Esc ends the placing.</source>
+        <translation>Kliknij miejsce na odlewie w oknie głównym. Kliknięcie obok odlewu niczego nie zmienia, a kolejne kliknięcie na nim przesuwa punkt. Esc kończy wskazywanie.</translation>
+    </message>
+    <message>
+        <source>Place in the 3D view</source>
+        <translation>Wskaż w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Depth below the surface (mm, optional)</source>
+        <translation>Głębokość pod powierzchnią (mm, opcjonalnie)</translation>
     </message>
 </context>
 <context>

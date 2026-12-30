@@ -118,6 +118,8 @@ class SolidificationInputPanel(QWidget):
     """The inputs were saved to the file with this :class:`~pathlib.Path`."""
     unsaved_changed = Signal()
     """:attr:`is_modified` or :attr:`path` is another one than before."""
+    closed = Signal()
+    """The panel closes, after the question about unsaved changes."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -629,6 +631,7 @@ class SolidificationInputPanel(QWidget):
         if self.is_modified:
             self._show(self._saved_content)
         super().closeEvent(event)
+        self.closed.emit()
 
     def _english_text(self, message: str) -> str:
         """``message`` of the reader or the writer, which is not translated, with a word on that."""

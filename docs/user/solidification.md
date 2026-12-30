@@ -287,6 +287,7 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    the form, answer Discard and open the file again. When you
    save a file that you wrote by hand, the app asks before its comments are lost.
    The foundry profile is the one of the app; you can choose another one for this window.
+   Thermocouples can be placed with the mouse, see [below](#placing-a-thermocouple-in-the-3d-view).
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
    [step 3](#step-3-look-at-the-estimate). The line "Casting volume in voxels" is the line
@@ -343,6 +344,43 @@ profile builds on, because the installation does not contain them. Press **Choos
 take the folder that you give to the commands with `--public-materials`; an empty one is enough when your
 profile has every material of the run. **Material > Alloy** has no alloys to offer there, so set the alloy with
 `mrf set-alloy` as in [step 1](#step-1-make-the-project). [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
+
+### Placing a thermocouple in the 3D view
+
+A thermocouple needs a name and a point. Type the coordinates into "X (mm)", "Y (mm)" and "Z (mm)", in the
+coordinates of the casting, or click the place on the casting:
+
+1. In the form of the input file, press "Add a thermocouple" and give it a name.
+2. Press "Place in the 3D view" in its row. The main window comes to the front. If the form or the window of
+   the simulation covers the casting, move it aside.
+3. Click the place on the casting. The coordinates in the form show it, and a marker shows it with the name of
+   the thermocouple, or with its number while it has no name. Another click moves the point. A click beside the
+   casting changes nothing. You can still turn the view: drag with the mouse.
+4. Press Esc, or the button again, to end the placing. The point and its marker stay. Esc in the 3D view brings the
+   form back, with the cursor in the field for the depth.
+5. Type how far the thermocouple is below the clicked place into "Depth below the surface (mm, optional)". The point
+   moves straight into the metal, at a right angle to the clicked triangle of the surface, and the coordinates follow.
+   An empty field counts as 0, on the surface. You can also type the depth before you click.
+
+- **A depth that leaves the metal again is refused.** The message names the thermocouple and says how thick the metal
+  is there: "Thermocouple 1: this depth leaves the metal again. Straight below the clicked place the metal is 40 mm
+  thick. Enter a smaller depth; until then the point is on the surface." The inputs cannot be saved until you correct
+  it. Only the casting counts, not the other bodies of the input file. On a casting whose surface has holes the
+  thickness can be wrong.
+- **The file holds only the point**, not the depth. After you open a file, the depth is empty, and it counts from the
+  next place that you click. It is also emptied when you type a coordinate, because the point then no longer belongs
+  to the clicked place.
+- **Markers** are drawn in front of the casting, also for a point deep in the metal, so turn the view to judge where
+  the point is. The points of a file that you open have markers too. A point far away from the casting, for example
+  after a typing error, has none. The markers go when you close the form or show another casting. Removing a
+  thermocouple removes its marker, and ends the placing if it was the one being placed.
+- **When the button is off**, a line below the heading "Thermocouples" gives the reason. The main window has to show
+  the casting for which you opened the inputs, and the project file must still hold that casting. During a
+  simulation, or while a model or a project opens, wait until that has finished.
+
+Only one thing is placed at a time: placing an ingate ends the placing of a thermocouple, and the other way round.
+A point on the surface, or close to it, often gets the temperature of a voxel instead of one between voxels; see
+[In the app](#in-the-app).
 
 ## Half of a symmetric casting
 
