@@ -3,7 +3,7 @@
 import hashlib
 import json
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import h5py
@@ -21,6 +21,13 @@ from mrfoundry.solid import (
 from mrfoundry.workflow import FillPreview, fill_results_bytes, load_fill_results, preview_filling
 from mrfoundry.workflow.filling_file import MAX_STORED_PLACES
 
+WARNING = {
+    "code": "low_confidence",
+    "message": "a",
+    "quantity": "b",
+    "value": None,
+    "valid_range": None,
+}
 SHA = "0123456789abcdef" * 4
 
 
@@ -59,15 +66,30 @@ def test_everything_comes_back(preview: FillPreview, path: Path) -> None:
     assert results.origin_m == order.grid.origin_m
     assert results.spacing_m == order.grid.spacing_m
     summary = results.summary
-    assert (summary.method, summary.method_version) == ("level_pools", "1")
-    assert summary.model_sha256 == SHA
-    assert summary.up == order.up
-    assert summary.flow_m3_per_s == order.flow_m3_per_s
-    assert summary.end_time_s == order.end_time_s
-    assert summary.ingates[0].point_m == (0.0, 0.0, 0.0)
-    assert summary.ingates[0].area_m2 == 1e-4
-    assert summary.last_place_count == len(order.last_places) == len(summary.last_places)
-    assert summary.last_places[0].point_m == order.last_places[0].point_m
+    assert summary.model_dump(exclude={"warnings"}) == {
+        "method": "level_pools",
+        "method_version": "1",
+        "approximate": True,
+        "model_sha256": SHA,
+        "up": (0.0, 0.0, 1.0),
+        "flow_m3_per_s": 1e-5,
+        "gravity_m_per_s2": 9.81,
+        "ingates": (
+            {
+                "point_m": (0.0, 0.0, 0.0),
+                "area_m2": 1e-4,
+                "center_m": order.ingates[0].center_m,
+                "flow_share": 1.0,
+            },
+        ),
+        "end_time_s": order.end_time_s,
+        "poured_volume_m3": order.poured_volume_m3,
+        "largest_fall_m": order.largest_fall_m,
+        "last_places_share": order.last_places_share,
+        "last_place_count": len(order.last_places),
+        "last_places": tuple(asdict(place) for place in order.last_places),
+    }
+    assert summary.ingates[0].center_m != summary.ingates[0].point_m
     # The flat casting has a limit without an upper bound, which must come back as infinity.
     assert summary.warnings == preview.warnings
     assert len(summary.warnings) >= 2
@@ -101,6 +123,23 @@ def test_the_file_is_as_documented_and_the_same_every_time(
     page = Path(__file__).parents[3] / "docs" / "filling-results-format.md"
     text = page.read_text(encoding="utf-8")
     assert [name for name in summary if f"`{name}`" not in text] == []
+
+
+def test_no_time_is_after_the_end_however_it_is_rounded(
+    preview: FillPreview, tmp_path: Path
+) -> None:
+    order, up_rounded = preview.order, 0
+    for step in range(20):  # the last voxel at the very end, as on a very fine grid
+        end_time_s = 1.0 + step / 7e6
+        flow = order.poured_volume_m3 / end_time_s
+        times = np.where(np.isnan(order.fill_time_s), np.nan, end_time_s)
+        late = replace(preview, order=replace(order, flow_m3_per_s=flow, fill_time_s=times))
+        (tmp_path / "late.h5").write_bytes(fill_results_bytes(late))
+        results = load_fill_results(tmp_path / "late.h5")
+        found = results.fill_time_s[np.isfinite(results.fill_time_s)].astype(np.float64)
+        assert (found <= results.summary.end_time_s).all()
+        up_rounded += float(np.float32(end_time_s)) > results.summary.end_time_s
+    assert up_rounded > 0
 
 
 def test_only_so_many_places_are_stored(preview: FillPreview, tmp_path: Path) -> None:
@@ -155,6 +194,27 @@ def _compressed(file: h5py.File) -> None:
     file.create_dataset("metal", data=data, compression="gzip").attrs.update(attributes)
 
 
+def _external(file: h5py.File) -> None:
+    shape, attributes = file["metal"].shape, dict(file["metal"].attrs)
+    del file["metal"]
+    file.create_dataset("metal", shape, "u1", external=[("other.bin", 0, 10**6)]).attrs.update(
+        attributes
+    )
+
+
+def _huge(file: h5py.File) -> None:
+    for name in ("metal", "fill_time_s"):
+        dtype, attributes = file[name].dtype, dict(file[name].attrs)
+        del file[name]
+        file.create_dataset(name, (2**20, 2**20, 2**10), dtype).attrs.update(attributes)
+
+
+def _two_in_metal(file: h5py.File) -> None:
+    metal = file["metal"][()]
+    metal[1, 1, 1] = 2
+    _replace("metal", metal)(file)
+
+
 def _another_format(file: h5py.File) -> None:
     file.attrs["format"] = np.bytes_("mrfoundry-solidification-results")
 
@@ -179,6 +239,17 @@ def _another_dataset(file: h5py.File) -> None:
         (_replace("metal", np.zeros((2, 2, 2), dtype=np.uint8)), "different shapes"),
         (lambda file: _edit_field(file, (-1, -1, -1), 1.0), "outside the metal"),
         (lambda file: _edit_field(file, (1, 1, 1), 1e6), "outside the pour"),
+        (lambda file: _edit_field(file, (1, 1, 1), -1.0), "outside the pour"),
+        (_two_in_metal, "0 or 1"),
+        (_external, "one block"),
+        (_huge, "more data than it has"),
+        (_edit_summary("warnings", [1] * 100_000), "warnings.0"),
+        (_edit_summary("warnings", [WARNING] * 1001), "at most 1000"),
+        (_edit_summary("method", "x" * 5_000_000), "over 4194304"),
+        (_edit_summary("end_time_s", 1e30), "end too early"),
+        (_edit_summary("end_time_s", 1e300), "end_time_s"),
+        (_edit_summary("end_time_s", "5"), "end_time_s"),
+        (_edit_summary("up", [0.0, 0.0, 0.0]), "unit vector"),
         (_edit_summary("approximate", False), "approximate"),
         (_edit_summary("flow_m3_per_s", -1.0), "flow_m3_per_s"),
         (_edit_summary("end_time_s", None), "end_time_s"),

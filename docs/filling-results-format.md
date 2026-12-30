@@ -27,7 +27,7 @@ Little-endian, uncompressed. `nx`, `ny` and `nz` are the numbers of voxels along
 | Dataset | Type | `units` | Shape | Content |
 |---|---|---|---|---|
 | `metal` | uint8 | `1` | `(nz, ny, nx)` | 1 where the voxel is metal, else 0. |
-| `fill_time_s` | float32 | `s` | `(nz, ny, nx)` | When the metal level stands at the middle of the voxel, for the given flow. NaN outside the metal, and in metal that no ingate reaches. |
+| `fill_time_s` | float32 | `s` | `(nz, ny, nx)` | When the metal level stands at the middle of the voxel, for the given flow. NaN outside the metal, and in metal that no ingate reaches. Never above `end_time_s`. |
 | `origin_m` | float64 | `m` | `(3,)` | Minimum corner of voxel `(0, 0, 0)`. |
 | `spacing_m` | float64 | `m` | `(3,)` | Edges of a voxel along x, y and z. |
 
@@ -45,13 +45,13 @@ One text of fixed length with a JSON object, and the attribute `sha256`. Points 
 | `up` | Direction to the mold top, a unit vector along an axis. |
 | `flow_m3_per_s` | The given flow of all ingates together. |
 | `gravity_m_per_s2` | As given, or `null`. |
-| `ingates` | For each: `point_m` and `area_m2` as given (`null` without an area), `center_m` of its voxel, `flow_share`. |
+| `ingates` | For each: `point_m` and `area_m2` as given (`null` without an area), `center_m` of its voxel, `flow_share`. At most 1000. |
 | `end_time_s` | Poured volume over the given flow: the end of the scale of `fill_time_s`. **Not a calculated filling time; do not show it as one.** |
 | `poured_volume_m3` | Metal poured until every reached voxel is full. |
 | `largest_fall_m` | Largest height that metal comes down. |
 | `last_places_share` | Part of the metal in all last places. |
 | `last_place_count` | How many last places there are. |
 | `last_places` | The latest first, at most 1000: `point_m`, `volume_m3`, `poured_share` (part of the metal that is poured when the place is reached). |
-| `warnings` | Of the grid and of the preview: `code`, `message`, `quantity`, `value`, `valid_range`. An infinite bound is the text `"Infinity"`. Warnings of the import of the model are not here. |
+| `warnings` | Of the grid and of the preview: `code`, `message`, `quantity`, `value` (a number or `null`) and `valid_range` (`null`, or an object with `min`, `max` and `unit`). An infinite number is the text `"Infinity"` or `"-Infinity"`. At most 1000. Warnings of the import of the model are not here. |
 
 `fill_time_s / end_time_s` is the part of the metal that is poured, from 0 to 1. It does not depend on the flow, so it is the better scale for a slider or a color bar.

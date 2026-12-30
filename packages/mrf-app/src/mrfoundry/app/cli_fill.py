@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
@@ -147,6 +148,7 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _require_replaceable("fill times", output, (".vti",), overwrite=args.force)
     if results is not None:
         _require_replaceable("results", results, (".h5", ".hdf5"), overwrite=args.force)
+        _require_h5py()
     loaded = load_project(project)
     reference = loaded.project.casting_model
     if reference is None:
@@ -218,6 +220,19 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def _require_h5py() -> None:
+    """Stop before the calculation when its result could not be written."""
+    from mrfoundry.workflow import filling_file
+
+    try:
+        filling_file.require_h5py()
+    except ImportError as exc:
+        raise ValueError(
+            "this installation cannot write a results file, because it has no h5py; leave out "
+            "--results"
+        ) from exc
+
+
 def fill_lines(preview: FillPreview) -> list[str]:
     """The printed lines of a preview, without its warnings (only counted)."""
     from mrfoundry.analysis.fill_order import FILL_ORDER_METHOD, FILL_ORDER_VERSION
@@ -263,8 +278,13 @@ def _require_replaceable(
 ) -> None:
     """Refuse another suffix, a project file or a link to one, and an existing file."""
     require_output_folder(output)
-    if file_suffix(output).lower() not in suffixes:
-        raise ValueError(f"the file of the {kind} must end in {' or '.join(suffixes)}: {output}")
+    # The name itself and, for a link, the file that would be written.
+    names = (output, Path(os.path.realpath(output)))
+    if any(file_suffix(name).lower() not in suffixes for name in names):
+        raise ValueError(
+            f"the file of the {kind} must end in {' or '.join(suffixes)}, and so must the target "
+            f"of a link: {output}"
+        )
     # Before the check for an existing file, whose message suggests --force.
     if writes_to_project_name(output):
         raise ValueError(f"the file of the {kind} is a link to a project file: {output}")

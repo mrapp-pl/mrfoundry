@@ -9,9 +9,9 @@ module.
 Both need h5py, the extra ``results`` of ``mrf-solid``; the module can be imported without it. The
 errors are those of :mod:`mrfoundry.solid.results_file`.
 
-The reader accepts only what the writer makes. It reads the file into memory first, up to a limit,
-and checks how every dataset is stored before it reads its data, so a file cannot lead to other
-files or ask for more memory than its own size.
+The reader reads the file into memory first, up to a limit. It checks how every dataset is stored
+and how long every list may be before it uses their data, so a file cannot lead to other files, and
+a small one cannot ask for much memory.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from typing import Annotated, Any, Final, Literal, Self
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, FailFast, Field, ValidationError, model_validator
 
 from mrfoundry.analysis.fill_order import FILL_ORDER_METHOD, FILL_ORDER_VERSION
 from mrfoundry.core.validity import RuleWarning
@@ -54,6 +54,7 @@ __all__ = [
     "StoredPlace",
     "fill_results_bytes",
     "load_fill_results",
+    "require_h5py",
 ]
 
 FILL_RESULTS_FORMAT_NAME: Final = "mrfoundry-fill-order-results"
@@ -68,6 +69,15 @@ DEFAULT_MAX_BYTES: Final = 1024**3
 
 MAX_STORED_PLACES: Final = 1000
 """Last places that are written, the latest first. ``last_place_count`` tells how many there are."""
+
+MAX_SUMMARY_BYTES: Final = 4 * 1024**2
+"""Largest JSON document (4 MiB). A software safety limit: parsed JSON takes much more memory than
+its text. Everything that :data:`MAX_STORED_PLACES` and :data:`_MAX_ENTRIES` allow fits in it."""
+
+_MAX_ENTRIES: Final = 1000
+"""Most ingates and most warnings in a file. A software safety limit."""
+
+_LARGEST_TIME_S: Final = float(np.finfo(np.float32).max)
 
 _GRID_AXES: Final = "z y x"
 # Name, type, unit and whether the array is one of the grid.
@@ -95,7 +105,7 @@ type _Point = tuple[float, float, float]
 
 
 class _Model(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False, strict=True)
 
 
 class StoredIngate(_Model):
@@ -129,19 +139,23 @@ class FillSummary(_Model):
     up: _Point
     flow_m3_per_s: _Positive
     gravity_m_per_s2: _Positive | None
-    ingates: Annotated[tuple[StoredIngate, ...], Field(min_length=1)]
-    end_time_s: _Positive
+    ingates: Annotated[
+        tuple[StoredIngate, ...], Field(min_length=1, max_length=_MAX_ENTRIES), FailFast()
+    ]
+    end_time_s: Annotated[float, Field(gt=0, le=_LARGEST_TIME_S)]
     poured_volume_m3: _Positive
     largest_fall_m: Annotated[float, Field(ge=0)]
     last_places_share: _Share
     last_place_count: Annotated[int, Field(ge=1)]
-    last_places: tuple[StoredPlace, ...]
-    warnings: tuple[RuleWarning, ...]
+    last_places: Annotated[tuple[StoredPlace, ...], Field(max_length=MAX_STORED_PLACES), FailFast()]
+    warnings: Annotated[tuple[RuleWarning, ...], Field(max_length=_MAX_ENTRIES), FailFast()]
 
     @model_validator(mode="after")
     def _places_are_counted(self) -> Self:
         if len(self.last_places) != min(self.last_place_count, MAX_STORED_PLACES):
             raise ValueError("last_place_count does not fit last_places")
+        if sorted(abs(value) for value in self.up) != [0.0, 0.0, 1.0]:
+            raise ValueError("up must be a unit vector along an axis")
         return self
 
 
@@ -179,12 +193,13 @@ def fill_results_bytes(preview: FillPreview, *, model_sha256: str | None = None)
 
     Raises:
         ImportError: h5py is missing.
-        ValueError: A time is too large for the file, or ``model_sha256`` is not a hash.
+        ValueError: A time is too large for the file, there are more than 1000 ingates, or
+            ``model_sha256`` is not a hash.
     """
-    _require_h5py()
+    require_h5py()
     order = preview.order
     grid = order.grid
-    if order.end_time_s > float(np.finfo(np.float32).max):
+    if order.end_time_s > _LARGEST_TIME_S:
         raise ValueError(f"the flow is too small to store the fill times: {order.flow_m3_per_s}")
     summary = FillSummary(
         method=FILL_ORDER_METHOD,
@@ -216,9 +231,13 @@ def fill_results_bytes(preview: FillPreview, *, model_sha256: str | None = None)
         ),
         warnings=preview.warnings,
     )
+    # Rounded to float32, the time of the last voxel could lie after the end; NaN stays NaN.
+    end = np.float32(order.end_time_s)
+    if float(end) > order.end_time_s:
+        end = np.nextafter(end, np.float32(0))
     arrays = {
         "metal": grid.mask,
-        "fill_time_s": order.fill_time_s,
+        "fill_time_s": np.minimum(order.fill_time_s.astype(np.float32), end),
         "origin_m": np.array(grid.origin_m),
         "spacing_m": np.array(grid.spacing_m),
     }
@@ -255,7 +274,7 @@ def load_fill_results(
         ResultsFileTooLargeError: It is larger than ``max_bytes``.
         OSError: It cannot be read.
     """
-    _require_h5py()
+    require_h5py()
     path = Path(path)
     if path.exists() and not path.is_file():
         raise CorruptedResultsFileError(f"{path.name} is not a file")
@@ -284,7 +303,8 @@ def _damaged(name: str, reason: str) -> CorruptedResultsFileError:
     )
 
 
-def _require_h5py() -> None:
+def require_h5py() -> None:
+    """Raise ``ImportError`` if h5py is missing, so that a caller can ask before a calculation."""
     if h5py is None:
         raise ImportError(
             "the results file of the order of filling needs h5py, the extra 'results' of "
@@ -327,9 +347,11 @@ def _read(file: h5py.File, file_bytes: int, name: str) -> FillResults:
     _require(arrives.any(), "no voxel has a fill time")
     found = times[arrives]
     _require(
-        found.min() >= 0 and found.max() <= np.float32(summary.end_time_s),
+        found.min() >= 0 and float(found.max()) <= summary.end_time_s,
         "a fill time is outside the pour",
     )
+    # The last level holds at most all metal, and its middle is half of it before the end.
+    _require(float(found.max()) >= 0.499 * summary.end_time_s, "the fill times end too early")
     spacing_m = _point(_array(file, "spacing_m"))
     _require(min(spacing_m) > 0, "spacing_m must be positive")
     inside = metal.astype(np.bool_)
@@ -362,7 +384,9 @@ def _checked_bytes(file: h5py.File, name: str) -> int:
             and dataset.shape == (),
             f"{name} must be one text of fixed length",
         )
-        return int(kind.get_size())
+        size = int(kind.get_size())
+        _require(size <= MAX_SUMMARY_BYTES, f"{name} has {size} bytes, over {MAX_SUMMARY_BYTES}")
+        return size
     dtype, unit, on_grid = _ARRAYS[name]
     _require(dataset.dtype == np.dtype(dtype), f"{name} has the wrong data type")
     _require(_text(dataset, "units") == unit, f"{name} has the wrong unit")
