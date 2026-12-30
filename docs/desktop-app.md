@@ -537,7 +537,13 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
   this window does not close with unsaved changes."
 - **Closing** the form, the window of the simulation or the main window asks about unsaved changes: "The
-  inputs have unsaved changes. Save them?" Cancel keeps all of them open.
+  inputs have unsaved changes. Save them?" Cancel keeps all of them open. While a value is missing or
+  wrong, the inputs cannot be saved. The question then says "The inputs have unsaved changes. They cannot
+  be saved as they are.", gives the number of such fields and asks "Discard the changes?" It offers only
+  Discard and Cancel (preselected). "New file..." and "Edit file..." ask the same questions before the form
+  shows other inputs.
+- **Replacing a file** with comments, or one that another program changed, needs your consent first, see
+  [Replacing files](#replacing-files).
 
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
@@ -927,7 +933,9 @@ Warnings are shown, never hidden, in the panels with a bullet each. The count ap
 status bar and in the project list.
 
 - **Import warnings** (Casting model panel): the model size is implausible for a casting (check
-  the length unit); the surface is not watertight; some triangles faced the other way than their
+  the length unit); the surface is not watertight (for a STEP file the text can go on with a place where
+  two faces miss each other: "Faces of the model do not meet near the point ..."; rebuild that joint
+  in CAD); some triangles faced the other way than their
   neighbors and were turned; neighboring triangles have opposite orientation and could not be
   repaired, so the voxel grid is empty where bodies overlap; the surface, or one of its separate
   bodies, is closed but its normals point inwards; separate bodies overlap; the surface runs
@@ -949,8 +957,9 @@ status bar and in the project list.
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
   model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
   solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
-  grid (the volume or surface check); a gap narrower than a voxel within one body is closed (the
-  gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
+  grid (the volume or surface check); the voxel volume was not checked against the model, because the
+  triangles of the surface mesh are not consistently oriented (repair the orientation in CAD); a gap
+  narrower than a voxel within one body is closed (the gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
   them (the thin-section check); a section next to a thicker one is not counted as a wall
@@ -958,7 +967,10 @@ status bar and in the project list.
   thinnest-wall estimate misses, given with its thickness and coordinates; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
-  unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole
+  unreliable, may be too large, or is undefined; part of the cooling area lies in gaps narrower than a
+  voxel between bodies that the voxel grid joins, so the modulus is too small if the bodies touch there
+  (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the
+  modulus is counted in whole
   voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
@@ -1155,13 +1167,13 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report, STEP export, gating inputs and gating calculation)
-ask before they replace an existing file. The system dialog asks about the name you typed. When the
-app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting
+The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation and
+the [form of the simulation inputs](#the-form-of-the-input-file)) ask before they replace
+an existing file. The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting
 file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
 replace it?" (preselected answer: No). Declining writes nothing. A name that was not changed gets no
-second question, except for the gating inputs in the cases below. The results file of a solidification
-simulation is different: the same dialog "Replace file" asks once, when you press "Start simulation". For the
+second question, except for the gating inputs and the inputs of a simulation in the cases
+below. The results file of a solidification simulation is different: the same dialog "Replace file" asks once, when you press "Start simulation". For the
 sheet of a simulation it asks once too, after you have chosen the name.
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
@@ -1171,6 +1183,20 @@ even if you already agreed to replace the file in the system dialog. If the app 
 both questions are in this one dialog. "Replace" writes the file, "Choose another file..." opens
 the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 [user/gating.md](user/gating.md#when-saving-asks-before-it-replaces-a-file).
+
+The form "Inputs of the solidification simulation" asks in the same cases, also when you press "Save"
+and no save dialog opens, and with the same three buttons:
+
+- "\<name> has comments. Saving writes only the inputs, so the comments and the layout of the file will
+  be lost." This concerns, for example, an input file that you wrote by hand. To keep its comments, choose another
+  file, or change the values in a text editor instead.
+- "Another program changed \<name> after it was opened or saved here. Saving replaces those changes with
+  the inputs in the form." The form notices this only for the file that it shows.
+- "\<name> cannot be read, so changes by another program or comments in it may be lost. The reason, in
+  English: \<reason>"
+
+If the form added `.toml` to the name and that file exists, this dialog asks about it too, with "Replace"
+and Cancel (preselected) instead of Yes and No, even when nothing else would be lost.
 
 ## Closing while the app works
 
