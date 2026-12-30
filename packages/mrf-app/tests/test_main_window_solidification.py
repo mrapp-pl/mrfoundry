@@ -21,7 +21,7 @@ from mrfoundry.app.compute_settings import ComputeSettings, save_compute_setting
 from mrfoundry.app.solidification_job import SolidificationEstimate, solidification_run_job
 from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.solid import load_solidification_result
-from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN
+from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, LossCoefficientInput
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -752,6 +752,47 @@ def test_after_an_estimate_the_main_window_has_the_same_revision(
     assert check.profile is not None
     assert _gating_profile(window) is check.profile
     assert dialog.can_start  # the estimate stays
+
+
+def test_after_an_estimate_a_value_changed_without_a_new_revision_is_offered(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    values = bench.profile / "process" / "loss_coefficient.toml"
+    values.parent.mkdir()
+    text = """# FICTITIOUS
+[[parameters]]
+id = "loss_coefficient"
+entry_id = "loss_coefficient_steel"
+value = 0.111
+unit = "1"
+valid_range = { min = 0.1, max = 0.2, unit = "1" }
+applies_to = { alloy_family = "cast_steel" }
+description = "FICTITIOUS loss coefficient of a test."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test value."
+"""
+    values.write_text(text, "utf-8")
+    window.check_profile()
+
+    def offered() -> list[float]:
+        candidates = window.gating_input_panel.loss_offer.offer.candidates
+        values = [candidate.value for candidate in candidates]
+        return [value.value for value in values if isinstance(value, LossCoefficientInput)]
+
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _estimate(qapp, dialog)
+    assert offered() == [0.111]
+    manifest = (bench.profile / "profile.toml").read_bytes()
+    values.write_text(text.replace("0.111", "0.177"), "utf-8")
+
+    _estimate(qapp, dialog)
+
+    assert (bench.profile / "profile.toml").read_bytes() == manifest  # only the hash tells
+    assert offered() == [0.177]
 
 
 def test_after_an_estimate_a_released_draft_is_not_shown_as_a_draft(
