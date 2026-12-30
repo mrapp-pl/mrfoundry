@@ -3766,16 +3766,16 @@ Nie udało się ich zapisać ponownie:
 Są już tylko w tym oknie. Aby je zapisać, zapisz projekt. Aby pracować dalej bez nich, otwórz projekt ponownie bez zapisywania.</translation>
     </message>
     <message>
-        <source>Analysis not run</source>
-        <translation>Analiza nie została uruchomiona</translation>
+        <source>No new analysis</source>
+        <translation>Brak nowej analizy</translation>
     </message>
     <message>
-        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. To keep the analyses listed in this window, first save the project under another name (File &gt; Save as), then analyze again. Opening the project again without that drops them.</source>
-        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Aby zachować analizy wymienione w tym oknie, najpierw zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako), a potem uruchom analizę jeszcze raz. Ponowne otwarcie projektu bez tego je usunie.</translation>
+        <source>The project file now holds another casting model than the one shown, so there is no new analysis. To keep the analyses listed in this window, first save the project under another name (File &gt; Save as), then analyze again. Opening the project again without that drops them.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc nie ma nowej analizy. Aby zachować analizy wymienione w tym oknie, najpierw zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako), a potem uruchom analizę jeszcze raz. Ponowne otwarcie projektu bez tego je usunie.</translation>
     </message>
     <message>
-        <source>The project file now holds another casting model than the one shown, so the analysis was not stored. Reopen the project, then analyze again.</source>
-        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc analiza nie została zapisana. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
+        <source>The project file now holds another casting model than the one shown, so there is no new analysis. Reopen the project, then analyze again.</source>
+        <translation>Plik projektu zawiera teraz inny model odlewu niż pokazany, więc nie ma nowej analizy. Otwórz projekt ponownie i uruchom analizę jeszcze raz.</translation>
     </message>
     <message>
         <source>Analysis may not be stored</source>
@@ -6318,7 +6318,7 @@ Powód, po angielsku: {reason}</translation>
     </message>
     <message>
         <source>The casting model holds separate bodies, and the riser is compared with all of them together: the casting that this riser feeds may have been solid first.</source>
-        <translation>Model odlewu zawiera osobne bryły, a nadlew porównano ze wszystkimi razem: odlew, który ten nadlew zasila, mógł zakrzepnąć wcześniej.</translation>
+        <translation>Model odlewu zawiera oddzielne bryły, a nadlew porównano ze wszystkimi razem: odlew, który ten nadlew zasila, mógł zakrzepnąć wcześniej.</translation>
     </message>
     <message>
         <source>Last place to freeze (x; y; z): {position} mm ({kind})</source>

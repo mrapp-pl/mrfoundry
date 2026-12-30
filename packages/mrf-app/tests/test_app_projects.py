@@ -711,7 +711,7 @@ def test_analyze_refuses_a_file_that_holds_another_casting_model(
     assert wait_until(lambda: bool(finished)), "the analysis did not finish"
 
     assert finished == [False]
-    assert shown == ["Analysis not run"]
+    assert shown == ["No new analysis"]
     assert project.read_bytes() == before  # nothing was stored in the other model's file
     assert window.loaded_project is held  # the window still holds its own model
     assert window.shown_analysis is None
