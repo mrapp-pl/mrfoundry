@@ -976,7 +976,7 @@ def test_a_run_refused_for_a_changed_file_shows_the_new_inputs(
     form = _edit(dialog, bench)
     _estimate(qapp, dialog)
     dialog._results = bench.results
-    make = solidification_dialog.solidification_run_job
+    make = solidification_job.solidification_run_job
 
     def make_after_change(*args: Any, **kwargs: Any) -> Any:
         _change_outside(bench)  # after the window has compared the file
