@@ -444,11 +444,13 @@ project: the result is only in the results file." [Solidification simulation](us
   the new file is a project of its own; the shown result stays then. The result of the project before goes
   when another one is opened. Another input file drops the results file. The profile stays.
 - **Estimate** reads the files and calculates nothing yet. The window then shows the voxels, the memory and
-  the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
+  the duration, about how long the model is prepared again before the simulation (this comes on top of the
+  duration), the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. "Casting volume in voxels" compares the volume of the casting on the grid with that
   of the model, or says that the volume of the model is not known. "Voxel size" says what set the size when the
   input file does not give it. More warnings can come with the result. The memory is that of the simulation
-  only: the program needs several hundred MB more.
+  only: the program needs several hundred MB more, and much more for a model with many triangles (about 2 GB
+  for 1.3 million triangles in a measurement).
   With an open top, "Direction that is up" names the direction and whether it comes from the input file
   or is the mold top of the project. It decides which surface is open.
   When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"

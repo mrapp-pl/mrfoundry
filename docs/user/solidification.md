@@ -283,7 +283,9 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    the size comes from the thinnest wall, the cell budget or the cell limit. With an open top, check the line
    "Direction that is up" too: it says whether the direction comes from the input file or is the mold top of the project.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
-   begins, which can take some seconds.
+   begins. This time is not in the duration of the estimate and comes on top of it; the line below the duration
+   says about how long it takes. For a model with many triangles it can be most of the wait: in one measurement
+   (5 mm voxels, 4 threads) it took about 8 to 10 s with 194,000 triangles and about 70 s with 1.3 million.
    The estimate and the run use the number of threads of **Analysis > Computation settings**, by default all
    available ones ([Threads](computer-resources.md#threads)); `mrf solidify` uses one unless you give
    `--threads`. The result is the same with any number. If you change the number after the estimate, press

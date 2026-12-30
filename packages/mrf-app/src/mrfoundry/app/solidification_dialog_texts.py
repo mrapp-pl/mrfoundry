@@ -59,9 +59,9 @@ from mrfoundry.app.solidification_preview import (
     StartTemperature,
     UpDirection,
 )
-from mrfoundry.app.solidification_rows import estimate_rows
+from mrfoundry.app.solidification_rows import estimate_rows, time_cell
 from mrfoundry.app.solidification_sheet import SheetFailure
-from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts
+from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts, time_text
 from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import UNLOADED_PATH_MESSAGE, MaterialLoadError
 from mrfoundry.core.profile import MATERIALS_DIR, ProfileLoadError, ProfileResolutionError
@@ -177,6 +177,7 @@ def preview_lines(
                     may_end_earlier=estimate.stop_when_solid,
                 )
             ),
+            *(_BULLET + text for text in _preparation_texts(preview, decimal_point)),
             _BULLET
             + QCoreApplication.translate(
                 "SolidificationDialog", "Time steps up to the end of the run: {count} of {step} s"
@@ -185,7 +186,8 @@ def preview_lines(
             + QCoreApplication.translate(
                 "SolidificationDialog",
                 "The memory is that of the simulation only. The program needs several hundred MB "
-                "more.",
+                "more, and much more for a model with many triangles: about 2 GB for 1.3 million "
+                "triangles in a measurement.",
             ),
             "",
         ]
@@ -209,6 +211,19 @@ def preview_lines(
             ),
         ]
     return lines
+
+
+def _preparation_texts(preview: SolidificationPreview, decimal_point: str) -> list[str]:
+    """The time before the simulation, which the duration of the estimate does not count."""
+    if preview.preparation_s is None:
+        return []
+    return [
+        QCoreApplication.translate(
+            "SolidificationDialog",
+            "Before the simulation, the model is prepared again. That comes on top of the "
+            "duration: about {duration}, as for this estimate.",
+        ).format(duration=time_text(time_cell(preview.preparation_s, decimal_point)))
+    ]
 
 
 def _folder_name(folder: Path) -> str:
