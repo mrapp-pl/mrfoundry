@@ -135,6 +135,16 @@ def test_a_missing_user_guide_page_fails(monkeypatch: pytest.MonkeyPatch, tmp_pa
         smoke_test._check_user_guide(_log())
 
 
+def test_an_unreadable_user_guide_page_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    guide = _copy_user_guide(tmp_path)
+    (guide / "getting-started.md").write_bytes(b"# Getting \xff\xfe")
+    _bundle_root(monkeypatch, tmp_path)
+    with pytest.raises(RuntimeError, match=r"page in the bundle cannot be read: getting"):
+        smoke_test._check_user_guide(_log())
+
+
 def test_a_bundled_user_guide_passes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     import io
 

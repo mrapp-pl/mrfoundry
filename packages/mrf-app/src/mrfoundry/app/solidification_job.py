@@ -32,6 +32,9 @@ the same, :class:`ResultsNotSavedError` still has the texts and warnings of the 
 other error with ``job.save_allowed``, such as a child that was killed during the save, the file can
 be there although ``job.stored`` is ``False``.
 
+The outcome has the :class:`FileMark` of the written file, by which
+:func:`file_mark` tells later whether another program has changed or replaced it.
+
 **The page.** The child makes the sheet of the run (:mod:`mrfoundry.app.solidification_sheet`)
 before the go-ahead, because only the child has the run and its inputs, so
 :class:`ResultsNotSavedError` has it too. An exception there loses neither the run nor its results
@@ -127,6 +130,7 @@ from mrfoundry.workflow import (
 
 __all__ = [
     "STAGE_BODY_IMPORT",
+    "FileMark",
     "InputsChangedError",
     "ProjectMissingError",
     "ResultsFolderMissingError",
@@ -136,6 +140,7 @@ __all__ = [
     "SolidificationOutcome",
     "SolidificationRequest",
     "SolidificationRunJob",
+    "file_mark",
     "solidification_estimate_job",
     "solidification_run_job",
 ]
@@ -233,6 +238,26 @@ class SolidificationEstimate:
 
 
 @dataclass(frozen=True)
+class FileMark:
+    """What a file is known again by, without reading it.
+
+    Another mark proves neither who changed the file nor that its content is another one.
+    """
+
+    size_bytes: int
+    modified_ns: int
+
+
+def file_mark(path: Path) -> FileMark | None:
+    """The mark of the file ``path``, also through a link; ``None`` when it cannot be read."""
+    try:
+        status = path.stat()
+    except (OSError, ValueError):  # ValueError: a NUL character in the path
+        return None
+    return FileMark(status.st_size, status.st_mtime_ns)
+
+
+@dataclass(frozen=True)
 class SolidificationOutcome:
     """The result of a run, without its fields.
 
@@ -245,6 +270,7 @@ class SolidificationOutcome:
             earlier run can still be there.
         sheet: the finished page of the run, or why there is none.
             :func:`~mrfoundry.app.solidification_sheet.write_solidification_sheet` writes it.
+        mark: the mark of ``results`` as this run wrote it; ``None`` when it could not be read.
     """
 
     rows: SolidificationRows
@@ -252,6 +278,7 @@ class SolidificationOutcome:
     sheet: SolidificationSheet | SheetFailure
     results: Path | None
     requested_results: Path
+    mark: FileMark | None = None
 
 
 class ResultsNotSavedError(RuntimeError):
@@ -475,11 +502,11 @@ def _run_job(
     report.wait_for_go_ahead()
     report(STAGE_RESULTS_FILE)
     try:
-        written = _save(report, run, results, overwrite=overwrite)
+        written, mark = _save(report, run, results, overwrite=overwrite)
     except Exception as error:  # whatever it is, the run can have taken hours
         reason = _folder_error(report, results) if isinstance(error, OSError) else None
         raise ResultsNotSavedError(results, outcome, reason or error) from error
-    return replace(outcome, results=written)
+    return replace(outcome, results=written, mark=mark)
 
 
 @dataclass(frozen=True, eq=False)
@@ -724,23 +751,26 @@ def _require_room(
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(folder))
 
 
-def _save(report: JobReport, run: SolidificationRun, results: Path, *, overwrite: bool) -> Path:
-    """Write the results file and return its path; see the module docstring for its name."""
+def _save(
+    report: JobReport, run: SolidificationRun, results: Path, *, overwrite: bool
+) -> tuple[Path, FileMark | None]:
+    """Write the results file; return its path (module docstring) and its mark."""
     if overwrite:
         save_solidification_run(run, results)
-        return results
+        return results, file_mark(results)
     place = Path(os.path.realpath(results))
     with _work_folder(report, place.parent) as work:
         written = work / _WORK_FILE
         save_solidification_run(run, written)
+        mark = file_mark(written)  # it keeps this with its final name, which others can reach
         if _put(written, place):
-            return results
+            return results, mark
         # Beside the file that a link leads to: the link can be on another disk.
         beside = place if results.is_symlink() else results
         number = 2
         while not _put(written, target := _numbered(beside, number)):
             number += 1
-        return target
+        return target, mark
 
 
 @contextlib.contextmanager

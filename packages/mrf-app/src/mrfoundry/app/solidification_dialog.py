@@ -117,6 +117,7 @@ from mrfoundry.app.solidification_input_file import (
 )
 from mrfoundry.app.solidification_input_panel import SolidificationInputPanel
 from mrfoundry.app.solidification_job import (
+    FileMark,
     InputsChangedError,
     ProjectMissingError,
     ResultsNotSavedError,
@@ -125,6 +126,7 @@ from mrfoundry.app.solidification_job import (
     SolidificationRequest,
     SolidificationRunJob,
     _file_hash,
+    file_mark,
     solidification_run_job,
 )
 from mrfoundry.app.solidification_preview import (
@@ -183,6 +185,9 @@ class SolidificationDialog(QWidget):
     cannot be read as a project.
 
     Sent before :attr:`busy_changed` with the error."""
+    profile_used = Signal(object, object)
+    """A job with a foundry profile ended, and was not canceled: the folder of the profile and the
+    hash of the content that was read, or ``None`` for the hash when the job failed."""
     _progress_reported = Signal(object)
     """The progress of the run, sent from the thread of the worker."""
 
@@ -932,8 +937,22 @@ class SolidificationDialog(QWidget):
             self.project_read.emit(received.project)
         elif self._is_about_project(received):
             self.project_refused.emit(received)
+        if self._profile is not None and not self._was_canceled:
+            self.profile_used.emit(self._profile, self._used_profile_hash(received))
         self.busy_changed.emit()
         self.job_ended.emit(isinstance(received, (SolidificationPreview, SolidificationOutcome)))
+
+    def _used_profile_hash(self, received: object) -> str | None:
+        """The hash of the profile that the job read, ``None`` when it failed."""
+        estimate = None
+        if isinstance(received, SolidificationPreview):
+            estimate = received.estimate
+        elif isinstance(received, SolidificationOutcome):
+            estimate = self._run_estimate  # the run refuses another content than that of it
+        if estimate is None:
+            return None
+        folder = estimate.request.profile
+        return next((content for path, content in estimate.hashes if path == folder), None)
 
     def _keep_error(self, error: BaseException, job: ChildJob[object]) -> None:
         log_error(_log, "solidification simulation failed", error)
@@ -955,8 +974,31 @@ class SolidificationDialog(QWidget):
         )
 
     def _request_results(self) -> None:
-        if self._written is not None:
-            self.results_requested.emit(self._written)
+        """Ask to show the results file; first say so when it is not as the run wrote it."""
+        written, outcome = self._written, self._outcome
+        if written is None:
+            return
+        if outcome is not None and _was_changed(written, outcome.mark):
+            if not self._may_open_changed(written):
+                return
+            if outcome is not self._outcome:  # another project was opened during the question
+                return
+        self.results_requested.emit(written)
+
+    def _may_open_changed(self, results: Path) -> bool:
+        answer = QMessageBox.question(
+            self,
+            self.tr("Results file changed"),
+            plain_box_text(
+                self.tr(
+                    "The results file {name} was changed after this simulation. It may hold "
+                    "another simulation than the one that this window shows. Open it anyway?"
+                ).format(name=results.name)
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,  # it only opens a file
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     # -- the sheet ---------------------------------------------------------------------
 
@@ -1403,6 +1445,12 @@ class SolidificationDialog(QWidget):
             return
         self.progress_bar.setRange(0, progress.max_step_count)
         self.progress_bar.setValue(progress.step_count)
+
+
+def _was_changed(path: Path, mark: FileMark | None) -> bool:
+    """Whether ``path`` has another mark than ``mark``; ``False`` when one cannot be read."""
+    now = file_mark(path)
+    return mark is not None and now is not None and now != mark
 
 
 def _bring_to_front(window: QWidget) -> None:

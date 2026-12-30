@@ -2,10 +2,10 @@
 
 :class:`SolidificationResultsWindow` opens a results file, lets the user choose the temperature or
 the solid fraction, and plays the metal in a 3D view with
-:class:`~mrfoundry.app.time_series_view.TimeSeriesView`. It also shows the name of the file, all
-warnings in it, that the simulation has not been compared with measured castings, and whether the
-run ended before all metal was solid or the user stopped it. It calculates nothing and changes no
-file.
+:class:`~mrfoundry.app.time_series_view.TimeSeriesView`. It also shows the name of the file and when
+it was written, which tells apart two windows of files with one name, all warnings in it, that the
+simulation has not been compared with measured castings, and whether the run ended before all metal
+was solid or the user stopped it. It calculates nothing and changes no file.
 
 **Tabs.** The 3D view, the plot of the thermocouples and the table of their values
 (:mod:`mrfoundry.app.thermocouple_curves`) share one place, so the window is no higher than with the
@@ -37,6 +37,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -62,7 +64,9 @@ from mrfoundry.app.background_jobs import JobWorker
 from mrfoundry.app.error_texts import describe_error, log_error
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
+from mrfoundry.app.project_panel import DATE_TIME_FORMAT, format_analysis_time
 from mrfoundry.app.side_panel import WrapAnywhereLabel
+from mrfoundry.app.solidification_job import FileMark, file_mark
 from mrfoundry.app.solidification_rows import time_cell
 from mrfoundry.app.solidification_series import (
     SOLID_FRACTION,
@@ -105,6 +109,7 @@ _VIEW_MIN_HEIGHT_PX: Final = 140
 _WRAP_WIDTH_PX: Final = 160
 """A word of the texts with a file name breaks anywhere when it is wider than this."""
 _PERCENT: Final = 100.0
+_NS_PER_S: Final = 1e9
 
 _VIEW_TAB, _CURVES_TAB, _VALUES_TAB = range(3)
 """The tabs, from left to right."""
@@ -153,18 +158,36 @@ class _DisplayedSeries:
         return _shown_values(self._series.quantity, self._series.frame_values(index))
 
 
-def _read(
-    path: Path, _report_stage: StageReporter
-) -> SolidificationPlayback | ResultsFileError | ImportError:
+@dataclass(frozen=True)
+class _ReadFile:
+    """What was read from a file, and when that file was written, if that is known."""
+
+    playback: SolidificationPlayback
+    written_at: datetime | None
+
+
+def _written_at(mark: FileMark | None) -> datetime | None:
+    if mark is None:
+        return None
+    try:
+        return datetime.fromtimestamp(mark.modified_ns / _NS_PER_S, UTC)
+    except (OverflowError, ValueError, OSError):  # a time that no calendar date has
+        return None
+
+
+def _read(path: Path, _report_stage: StageReporter) -> _ReadFile | ResultsFileError | ImportError:
     """The job of the worker thread.
 
     A :class:`ResultsFileError` and a missing h5py are returned, not raised: the window logs every
     problem itself, and ``JobWorker`` would log these two as well, the missing h5py as unexpected.
     """
+    before = file_mark(path)
     try:
-        return load_playback(path)
+        playback = load_playback(path)
     except (ResultsFileError, ImportError) as error:
         return error
+    # A file that was replaced meanwhile has two times, and it is not known which was read.
+    return _ReadFile(playback, _written_at(before) if file_mark(path) == before else None)
 
 
 class SolidificationResultsWindow(QWidget):
@@ -194,6 +217,7 @@ class SolidificationResultsWindow(QWidget):
         self.setObjectName("solidificationResultsWindow")
         self._decimal_point = decimal_point
         self._path: Path | None = None
+        self._written_at: datetime | None = None
         self._playback: SolidificationPlayback | None = None
         self._worker: JobWorker | None = None
         self._reading: Path | None = None
@@ -423,7 +447,7 @@ class SolidificationResultsWindow(QWidget):
         worker.deleteLater()
         self.open_button.setEnabled(True)
         shown = False
-        if isinstance(outcome, SolidificationPlayback):
+        if isinstance(outcome, _ReadFile):
             try:
                 self._replace_result(path, outcome)
                 shown = True
@@ -438,31 +462,33 @@ class SolidificationResultsWindow(QWidget):
 
     # -- the result --------------------------------------------------------------------
 
-    def _replace_result(self, path: Path, playback: SolidificationPlayback) -> None:
+    def _replace_result(self, path: Path, read: _ReadFile) -> None:
         """Show another result; when that fails, show the one before again and raise the error."""
-        before = (self._path, self._playback)
+        before = (self._path, self._playback, self._written_at)
         quantity = self.quantity_combo.currentIndex()
         frame = 0 if self.player is None else self.player.frame_index
         try:
-            self._show(path, playback)
+            self._show(path, read.playback, read.written_at)
         except Exception:
-            old_path, old_playback = before
-            self._path, self._playback = None, None
+            old_path, old_playback, old_written_at = before
+            self._path, self._playback, self._written_at = None, None, None
             self.quantity_combo.clear()
             self._show_curves()
             self._update_result_texts()
             if old_path is not None and old_playback is not None:
-                self._show(old_path, old_playback)
+                self._show(old_path, old_playback, old_written_at)
                 self.quantity_combo.setCurrentIndex(quantity)
                 if self.player is not None:
                     self.player.set_frame(frame)
             raise
 
-    def _show(self, path: Path, playback: SolidificationPlayback) -> None:
+    def _show(
+        self, path: Path, playback: SolidificationPlayback, written_at: datetime | None
+    ) -> None:
         """Show another result from its first frame, with the quantity chosen before."""
         chosen = self.quantity_combo.currentData()
         self._remove_player()
-        self._path, self._playback = path, playback
+        self._path, self._playback, self._written_at = path, playback, written_at
         quantities = [TEMPERATURE]
         if playback.solid_fraction is not None:
             quantities.append(SOLID_FRACTION)
@@ -691,6 +717,14 @@ class SolidificationResultsWindow(QWidget):
         self.message_label.set_full_text(text)
         self.message_label.setVisible(bool(text))
 
+    def _file_text(self, path: Path) -> str:
+        """The name of the shown file and when it was written, in local time."""
+        if self._written_at is None:
+            return self.tr("File: {file}").format(file=path.name)
+        return self.tr("File: {file}, written {time}").format(
+            file=path.name, time=format_analysis_time(self._written_at, DATE_TIME_FORMAT)
+        )
+
     def _update_result_texts(self) -> None:
         """The texts about the shown result, or that there is none."""
         playback, path = self._playback, self._path
@@ -710,7 +744,7 @@ class SolidificationResultsWindow(QWidget):
             self.file_label.set_full_text(self.tr("No results file is open."))
             return
         self.setWindowTitle(self.tr("{file} - Solidification results").format(file=path.name))
-        self.file_label.set_full_text(self.tr("File: {file}").format(file=path.name))
+        self.file_label.set_full_text(self._file_text(path))
         if warnings:
             self.warnings_label.setText(
                 self.tr("Warnings in the file, in English ({count}):").format(count=len(warnings))

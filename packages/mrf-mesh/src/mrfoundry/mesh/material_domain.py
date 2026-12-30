@@ -129,12 +129,16 @@ about a voxel. :attr:`MetalInterface.surface_tolerance_m2` states that uncertain
 :data:`CONTACT_BORDER_VOXELS` voxel edges times the length of the border, counted on the
 edges of the voxels.
 
-The ratio is an error of the contact conductance: a run gives every voxel face the full heat
-transfer coefficient of the interface, so the resistance of the interface is too small by the
-ratio. The conduction through the sand and the metal does not scale with it. In a steady state
-the heat flow is therefore wrong by less than the interface: by nearly the ratio where the
-interface resistance dominates, and by little where the sand limits the heat flow. Nothing
-here corrects the voxel faces; whether a solver should is an open question of ADR 0014.
+Without a correction the ratio is an error of the contact conductance: a run then gives every
+voxel face the full heat transfer coefficient of the interface, so the resistance of the
+interface is too small by the ratio. The conduction through the sand and the metal does not
+scale with it. In a steady state the heat flow is therefore wrong by less than the interface: by
+nearly the ratio where the interface resistance dominates, and by little where the sand limits
+the heat flow. :attr:`GeneratedMaterialDomain.contact_area` corrects this: a factor for the
+contact conductance of every voxel face, from the surface near it
+(:mod:`mrfoundry.mesh.contact_area`), which :mod:`mrfoundry.solid` applies. It is known where
+the surface areas are. :attr:`MetalInterface.contact_area_m2` is the area of the faces with
+these factors.
 
 Warnings (rule 11)
 ------------------
@@ -155,16 +159,10 @@ Warnings (rule 11)
   level (:mod:`mrfoundry.mesh.body_contacts`).
 * The triangles of a body are not consistently oriented, so the parity rule fills it. For a
   metal body the surface areas and ratios are then not known (see above).
-* The voxel interface of a metal region differs from its surface by more than the uncertainty
-  of the surface (see above) and of rounding (:data:`INTERFACE_AREA_RTOL`). Each region is
-  tested on its own, because the error of a small riser disappears in the area of the casting;
-  the metal as a whole is reported when only it differs. How large an error is acceptable is
-  not decided yet (ADR 0014), so every difference that can be told from zero is reported.
-* The ratio of a metal region cannot be told from 1, because the uncertainty of its surface
-  next to other metal bodies is as large as the difference or larger. On a short ingate or
-  riser neck the uncertainty can hide a whole staircase. A region whose bodies have all their
-  faces on grid planes has no staircase, so what is left of the difference is the uncertainty
-  itself and no warning is given.
+* The voxel faces of a metal region, with the factors of their contact area, differ from its surface
+  by more than :data:`MAX_CONTACT_AREA_DIFFERENCE` and the uncertainty of the surface (see above):
+  the grid closes a gap or shows a part of it too coarsely. Each region is tested on its own,
+  because the error of a small riser disappears in the area of the casting.
 * The voxel faces of an open top differ in area from its flat face by more than rounding.
 * A body other than sand, or a separate part of it, ends one or two layers of cells before the
   plane where metal is cut, with sand between them.
@@ -219,7 +217,6 @@ from mrfoundry.mesh.alignment import (
     _in_voxels,
     _integer,
     _real_as_float,
-    coordinate_band_voxels,
     max_abs_coordinate_m,
 )
 from mrfoundry.mesh.body_contacts import (
@@ -229,6 +226,7 @@ from mrfoundry.mesh.body_contacts import (
     metal_above,
     second_tops,
 )
+from mrfoundry.mesh.contact_area import ContactAreaFactors, contact_area_factors
 from mrfoundry.mesh.errors import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.mesh.fill_check import FillCheck, fill_check_warnings, thin_section_warnings
 from mrfoundry.mesh.generate import (
@@ -260,6 +258,7 @@ __all__ = [
     "BODY_ORIENTATION_QUANTITY",
     "BODY_WITHOUT_METAL_QUANTITY",
     "CATEGORY_PRIORITY",
+    "CONTACT_AREA_RATIO_QUANTITY",
     "CONTACT_BORDER_VOXELS",
     "CUT_BODY_QUANTITY",
     "CUT_GAP_LAYERS",
@@ -272,6 +271,7 @@ __all__ = [
     "INTERFACE_AREA_RTOL",
     "INTERFACE_RATIO_UNCERTAINTY_QUANTITY",
     "LOST_CELLS_QUANTITY",
+    "MAX_CONTACT_AREA_DIFFERENCE",
     "MAX_LOST_CELLS_SHARE",
     "MAX_MATERIAL_ID",
     "METAL_ABOVE_TOP_QUANTITY",
@@ -408,10 +408,21 @@ BODY_ORIENTATION_QUANTITY: Final = "domain_body_orientation"
 """Quantity of the warning that the triangles of a body are not consistently oriented."""
 
 INTERFACE_AREA_RATIO_QUANTITY: Final = "voxel_interface_area_ratio"
-"""Quantity of the warning that the voxel interface differs from the metal surface."""
+"""Quantity of a warning that stored results of solver version 4 and older can have: the voxel
+interface differs from the metal surface. :mod:`mrfoundry.mesh.contact_area` corrects that now."""
 
 INTERFACE_RATIO_UNCERTAINTY_QUANTITY: Final = "voxel_interface_area_ratio_uncertainty"
-"""Quantity of the warning that the two areas of a metal region cannot be compared."""
+"""Quantity of a warning that stored results of solver version 4 and older can have: the two areas
+of a metal region cannot be compared."""
+
+CONTACT_AREA_RATIO_QUANTITY: Final = "contact_area_ratio"
+"""Quantity of the warning that the voxel faces differ from the metal surface also with the factors
+of the contact area."""
+
+MAX_CONTACT_AREA_DIFFERENCE: Final = 0.1
+"""Relative difference between these two areas up to which there is no warning. The sphere, the
+cylinders and the turned cubes of issue #2408 with 7 to 16 voxels across them stay below 0.09.
+Provisional and not decided (ADR 0014): a software parameter, not a physical limit."""
 
 # Cells of the domain that are counted or painted at once: it bounds the temporary arrays
 # (module docstring, "Memory"). A software parameter.
@@ -868,6 +879,8 @@ class MetalInterface:
             metal bodies; 0 without such a border.
         mold_areas_m2: ``voxel_area_m2`` split by the material ID of the mold cell, for the
             mold materials the region touches.
+        contact_area_m2: Area of these faces, each times its factor in
+            :attr:`GeneratedMaterialDomain.contact_area`; ``None`` without the factors.
     """
 
     material_id: int
@@ -876,6 +889,7 @@ class MetalInterface:
     surface_area_m2: float | None
     surface_tolerance_m2: float
     mold_areas_m2: tuple[tuple[int, float], ...]
+    contact_area_m2: float | None = None
 
     @property
     def area_ratio(self) -> float | None:
@@ -893,6 +907,7 @@ class MetalInterface:
             "surface_area_m2": self.surface_area_m2,
             "surface_tolerance_m2": self.surface_tolerance_m2,
             "area_ratio": self.area_ratio,
+            "contact_area_m2": self.contact_area_m2,
             "mold_areas_m2": [
                 {"material_id": number, "area_m2": area} for number, area in self.mold_areas_m2
             ],
@@ -1005,6 +1020,8 @@ class GeneratedMaterialDomain:
             cells here than its own volume holds. One byte per cell for up to 255 metal bodies,
             two or more above that. ``None`` with one metal body: all metal is its.
         body_ids_low: Cell of the domain where ``body_ids`` starts; (0, 0, 0) without it.
+        contact_area: The factors of the contact conductance on curved and oblique walls. ``None``
+            when the surface of the metal towards the mold is not known.
     """
 
     domain: MaterialDomain
@@ -1023,6 +1040,7 @@ class GeneratedMaterialDomain:
     # Left out of == and hash(), which an array does not have.
     body_ids: NDArray[np.unsignedinteger[Any]] | None = field(default=None, compare=False)
     body_ids_low: tuple[int, int, int] = (0, 0, 0)
+    contact_area: ContactAreaFactors | None = field(default=None, compare=False)
 
     @property
     def has_warnings(self) -> bool:
@@ -1043,6 +1061,9 @@ class GeneratedMaterialDomain:
             "open_tops": [top.to_provenance() for top in self.open_tops],
             "cut_faces": [face.to_provenance() for face in self.cut_faces],
             "mold_above_open_top_m": self.mold_above_open_top_m,
+            "contact_area": None
+            if self.contact_area is None
+            else self.contact_area.to_provenance(),
             "warnings": [
                 {
                     "code": w.code.value,
@@ -1118,8 +1139,6 @@ class _Fill:
     faces: NDArray[np.int64]
     """Triangles of the body's surface mesh, turned so that their normals point out of the
     material where the orientation is known."""
-    on_grid_planes: bool
-    """Whether every triangle lies on a grid plane, so that the voxel faces are its surface."""
 
     @property
     def high(self) -> NDArray[np.int64]:
@@ -1184,20 +1203,7 @@ def _fill_body(
         # An inverted body: turned around, so that it is not taken for a void of another
         # body when the metal surfaces are joined.
         faces = np.where((weights < 0)[:, None], faces[:, ::-1], faces)
-    on_planes = _on_grid_planes(body.surface_mesh, lattice)
-    return _Fill(first, mask, check, weights is not None, faces, on_planes)
-
-
-def _on_grid_planes(mesh: SurfaceMesh, lattice: _Lattice) -> bool:
-    """Whether every triangle lies on a plane between two layers of cells, up to rounding."""
-    vertices = mesh.vertices_m
-    steps = (vertices - np.array(lattice.origin_m)) / np.array(lattice.spacing_m)
-    planes = np.rint(steps)
-    band = coordinate_band_voxels(max_abs_coordinate_m(mesh.bounds_m), lattice.spacing_m)
-    near = np.abs(steps - planes) <= band
-    corners = planes[mesh.faces]
-    on_plane = near[mesh.faces].all(axis=1) & (corners == corners[:, :1]).all(axis=1)
-    return bool(on_plane.any(axis=1).all())
+    return _Fill(first, mask, check, weights is not None, faces)
 
 
 def _numbers(low: float, high: float) -> ValidityRange:
@@ -1299,8 +1305,8 @@ def _body_warnings(
         )
         if body.category.is_metal:
             text += (
-                ", and the surface of the metal towards the mold and its voxel interface area "
-                "ratio are not known"
+                ", and the surface of the metal towards the mold is not known, so a run does not "
+                "correct the contact area of curved and oblique walls: their times can be too short"
             )
         text += "; repair the model in CAD"
         warnings.append(
@@ -1469,12 +1475,6 @@ def generate_material_domain(
         (recorded_deflection_m(given[index].surface_mesh) for index in metal), default=0.0
     )
     surface_known = all(fill.oriented for fill in metal.values())
-    # The metal regions that can have a staircase.
-    stepped = {
-        table.material_id(given[index].category, given[index].material)
-        for index, fill in metal.items()
-        if not fill.on_grid_planes
-    }
     tags: NDArray[np.unsignedinteger[Any]] | None = None
     if len(metal) > 1:
         tags = np.zeros(metal_high - metal_low + 2, dtype=np.min_scalar_type(len(metal)))
@@ -1596,6 +1596,7 @@ def generate_material_domain(
         body_ids.flags.writeable = False
     del tags
     attribution: SurfaceAttribution | None = None
+    contact_area: ContactAreaFactors | None = None
     if surface_known:
         attribution = _attribute_metal(
             around_metal,
@@ -1605,8 +1606,17 @@ def generate_material_domain(
             deflection_m,
         )
         attribution = _without_faces(attribution, (*open_faces, *cut_faces))
-    interfaces = _metal_interfaces(domain, attribution, border)
-    domain_warnings = _interface_warnings(interfaces, attribution, border, stepped, finer_possible)
+        contact_area = contact_area_factors(
+            ids,
+            table.metal_ids,
+            layout.origin_m,
+            layout.spacing_m,
+            surface,
+            mirrored=cut_sides,
+            deflection_m=deflection_m,
+        )
+    interfaces = _metal_interfaces(domain, attribution, border, contact_area)
+    domain_warnings = _contact_area_warnings(interfaces, finer_possible)
     domain_warnings += [
         _open_top_warning(top, finer_possible)
         for top in open_faces
@@ -1640,6 +1650,7 @@ def generate_material_domain(
         metal_bodies=tuple(given[index].name for index in tag_of),
         body_ids=body_ids,
         body_ids_low=(0, 0, 0) if body_ids is None else (xa, ya, za),
+        contact_area=contact_area,
     )
 
 
@@ -2646,10 +2657,14 @@ def _attribute_metal(
 
 
 def _metal_interfaces(
-    domain: MaterialDomain, attribution: SurfaceAttribution | None, border: _MetalBorder
+    domain: MaterialDomain,
+    attribution: SurfaceAttribution | None,
+    border: _MetalBorder,
+    contact_area: ContactAreaFactors | None,
 ) -> tuple[MetalInterface, ...]:
     """The interface of every metal ID with the mold."""
     result = []
+    lost = None if contact_area is None else _area_lost_by_factors(domain, contact_area)
     for number in domain.table.metal_ids:
         areas = [(mold, domain.face_area_m2(number, mold)) for mold in domain.table.mold_ids]
         surface = None if attribution is None else attribution.area_by_label_m2.get(number, 0.0)
@@ -2661,60 +2676,66 @@ def _metal_interfaces(
                 surface_area_m2=surface,
                 surface_tolerance_m2=border.tolerance_m2(number),
                 mold_areas_m2=tuple((mold, area) for mold, area in areas if area > 0.0),
+                contact_area_m2=(
+                    None
+                    if lost is None
+                    else math.fsum(area for _, area in areas) - float(lost[number])
+                ),
             )
         )
     return tuple(result)
 
 
-def _interface_warnings(
-    interfaces: Sequence[MetalInterface],
-    attribution: SurfaceAttribution | None,
-    border: _MetalBorder,
-    stepped: Collection[int],
-    finer_possible: bool,
+def _area_lost_by_factors(
+    domain: MaterialDomain, contact_area: ContactAreaFactors
+) -> NDArray[np.float64]:
+    """By how much the factors make the voxel faces of each material ID smaller, in m2."""
+    ids = domain.material_ids.reshape(-1)
+    strides = (domain.shape[1] * domain.shape[2], domain.shape[2], 1)
+    lost = np.zeros(MAX_MATERIAL_ID + 1)
+    for axis, (cells, factors) in enumerate(
+        zip(contact_area.cells, contact_area.factors, strict=True)
+    ):
+        area = (1.0 - factors) * domain.cell_volume_m3 / domain.spacing_m[axis]
+        for beside in (cells, cells + strides[axis]):
+            lost += np.bincount(ids[beside], weights=area, minlength=len(lost))
+    return lost
+
+
+def _contact_area_warnings(
+    interfaces: Sequence[MetalInterface], finer_possible: bool
 ) -> list[RuleWarning]:
-    """The warnings on the voxel interface and the surface of the metal.
-
-    One for each region whose areas differ, or one for all metal when no region differs on
-    its own; and one for each region of ``stepped`` whose areas cannot be compared.
-    """
-    if attribution is None:
-        return []  # the orientation warning of the body says so
-    differ: list[RuleWarning] = []
-    uncertain: list[RuleWarning] = []
+    """One warning for each region whose faces differ from its surface also with the factors of the
+    contact area."""
+    warnings = []
     for region in interfaces:
-        name, ratio = f"the {region.category.value}", region.area_ratio
-        if ratio is None or region.surface_area_m2 is None:
+        surface, area = region.surface_area_m2, region.contact_area_m2
+        if surface is None or area is None or surface <= 0.0:
             continue
-        tolerance = INTERFACE_AREA_RTOL + region.surface_tolerance_m2 / region.surface_area_m2
-        if abs(ratio - 1.0) > tolerance:
-            differ.append(_ratio_warning(name, ratio, tolerance))
-        elif region.material_id in stepped and region.surface_tolerance_m2 > 0.0:
-            uncertain.append(_uncertain_ratio_warning(name, ratio, tolerance, finer_possible))
-    surface = attribution.casting_area_m2
-    if not differ and surface > 0.0:
-        ratio = math.fsum(region.voxel_area_m2 for region in interfaces) / surface
-        tolerance = INTERFACE_AREA_RTOL + border.tolerance_m2() / surface
-        if abs(ratio - 1.0) > tolerance:
-            differ.append(_ratio_warning("all metal together", ratio, tolerance))
-    return differ + uncertain
-
-
-def _ratio_warning(name: str, ratio: float, tolerance: float) -> RuleWarning:
-    side = "large" if ratio > 1.0 else "small"
-    message = (
-        f"the voxel faces between {name} and the mold have {ratio:.6g} times the area of its "
-        f"surface, so a run on this domain takes the contact conductance of that interface too "
-        f"{side} by this factor; the heat flow changes by less, the more the sand limits it. A "
-        "finer grid does not change the factor for an oblique or curved surface"
-    )
-    return RuleWarning(
-        code=WarningCode.OUT_OF_RANGE,
-        quantity=INTERFACE_AREA_RATIO_QUANTITY,
-        value=ratio,
-        valid_range=_numbers(1.0 - tolerance, 1.0 + tolerance),
-        message=message,
-    )
+        ratio = area / surface
+        tolerance = MAX_CONTACT_AREA_DIFFERENCE + region.surface_tolerance_m2 / surface
+        if abs(ratio - 1.0) <= tolerance:
+            continue
+        side = "large" if ratio > 1.0 else "small"
+        message = (
+            f"the voxel faces between the {region.category.value} and the mold have {ratio:.6g} "
+            "times the area of its surface, also after the correction for curved and oblique "
+            "walls: the grid closes a gap or shows a part of it too coarsely. A run on this domain "
+            f"takes the contact conductance of that interface too {side} by this factor; the heat "
+            "flow changes by less, the more the sand limits it"
+        )
+        if finer_possible:
+            message += ". Use a finer grid"
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=CONTACT_AREA_RATIO_QUANTITY,
+                value=ratio,
+                valid_range=_numbers(max(1.0 - tolerance, 0.0), 1.0 + tolerance),
+                message=message,
+            )
+        )
+    return warnings
 
 
 def _open_top_warning(top: OpenTop, finer_possible: bool) -> RuleWarning:
@@ -2731,26 +2752,5 @@ def _open_top_warning(top: OpenTop, finer_possible: bool) -> RuleWarning:
         quantity=OPEN_TOP_AREA_RATIO_QUANTITY,
         value=ratio,
         valid_range=_numbers(1.0 - INTERFACE_AREA_RTOL, 1.0 + INTERFACE_AREA_RTOL),
-        message=message,
-    )
-
-
-def _uncertain_ratio_warning(
-    name: str, ratio: float, tolerance: float, finer_possible: bool
-) -> RuleWarning:
-    message = (
-        f"the voxel faces between {name} and the mold have {ratio:.6g} times the area of its "
-        f"surface, but next to the other metal bodies that surface is known only to "
-        f"{100.0 * tolerance:.3g} %, so the ratio cannot be told from 1: a run on this domain "
-        "may take the contact conductance of that interface wrong by up to the ratio and this "
-        "uncertainty together"
-    )
-    if finer_possible:
-        message += ". A finer grid makes the uncertainty smaller"
-    return RuleWarning(
-        code=WarningCode.OUT_OF_RANGE,
-        quantity=INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
-        value=tolerance,
-        valid_range=_numbers(0.0, abs(ratio - 1.0)),
         message=message,
     )
