@@ -1481,6 +1481,108 @@ def test_the_note_about_a_plane_of_symmetry_is_conditional_when_the_project_says
     assert not _run_refuses_the_plane(content, resolver, (1.0, 0.0, 0.0))
 
 
+_NO_AXIS = {
+    "en": "With an open top, a run refuses a direction that lies along no axis. Turn the model "
+    "first, or choose an axis.",
+    "pl": "Przy otwartej górnej powierzchni symulacja nie przyjmie kierunku, który nie leży wzdłuż "
+    "żadnej osi. Najpierw obróć model albo wybierz oś.",
+}
+
+
+def _enter_direction(form: SolidificationInputForm, *texts: str) -> None:
+    form.up.set_choice("other")
+    for entry, text in zip(form.up_vector, texts, strict=True):
+        entry.edit.setText(text)
+
+
+def _run_refuses_the_direction(content: SolidificationInputFile, resolver: ProfileResolver) -> bool:
+    """Whether the run refuses the direction; it must accept everything else."""
+    try:
+        prepare_solidification(t0.cube(0.04).mesh, content.to_inputs(()), resolver=resolver)
+    except ValueError as error:
+        if "up must lie along an axis" not in str(error):
+            raise
+        return True
+    return False
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize(
+    ("vector", "refused"),
+    [
+        (("0", "1", "1"), True),
+        (("0.6", "0", "-0.8"), True),
+        (("1", "1", "1"), True),
+        (("0", "0", "1"), False),
+        (("0", "-2", "0"), False),
+        # The run allows a part across the axis of 32 float32 eps (3.8e-6) of the largest one.
+        (("0", "0.000003", "1"), False),
+        (("0", "0.000005", "1"), True),
+        (("0.003", "0", "-1000"), False),
+        (("0.005", "0", "-1000"), True),
+    ],
+)
+def test_a_direction_along_no_axis_is_noted_as_a_run_refuses_it(
+    shown: _Window,
+    tmp_path: Path,
+    resolver: ProfileResolver,
+    language: str,
+    vector: tuple[str, str, str],
+    refused: bool,
+) -> None:
+    shown.set_language(language)
+    form = shown.panel.form
+    _enter_an_open_casting(shown.panel, tmp_path)
+    _enter_direction(form, *vector)
+
+    notes = [entry.note for entry in (form.up, *form.up_vector)]
+    assert notes == ["", _NO_AXIS[language] if refused else "", "", ""]
+    # Only a note: the inputs can be saved, and the run gets exactly what was saved.
+    assert form.problems() == {}
+    assert shown.panel.save()
+    saved = read_solidification_input_file(tmp_path / "in.toml")
+    assert saved.up == tuple(float(text) for text in vector)
+    assert _run_refuses_the_direction(saved, resolver) is refused
+
+    form.open_casting_top.box.setChecked(False)
+    assert form.up_vector[0].note == ""
+
+
+def test_a_direction_along_no_axis_is_noted_only_when_it_is_complete(
+    form: SolidificationInputForm,
+) -> None:
+    first = form.up_vector[0]
+    _enter_direction(form, "0", "1", "1")
+    assert first.note == ""  # nothing has an open top
+    form.bodies.add_button.click()
+    form.bodies.rows[0].open_top.box.setChecked(True)
+    assert first.note == _NO_AXIS["en"]
+    for number, entry in enumerate(form.up_vector):
+        _enter_direction(form, "1", "1", "1")
+        assert first.note == _NO_AXIS["en"]
+        entry.edit.clear()
+        assert _NO_AXIS["en"] not in first.note, number
+    _enter_direction(form, "0", "0", "0")
+    assert first.note == "A run refuses a direction of length 0."
+    _enter_direction(form, "1,500", "1", "1")
+    assert first.note.startswith(_NO_AXIS["en"])
+    assert "Read as 1.5. Type 1500" in first.note
+    form.up.set_choice("+z")
+    assert first.isHidden()
+    assert first.note == ""
+
+
+def test_a_direction_that_is_nearly_along_an_axis_names_the_upper_side(
+    form: SolidificationInputForm,
+) -> None:
+    form.open_casting_top.box.setChecked(True)
+    form.mold_above.edit.setText("10")
+    form.sides[Side.Y_MIN].kind.set_choice("symmetry_plane")
+    _enter_direction(form, "0.000003", "-1", "0")
+    assert form.mold_above.note == _UP_NOTE["en"].format(side="side y_min")
+    assert form.sides[Side.Y_MIN].kind.note.startswith(_CLOSED["en"])
+
+
 def test_a_hidden_thickness_and_the_name_of_the_casting_are_noted(
     form: SolidificationInputForm,
 ) -> None:
