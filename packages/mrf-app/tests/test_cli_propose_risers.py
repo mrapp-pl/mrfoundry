@@ -19,23 +19,32 @@ import pytest
 from mrfoundry import workflow
 from mrfoundry.analysis.modulus import MODULUS_FOR_RISER_UNKNOWN_QUANTITY
 from mrfoundry.app import cli
-from mrfoundry.app.cli_propose_risers import _blocked_text, _size_lines, _unfed_lines
+from mrfoundry.app.cli_propose_risers import (
+    NO_MOLD_TOP,
+    _blocked_text,
+    _place_lines,
+    _size_lines,
+    _unfed_lines,
+)
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.project import AnalysisWarning, load_project, save_project
+from mrfoundry.project import AnalysisWarning, MoldOrientation, load_project, save_project
 from mrfoundry.workflow import (
     FEEDING_DISTANCE_NOTE,
     TOO_COARSE_GRID_REASON,
     NeckModuli,
+    NoRiserPlace,
     NoRiserSize,
     RiserInputs,
+    RiserPlace,
     SourcedValue,
     analyze_hot_spots,
     import_casting_model_from_project,
     load_distance_field,
+    place_risers,
     propose_risers,
 )
 
@@ -80,6 +89,7 @@ def dumbbell(tmp_path_factory: pytest.TempPathFactory) -> Path:
     project = folder / "dumbbell.mrcast"
     model = str(folder / "dumbbell.stl")
     assert cli.main(["import", model, "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["set-mold", str(project), "--top", "+z"]) == cli.EXIT_OK
     assert cli.main(["analyze", str(project), "--spacing-mm", "2.5"]) == cli.EXIT_OK
     return project
 
@@ -373,6 +383,66 @@ def test_a_gap_on_the_route_is_named(tmp_path: Path, capsys: pytest.CaptureFixtu
     capsys.readouterr()
     assert _main(_argv(path, VALUES, SOURCES, {"--riser-zone": "1"})) == cli.EXIT_OK
     assert "  zone 2 is not fed: a gap between bodies on its route\n" in capsys.readouterr().out
+
+
+def test_the_places(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _main(_argv(dumbbell, VALUES, SOURCES)) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    loaded = load_project(dumbbell)
+    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    zones = analyze_hot_spots(load_distance_field(loaded, loaded.project.analyses[0]), mesh)
+    top = MoldOrientation.from_axis("+z")
+    place = place_risers(zones, mesh, propose_risers(zones, INPUTS), top)[2]
+    assert isinstance(place, RiserPlace)
+    base = ", ".join(f"{value * 1e3:.1f}" for value in place.base_m)
+    assert f"  place: center of the base at ({base}) mm, axis (0, 0, 1), " in out
+    assert NO_MOLD_TOP not in out
+
+    assert _main(_argv(dumbbell, VALUES, SOURCES, {"--cooling-faces": "both"})) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert out.count("  no place: the riser stands on a neck, whose size is not known\n") == 2
+
+
+def test_no_places_without_a_mold_top(
+    dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    loaded = load_project(dumbbell)
+    casting = loaded.project.casting_model
+    assert casting is not None
+    without = casting.model_copy(update={"mold_orientation": None})
+    path = tmp_path / "no_top.mrcast"
+    save_project(
+        loaded.project.model_copy(update={"casting_model": without}), path, files=loaded.files
+    )
+    assert _main(_argv(path, VALUES, SOURCES)) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert out.count(f"{NO_MOLD_TOP}\n") == 1
+    assert "  place: " not in out
+    assert "  no place: " not in out
+
+
+@pytest.mark.parametrize(
+    ("place", "lines"),
+    [
+        (NoRiserPlace("no size"), []),
+        (
+            NoRiserPlace("no flat face"),
+            [
+                "no place: zone 3 has no flat face that points to the mold top with free space "
+                "above it"
+            ],
+        ),
+        (
+            NoRiserPlace("too wide", 0.04),
+            [
+                "no place: the base is too wide for the flat faces of zone 3 that point to the "
+                "mold top; the largest that fits has a diameter of 40.0 mm"
+            ],
+        ),
+    ],
+)
+def test_the_reason_for_no_place(place: NoRiserPlace, lines: list[str]) -> None:
+    assert _place_lines(3, place) == lines
 
 
 def test_a_grid_without_a_modulus_for_the_riser_is_named(

@@ -57,15 +57,14 @@ smallest diameter that keeps the margin over this modulus
 (:func:`~mrfoundry.rules.riser.riser_diameters_on_zone`); the other zones keep theirs. A wider riser
 takes more surface, so there may be no such diameter, or the one that the other zones or the feed
 volume ask for may be too large. The riser then has no size (:class:`NoRiserSize`). All this holds
-for a base that lies on the zone as a whole. Whether a face has room for it is not checked: a base
-wider than the face covers only the face, so the calculated correction is then too large, and a
-riser without a size may still be possible. The covered area is compared with the whole cooling
-surface of the zone, so in a wide, thin zone the correction can be too small for the metal right
-under the riser. A riser whose bottom cools stands on
-a neck; its contact is not known, and nothing is corrected.
+for a base that lies on the zone as a whole. Whether a face has room for it is not checked here
+(:func:`mrfoundry.workflow.place_risers` does that): a base wider than the face covers only the
+face, so the calculated correction is then too large, and a riser without a size may still be
+possible. The covered area is compared with the whole cooling surface of the zone, so in a wide,
+thin zone the correction can be too small for the metal right under the riser. A riser whose bottom
+cools stands on a neck; its contact is not known, and nothing is corrected.
 
-**Not covered.** The feeding distance (:data:`FEEDING_DISTANCE_NOTE`), riser necks, sleeves and the
-place of the riser on the casting.
+**Not covered.** The feeding distance (:data:`FEEDING_DISTANCE_NOTE`), riser necks and sleeves.
 """
 
 from __future__ import annotations

@@ -2,8 +2,9 @@
 
 The command finds the hot spots and feeding zones of a stored analysis, as ``mrf hot-spots`` does,
 and prints the risers of :func:`mrfoundry.workflow.propose_risers`: the zone that carries each
-riser, the zones it feeds, its size and what decided it. This module has no formula of its own, and
-it stores nothing in the project.
+riser, the zones it feeds, its size and what decided it. When the project has a mold top, it also
+prints the places of :func:`mrfoundry.workflow.place_risers`. This module has no formula of its own,
+and it stores nothing in the project.
 
 The values of the alloy, the riser type and the foundry practice have the option names of
 ``mrf size-riser`` and no default (rules 2 and 4 in AGENTS.md); here the feed efficiency and the
@@ -54,15 +55,17 @@ from mrfoundry.app.cli_size_riser import (
 )
 from mrfoundry.app.cli_sources import warning_texts_with_one_source_line
 from mrfoundry.app.path_checks import path_is_file
-from mrfoundry.core.units import mm_to_m
+from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.project import LoadedProject, load_project
 
 if TYPE_CHECKING:
     from mrfoundry.workflow import (
         ImportResult,
         NeckModuli,
+        NoRiserPlace,
         ProposedRiser,
         RiserInputs,
+        RiserPlace,
         RiserProposals,
     )
 
@@ -70,6 +73,14 @@ _CURRENT: Final = (
     "has a distance field and was made from the present model by this version of the program"
 )
 """What an analysis needs, after "that"."""
+
+NO_MOLD_TOP: Final = (
+    "places of the risers: not looked for, because the project has no mold top; set it with "
+    "'mrf set-mold --top'"
+)
+"""Printed instead of the places when the direction of the riser axis is not known."""
+
+_POSITION_SEPARATOR: Final = ", "
 
 __all__ = ["add_propose_risers_parser", "run_propose_risers"]
 
@@ -85,9 +96,10 @@ def add_propose_risers_parser(
             "Propose a cylindrical riser for every group of feeding zones of a project and print "
             "the zones it feeds and its size by the modulus method, enlarged when it holds too "
             "little metal. A riser feeds a zone when no neck between them solidifies before the "
-            "metal behind it. No value has a default: enter the ones of your alloy, riser type "
-            "and foundry practice, with the BibTeX keys of their sources. The feeding distance is "
-            "not checked. Nothing is written to the project."
+            "metal behind it. When the project has a mold top, each riser gets a place on a flat "
+            "face of its zone, if one has room for it. No value has a default: enter the ones of "
+            "your alloy, riser type and foundry practice, with the BibTeX keys of their sources. "
+            "The feeding distance is not checked. Nothing is written to the project."
         ),
     )
     parser.add_argument("project", help="the .mrcast project file")
@@ -125,6 +137,7 @@ def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> in
         analyze_hot_spots,
         import_casting_model_from_project,
         load_distance_field,
+        place_risers,
         propose_risers,
     )
 
@@ -151,6 +164,10 @@ def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> in
             return EXIT_USAGE
     proposals = propose_risers(zones, _inputs(args), riser_zones=args.riser_zone)
 
+    casting = loaded.project.casting_model
+    top = None if casting is None else casting.mold_orientation
+    places = {} if top is None else place_risers(zones, imported.mesh, proposals, top)
+
     spacing_m = zones.hot_spots.field.grid.spacing_m
     chosen_by = "the program" if args.riser_zone is None else "--riser-zone"
     # Every text is made before the first one is printed, so an error leaves no partial output.
@@ -166,9 +183,11 @@ def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> in
                 riser,
                 hot_spot_position_text(riser.position_m, spacing_m),
                 proposals.blocked_by.get(riser.zone),
+                places.get(riser.zone),
             )
         ),
         *_unfed_lines(proposals),
+        *([NO_MOLD_TOP] if top is None else []),
         source_keys_text(key for riser in proposals.risers for key in riser.source_keys),
         f"note: {FEEDING_DISTANCE_NOTE}",
     ]
@@ -302,7 +321,10 @@ def _blocked_text(neck: NeckModuli) -> str:
 
 
 def _proposal_lines(
-    riser: ProposedRiser, position: str, blocked_by: NeckModuli | None
+    riser: ProposedRiser,
+    position: str,
+    blocked_by: NeckModuli | None,
+    place: RiserPlace | NoRiserPlace | None,
 ) -> list[str]:
     """The lines of one riser; those below the first are indented."""
     texts = [
@@ -318,6 +340,7 @@ def _proposal_lines(
         f"fed volume: {cm3_text(riser.fed_volume_m3)}",
         f"required riser modulus: {mm_text(riser.required_modulus_m)}",
         *_size_lines(riser),
+        *([] if place is None else _place_lines(riser.zone, place)),
     ]
     return [
         f"riser on zone {riser.zone}: hot spot at ({position}) mm",
@@ -360,6 +383,32 @@ def _size_lines(riser: ProposedRiser) -> list[str]:
         f"above {mm_text(reason.largest_diameter_m)} a base that lies on zone "
         f"{riser.zone} as a whole takes so much of its cooling surface that the riser does not "
         "keep the margin over it"
+    ]
+
+
+def _place_lines(zone: int, place: RiserPlace | NoRiserPlace) -> list[str]:
+    """Where the riser stands; nothing for a riser without a size, which has a line of its own."""
+    from mrfoundry.workflow import RiserPlace
+
+    if isinstance(place, RiserPlace):
+        base = _POSITION_SEPARATOR.join(f"{m_to_mm(value):.1f}" for value in place.base_m)
+        axis = _POSITION_SEPARATOR.join(format_significant(value) for value in place.axis)
+        return [
+            f"place: center of the base at ({base}) mm, axis ({axis}), "
+            f"{m_to_mm(place.offset_m):.1f} mm beside the hot spot"
+        ]
+    if place.reason == "no size":
+        return []
+    if place.reason == "on a neck":
+        return ["no place: the riser stands on a neck, whose size is not known"]
+    if place.reason == "no flat face" or place.largest_diameter_m is None:
+        return [
+            f"no place: zone {zone} has no flat face that points to the mold top with free space "
+            "above it"
+        ]
+    return [
+        f"no place: the base is too wide for the flat faces of zone {zone} that point to the mold "
+        f"top; the largest that fits has a diameter of {m_to_mm(place.largest_diameter_m):.1f} mm"
     ]
 
 

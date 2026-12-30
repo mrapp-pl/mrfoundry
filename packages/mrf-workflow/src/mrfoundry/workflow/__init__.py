@@ -86,6 +86,7 @@ from mrfoundry.workflow.project_merge import (
     check_same_model,
     merge_stored_analyses,
 )
+from mrfoundry.workflow.riser_places import NoRiserPlace, RiserPlace, place_risers
 from mrfoundry.workflow.risers import (
     FEEDING_DISTANCE_NOTE,
     TOO_COARSE_GRID_REASON,
@@ -210,6 +211,7 @@ __all__ = [
     "MoldAssemblyBody",
     "MoldSetting",
     "NeckModuli",
+    "NoRiserPlace",
     "NoRiserSize",
     "ObserverFailedError",
     "PourTimeInput",
@@ -221,6 +223,7 @@ __all__ = [
     "RegionTimes",
     "RiserComparison",
     "RiserInputs",
+    "RiserPlace",
     "RiserProposals",
     "RunEstimate",
     "RunLimits",
@@ -260,6 +263,7 @@ __all__ = [
     "load_distance_field",
     "merge_stored_analyses",
     "modulus_record",
+    "place_risers",
     "prepare_solidification",
     "propose_risers",
     "read_distance_field",
