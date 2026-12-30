@@ -137,6 +137,12 @@ the surface mesh at hand a hidden ridge of at least :data:`WALL_ESTIMATE_BOUNDED
 therefore counts as the thinnest wall where ``s`` is at most
 :data:`~mrfoundry.mesh.fill_check.SECTION_GROWTH_RATE`.
 
+Between two flat faces that open by a small angle ``s`` is the same all along the taper, so a hidden
+ridge can lie anywhere on it and at another place on every grid. The estimate is therefore taken at
+the narrow end: from the hidden ridge the depth is followed on the surface mesh to where the taper
+stops (:meth:`~mrfoundry.mesh.medial_growth.SurfaceContacts.taper_fall_m`), and the thickness is
+reduced by twice the fall.
+
 What this does not cover. Where ``s`` is above the limit of a wall and 1/3 or less, the ridge test
 on the grid alone decides, so a step or a false hidden ridge is kept and the automatic spacing can
 still run to the cell limit, with warnings. There are two such places:
@@ -155,9 +161,9 @@ An edge below 45 degrees is a thin section for the thin-section measure of
 limit, whatever the estimate. An estimate on a bare grid has no surface and keeps both
 artifacts.
 
-Limitations: only ridges count as walls, so the thin tip of a tapered fin or a fillet is
-not reported. On a bare grid neither is a wall shorter than about ``D + m h`` that ends in a
-thicker section (it is reported as a hidden ridge instead). A narrow place between two round
+Limitations: only ridges count as walls, so a fillet is not reported, nor is the thin end of a
+taper whose faces open too widely for a wall ("Waists"). On a bare grid neither is a wall shorter
+than about ``D + m h`` that ends in a thicker section (it is reported as a hidden ridge instead). A narrow place between two round
 surfaces, such as two spherical voids, is a saddle of the distance field and no ridge; the grid
 generator looks for it on the surface mesh. Walls thinner than about one voxel may not be
 seen at all.
@@ -300,8 +306,9 @@ type _Field = NDArray[np.float32] | NDArray[np.float64]
 type EdgeTest = Callable[[tuple[int, int, int]], bool]
 """Tells whether the voxel at an index is the flank of an acute edge (module docstring)."""
 
-type SectionTest = Callable[[tuple[int, int, int]], bool]
-"""Tells whether the depth hardly grows from the voxel at an index on (module docstring)."""
+type SectionTest = Callable[[tuple[int, int, int]], float | None]
+"""Tells how much the depth falls, in meters, from the voxel at an index to the narrow end of the
+taper it lies on; ``None`` where the depth grows too fast for a wall (module docstring)."""
 
 WALL_ESTIMATE_UNCERTAINTY_VOXELS = 2.0
 """Stated uncertainty of a thinnest-wall estimate, in voxels of the grid it is taken on
@@ -936,8 +943,9 @@ def _ridges(
         enough = WALL_ESTIMATE_BOUNDED_MIN_VOXELS * h * rounded_down
         if is_section is not None and enough <= hidden_thickness < thickness:
             index = np.unravel_index(int(flat[hidden]), shape)
-            if is_section((int(index[0]), int(index[1]), int(index[2]))):
-                return _Ridges(hidden_m, hidden_thickness, None, None)
+            fall_m = is_section((int(index[0]), int(index[1]), int(index[2])))
+            if fall_m is not None:
+                return _Ridges(hidden_m - fall_m, hidden_thickness - 2.0 * fall_m, None, None)
     return _Ridges(ridge, thickness, hidden_m, hidden_thickness)
 
 

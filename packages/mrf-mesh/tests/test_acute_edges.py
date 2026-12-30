@@ -20,6 +20,7 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
     medial_growth,
 )
+from mrfoundry.mesh.fill_check import SECTION_GROWTH_RATE
 from mrfoundry.mesh.generate import _FillSource
 from mrfoundry.mesh.medial_growth import SurfaceContacts, _closest_points, growth_rate
 from mrfoundry.mesh.resolution import EDGE_GROWTH_RATE
@@ -106,6 +107,14 @@ def _rib_on_block(
     return _extruded(
         [*points, (tip, height_m), (-tip, height_m)], [[0, 1, 2, 3, 4, 5], [4, 3, 6, 7]], length_m
     )
+
+
+def _blade(opening_deg: float) -> SurfaceMesh:
+    """A 10 mm thick plate with one edge that narrows to 2.5 mm, its flanks open by the angle."""
+    half, nose = 0.005, 0.00125
+    taper = (half - nose) / math.tan(math.radians(opening_deg / 2.0))
+    points = [(-0.03, -half), (0.0, -half), (taper, -nose), (taper, nose), (0.0, half)]
+    return _extruded([*points, (-0.03, half)], [[0, 1, 4, 5], [1, 2, 3, 4]], 0.06)
 
 
 def _bar_on_block() -> SurfaceMesh:
@@ -456,3 +465,50 @@ def test_few_contacts_are_tested_where_none_is_buried(monkeypatch: pytest.Monkey
     center = np.array([0.0003, 0.0002, 0.0001])
     assert not contacts.grows_faster(center, 0.004, EDGE_GROWTH_RATE)
     assert 0 < asked < len(source.triangles_m) / 10
+
+
+def _end_ball_m(opening_deg: float) -> float:
+    """Diameter of the ball that touches the flanks and the end face of :func:`_blade`."""
+    half = math.radians(opening_deg / 2.0)
+    return 2.0 * 0.00125 * math.cos(half) / (1.0 - math.sin(half))
+
+
+@pytest.mark.parametrize("opening_deg", [6.0, 14.0, 21.0])
+@pytest.mark.parametrize("share", [0.0, 0.3, 0.9])
+def test_the_depth_falls_along_a_taper_to_its_narrow_end(opening_deg: float, share: float) -> None:
+    source = _FillSource.of(_blade(opening_deg))
+    assert source.inward_normals is not None
+    surface = SurfaceContacts(source.surface_mesh.triangles_m, source.inward_normals)
+    half = math.radians(opening_deg / 2.0)
+    end = 0.5 * _end_ball_m(opening_deg)
+    # On the middle plane, a share of the way from the center of that ball to the plate.
+    taper = (0.005 - 0.00125) / math.tan(half)
+    x = (1.0 - share) * (taper - end)
+    depth = (0.00125 + (taper - x) * math.tan(half)) * math.cos(half)
+    voxel_m = 0.0002
+    fall = surface.taper_fall_m(np.array([x, 0.0, 0.03]), voxel_m, SECTION_GROWTH_RATE)
+    # The walk ends within half a voxel edge, on which the depth falls by s times as much.
+    assert fall == pytest.approx(depth - end, abs=0.5 * voxel_m)
+
+
+def test_the_depth_does_not_fall_along_a_plate_and_an_edge_is_no_taper() -> None:
+    source = _FillSource.of(t0.plate(0.01, 0.05, 0.05).mesh)
+    assert source.inward_normals is not None
+    surface = SurfaceContacts(source.surface_mesh.triangles_m, source.inward_normals)
+    middle = np.asarray(source.surface_mesh.vertices_m).mean(axis=0)
+    assert surface.taper_fall_m(middle, 0.001, SECTION_GROWTH_RATE) == 0.0
+    wedge = _FillSource.of(_wedge(30.0))
+    assert wedge.inward_normals is not None
+    surface = SurfaceContacts(wedge.surface_mesh.triangles_m, wedge.inward_normals)
+    assert surface.taper_fall_m(np.array([0.0, 0.04, 0.05]), 0.001, SECTION_GROWTH_RATE) is None
+
+
+@pytest.mark.parametrize("index", [1, 2])
+def test_the_wall_of_a_taper_is_its_narrow_end(index: int) -> None:
+    # The rate is the same all along the flanks, so the grid can meet the taper at any place. With
+    # the thickness there these two orientations gave 3.42 mm at the cell limit and 3.69 mm.
+    generated = generate_voxel_grid(_turned(_blade(22.0), index), max_cells=4 * MAX_CELLS)
+    assert generated.warnings == ()
+    estimate = generated.wall_estimate
+    assert estimate is not None
+    assert estimate.thickness_m == pytest.approx(_end_ball_m(22.0), abs=estimate.spacing_m)

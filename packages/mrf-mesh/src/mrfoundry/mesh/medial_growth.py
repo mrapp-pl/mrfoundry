@@ -29,6 +29,12 @@ Where bodies overlap, a triangle counts only when its closest point is on the bo
 the material. A triangle that is on the boundary elsewhere but buried at that point is left
 out.
 
+**The end of a taper.** Between two flat faces that open by an angle the rate is the same at every
+point, so it does not tell the narrow end from a point halfway. From a point on such a taper the
+depth falls by ``s`` per unit of the way against the direction of the fastest growth, until a
+further face closes the taper; there it falls faster. :meth:`SurfaceContacts.taper_fall_m` goes to
+that place.
+
 **Fewer boundary tests.** On a finely divided curved body most triangles are contacts, and
 that boundary test would take most of the time. The generator only asks whether the rate is
 above a limit, and fewer vectors never have a hull nearer to the origin. So the rate of some
@@ -73,14 +79,19 @@ _SAMPLE = 4096
 """Contacts tested for the upper bound of the growth rate; when there are no more than that, all
 are tested. For speed only."""
 
+_TAPER_TOLERANCE = 0.25
+"""How far the fall of the depth along a taper may be off the growth rate, as a fraction of it, on
+one step of :meth:`SurfaceContacts.taper_fall_m`. A numerical tolerance, not a physical constant."""
+
 _BOUND_MARGIN = 10.0 * 10.0**-_DIRECTION_DECIMALS
 """Distance from the limit at which a bound of the growth rate decides: above the error from
 taking one vector for all that agree to :data:`_DIRECTION_DECIMALS`. A numerical tolerance, not
 a physical constant."""
 
 
-def growth_rate(directions: NDArray[np.float64]) -> float:
-    """Distance from the origin to the convex hull of unit vectors, shape ``(n, 3)``.
+def _growth(directions: NDArray[np.float64]) -> NDArray[np.float64]:
+    """The point of the convex hull of unit vectors, shape ``(n, 3)``, nearest to the origin: its
+    direction is that of the fastest growth of the depth, its length the rate.
 
     With ``U`` the matrix of the vectors, ``|U^T w|^2 + (sum(w) - 1)^2`` is smallest over
     the weights ``w >= 0`` when ``w`` is a multiple of the weights of the hull point nearest
@@ -93,7 +104,13 @@ def growth_rate(directions: NDArray[np.float64]) -> float:
     directions = directions[first]
     system = np.vstack([directions.T, np.ones(len(directions))])
     weights, _ = nnls(system, np.array([0.0, 0.0, 0.0, 1.0]))
-    return float(np.linalg.norm(directions.T @ weights) / weights.sum())
+    nearest: NDArray[np.float64] = directions.T @ weights / weights.sum()
+    return nearest
+
+
+def growth_rate(directions: NDArray[np.float64]) -> float:
+    """Distance from the origin to the convex hull of unit vectors, shape ``(n, 3)``."""
+    return float(np.linalg.norm(_growth(directions)))
 
 
 def _closest_points(
@@ -267,11 +284,52 @@ class SurfaceContacts:
         contacts = self._contacts(point_m, voxel_m)
         return None if contacts is None else self._rate(contacts)
 
-    def _rate(self, contacts: _Contacts) -> float:
+    def _on_boundary(self, contacts: _Contacts) -> _Contacts:
+        """The contacts that are on the boundary of the material."""
         if self.on_boundary is None:
-            return growth_rate(contacts.direction)
+            return contacts
         contacts.buried(np.flatnonzero(~contacts.tested), self.on_boundary)
-        return growth_rate(contacts.direction[contacts.tested])
+        return contacts.of(contacts.tested)
+
+    def _rate(self, contacts: _Contacts) -> float:
+        return growth_rate(self._on_boundary(contacts).direction)
+
+    def taper_fall_m(
+        self, point_m: NDArray[np.float64], voxel_m: float, limit: float
+    ) -> float | None:
+        """How much the depth falls from a voxel center to the narrow end of its taper.
+
+        Args:
+            point_m: The voxel center, inside the solid.
+            voxel_m: The voxel edge.
+            limit: The largest growth rate of a wall.
+
+        Returns:
+            The fall in meters ("The end of a taper" in the module docstring), zero at a wall that
+            does not taper and at the narrow end itself. ``None`` where the growth rate is above
+            ``limit``, and without a contact.
+        """
+        contacts = self._contacts(point_m, voxel_m)
+        if contacts is None:
+            return None
+        growth = _growth(self._on_boundary(contacts).direction)
+        rate = float(np.linalg.norm(growth))
+        if rate > limit:
+            return None
+        start = depth = step = float(contacts.distance_m.min())
+        while rate > 0.0 and step >= 0.5 * voxel_m:
+            closer = point_m - step / rate * growth
+            contacts = self._contacts(closer, voxel_m)
+            reached = math.inf if contacts is None else float(contacts.distance_m.min())
+            expected = rate * step
+            if contacts is None or abs(depth - reached - expected) > _TAPER_TOLERANCE * expected:
+                step *= 0.5  # past the end of the taper, or outside the solid
+                continue
+            point_m, depth = closer, reached
+            growth = _growth(self._on_boundary(contacts).direction)
+            rate = float(np.linalg.norm(growth))
+            step = min(step, depth)
+        return start - depth
 
     def grows_faster(self, point_m: NDArray[np.float64], voxel_m: float, limit: float) -> bool:
         """Whether :meth:`growth_rate` is above a limit; ``False`` without a contact.
