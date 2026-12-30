@@ -10,8 +10,8 @@ so the desktop app makes it in the job of the analysis (:mod:`mrfoundry.app.chil
 stored in a project. This module does not import Qt, and it loads the mesh modules only for the
 comparison itself.
 
-They are numbers without a limit, so nothing here is a warning. :attr:`FlatWallsText.share_percent`
-belongs next to the error: curved and oblique walls are not compared.
+Nothing here is a warning; only the proposal of a better spacing has a limit.
+:attr:`FlatWallsText.share_percent` belongs next to the error: curved and oblique walls are not compared.
 """
 
 from __future__ import annotations

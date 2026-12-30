@@ -280,9 +280,10 @@ def _flat_walls_lines(
 ) -> list[str]:
     """The thickness of the flat walls on the grid (:mod:`mrfoundry.app.flat_walls_text`).
 
-    A number without a limit, so no warning. The first line says how much of the surface it covers,
-    so that a model with curved or oblique walls is not taken for an exact one. A second line names
-    the walls that the grid misses, when there are any. The desktop app shows the same figures.
+    A number and no warning; only the proposal has a limit. The first line says how much of the
+    surface it covers, so that a model with curved or oblique walls is not taken for an exact one. A
+    second line names the walls that the grid misses, when there are any. The desktop app shows the
+    same figures.
     """
     from mrfoundry.app.flat_walls_text import FlatWallText, flat_walls_text
 

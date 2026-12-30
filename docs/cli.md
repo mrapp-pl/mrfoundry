@@ -264,12 +264,11 @@ how the volume was taken
 The `flat walls along the grid axes:` line says how thick the grid makes the walls. Only the outer
 faces of the model lie on voxel faces, so an inner wall can be up to one voxel too thick or too
 thin, although enough voxels lie across it. The line names the wall with the largest relative error:
-where it is, its true thickness, the thickness on the grid and its area. There is no
-warning: a large error of a wall with a small area can be a step that does not matter. The line also
-says how much of the surface these walls make up. The rest is not compared: curved walls, walls
+where it is, its true thickness, the thickness on the grid and its area. There is no warning: a
+large error of a wall with a small area can be a step that does not matter. The line also says how much of the surface these walls make up. The rest is not compared: curved walls, walls
 oblique to the grid, and walls beside a gap that the grid closes. When the largest error is 0.5 % or
-more and a voxel spacing down to half of the present one gives a smaller one, the line names it, with the largest error it leaves on
-these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
+more and a voxel spacing down to half of the present one gives a smaller error, the line names that
+spacing, with the largest error it leaves on these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
 line `flat walls missing on the grid:` then gives the number of such walls and the one with the
 largest area. The proposed voxel spacing does not take these into account. When a warning says that
 separate bodies nearly touch, the line names the spacing that fits the walls best only if it is below
