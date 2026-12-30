@@ -102,15 +102,25 @@ def _estimate(qapp: QApplication, dialog: SolidificationDialog, bench: Any) -> N
 
 
 def _answer(
-    monkeypatch: pytest.MonkeyPatch, answer: str, during: Callable[[], object] = lambda: None
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+    during: Callable[[], object] = lambda: None,
+    defaults: list[object] | None = None,
 ) -> list[str]:
-    """Answer every question after ``during()``; return the list that gets their texts."""
+    """Answer every question after ``during()``; return the list that gets their texts.
+
+    ``defaults`` gets the default button of every question, which Enter presses.
+    """
     from PySide6.QtWidgets import QMessageBox
 
     asked: list[str] = []
 
-    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+    def question(
+        _parent: object, _title: str, text: str, _buttons: object, default: object
+    ) -> object:
         asked.append(text)
+        if defaults is not None:
+            defaults.append(default)
         during()
         return getattr(QMessageBox.StandardButton, answer)
 
@@ -537,15 +547,19 @@ def test_the_progress_is_shown_and_an_early_end_keeps_the_result(
 def test_a_cancel_asks_once_the_simulation_has_begun_and_leaves_no_file(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
     _hold_run(monkeypatch, bench, job_helpers.PROGRESS)
     _estimate(qapp, dialog, bench)
     dialog._results = bench.results
     dialog.start()
     helpers.wait_until(qapp, lambda: _is_held(dialog))
 
-    asked = _answer(monkeypatch, "No")
+    defaults: list[object] = []
+    asked = _answer(monkeypatch, "No", defaults=defaults)
     dialog.cancel_button.click()
     assert len(asked) == 1
+    assert defaults == [QMessageBox.StandardButton.No]  # Enter does not end the run
     assert dialog.is_busy
     assert dialog.end_button.isEnabled()
     _answer(monkeypatch, "Yes")
@@ -625,16 +639,20 @@ def test_a_file_is_replaced_only_after_a_question(
     monkeypatch: pytest.MonkeyPatch,
     answer: str,
 ) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
     bench.results.write_bytes(OLD)
     _estimate(qapp, dialog, bench)
     dialog._results = bench.results
-    asked = _answer(monkeypatch, answer)
+    defaults: list[object] = []
+    asked = _answer(monkeypatch, answer, defaults=defaults)
 
     started = dialog.start()
 
     assert asked == [
         f"out.h5 already exists in the folder {bench.folder}. Do you want to replace it?"
     ]
+    assert defaults == [QMessageBox.StandardButton.No]  # Enter does not replace the file
     assert started is (answer == "Yes")
     _end(qapp, dialog)
     assert (bench.results.read_bytes() == OLD) is (answer == "No")
