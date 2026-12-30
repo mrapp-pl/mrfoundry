@@ -45,7 +45,7 @@ from mrfoundry.cad import (
     volume_m3,
     write_step,
 )
-from mrfoundry.core.units import LENGTH_UNITS, format_significant
+from mrfoundry.core.units import LENGTH_UNITS, format_significant, m2_to_cm2, m3_to_cm3
 from mrfoundry.project import CAD_DIR, LoadedProject, load_project, save_project
 
 __all__ = [
@@ -165,10 +165,10 @@ def _require_model_size(name: str, stored: ShapeSignature, today: ShapeSignature
         return
     raise StoredSolidSizeError(
         f"the solid {name!r} does not have the size of the STEP model it was made from: "
-        f"volume {format_significant(stored.volume_m3, 9)} m3 and area "
-        f"{format_significant(stored.area_m2, 9)} m2, but the model as read today has "
-        f"{format_significant(today.volume_m3, 9)} m3 and "
-        f"{format_significant(today.area_m2, 9)} m2; "
+        f"volume {format_significant(m3_to_cm3(stored.volume_m3), 9)} cm3 and area "
+        f"{format_significant(m2_to_cm2(stored.area_m2), 9)} cm2, but the model as read today has "
+        f"{format_significant(m3_to_cm3(today.volume_m3), 9)} cm3 and "
+        f"{format_significant(m2_to_cm2(today.area_m2), 9)} cm2; "
         "an earlier version may have stored the solid in the wrong size; nothing was written; "
         "create a new project from the STEP file"
     )

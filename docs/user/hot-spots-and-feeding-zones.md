@@ -824,6 +824,9 @@ and has the buttons Yes and No (No is the default). Its text gives:
 - at the end, "Each figure comes from one computer only and is a rough guide: a
   slower computer takes longer. Continue?".
 
+When the grid at h/2 would have more than 100 million cells, the check cannot run. The app then does
+not ask: it says so at once, in a message titled "Convergence check failed".
+
 The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
 the hot spots on both, and the comparison
 ([time and sizes](../measurements/hot-spots.md#box-and-metal-2026-12-25),
