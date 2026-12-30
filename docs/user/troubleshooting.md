@@ -875,8 +875,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
     A body so thin that no voxel center lies in it is missing from the grid and also counts as
     kept apart.
 
-  In a STEP model the text can add that the modulus takes a narrow gap for contact: see "N % of the
-  surface lies in gaps between bodies" below.
+  In a STEP model the text can add that the modulus takes a narrow gap for contact. The entry about
+  the error of the facets, below, explains it.
 
   Which of these it is depends on where the voxel centers lie, so it can change with the voxel
   spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
