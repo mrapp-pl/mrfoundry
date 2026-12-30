@@ -8,6 +8,9 @@ of :mod:`mrfoundry.mesh.contact_area` and compares the last solidification time 
 * a plate, a cube and a mixed casting that are turned against the grid, with the same casting along
   the grid, extrapolated to a voxel size of zero.
 
+``python tools/contact_area_study.py slab`` computes an endless oblique slab with the exact factor
+and compares it with the one-dimensional program (:func:`slab_time_s`).
+
 ``python tools/contact_area_study.py cost`` measures what the factors cost on large castings.
 
 All materials are fictitious. The results are in ``docs/measurements/contact-area.md``.
@@ -225,6 +228,94 @@ def errors_table(rows: Sequence[tuple[str, float, float, float, float]]) -> str:
     )
 
 
+SLAB_M: Final = 0.02
+SLAB_SAND_M: Final = 0.04
+SLAB_VOXELS_M: Final = (0.0025, 0.005 / 3.0, 0.00125, 0.000625)
+SLAB_NORMALS: Final = ((3, 4), (5, 12), (8, 15), (1, 2, 2), (2, 3, 6), (1, 4, 8), (2, 6, 9))
+"""Normals of whole length, so that whole layers of voxels fill the slab exactly."""
+
+
+def slab_time_s(normal: Sequence[int], voxel_m: float, contact_w_per_m2_k: float) -> float:
+    """The last solidification time of an endless slab on a voxel grid, without a grid.
+
+    The normal has whole components ``n``. The center of the voxel ``i`` then lies in the layer
+    ``m = n . i``, all voxels of a layer have the same temperature, and the neighbors across the
+    faces are in the layers ``m - n_a`` and ``m + n_a``. The explicit scheme of the solver needs one
+    value for each layer. Every contact has the exact factor of a flat wall.
+    """
+    length = math.sqrt(sum(n * n for n in normal))
+    factor = length / sum(normal)
+    layer_m = voxel_m / length
+    inside, around = round(SLAB_M / layer_m), round(SLAB_SAND_M / layer_m)
+    if not math.isclose(inside * layer_m, SLAB_M):
+        raise ValueError("whole layers must fill the slab")
+    metal = np.zeros(inside + 2 * around, dtype=np.bool_)
+    metal[around : around + inside] = True
+    media = ((metal, study.METAL), (~metal, study.SAND))
+    tables = [(cells, medium, *medium.enthalpy_table()) for cells, medium in media]
+    resistance = 0.0 if math.isinf(contact_w_per_m2_k) else 1.0 / (contact_w_per_m2_k * factor)
+    # No cell gets hotter or colder than the bounds of the explicit scheme allow.
+    diffusivity = max(
+        max(medium.conductivity_w_per_m_k)
+        / (medium.density_kg_per_m3 * min(medium.specific_heat_j_per_kg_k))
+        for _, medium in media
+    )
+    step_s = 0.9 * voxel_m**2 / (2 * len(normal) * diffusivity)
+    temperature = np.where(metal, study.POUR_K, study.MOLD_K)
+    enthalpy = np.zeros(len(metal))
+    for cells, _, at, heat in tables:
+        enthalpy[cells] = np.interp(temperature[cells], at, heat)
+    conductivity = np.zeros(len(metal))
+    time_s = 0.0
+    solidus_k = study.METAL.solidus_k
+    while True:
+        for cells, medium, _, _ in tables:
+            conductivity[cells] = np.interp(
+                temperature[cells], medium.temperature_k, medium.conductivity_w_per_m_k
+            )
+        gain = np.zeros(len(metal))
+        half = voxel_m / (2.0 * conductivity)
+        for n in normal:
+            across = half[:-n] + half[n:] + np.where(metal[:-n] != metal[n:], resistance, 0.0)
+            flux = (temperature[n:] - temperature[:-n]) / across
+            gain[:-n] += flux
+            gain[n:] -= flux
+        enthalpy += step_s / voxel_m * gain
+        before_k = float(temperature[metal].max())
+        for cells, _, at, heat in tables:
+            temperature[cells] = np.interp(enthalpy[cells], heat, at)
+        after_k = float(temperature[metal].max())
+        if after_k <= solidus_k:
+            return float(time_s + step_s * (before_k - solidus_k) / (before_k - after_k))
+        time_s += step_s
+
+
+def slab_reference_s(contact_w_per_m2_k: float) -> float:
+    """The time of :func:`slab_time_s` from the one-dimensional program."""
+    solution = study.reference("plate", SLAB_M, contact_w_per_m2_k, SLAB_SAND_M)
+    return float(solution.solidification_time_s)
+
+
+def slab_table() -> str:
+    """The errors of the slab in percent, along the grid and oblique."""
+    rows = []
+    for contact in CONTACTS:
+        reference = slab_reference_s(contact)
+        errors = {
+            normal: [
+                100.0 * (slab_time_s(normal, voxel_m, contact) / reference - 1.0)
+                for voxel_m in SLAB_VOXELS_M
+            ]
+            for normal in ((1,), *SLAB_NORMALS)
+        }
+        for normal, line in errors.items():
+            name = "along the grid" if len(normal) == 1 else ", ".join(map(str, normal))
+            rows.append([study.contact_name(contact), name, *(f"{error:+.2f}" for error in line)])
+        study.progress(f"slab, h {contact:g}: done")
+    voxels = [f"{1e3 * voxel_m:.3g} mm" for voxel_m in SLAB_VOXELS_M]
+    return str(study.markdown(["h", "Normal", *voxels], rows))
+
+
 def cost_table(voxels_m: Sequence[float]) -> str:
     """Time and memory of the factors on a ball of 200 mm."""
     ball = t0.sphere(0.1, 6).mesh
@@ -276,15 +367,15 @@ def cost_table(voxels_m: Sequence[float]) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("part", choices=("errors", "cost"))
+    parser.add_argument("part", choices=("errors", "slab", "cost"))
     parser.add_argument("cases", nargs="*", help="castings of the part errors; all without it")
     args = parser.parse_args(argv)
-    part = args.part
-    print(
-        errors_table(errors(args.cases or tuple(CASES)))
-        if part == "errors"
-        else cost_table((0.004, 0.002, 0.001))
-    )
+    if args.part == "errors":
+        print(errors_table(errors(args.cases or tuple(CASES))))
+    elif args.part == "slab":
+        print(slab_table())
+    else:
+        print(cost_table((0.004, 0.002, 0.001)))
     return 0
 
 

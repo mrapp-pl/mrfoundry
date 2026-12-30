@@ -77,6 +77,36 @@ to 4) and in 1 of 21 at 1.67 mm (by 0.5). The small errors before were chance: w
 The errors left on coarse grids are too long times, as on walls along the grid. The run warns about them where the heated
 layer of the sand has fewer than 4 voxels.
 
+## The error that is left on oblique walls
+
+With the factor an oblique wall gets the right area. A small error is left, and it goes away slowly: along the grid it
+falls with about the square of the voxel size, on an oblique wall only with the voxel size itself.
+
+An endless slab of 20 mm shows it without anything else in the way. If its normal has whole components, for example 2, 3
+and 6, all voxels in a layer have the same temperature, so the scheme of the solver can be computed for one voxel of each
+layer. The factor is the exact one and the slab has exactly its thickness. Errors in percent against the one-dimensional
+program, h = 300:
+
+| Normal | 2.5 mm | 1.67 mm | 1.25 mm | 0.625 mm |
+| --- | ---: | ---: | ---: | ---: |
+| along the grid | +1.20 | +0.55 | +0.30 | +0.08 |
+| 3, 4 | +0.33 | +0.14 | +0.09 | +0.04 |
+| 8, 15 | +0.76 | +0.42 | +0.32 | +0.17 |
+| 5, 12 | +0.93 | +0.60 | +0.47 | +0.28 |
+| 1, 2, 2 | +0.41 | +0.25 | +0.19 | +0.10 |
+| 2, 6, 9 | +0.70 | +0.51 | +0.42 | +0.25 |
+| 2, 3, 6 | +0.99 | +0.73 | +0.60 | +0.35 |
+| 1, 4, 8 | +1.05 | +0.77 | +0.64 | +0.39 |
+
+- **From 2.5 to 1.67 mm it falls by only a quarter in the worst directions.** Two such grids can look as if a constant
+  error were left. The finer ones show that it is not constant.
+- **Where it comes from:** the faces of a staircase do not all pass the same heat. It depends on where
+  a face lies in its step. That acts like a small added resistance, which shrinks with the voxel.
+- **It has no simple formula.** It depends on the direction, h, the sand and the voxel size, and for a perfect contact it
+  has the other sign (0.2 to 0.8 % too short at 1.67 mm). The solver does not correct it.
+- Walls that are nearly along the grid have the longest steps and the largest errors here: a plate turned by only 8 and 5
+  degrees is 1.6 % too long at 1.67 mm.
+
 ## Walls along the grid
 
 The factor is exactly 1 there, and the times keep every bit. A test compares them
@@ -103,7 +133,9 @@ one thread, and 3.2 to 3.5 s and 3.1 to 3.3 s on four. The number of steps does 
 
 ```
 uv run python tools/contact_area_study.py errors
+uv run python tools/contact_area_study.py slab
 uv run python tools/contact_area_study.py cost
 ```
 
-The first takes about an hour, the second less than one minute. The numbers are from 2026-12-29.
+The first takes about an hour, the second about three minutes, the third less than one minute. The numbers are from
+2026-12-29, those of the slab from 2026-12-30.
