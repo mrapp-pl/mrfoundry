@@ -1656,7 +1656,13 @@ wrote cube.h5
 - **The question.** On a terminal `mrf solidify` asks `start the run? [y/N]`; the answer no ends it
   with exit code 1. `--yes` starts without asking. A script has nobody to ask: without `--yes` or
   `--estimate-only` the command ends with exit code 2 before it reads a file. `--max-minutes` and
-  `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`.
+  `--max-memory-mb` refuse a run whose estimate is larger (exit code 1), also with `--yes`. The lines
+  before the run come first, then the `error:`, because a wrong input or material value can be the
+  reason. When the memory is above its limit before the first steps are tried, the time steps and the
+  duration are not known and their lines are left out. When already a grid, the
+  box of a body or the cells of the mold take too much, only the warnings known by then and the
+  `input` lines come before the `error:`, without `input up`, but with `input voxel spacing` and
+  `input thinnest wall` when the input file gives them.
   The estimate itself, also with `--estimate-only`, tries a few steps and takes up to the memory of
   the run. On a terminal the command says how much before these steps. `--max-memory-mb` holds for
   the estimate too: the command stops before it fills a grid or tries steps that take more. The limit
@@ -1716,7 +1722,8 @@ wrote cube.h5
   [solidification-results-format.md](solidification-results-format.md). It holds every
   warning of the run. An existing file is
   replaced only with `--force`, and the project, the input file, the models of the bodies, the files of
-  the profile and anything that is not a regular file never. A file that another program makes under
+  the profile and anything that is not a regular file never. A symbolic link that ends in a loop
+  is an `error:` before the run, also with `--force`. A file that another program makes under
   the same name during the run is kept, and the result gets a number in its name. The project has a copy of the casting's model but
   not its place, so the command cannot protect the original of that file from `--force`. A folder that cannot
   be written and too little disk space are an `error:` before the run. When writing fails all the same,

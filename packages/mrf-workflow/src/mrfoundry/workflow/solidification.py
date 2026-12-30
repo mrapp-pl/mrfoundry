@@ -651,12 +651,30 @@ def _early_stop(estimate: RunEstimate, settings: RunSettings) -> str:
     )
 
 
+@dataclass(frozen=True)
+class _KnownBeforeRun:
+    """What a refused run tells besides its estimate (attributes of :class:`RunRefusedError`)."""
+
+    warnings: Sequence[AnalysisWarning]
+    model_volume_m3: float | None
+    domain: GeneratedMaterialDomain | None = None
+    spacing_source: SpacingSource | None = None
+
+
 class RunRefusedError(ValueError):
     """The estimate of a run is above a limit the caller gave.
 
     Attributes:
         estimate: the estimate.
         exceeded: one line for each limit it is above.
+        domain: the domain of casting and mold; ``None`` when the run is refused for its memory
+            before the domain is filled.
+        warnings: what is known before the run, as in :attr:`PreparedSolidification.warnings`. A
+            run refused before its first steps has none of the solver about the inputs: they come
+            from these steps. Without a ``domain`` those about the bodies in it are missing too,
+            and so are those of the grid when that is refused.
+        spacing_source: what set the voxel spacing; ``None`` without a ``domain``.
+        model_volume_m3: as :attr:`PreparedSolidification.model_volume_m3`.
     """
 
     def __init__(
@@ -664,9 +682,14 @@ class RunRefusedError(ValueError):
         estimate: RunEstimate,
         exceeded: Sequence[str],
         settings: RunSettings,
+        known: _KnownBeforeRun,
         remedy: str | None = None,
     ) -> None:
         self.estimate = estimate
+        self.domain = known.domain
+        self.warnings = _unique(known.warnings)
+        self.spacing_source = known.spacing_source
+        self.model_volume_m3 = known.model_volume_m3
         self.exceeded = tuple(exceeded)
         super().__init__(
             f"the solidification run was not started: {'; '.join(exceeded)}. "
@@ -1220,6 +1243,14 @@ def prepare_solidification(
         assert isinstance(model, SurfaceMesh)
         mesh = model
 
+    known = _KnownBeforeRun(
+        warnings=[
+            *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
+            *(_rule_warning(w) for w in given.warnings),
+        ],
+        model_volume_m3=None if imported is None else imported.volume_m3,
+    )
+
     stages.start(STAGE_GRID_GENERATION)
     casting = MoldAssemblyBody(CASTING_BODY_NAME, BodyRole.CASTING, mesh)
     bodies = (casting, *inputs.bodies)
@@ -1253,7 +1284,7 @@ def prepare_solidification(
             thinnest_wall_m=inputs.thinnest_wall_m,
             max_cells=limits.max_cells,
             check_cell_count=lambda cells: _refuse_large_grid(
-                cells, limits, inputs, searching=searching
+                cells, limits, inputs, known, searching=searching
             ),
         )
     except CellLimitError as error:
@@ -1269,7 +1300,7 @@ def prepare_solidification(
             finest_m = max(budget_m, limit_m)
             if finest_m < grid.grid.max_spacing_m:
                 source = "cell_budget" if budget_m > limit_m else "cell_limit"
-                grid = _finer_grid(mesh, inputs, limits, finest_m, source)
+                grid = _finer_grid(mesh, inputs, limits, finest_m, source, known)
     elif source == "thinnest_wall":
         source = "cell_limit"
         _require_two_voxels_across_wall(
@@ -1277,13 +1308,21 @@ def prepare_solidification(
         )
     stages.start(STAGE_MATERIAL_DOMAIN)
 
+    def known_with_grid() -> _KnownBeforeRun:
+        on_grid = grid.warnings
+        if source == "given":
+            on_grid = tuple(map(_finer_spacing_advised, on_grid))
+        return replace(known, warnings=[*known.warnings, *map(_rule_warning, on_grid)])
+
     def check_memory(cells: int) -> None:
         memory = cells * _run_bytes_per_cell(inputs, given, update_step)
-        _refuse_above(RunEstimate(cells, None, memory), limits, inputs.settings)
+        estimate = RunEstimate(cells, None, memory)
+        _refuse_above(estimate, limits, inputs.settings, known_with_grid())
 
     def check_body(name: str, cells: int) -> None:
         remedy = "A smaller body or a coarser spacing_m takes less memory"
-        _refuse_large_fill(f"the box of body {name!r}", cells, limits, inputs.settings, remedy)
+        what = f"the box of body {name!r}"
+        _refuse_large_fill(what, cells, limits, inputs.settings, remedy, known_with_grid())
 
     def domain_on(grid: GeneratedVoxelGrid) -> GeneratedMaterialDomain:
         return generate_material_domain(
@@ -1325,38 +1364,46 @@ def prepare_solidification(
     _require_contacts(domain.domain, given)
     separate = _separate_bodies_warnings(bodies, check_cancelled)
 
-    stages.start(STAGE_RUN_ESTIMATE)
-    estimate, input_warnings = _estimate(
-        domain, inputs, given, limits, update_step, observers, check_cancelled, report_trial
-    )
-    stages.stop()
-
     if source == "given":
         # Both, before they are compared. The record of the run keeps the warnings of the grid.
         grid = replace(grid, warnings=tuple(map(_finer_spacing_advised, grid.warnings)))
         domain = replace(domain, warnings=tuple(map(_finer_spacing_advised, domain.warnings)))
     domain, on_grid = _casting_checked_once(domain, grid.warnings)
     warnings = [
-        *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
-        *(_rule_warning(w) for w in (*given.warnings, *on_grid)),
+        *known.warnings,
+        *(_rule_warning(w) for w in on_grid),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
         *(_rule_warning(w) for w in separate),
         # Those of the solver, in its order: the result has them again, and each only once.
-        *(_rule_warning(w) for w in (*domain.warnings, *input_warnings)),
+        *(_rule_warning(w) for w in domain.warnings),
     ]
+    stages.start(STAGE_RUN_ESTIMATE)
+    estimate, warnings_of_inputs = _estimate(
+        domain,
+        inputs,
+        given,
+        limits,
+        update_step,
+        observers,
+        check_cancelled,
+        report_trial,
+        replace(known, warnings=warnings, domain=domain, spacing_source=source),
+    )
+    stages.stop()
+
     return PreparedSolidification(
         domain=domain,
         estimate=estimate,
         spacing_source=source,
-        model_volume_m3=None if imported is None else imported.volume_m3,
+        model_volume_m3=known.model_volume_m3,
         _inputs=inputs,
         _materials=given.materials,
         _pour=given.pour,
         _mold=given.mold,
         _update_step=update_step,
         _observers=observers,
-        _warnings=_unique(warnings),
+        _warnings=_unique([*warnings, *warnings_of_inputs]),
         _provenance=_provenance(
             created_at,
             project,
@@ -1423,6 +1470,7 @@ def _finer_grid(
     limits: RunLimits,
     spacing_m: float,
     source: SpacingSource,
+    known: _KnownBeforeRun,
 ) -> GeneratedVoxelGrid:
     """The grid of ``spacing_m``, finer than the thinnest wall needs.
 
@@ -1436,7 +1484,7 @@ def _finer_grid(
         thinnest_wall_m=inputs.thinnest_wall_m,
         max_cells=limits.max_cells,
         finer_possible=source != "cell_limit",
-        check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs),
+        check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs, known),
     )
     # A section or a narrow place that the estimate leaves out matters for the spacing only. On a
     # fine grid that is every small difference in thickness, as of a draft.
@@ -2254,9 +2302,13 @@ def _estimate(
     observers: Sequence[EstimatedObserver],
     check_cancelled: CancelCheck | None,
     report_trial: TrialReporter | None,
-) -> tuple[RunEstimate, tuple[RuleWarning, ...]]:
+    known: _KnownBeforeRun,
+) -> tuple[RunEstimate, tuple[AnalysisWarning, ...]]:
     """Estimate the run and refuse it above a limit; with the warnings of the solver about the
-    inputs, which its trial finds."""
+    inputs, which its trial finds.
+
+    A refusal carries ``known`` and the warnings that the trial found.
+    """
     cells = domain.domain.cell_count
     metal_cells = sum(domain.domain.cells_of(n) for n in domain.domain.table.metal_ids)
     memory = (
@@ -2267,7 +2319,7 @@ def _estimate(
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
     # The trial takes the memory of the run, so this comes first.
-    _refuse_above(estimate, limits, inputs.settings)
+    _refuse_above(estimate, limits, inputs.settings, known)
     if report_trial is not None:
         report_trial(estimate)
 
@@ -2302,12 +2354,19 @@ def _estimate(
             + math.fsum(_observer_step_s(observer, domain.domain) for observer in observers)
         ),
     )
-    _refuse_above(estimate, limits, inputs.settings)
-    return estimate, trial.input_warnings
+    of_inputs = tuple(_rule_warning(warning) for warning in trial.input_warnings)
+    known = replace(known, warnings=[*known.warnings, *of_inputs])
+    _refuse_above(estimate, limits, inputs.settings, known)
+    return estimate, of_inputs
 
 
 def _refuse_large_fill(
-    what: str, cells: int, limits: RunLimits, settings: RunSettings, remedy: str
+    what: str,
+    cells: int,
+    limits: RunLimits,
+    settings: RunSettings,
+    remedy: str,
+    known: _KnownBeforeRun,
 ) -> None:
     """Refuse the run if to fill the ``cells`` of ``what`` takes more than the memory limit."""
     memory = cells * FILL_BYTES_PER_CELL
@@ -2317,11 +2376,16 @@ def _refuse_large_fill(
             f"above the limit of {limits.max_memory_bytes} bytes; the run itself can need more"
         )
         estimate = RunEstimate(cells, None, memory)
-        raise RunRefusedError(estimate, [exceeded], settings, remedy=remedy)
+        raise RunRefusedError(estimate, [exceeded], settings, known, remedy)
 
 
 def _refuse_large_grid(
-    cells: int, limits: RunLimits, inputs: SolidificationInputs, *, searching: bool = False
+    cells: int,
+    limits: RunLimits,
+    inputs: SolidificationInputs,
+    known: _KnownBeforeRun,
+    *,
+    searching: bool = False,
 ) -> None:
     """Refuse the run if a pass of the grid of the casting takes more than the memory limit.
 
@@ -2335,7 +2399,7 @@ def _refuse_large_grid(
             "Give a spacing_m that is coarse enough, or thinnest_wall_m if you know the wall: "
             "then there is no search"
         )
-    _refuse_large_fill(what, cells, limits, inputs.settings, remedy)
+    _refuse_large_fill(what, cells, limits, inputs.settings, remedy, known)
 
 
 def _run_bytes_per_cell(
@@ -2371,7 +2435,12 @@ def _step_count(end_time_s: float, time_step_s: float) -> int:
     return steps
 
 
-def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSettings) -> None:
+def _refuse_above(
+    estimate: RunEstimate,
+    limits: RunLimits,
+    settings: RunSettings,
+    known: _KnownBeforeRun,
+) -> None:
     exceeded: list[str] = []
     # The run may stop long before its end time; how long it takes until then is not known.
     about = "at most about" if settings.stop_when_solid else "about"
@@ -2402,7 +2471,7 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSetting
             f"{longest:.6g} s"
         )
     if exceeded:
-        raise RunRefusedError(estimate, exceeded, settings)
+        raise RunRefusedError(estimate, exceeded, settings, known)
 
 
 # --- the result -----------------------------------------------------------------------------

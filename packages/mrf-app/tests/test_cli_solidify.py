@@ -948,12 +948,131 @@ def test_the_estimate_alone_starts_nothing(bench: Bench) -> None:
     assert fixed["input end time"] == "1000 s"
 
 
-def test_a_run_above_a_limit_is_refused(bench: Bench) -> None:
-    slow = bench.error("-o", bench.results, "--yes", "--max-minutes", "0.00001")
-    assert "above the limit of 0.0006 s" in slow
-    large = bench.error("-o", bench.results, "--yes", "--max-memory-mb", "0.1")
-    assert "above the limit of 0.1 MB" in large
-    assert "bytes" not in large
+@pytest.mark.parametrize("more", [("--yes",), ("--yes", "--force"), ("--estimate-only",)])
+@pytest.mark.parametrize(
+    ("limit", "reason", "unknown"),
+    [
+        (("--max-minutes", "0.00001"), "above the limit of 0.0006 s", ()),
+        (  # the cells alone take 0.384 MB, with the metal it is 0.404 MB
+            ("--max-memory-mb", "0.39"),
+            "above the limit of 0.39 MB",
+            ("estimate time steps", "estimate duration"),
+        ),
+    ],
+)
+def test_a_run_above_a_limit_is_refused_after_the_lines_before_the_run(
+    bench: Bench,
+    limit: tuple[str, str],
+    reason: str,
+    unknown: tuple[str, ...],
+    more: tuple[str, ...],
+) -> None:
+    bench.write(INPUTS + RISER)
+    _, allowed, warnings = bench.solidify("--estimate-only")
+    expected = _lines(allowed)
+    output = () if "--estimate-only" in more else ("-o", bench.results)
+    code, out, err = bench.solidify(*output, *more, *limit)
+    assert code == cli.EXIT_ERROR
+    assert not bench.results.exists()
+    assert warnings  # the draft profile
+    shown, _, error = err.partition("error: the solidification run was not started: ")
+    if unknown:  # the solver takes no step, so its warnings about the inputs are not known
+        assert shown
+        assert warnings.startswith(shown)
+    else:
+        assert shown == warnings
+    assert len(error.splitlines()) == 1
+    assert reason in error
+    assert "bytes" not in error
+    lines = _lines(out)
+    left_out = ("warnings", *unknown)
+    assert list(lines) == [label for label in expected if label not in left_out]
+    for label in lines:
+        if label not in ("estimate memory", "estimate duration"):
+            assert lines[label] == expected[label]
+
+
+@pytest.mark.parametrize("more", [("--yes",), ("--yes", "--force"), ("--estimate-only",)])
+@pytest.mark.parametrize(
+    ("limit_mb", "reason"),
+    [
+        ("0.005", "the voxel grid of the casting has 1000 cells"),
+        ("0.1", "it needs at least about 0.384 MB of memory for 5120 cells"),
+    ],
+    ids=["the grid", "the domain"],
+)
+def test_a_run_refused_before_its_domain_shows_its_inputs(
+    bench: Bench, limit_mb: str, reason: str, more: tuple[str, ...]
+) -> None:
+    bench.write(INPUTS + RISER)
+    _, allowed, warnings = bench.solidify("--estimate-only")
+    output = () if "--estimate-only" in more else ("-o", bench.results)
+    code, out, err = bench.solidify(*output, *more, "--max-memory-mb", limit_mb)
+    assert code == cli.EXIT_ERROR
+    assert not bench.results.exists()
+    shown, _, error = err.partition("error: the solidification run was not started: ")
+    assert "is a draft" in shown  # the profile
+    assert warnings.startswith(shown)
+    assert len(error.splitlines()) == 1
+    assert error.startswith(reason)
+    assert f"above the limit of {limit_mb} MB" in error
+    # Materials, contacts, sizes and the estimate need the domain.
+    assert out.splitlines() == [
+        *(line for line in allowed.splitlines() if line.startswith("input ")),
+        "input voxel spacing: 5 mm",
+    ]
+    assert "input body riser 1" in _lines(out)
+
+
+def test_a_refused_run_shows_the_given_wall_and_the_warnings_of_the_bodies(bench: Bench) -> None:
+    text = INPUTS.replace("spacing_m = 0.005\n", "thinnest_wall_m = 0.04\n")
+    assert text != INPUTS
+    bench.write(text + RISER.replace('unit = "mm"', 'unit = "m"'))  # a riser of 20 m
+    code, out, err = bench.solidify("--estimate-only", "--max-memory-mb", "0.001")
+    assert code == cli.EXIT_ERROR
+    assert "input thinnest wall: 40 mm" in out.splitlines()
+    assert "input voxel spacing" not in out
+    warnings = [line for line in err.splitlines() if line.startswith("warning: ")]
+    assert any("riser 1" in line for line in warnings)
+
+
+def test_a_refused_run_says_what_set_the_voxel_size(bench: Bench) -> None:
+    bench.write(INPUTS.replace("spacing_m = 0.005\n", ""))
+    code, out, _ = bench.solidify("--estimate-only", "--max-minutes", "0.00001")
+    assert code == cli.EXIT_ERROR
+    assert _lines(out)["voxel size"].endswith(" mm (from the cell budget)")
+
+
+def test_a_run_refused_before_its_domain_does_not_name_the_side_of_an_open_top(
+    bench: Bench,
+) -> None:
+    bench.write("mold_above_open_top_m = 0\n" + INPUTS + RISER + "open_top = true\n" + OPEN_METAL)
+    code, out, _ = bench.solidify("--estimate-only", "--max-memory-mb", "0.1")
+    assert code == cli.EXIT_ERROR
+    lines = _lines(out)
+    assert lines["input sand"] == (
+        f"{fake.SAND}, 20 mm on every side; not used above the open top, where the mold height "
+        "replaces it"
+    )
+    assert lines["input mold above the open top"] == "0 mm"
+    assert "input up" not in lines
+
+
+@posix_only
+def test_the_lines_before_the_run_come_before_the_refusal(bench: Bench) -> None:
+    done = _process(bench, "--no-file", "--yes", "--max-minutes", "0.00001", shell="2>&1")
+    kinds = [line.split(" ", 1)[0] for line in done.stdout.splitlines()]
+    assert done.returncode == cli.EXIT_ERROR
+    assert list(dict.fromkeys(kinds)) == [
+        "warning:",
+        "input",
+        "material",
+        "contact",
+        "casting",
+        "voxel",
+        "estimate",
+        "error:",
+    ]
 
 
 def test_a_terminal_hears_the_memory_of_the_estimate_before_it_is_taken(
@@ -1472,6 +1591,29 @@ def test_a_place_that_cannot_hold_the_file_is_refused_before_the_run(
     message = bench.error("-o", place, "--yes", "--force")
     assert ("not a regular file" if "fifo" in kind else "cannot be written") in message
     assert fifo.is_fifo()
+
+
+@posix_only
+@pytest.mark.parametrize("force", [(), ("--force",)], ids=["without force", "force"])
+@pytest.mark.parametrize(
+    "links",
+    [
+        {"r.h5": "r.h5"},
+        {"r.h5": "back.h5", "back.h5": "r.h5"},
+        {"r.h5": "loop.h5", "loop.h5": "loop.h5"},
+    ],
+    ids=["to itself", "of two links", "behind a link"],
+)
+def test_a_link_that_loops_is_refused_before_the_run(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, links: dict[str, str], force: tuple[str, ...]
+) -> None:
+    for name, target in links.items():
+        (bench.folder / name).symlink_to(target)
+    before = sorted(bench.folder.iterdir())
+    monkeypatch.setattr(cli_solidify, "_prepare", lambda *args: pytest.fail("too late"))
+    message = bench.error("-o", bench.results, "--yes", *force)
+    assert f"cannot be written to {bench.results}: its symbolic links form a loop" in message
+    assert sorted(bench.folder.iterdir()) == before
 
 
 def test_the_profile_is_never_overwritten(bench: Bench) -> None:
