@@ -33,7 +33,7 @@ import itertools
 import logging
 import tomllib
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
@@ -91,6 +91,18 @@ class _NewerFile:
 def _state_of(present: bytes | _Unreadable | None) -> str | None:
     """The SHA-256 of the content of a file; without a content, ``present`` itself."""
     return hashlib.sha256(present).hexdigest() if isinstance(present, bytes) else present
+
+
+def _moved_to(content: SolidificationInputFile, path: Path) -> SolidificationInputFile:
+    """``content`` as read through ``path``: body files count from the folder of the input file."""
+    folder = content.path.parent
+    bodies = (
+        replace(body, path=path.parent / body.path.relative_to(folder))
+        if body.path.is_relative_to(folder)
+        else body
+        for body in content.bodies
+    )
+    return replace(content, path=path, bodies=tuple(bodies))
 
 
 class SolidificationInputPanel(QWidget):
@@ -339,8 +351,7 @@ class SolidificationInputPanel(QWidget):
         except SolidificationInputFileError as error:
             self._set_newer_file(_NewerFile(error.message))
             return
-        self._file_state = file_state
-        self._show(content)
+        self._take(content, file_state)
 
     def show_used(self, used: SolidificationInputFile, sha256: str) -> None:
         """Show the inputs that a calculation has read, and say so if the file is a newer one.
@@ -356,14 +367,22 @@ class SolidificationInputPanel(QWidget):
         present = _present_bytes(self._path)
         is_newer = _state_of(present) != sha256
         if self._file_state != sha256:
-            if used.path != self._path and not is_newer:
-                # The files of the bodies count from the folder of the path. The calculation has
-                # read this very content, so it has no error.
-                assert isinstance(present, bytes)  # it has a hash
-                used = _content(self._path, tomllib.loads(present.decode("utf-8")))
-            self._file_state = sha256
-            self._show(used)
+            if used.path != self._path:
+                if isinstance(present, bytes) and not is_newer:
+                    # The calculation has read this very content, so it has no error.
+                    used = _content(self._path, tomllib.loads(present.decode("utf-8")))
+                else:
+                    used = _moved_to(used, self._path)
+            self._take(used, sha256)
         self._set_newer_file(self._read_newer_file(self._path) if is_newer else None)
+
+    def _take(self, content: SolidificationInputFile, file_state: str | None) -> None:
+        """Show ``content`` of the file; the fields stay as they are when only a comment changed."""
+        self._file_state = file_state
+        if content == self._saved_content:
+            self._set_newer_file(None)
+        else:
+            self._show(content)
 
     def _read_newer_file(self, path: Path) -> _NewerFile:
         try:
@@ -668,14 +687,17 @@ class SolidificationInputPanel(QWidget):
         if self._newer_file is None or self._path is None:
             return ""
         if self._newer_file.error is None:
-            return self.tr(
-                "Another program changed {name} after the simulation read it. The form shows the "
-                "inputs that the simulation used."
-            ).format(name=self._path.name)
-        return self.tr(
-            "Another program changed {name}, and the file cannot be read now. The form shows the "
-            "inputs from before that change. The reason, in English: {reason}"
-        ).format(name=self._path.name, reason=self._newer_file.error)
+            text = self.tr("Another program changed {name} after it was read here.").format(
+                name=self._path.name
+            )
+        else:
+            text = self.tr(
+                "Another program changed {name}, and the file cannot be read now. The reason, in "
+                "English: {reason}"
+            ).format(name=self._path.name, reason=self._newer_file.error)
+        if self.is_modified:
+            return text
+        return "\n".join((text, self.tr("The form shows the inputs from before that change.")))
 
     def _save_text(self) -> str:
         """Return what keeps the inputs from being saved: a calculation, or values."""

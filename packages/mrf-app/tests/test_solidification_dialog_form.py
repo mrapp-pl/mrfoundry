@@ -51,14 +51,16 @@ _RESULT_IS_OLDER = {
 _SPACING_AFTER_MM = "11"
 """FICTITIOUS. The voxel size that another program writes to the input file."""
 _CHANGED_AGAIN = {
-    "en": "Another program changed in.toml after the simulation read it. The form shows the "
-    "inputs that the simulation used.",
-    "pl": "Inny program zmienił plik in.toml po tym, jak symulacja go odczytała. Formularz "
-    "pokazuje dane, których użyła symulacja.",
+    "en": "Another program changed in.toml after it was read here.",
+    "pl": "Inny program zmienił plik in.toml po tym, jak został tu odczytany.",
 }
 _CHANGED_AND_UNREADABLE = {
     "en": "Another program changed in.toml, and the file cannot be read now.",
-    "pl": "Inny program zmienił plik in.toml i nie można go teraz odczytać.",
+    "pl": "Inny program zmienił plik in.toml i tego pliku nie można teraz odczytać.",
+}
+_FROM_BEFORE = {
+    "en": "The form shows the inputs from before that change.",
+    "pl": "Formularz pokazuje dane sprzed tej zmiany.",
 }
 _BLOCKED = {"en": "The simulation is calculating.", "pl": "Trwają obliczenia symulacji."}
 _UNREADABLE = {
@@ -676,7 +678,12 @@ def test_a_change_during_the_estimate_is_named_and_not_shown(
     assert dialog._preview.given.spacing_m == 0.011
     assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
     assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert _FROM_BEFORE[language] in form.status_label.text()
     assert not form.is_modified
+    form.form.spacing.edit.setText("9")
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert _FROM_BEFORE[language] not in form.status_label.text()
+    form.form.spacing.edit.setText(_SPACING_AFTER_MM)
     content = bench.inputs.read_bytes()
     assert not form.save()  # the question at a save stays, and its default is Cancel
     assert len(answers.messages) == 1
@@ -770,6 +777,46 @@ def test_a_link_to_a_file_changed_during_the_estimate_shows_what_was_used(
     assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
     assert _CHANGED_AGAIN[language] in form.status_label.text()
     assert form.path == bench.inputs
+
+
+def test_inputs_read_through_a_link_keep_the_body_files_of_the_form(
+    dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    """The form has not seen the content that the job read, and the file is a newer one again."""
+    form = _edit(dialog, bench)
+    link = _link(bench, "symbolic link")
+    bodies = [row.file.path for row in form.form.bodies.rows]
+    _change_outside(bench)
+    used, sha256 = read_solidification_input_file(link), solidification_job._file_hash(link)
+    assert sha256 is not None
+    assert [body.path for body in used.bodies] != bodies
+    _change_outside(bench, "0.011", "0.01")
+
+    form.show_used(used, sha256)
+
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert [row.file.path for row in form.form.bodies.rows] == bodies
+
+
+def test_a_new_comment_in_the_file_leaves_the_form_where_it_is(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, answers: _Answers
+) -> None:
+    form = _edit(dialog, bench)
+    bar = form.scroll_area.verticalScrollBar()
+    qapp.processEvents()
+    bar.setValue(bar.maximum())
+    place = bar.value()
+    assert place > 0
+    bench.write("# FICTITIOUS\n" + bench.inputs.read_text("utf-8"))
+
+    _estimate(qapp, dialog)
+
+    assert bar.value() == place
+    assert not form.save()  # the comment would be lost
+    ((_title, text),) = answers.messages
+    assert "Another program" not in text
+    assert "Inny program" not in text
 
 
 def test_a_form_of_another_file_does_not_change(

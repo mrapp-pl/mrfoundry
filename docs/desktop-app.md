@@ -538,11 +538,11 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   a new one that has no name yet, stop nothing.
 - **A file changed by another program** while the form is open: when an estimate or a run starts and when it
   has ended, a form of the chosen input file without unsaved changes shows the inputs that were used. If the
-  file was changed again since, the form keeps those inputs and says "Another program changed \<name> after the
-  simulation read it. The form shows the inputs that the simulation used." If the file cannot be read, it says
-  "Another program changed \<name>, and the file cannot be read now. The form shows the inputs from before that
-  change. The reason, in English: \<reason>" This also holds when the same file was chosen through another path or a
-  link. A form that shows another file does not change.
+  file was changed again since, the form keeps those inputs and says "Another program changed \<name> after it
+  was read here." If the file cannot be read, it says "Another program changed \<name>, and the file cannot be
+  read now. The reason, in English: \<reason>" In both cases it adds "The form shows the inputs from before
+  that change." until you change something in it. This also holds when the same file was chosen through
+  another path or a link. A form that shows another file does not change.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
   but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
   this window does not close with unsaved changes."
