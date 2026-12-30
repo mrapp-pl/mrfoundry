@@ -848,8 +848,9 @@ grid`. When the two grids agree but the one at h/2 has a warning, the line is `r
 found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
 resolves is missing on both. A warning that some metal could belong to several zones does not count
 here, nor does one about a section or a narrow place thinner than the estimated thinnest wall when the
-grid at h/2 has at least 4 voxels across it. A low pin, rib or raised mark that is named at h/2 but
-is too low for the grid at h (less than half a voxel edge tall) does not count either. With warnings only about the grid at h the line stays
+grid at h/2 has at least 4 voxels across it. A low pin or rib that is
+named at h/2 but is too low for the grid at h (less than half a voxel edge tall) does not count either,
+when the grid at h can search for places of its width. With warnings only about the grid at h the line stays
 `result: converged` and ends with `(the
 grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
 start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins

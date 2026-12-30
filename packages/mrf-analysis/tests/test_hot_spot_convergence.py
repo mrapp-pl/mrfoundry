@@ -923,15 +923,70 @@ def test_a_low_pin_named_only_on_the_finer_grid_makes_no_agreement_doubtful() ->
     (named,) = (w for w in fine if w.quantity == NARROW_PLACE_QUANTITY)
     assert named.value == pytest.approx(0.01, rel=1e-6)
     assert named not in result.doubtful_warnings
+    assert _with_narrow_places(result, (), (0.01,)).is_confirmed
     # It is a doubt when the grid at h could not search for it, or names it as well.
     grid = result.study.coarse
+    estimate = grid.wall_estimate
+    assert estimate is not None
     for other in (
         dataclasses.replace(grid, wall_estimate=None),
         dataclasses.replace(grid, thinnest_wall_m=None),
+        dataclasses.replace(
+            grid,
+            wall_estimate=dataclasses.replace(
+                estimate, thickness_m=0.0099 + 2.0 * estimate.spacing_m
+            ),
+        ),
         dataclasses.replace(grid, warnings=(named,)),
     ):
         study = dataclasses.replace(result.study, coarse=other)
         assert named in dataclasses.replace(result, study=study).doubtful_warnings
+
+
+def _with_narrow_places(
+    result: HotSpotConvergence, coarse_m: tuple[float, ...], fine_m: tuple[float, ...]
+) -> HotSpotConvergence:
+    coarse, fine = (
+        dataclasses.replace(
+            grid,
+            warnings=tuple(
+                RuleWarning(
+                    code=WarningCode.OUT_OF_RANGE,
+                    quantity=NARROW_PLACE_QUANTITY,
+                    value=value,
+                    message="raw",
+                )
+                for value in values
+            ),
+        )
+        for grid, values in ((result.study.coarse, coarse_m), (result.study.fine, fine_m))
+    )
+    study = dataclasses.replace(result.study, coarse=coarse, fine=fine)
+    return dataclasses.replace(result, study=study)
+
+
+def test_a_low_pin_hides_no_doubt_about_another_place() -> None:
+    block = _boxes(((0.0, 0.0, 0.0), (0.1, 0.1, 0.05)))
+    result = hot_spot_convergence(block, 0.01)  # 20 mm have 4 voxels across at h/2
+    assert result.is_confirmed
+
+    def doubts(coarse_m: tuple[float, ...], fine_m: tuple[float, ...]) -> list[float | None]:
+        return [w.value for w in _with_narrow_places(result, coarse_m, fine_m).doubtful_warnings]
+
+    # The place that both grids name stays a doubt, the pin is none.
+    assert doubts((0.015,), (0.015, 0.004)) == [0.015]
+    assert doubts((0.0151,), (0.015, 0.004)) == [0.015]
+    # A place that the grid at h/2 resolves is no reason to doubt the pin.
+    assert doubts((0.025,), (0.025, 0.004)) == []
+    # A low pin that only h names can be hidden at h/2 by a lower and narrower one.
+    assert doubts((0.006,), (0.004,)) == [0.004]
+    # But not where the estimate at h/2 contains it already.
+    estimate = result.study.fine.wall_estimate
+    assert estimate is not None
+    low = dataclasses.replace(estimate, thickness_m=0.0059 + 2.0 * estimate.spacing_m)
+    fine = dataclasses.replace(result.study.fine, wall_estimate=low)
+    result = dataclasses.replace(result, study=dataclasses.replace(result.study, fine=fine))
+    assert doubts((0.006,), (0.004,)) == []
 
 
 def test_grid_warnings_count_the_repeated_wall_warning_once() -> None:

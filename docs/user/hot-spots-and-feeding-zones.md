@@ -495,7 +495,8 @@ puts `at h/2:` in front of those about the finer grid. Warnings only about the c
 the result as it is, because the finer grid resolves those places; their number is given with the
 result. A warning that the thinnest wall may be estimated too large does not count either when the
 finer grid has enough voxels across the thinner section or narrow place that it names, as is common with a riser that
-is sunk into a block.
+is sunk into a block. Nor does one about a low pin or rib that only the finer grid names, because the
+coarser grid cannot contain it.
 
 A converged result is no proof either. In a test with 55 made-up castings, each at two voxel
 spacings, the check called 59 of the 110 results converged, and for 6 of these 59 a grid twice as

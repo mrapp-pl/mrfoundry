@@ -830,7 +830,7 @@ def test_a_boss_that_stays_hidden_is_warned_about(monkeypatch: pytest.MonkeyPatc
     # A boss lower than its width: the refined grid resolves its ridge but the ridge
     # test still counts it as part of the block. The estimate is the block, with a warning
     # that names the thinner section, unless the search on the surface names the boss itself.
-    monkeypatch.setattr("mrfoundry.mesh.generate.narrowest_place", lambda *_, **__: None)
+    monkeypatch.setattr("mrfoundry.mesh.generate.narrowest_low_place", lambda *_, **__: None)
     generated = generate_voxel_grid(_block_with_square_boss(HIDDEN_BOSS_HEIGHT_M))
     (warning,) = generated.warnings
     assert warning.quantity == HIDDEN_SECTION_QUANTITY

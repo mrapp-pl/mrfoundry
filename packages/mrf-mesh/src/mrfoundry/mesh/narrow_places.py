@@ -20,11 +20,11 @@ triangles of one plane, which is the center of a rectangle; samples along every 
 into the metal, and its ends. The way into the metal is the normal there, or the mean of the normals
 around the edge or the corner.
 
-**Low pins and ribs.** A pin that is lower than wide is narrow only near its foot, so a second
-search starts on both faces beside every edge that points into the metal, close to the edge. It
-comes after the first one and only for places clearly thinner than what that one found. A mark of
-less than :data:`LEAST_HEIGHT_VOXELS` voxel edges above its foot is left out: raised letters are the
-usual case, and most often the grid does not contain them.
+**Low pins and ribs.** A pin that is lower than wide is narrow only near its foot. So a second
+search starts on both faces beside every edge that points into the metal, close to the edge. What it
+finds is told besides the place of the first search. A pin or rib of less than
+:data:`LEAST_HEIGHT_VOXELS` voxel edges above its foot is left out, because most often the grid does
+not contain it.
 
 **How it goes on.** A ball as wide as the limit asked about is laid against each start. Where it
 holds no other surface, no thinner place begins, and nearly all starts of a thick casting end here.
@@ -46,14 +46,16 @@ start can miss a place but cannot invent one.
 triangles, or under a corner whose nearest face lies more than about 60 degrees off its mean normal,
 it can be missed. So can the crossing of two sharp, slender grooves, which lies between the samples
 of a long edge. A pin, a rib or a mark lower than about half its width is no narrow place, because
-the ball between its sides reaches its top. A rounded foot, or sides that lean by about 15 degrees,
-can hide a taller one. A mark about as tall as wide is found by the first search, whatever its
-height. The faces of a wall that tapers get a line where a start lies, not at the thin end. Where
-bodies overlap, the faces of one inside the other still cut the balls, so a thinner place there can
-go unnamed, or a thicker one is named. On a rough scanned surface a place can be a tip of the
-roughness. The sides of the metal must be known, so nothing is searched in a mesh whose triangles
-are not consistently oriented. A large mesh that is round about one point and wavy costs most,
-because every ball then ends near that point, equally far from all triangles.
+the ball between its sides reaches its top. Sides that lean by more than about 10 degrees, or a
+rounded foot, can hide a taller one. The height counts from the upper end of a chamfer at the foot.
+It is not checked where the first search finds the mark, as with most letters, and not between the
+arms of a cross, where the length of an arm counts instead. The faces of a wall that tapers get a
+line where a start lies, not at the thin end. Where bodies overlap, the faces of one inside the
+other still cut the balls, so a thinner place there can go unnamed, or a thicker one is named. On a
+rough scanned surface a place can be a tip of the roughness. The sides of the metal must be known,
+so nothing is searched in a mesh whose triangles are not consistently oriented. A large mesh that is
+round about one point and wavy costs most, because every ball then ends near that point, equally far
+from all triangles.
 """
 
 from __future__ import annotations
@@ -83,6 +85,7 @@ __all__ = [
     "NarrowPlace",
     "narrow_place_warning",
     "narrow_place_warning_on",
+    "narrowest_low_place",
     "narrowest_place",
     "read_narrow_place_message",
 ]
@@ -527,6 +530,12 @@ def _straight(surface: _Surface, starts: _Starts, limit_m: float, least_m: float
 def _reaching(surface: _Surface, lines: _Lines, reach: NDArray[np.float64]) -> NDArray[np.bool_]:
     """Whether the metal goes on from the middle of each line over the whole of ``reach``."""
     far = np.linalg.norm(reach, axis=1)
+    # Along the pin and not along its side: with a draft, that way ends at the other side.
+    across = surface.inward[lines.start_triangle] - surface.inward[lines.end_triangle]
+    tiny = np.finfo(np.float64).tiny
+    share = _dot(reach, across) / np.maximum(_dot(across, across), tiny)
+    reach = reach - share[:, None] * across
+    reach *= (far / np.maximum(np.linalg.norm(reach, axis=1), tiny))[:, None]
     reaching: NDArray[np.bool_] = far == 0.0
     # Half the length of the line is free, or the line is dropped later.
     gone = 0.5 * lines.length * (1.0 - BALL_TOLERANCE)
@@ -536,8 +545,8 @@ def _reaching(surface: _Surface, lines: _Lines, reach: NDArray[np.float64]) -> N
     for _ in range(_TRACE_STEPS):
         if len(active) == 0:
             break
-        share = (gone[active] / far[active])[:, None]
-        distance = surface.distance(center[active] + share * reach[active])
+        way = (gone[active] / far[active])[:, None] * reach[active]
+        distance = surface.distance(center[active] + way)
         gone[active] += distance
         reaching[active] = gone[active] >= far[active]
         active = active[~reaching[active] & (distance > _SETTLED * far[active])]
@@ -656,48 +665,66 @@ def narrowest_place(
     limit_m: float,
     inward_normals: NDArray[np.float64],
     *,
-    spacing_m: tuple[float, float, float] = (0.0, 0.0, 0.0),
     on_boundary: BoundaryTest | None = None,
     threads: int = 1,
 ) -> NarrowPlace | None:
-    """The narrowest place of the metal that is thinner than a limit (module docstring).
+    """The narrowest place of the metal below a thickness (module docstring).
 
     Args:
         surface_mesh: The closed surface of the casting.
         limit_m: Only places thinner than this are searched.
         inward_normals: Unit normal of every triangle toward the metal, zero for one without area.
-        spacing_m: Voxel edges of the grid: a pin or rib that only the second search finds has to be
-            :data:`LEAST_HEIGHT_VOXELS` of them tall. Zero takes one of any height.
         on_boundary: Which surface points lie on the boundary of the material; ``None`` when
             every point does.
         threads: Number of threads for the distances. The result does not depend on it.
 
     Returns:
-        The place, or ``None`` when none was found.
+        The place, or ``None`` when no place below the limit is found.
     """
+    return _search(surface_mesh, limit_m, inward_normals, _starts, on_boundary, threads)
+
+
+def narrowest_low_place(
+    surface_mesh: SurfaceMesh,
+    limit_m: float,
+    inward_normals: NDArray[np.float64],
+    spacing_m: tuple[float, float, float],
+    *,
+    on_boundary: BoundaryTest | None = None,
+    threads: int = 1,
+) -> NarrowPlace | None:
+    """The narrowest pin, rib or mark that is narrow only near its foot (module docstring).
+
+    Args:
+        surface_mesh: As in :func:`narrowest_place`, like the arguments that are not listed here.
+        limit_m: As there. Below a place that :func:`narrowest_place` finds, it finds only others.
+        spacing_m: Voxel edges of the grid, of which the place has to be
+            :data:`LEAST_HEIGHT_VOXELS` tall.
+    """
+    starts_of = functools.partial(_foot_starts, spacing_m=spacing_m)
+    return _search(surface_mesh, limit_m, inward_normals, starts_of, on_boundary, threads)
+
+
+def _search(
+    surface_mesh: SurfaceMesh,
+    limit_m: float,
+    inward_normals: NDArray[np.float64],
+    starts_of: _StartsOf,
+    on_boundary: BoundaryTest | None,
+    threads: int,
+) -> NarrowPlace | None:
     if not limit_m > 0.0:
         return None
     surface = _Surface(surface_mesh, inward_normals, threads)
     floor_m = _LEAST_SHARE * limit_m
-
-    def search(limit_m: float, starts_of: _StartsOf) -> NarrowPlace | None:
-        place: NarrowPlace | None = None
+    place: NarrowPlace | None = None
+    found = _narrowest_below(surface, surface_mesh, limit_m, floor_m, on_boundary, starts_of)
+    while found is not None:
+        place = found
+        # A wide ball can meet another surface before the one of a much thinner place beside it.
+        limit_m = 0.5 * place.thickness_m
         found = _narrowest_below(surface, surface_mesh, limit_m, floor_m, on_boundary, starts_of)
-        while found is not None:
-            place = found
-            # A wide ball can meet another surface before the one of a much thinner place beside it.
-            limit_m = 0.5 * place.thickness_m
-            found = _narrowest_below(
-                surface, surface_mesh, limit_m, floor_m, on_boundary, starts_of
-            )
-        return place
-
-    place = search(limit_m, _starts)
-    if place is not None:
-        # Within the tolerance of the ball it would be the same place, or one just as narrow.
-        limit_m = (1.0 - BALL_TOLERANCE) * place.thickness_m
-    low = search(limit_m, functools.partial(_foot_starts, spacing_m=spacing_m))
-    return place if low is None else low
+    return place
 
 
 def _narrowest_below(
