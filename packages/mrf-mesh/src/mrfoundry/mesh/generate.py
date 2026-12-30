@@ -110,7 +110,8 @@ asks. Two bodies that the grid joins can hide a wall: a thin plate under a thick
 part of the block. When the grid joins bodies and the surface of the model shows a place thinner
 than the estimate allows, the search is therefore made again with these gaps, as for any other gap.
 That place can lie anywhere: a pointed hole far from the riser repeats the search too, because the
-mesh search names only the narrowest place and a hidden wall can be a second one. The triangles
+mesh search names only the narrowest place and a hidden wall can be a second one. A pin or rib
+clearly lower than it is wide does not repeat it. The triangles
 must be consistently oriented; without that the mesh search cannot look, and every gap asks for a
 finer grid. A given spacing or wall is not concerned.
 
@@ -1010,7 +1011,8 @@ class _FillSource:
     ) -> bool:
         """Whether the grid joins separate bodies and the model has a thinner place than the
         estimate allows, such as a plate that counts as a part of the block above it. A pin or
-        rib lower than it is wide does not count here; it has a warning of its own."""
+        rib clearly lower than it is wide does not count here. It has a warning of its own, unless
+        it is too low for the grid."""
         if self.body_of_face is None:
             return False
         near = near_bodies(self.surface_mesh, grid, self.body_of_face, parallel=parallel)

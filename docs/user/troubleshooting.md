@@ -905,8 +905,9 @@ reliable. Each text names the remedy, except the one about the maximum distance 
   warning says so. The modulus still counts both sides of the gap as cooling area. The joint can
   hide a thin wall, such as a thin plate under a block. So when bodies are joined and the model has a
   place thinner than the estimated wall, anywhere, the program refines the grid as for a slot, up to
-  the cell limit if needed. A pin or rib lower than it is wide does not count for this; it has a
-  warning of its own. The program also refines when the triangles are not consistently oriented.
+  the cell limit if needed. A pin or rib clearly lower than it is wide does not count for
+  this. It has a warning of its own, unless it is too low for the grid. The program also refines when
+  the triangles are not consistently oriented.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
