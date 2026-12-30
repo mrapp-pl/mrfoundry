@@ -631,12 +631,12 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   Open the project again to see which, after saving it if the dialog says so, for the same reason as
   above; if the result is missing, close other programs and run the analysis again.
 
-### Analysis not run
+### No new analysis
 
-- **The dialog shows:** "Analysis not run": "The project file now holds another casting model than
-  the one shown, so the analysis was not stored. Reopen the project, then analyze again." If the
+- **The dialog shows:** "No new analysis": "The project file now holds another casting model than
+  the one shown, so there is no new analysis. Reopen the project, then analyze again." If the
   window lists analyses, it is: "The project file now holds another casting model than the one
-  shown, so the analysis was not stored. To keep the analyses listed in this window, first save the
+  shown, so there is no new analysis. To keep the analyses listed in this window, first save the
   project under another name (File > Save as), then analyze again. Opening the project again without
   that drops them."
 - **Cause:** another program replaced the project file by a project of another casting model while
@@ -896,9 +896,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   keeps the bodies apart. For a very narrow gap in a large model, such a grid needs more cells than
   the limit of 100 million. The text then says "If the gap is meant, no voxel spacing within the cell
   limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies."
-  A coarser grid can keep them apart by chance. The distances are right again when the voxel diagonal
-  is smaller than the gap, that is with a voxel spacing of about half the gap. Bodies that touch or
-  overlap are one casting already and do not give this warning.
+  A coarser grid can keep them apart by chance. When the grid joins no bodies and only the distances
+  can be too large, a spacing that is just smaller than the gap does not help. The text then says
+  "If the gaps are meant, give a voxel spacing of at most \<spacing> mm: ...", with the spacing whose
+  voxel diagonal is smaller than the narrowest gap: a little less than the gap divided by 1.73. If
+  such a grid needs more cells than the limit, the text says that no voxel spacing within the limit
+  is sure to do it: close the gap, or accept that the distances can be too large. Bodies that touch
+  or overlap are one casting already and do not give this warning.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
@@ -1087,7 +1091,7 @@ in the log file; `mrf report` prints it after `error:`.
   If the window lists analyses, only the window still holds them, and the reason is: "The project
   file was replaced by another program. To keep the analyses listed in this window, first save the
   project under another name (File > Save as), then export again. Opening the project again without
-  that drops them." See also [Analysis not run](#analysis-not-run). "Cannot export STEP" gives the
+  that drops them." See also [No new analysis](#no-new-analysis). "Cannot export STEP" gives the
   same reasons.
 - "The PDF report needs fonts, and this Qt platform has none installed." (`PdfFontsMissingError`,
   `mrf-app/src/mrfoundry/app/report_pdf.py`).

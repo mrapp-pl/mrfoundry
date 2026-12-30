@@ -332,12 +332,12 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   File > Save or Analyze adds it back. If the file also has other settings than the window had, the
   same dialog names them with their values before and now; a new analysis does not restore the
   earlier ones.
-- **"Analysis not run"** (with a project only): the project file now holds another casting model
+- **"No new analysis"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
   as it is. Reopen the project, then analyze again. If the window lists earlier analyses, the
   dialog says to save the project under another name first (see below); the
-  [same entry](user/troubleshooting.md#analysis-not-run) covers this case.
+  [same entry](user/troubleshooting.md#no-new-analysis) covers this case.
 
 After "Cannot show analysis" and "Analysis may not be stored", the app does not know what the
 project file holds. If another program replaced it by an older state, only the window still holds
@@ -349,7 +349,7 @@ drops the ones that the file lacks. [Export report](#report) asks too. What kept
 reading the file can also make the save (or **Save as**) fail. The title bar then marks the project
 as changed. Choose Cancel when the app asks, remove the cause and save again.
 
-After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
+After "No new analysis", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses. **File > Save as...** with a new name keeps
 them: the window then holds the new file, so analyze again there. "Analyses not merged" says that the
 analyses of the other casting model are not in the new file; the other file stays as it is.
@@ -359,16 +359,16 @@ that the project file does not hold them:
 
 - **The file holds another casting model.** The app finds this when you analyze, save, export a
   report or a STEP file, or estimate or start a
-  [solidification simulation](#solidification-simulation). The question is "The project file \<name> now holds another casting model, so
-  only this window still holds the analyses it lists. Save the project under another name to keep
-  them?" If you also changed a setting, it is "The project \<name> has unsaved changes, and its file
+  [solidification simulation](#solidification-simulation). The question is "The project file \<name>
+  now holds another casting model, so only this window still holds the analyses it lists. Save the
+  project under another name to keep them?" If you also changed a setting, it is "The project \<name> has unsaved changes, and its file
   now holds another casting model. Save the project under another name to keep the changes?" and says
   that saving keeps the analyses too. **Save as...** opens the dialog of [Save as](#save-as); after
   the save, the app goes on with what you wanted to do. If you cancel that dialog or the save fails,
   nothing is closed, opened or dropped. Discard drops the analyses.
 - **The file is gone.** The app finds this when you analyze, export, or estimate or start a
-  solidification simulation. The question is the same as
-  after "Cannot show analysis", and Save writes the file again.
+  solidification simulation. The question is the same as after "Cannot show analysis", and Save
+  writes the file again.
 - **The file lacks a listed analysis,** for example because another program put an older state back.
   The app finds this when you export a report or estimate a solidification simulation, and the question
   is again the same.
@@ -384,7 +384,7 @@ status bar then says what happened to the new analysis:
 - "The new analysis is stored in the project, but it is not shown." after "Cannot show analysis",
 - "The analysis finished, but it is not known whether it was stored." after "Analysis may not be
   stored",
-- "No new analysis: the project file now holds another casting model." after "Analysis not run".
+- "No new analysis: the project file now holds another casting model." after "No new analysis".
 
 If an earlier result is still on the screen, the status bar goes on with "The window shows the
 earlier analysis: voxel spacing \<spacing> mm, warnings: \<count>.", or "The window shows the earlier
@@ -463,8 +463,9 @@ project: the result is only in the results file." [Solidification simulation](us
   window, then estimate again." If the main window lists analyses, only it still holds them, and the text is
   "The project file now holds another casting model than the one in the main window, so nothing was
   calculated. To keep the analyses listed in the main window, first save the project under another name
-  there (File > Save as), then estimate again. Opening the project again without that drops them." The main window then asks before it drops them (see [Analysis](#analysis)). A file with the
-  same casting model and other analyses or settings is estimated as it is.
+  there (File > Save as), then estimate again. Opening the project again without that drops them." The
+  main window then asks before it drops them (see [Analysis](#analysis)). A file with the same casting
+  model and other analyses or settings is estimated as it is.
 - **During the run** the window shows the stage and, once the simulation has begun, the progress. "Stop
   and keep the result so far" ends the run after the current time step and writes the file. "Cancel
   without a result" writes nothing, and asks first once the simulation has begun.
@@ -574,8 +575,9 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
 several of these windows can be open to compare runs. Each shows beside the name of its file when that file
 was written, in local time, for example "File: out.h5, written 2026-12-30 14:28:59". This tells apart two
-files of one name, or two runs that were written to one file, if they were not written in the same second. A window does not follow its file: it keeps the
-run that it has read. It needs no project. A file that cannot be read gives
+files of one name, or two runs that were written to one file, if they were not written in the same
+second. A window does not follow its file: it keeps the run that it has read. It needs no project. A file
+that cannot be read gives
 a message in that window. The 3D view of such a window has keys that move the camera, see
 [The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
 
@@ -833,7 +835,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   wrong way at import, of a model that has such triangles, gets one line for both instead: "Computed
   with an older distance analysis (v5, current v6), before the program turned triangles that face
   the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis
-  again." The line about the modulus method then does not ask for it once more. When the project
+  again." The line about the modulus method then does not ask for it once more, nor does it in the
+  tooltip, where the line about the triangles asks. When the project
   also holds a current analysis with a distance field, the panel and the tooltip name its row in the
   Project panel instead of asking for a new one. An analysis calculated with the model in another size
   gets a line with both sizes, and only that line asks for a new analysis ([Old
