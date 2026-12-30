@@ -28,7 +28,7 @@ from mrfoundry.app.solidification_series import (
 from mrfoundry.solid import Thermocouple, load_solidification_result, save_solidification_result
 
 if TYPE_CHECKING:
-    from PySide6.QtCore import QPointF
+    from PySide6.QtCore import QEvent, QObject, QPointF
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QApplication, QWidget
 
@@ -82,6 +82,19 @@ def without(results: Path) -> Path:
     path = results.with_name("without.h5")
     result = load_solidification_result(results)
     save_solidification_result(dataclasses.replace(result, thermocouples=()), path)
+    return path
+
+
+@pytest.fixture(scope="module")
+def other(results: Path) -> Path:
+    """The same file with other curves: each one runs backward."""
+    path = results.with_name("other.h5")
+    result = load_solidification_result(results)
+    records = tuple(
+        dataclasses.replace(record, temperature_k=record.temperature_k[::-1].copy())
+        for record in result.thermocouples
+    )
+    save_solidification_result(dataclasses.replace(result, thermocouples=records), path)
     return path
 
 
@@ -494,6 +507,110 @@ def test_the_marker_and_the_values_follow_the_player(
     assert window.player is not None
     window.player.set_frame(2)
     assert window.values_table.marked_row == shown[1]
+
+
+def _on_event(widget: QWidget, kind: QEvent.Type, call: Callable[[], object]) -> QObject:
+    """Call ``call`` at each event ``kind`` of ``widget``, as long as the result is kept."""
+    from PySide6.QtCore import QObject
+
+    class Watcher(QObject):
+        def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+            if event.type() == kind:
+                call()
+            return super().eventFilter(watched, event)
+
+    watcher = Watcher()
+    widget.installEventFilter(watcher)
+    return watcher
+
+
+def test_the_plot_shows_the_curves_of_the_file_opened_in_another_tab(
+    qapp: QApplication, window: SolidificationResultsWindow, other: Path
+) -> None:
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QImage
+
+    plot = window.curves_page.plot
+
+    def pictures() -> tuple[QImage, QImage]:
+        """The plot of the window, and a new plot of the same curves."""
+        window.tabs.setCurrentIndex(_CURVES)
+        qapp.processEvents()
+        assert plot.isVisible()
+        assert window._playback is not None
+        new = _plot(list(window._playback.thermocouples), plot.width(), plot.height())
+        new.setPalette(plot.palette())
+        new.setFont(plot.font())
+        new.set_marker(_frame_time_s(window))
+        # The grab of a widget without a parent can have another image format.
+        shown, expected = (
+            widget.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+            for widget in (plot, new)
+        )
+        new.deleteLater()
+        return shown, expected
+
+    first, first_new = pictures()
+    assert first == first_new
+    # A new size draws the plot again as well, so the size must stay for the comparison to show
+    # something. With the curves in view, the layout resizes the plot when a file is opened.
+    resized: list[bool] = []
+    watcher = _on_event(plot, QEvent.Type.Resize, lambda: resized.append(True))
+    window.tabs.setCurrentIndex(_VIEW)
+    qapp.processEvents()
+    assert window_tests._open(qapp, window, other)
+    qapp.processEvents()  # the layout shows a new player
+    second, second_new = pictures()
+    plot.removeEventFilter(watcher)
+    assert not resized
+    assert first_new != second_new
+    assert second == second_new
+
+
+def test_another_frame_paints_the_visible_plot_again(
+    qapp: QApplication, window: SolidificationResultsWindow
+) -> None:
+    from PySide6.QtCore import QEvent
+
+    plot = window.curves_page.plot
+    painted_at_s: list[float | None] = []
+    watcher = _on_event(plot, QEvent.Type.Paint, lambda: painted_at_s.append(plot.marker_time_s))
+    # No grab() here: it paints the plot itself.
+    window.tabs.setCurrentIndex(_CURVES)
+    window_tests._wait(qapp, lambda: bool(painted_at_s))
+    qapp.processEvents()
+    assert window.player is not None
+    for frame in (1, 2):
+        painted_at_s.clear()
+        window.player.set_frame(frame)
+        qapp.processEvents()
+        assert _frame_time_s(window) in painted_at_s
+    plot.removeEventFilter(watcher)
+
+
+def test_each_name_in_the_list_has_a_sample_of_its_line(
+    window: SolidificationResultsWindow,
+) -> None:
+    from PySide6.QtGui import QPalette
+
+    from mrfoundry.app.thermocouple_curves import _curve_pen
+
+    page = window.curves_page
+    background = page.palette().color(QPalette.ColorRole.Base).name()
+    assert page.curve_list.count() == len(_POINTS)
+    colors = []
+    for number in range(len(_POINTS)):
+        icon = page.curve_list.item(number).icon()
+        assert not icon.isNull()
+        image = icon.pixmap(page.curve_list.iconSize()).toImage()
+        drawn = {
+            image.pixelColor(column, row).name()
+            for column in range(image.width())
+            for row in range(image.height())
+        }
+        colors.append(_curve_pen(number, page.palette()).color().name())
+        assert drawn == {background, colors[-1]}
+    assert len(set(colors)) == len(_POINTS)
 
 
 def test_the_table_has_every_recorded_value(
