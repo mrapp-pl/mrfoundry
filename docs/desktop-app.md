@@ -358,7 +358,7 @@ The app also asks "Unsaved changes" before it drops analyses listed in the windo
 that the project file does not hold them:
 
 - **The file holds another casting model.** The app finds this when you analyze, save, export a
-  report or a STEP file, or estimate or start a
+  report or a STEP file, open the same project again, or estimate or start a
   [solidification simulation](#solidification-simulation). The question is "The project file \<name>
   now holds another casting model, so only this window still holds the analyses it lists. Save the
   project under another name to keep them?" If you also changed a setting, it is "The project \<name> has unsaved changes, and its file
@@ -379,8 +379,14 @@ that the project file does not hold them:
   estimate or start a solidification simulation. The question is the same as after
   "Cannot show analysis", and Save writes the file again.
 - **The file lacks a listed analysis,** for example because another program put an older state back.
-  The app finds this when you export a report or a STEP file or estimate a solidification simulation,
-  and the question is again the same.
+  The app finds this when you export a report or a STEP file, open the same project again or estimate a
+  solidification simulation, and the question is again the same.
+
+When you open the same project again (also with **File > Open recent** or through a link to the file),
+the app may find only then that the file lacks listed analyses or holds another casting model. It then
+asks the same question before it shows the project from the file. Save or **Save as...** keeps the
+analyses and then opens the project again, Discard shows the project from the file without them, and
+Cancel keeps the project that the window shows. Opening another project does not lead to this question.
 
 The app does not ask after a save that worked, or once it has read the file and found all analyses in
 it.

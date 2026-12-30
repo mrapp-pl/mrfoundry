@@ -40,6 +40,7 @@ from mrfoundry.workflow import (
     AnalysisTooLargeToStoreError,
     ProjectMismatchError,
     SettingConflictError,
+    check_same_model,
 )
 
 if TYPE_CHECKING:
@@ -138,6 +139,24 @@ def note_open_error(window: "MainWindow", path: Path, error: BaseException) -> N
     """
     if _is_open_project(window, path):
         note_file_error(window, error)
+
+
+def reopening_drops_analyses(window: "MainWindow", path: Path, on_disk: LoadedProject) -> bool:
+    """Whether taking ``on_disk``, just read from ``path``, would drop analyses of the window.
+
+    Only when ``path`` is the file of the open project. The window then also remembers what the
+    file says about them, so the questions fit and come again after Cancel.
+    """
+    held = window._loaded_project
+    if held is None or not missing_analyses(window, on_disk) or not _is_open_project(window, path):
+        return False
+    try:
+        check_same_model(on_disk, held)
+    except ProjectMismatchError as error:
+        note_file_error(window, error)
+    else:
+        note_file_read(window, on_disk)
+    return True
 
 
 def _is_open_project(window: "MainWindow", path: Path) -> bool:

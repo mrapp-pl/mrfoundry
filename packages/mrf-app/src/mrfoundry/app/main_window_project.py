@@ -35,6 +35,7 @@ from mrfoundry.app.main_window_settings import (
 from mrfoundry.app.main_window_unsaved import (
     note_file_error,
     note_open_error,
+    reopening_drops_analyses,
     save_is_refused,
 )
 from mrfoundry.app.project_file_name import project_output_path
@@ -171,15 +172,41 @@ def open_project(window: "MainWindow", path: Path) -> bool:
     ``mrfoundry.workflow.import_casting_model_from_project``, as ``mrf info`` does, in a
     background job. A warning dialog tells when the project cannot be opened. Returns
     whether the job started: ``False`` while another job runs.
+
+    When ``path`` is the file of the open project and turns out to lack analyses that the window
+    lists, the user is asked before they are dropped (:func:`_on_open_project_read`). Not when the
+    window knew before that the file may lack them: ``MainWindow.maybe_save_changes`` has then
+    asked already.
     """
     if window.is_busy:
         return False
+    ask = not window._file_may_lack_analyses
     return window._start_job(
         JOB_OPEN_PROJECT,
         partial(background_jobs.open_project, path, window._reader_registry),
-        on_success=window._on_project_opened,
+        on_success=partial(_on_open_project_read, window, ask),
         on_failure=partial(window._on_open_project_failed, path),
     )
+
+
+def _on_open_project_read(window: "MainWindow", ask: bool, opened: object) -> None:
+    """Show the opened project; with ``ask``, first ask about analyses that this would drop.
+
+    Discard shows the project as it was read. Save, or Save as when the file holds another casting
+    model, runs once this job has ended, and then opens the project again. After Cancel, or when
+    the save does not work, the window keeps its project.
+    """
+    assert isinstance(opened, background_jobs.OpenedProject)
+    held = window._project_path
+    if ask and held is not None and reopening_drops_analyses(window, opened.path, opened.loaded):
+        answer = window._ask_save_changes(held)
+        if answer != QMessageBox.StandardButton.Discard:
+            window._job_handler_failed = True  # the project was not opened
+            if answer == QMessageBox.StandardButton.Save:
+                go_on = partial(window.open_project, opened.path)
+                window._retry_job = partial(window._save_to_go_on, go_on)
+            return
+    window._on_project_opened(opened)
 
 
 def on_open_project_failed(window: "MainWindow", path: Path, error: BaseException) -> None:
