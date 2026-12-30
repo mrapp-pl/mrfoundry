@@ -5169,6 +5169,18 @@ Powód, po angielsku: {reason}</translation>
         <translation>Rozmiar woksela</translation>
     </message>
     <message>
+        <source>{size} (from the thinnest wall)</source>
+        <translation>{size} (z najcieńszej ścianki)</translation>
+    </message>
+    <message>
+        <source>{size} (from the cell budget)</source>
+        <translation>{size} (z docelowej liczby komórek)</translation>
+    </message>
+    <message>
+        <source>{size} (from the cell limit)</source>
+        <translation>{size} (z limitu liczby komórek)</translation>
+    </message>
+    <message>
         <source>The top of the casting is open.</source>
         <translation>Górna powierzchnia odlewu jest otwarta.</translation>
     </message>
@@ -5223,6 +5235,18 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Casting in voxels</source>
         <translation>Odlew w wokselach</translation>
+    </message>
+    <message>
+        <source>Casting volume in voxels</source>
+        <translation>Objętość odlewu w wokselach</translation>
+    </message>
+    <message>
+        <source>{volume} cm³; the volume of the model is not known (see the warnings)</source>
+        <translation>{volume} cm³; objętość modelu nie jest znana (zobacz ostrzeżenia)</translation>
+    </message>
+    <message>
+        <source>{volume} cm³, {difference} % from the model volume of {model} cm³</source>
+        <translation>{volume} cm³, {difference} % względem objętości modelu {model} cm³</translation>
     </message>
     <message>
         <source>Inputs:</source>
@@ -6211,6 +6235,18 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>{kind}: {percent} % not solid at the end, volume {volume} cm³</source>
         <translation>{kind}: {percent} % niezakrzepłe na koniec symulacji, objętość {volume} cm³</translation>
+    </message>
+    <message>
+        <source>Riser ({name}) was solid after {time} s, before the casting (part of it not solid at the end of the run, {end} s): from then on it feeds nothing.</source>
+        <translation>Nadlew ({name}) zakrzepł po {time} s, przed odlewem (część odlewu nie zakrzepła do końca symulacji, {end} s): od tej chwili niczego nie zasila.</translation>
+    </message>
+    <message>
+        <source>Riser ({name}) was solid after {time} s, before the casting ({casting_time} s): from then on it feeds nothing.</source>
+        <translation>Nadlew ({name}) zakrzepł po {time} s, przed odlewem ({casting_time} s): od tej chwili niczego nie zasila.</translation>
+    </message>
+    <message>
+        <source>The casting model holds separate bodies, and the riser is compared with all of them together: the casting that this riser feeds may have been solid first.</source>
+        <translation>Model odlewu zawiera osobne bryły, a nadlew porównano ze wszystkimi razem: odlew, który ten nadlew zasila, mógł zakrzepnąć wcześniej.</translation>
     </message>
     <message>
         <source>Last place to freeze (x; y; z): {position} mm ({kind})</source>
