@@ -12,7 +12,9 @@ mesh area. Overlapping bodies are known from the import warning ``OVERLAPPING_SH
 bodies that touch on flat faces are found by
 :func:`~mrfoundry.app.touching_faces.check_touching_faces` (its docstring states what it
 misses). When that check stops at its work limit, the area is withheld too, with a note that
-says so. One closed body that runs through itself (import warning ``SELF_CROSSING``) also has
+says so. So it is for several bodies with an import warning about their normals
+(``INCONSISTENT_WINDING`` or ``INVERTED``), because the check means nothing then.
+One closed body that runs through itself (import warning ``SELF_CROSSING``) also has
 triangles inside the metal; its area is withheld with a reason of its own. The panel does not
 show the area of the material boundary instead: a triangle that a neighboring body covers only
 in part would have to be split along the contact, which the modulus does per voxel, with the
