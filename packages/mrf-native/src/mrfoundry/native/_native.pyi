@@ -1,5 +1,7 @@
 """Type stub of the compiled nanobind module (src/native.cpp). Keep the two in sync."""
 
+from typing import Any
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -256,6 +258,21 @@ def basin_passes(
     Raises:
         TypeError: An argument is not an array, or has another dtype.
         ValueError: Wrong shape, an array that is not C-contiguous, or a bad number of threads.
+    """
+
+def basins_of_ways(next: NDArray[np.integer[Any]]) -> NDArray[np.int32]:
+    """Return, for every voxel, the number of the end of its way.
+
+    The way of the voxel ``i`` leads to ``next[i]`` and on, to a voxel that points to itself. These
+    ends are numbered from 0 in the order of their voxels.
+
+    Args:
+        next: The next voxel on the way of each, int32 or int64, shape ``(n,)``.
+
+    Raises:
+        TypeError: ``next`` is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, or a way that leaves the list
+            or leads back to itself.
     """
 
 def cover_with_spheres(

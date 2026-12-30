@@ -56,13 +56,14 @@ which has the method and adds the values up.
 
 `steepest_ascent(values_m, mask, bodies, distances_m, threads=1)` gives for every voxel inside the
 solid the neighbor to which the distance field rises most steeply. `basin_passes(basins, values_m,
-threads=1)` gives the highest pass between every two basins that touch. Use them through
+threads=1)` gives the highest pass between every two basins that touch. `basins_of_ways(next)`
+numbers the peaks and gives every voxel the peak that its ascent leads to. Use them through
 `mrfoundry.analysis.find_hot_spots`, which has the method.
 
 - **The same bits as the NumPy version** that they replaced: the slopes are computed by the same
   operations, and the passes are only compared. `tests/test_basins.py` keeps that version and
   compares.
-- **The same result for every number of threads.**
+- **The same result for every number of threads.** Following the ways runs on one.
 - **Only voxels inside the solid** are worked on. The codes have one byte for each of them, not for
   the whole grid.
 - **Memory:** three planes of voxels per thread for the ascent. For the passes, each thread has a
@@ -117,7 +118,7 @@ where its accuracy is derived.
 | `src/native.cpp` | The bindings: argument checks and arrays. |
 | `src/triangle_bvh.hpp`, `src/triangle_bvh.cpp` | The exact distance query, plain C++ without Python. |
 | `src/conduction_step.hpp`, `src/conduction_step.cpp` | The conduction step, plain C++ without Python. |
-| `src/basins.hpp`, `src/basins.cpp` | The two loops of the hot spots, plain C++ without Python. |
+| `src/basins.hpp`, `src/basins.cpp` | The loops of the hot spots, plain C++ without Python. |
 | `src/spheres.hpp`, `src/spheres.cpp` | The two loops of the thick parts, plain C++ without Python. |
 | `src/parallel_blocks.hpp` | The threads of all of them: runs a list of blocks. |
 | `src/mrfoundry/native/__init__.py` | Re-exports the public names of `mrfoundry.native._native`. |

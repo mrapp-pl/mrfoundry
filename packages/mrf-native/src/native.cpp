@@ -529,6 +529,23 @@ nb::tuple basin_passes(nb::handle basins, nb::handle values_m, std::int64_t thre
                           to_numpy(std::move(value), passes.size()));
 }
 
+ResultArray<std::int32_t> basins_of_ways(nb::handle next) {
+    const InputArray array = array_argument(next, "next");
+    const std::size_t count = array.size();
+    std::unique_ptr<std::int32_t[]> basins(new std::int32_t[count]);
+    const auto follow = [&]<typename Index>(const InputArray& ways, Index) {
+        const nb::gil_scoped_release release;
+        mrfoundry::native::basins_of_ways(static_cast<const Index*>(ways.data()), count,
+                                          basins.get());
+    };
+    if (array.dtype() == nb::dtype<std::int32_t>()) {
+        follow(plain_array<std::int32_t>(next, "next", "int32", {count}), std::int32_t{});
+    } else {
+        follow(plain_array<std::int64_t>(next, "next", "int32 or int64", {count}), std::int64_t{});
+    }
+    return to_numpy(std::move(basins), count);
+}
+
 // --- the thick part of a feeding zone ------------------------------------------------------
 
 ResultArray<std::uint8_t> cover_with_spheres(nb::handle level, nb::handle radii_m,
@@ -651,6 +668,8 @@ NB_MODULE(_native, m) {
           nb::arg("threads") = 1,
           "Return (first, second, value) with the highest pass between every two basins that "
           "touch.");
+    m.def("basins_of_ways", &basins_of_ways, nb::arg("next"),
+          "Return for every voxel the number of the end of its way.");
     m.def("cover_with_spheres", &cover_with_spheres, nb::arg("level"), nb::arg("radii_m"),
           nb::arg("spacing_m"), nb::arg("doubt"), nb::kw_only(), nb::arg("threads") = 1,
           "Return for every voxel whether a sphere holds its center: 0 no, 2 in doubt, 3 yes.");
