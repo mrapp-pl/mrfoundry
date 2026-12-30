@@ -1109,8 +1109,12 @@ def test_inputs_are_unsaved_when_a_save_fails_because_their_file_is_gone(
     assert not panel.is_modified  # nothing was edited, and no save has looked at the file yet
 
     assert not panel.save_file(path)
-    (error,) = dialogs.errors
-    assert error.startswith("in.toml was not saved.")
+    if taken and dialogs.losses:  # Windows: a folder cannot be read, and the answer is Cancel
+        assert dialogs.losses[0].startswith("in.toml cannot be read")
+        assert dialogs.errors == []
+    else:
+        (error,) = dialogs.errors
+        assert error.startswith("in.toml was not saved.")
     assert panel.is_modified
     assert panel.file_label.full_text() == "File: in.toml\nUnsaved changes"
     assert not panel.maybe_save_changes()
@@ -1178,6 +1182,33 @@ def test_inputs_with_a_wrong_value_are_unsaved_when_their_file_is_gone(
     path.unlink()
     assert not panel.save_file(path)
     assert len(dialogs.errors) == 2
+    assert panel.is_modified
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+
+
+@pytest.mark.parametrize("answer", ["cancel", "other file not chosen"])
+def test_inputs_are_unsaved_when_their_file_cannot_be_read_and_is_not_replaced(
+    panel: GatingInputPanel,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+) -> None:
+    # On Windows this is what happens when a folder has taken the name of the file.
+    path = _write(tmp_path / "in.toml", _FULL)
+    assert panel.load_file(path)
+    if answer == "other file not chosen":
+        dialogs.loss_answers = [QMessageBox.ButtonRole.ActionRole]
+
+    def refuse(_path: Path) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+
+    assert not panel.save_file(path)
+    assert "in.toml cannot be read" in dialogs.losses[0]
+    assert dialogs.errors == []
     assert panel.is_modified
     assert not panel.maybe_save_changes()
     assert len(dialogs.questions) == 1

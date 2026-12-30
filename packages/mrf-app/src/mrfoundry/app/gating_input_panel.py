@@ -70,9 +70,9 @@ panel did not write. It asks once for all of them, and also when it cannot read 
 out. The file of the open project, whatever its name, and a name that ends in ``.mrcast``, the
 suffix of a project, are refused before any question, also through a link.
 
-After a save that failed or was refused, the panel looks at its own file, whichever file the save
-was for. When that file is gone or has another content, only the panel holds the inputs, so they
-count as unsaved until a save works or a later look finds them in the file again.
+The panel looks at its own file before such a question about it, and after every save that failed or
+was refused, whichever file that was for. When its file is gone, has another content or cannot be
+read, the inputs count as unsaved until a save works or a later look finds them in the file again.
 """
 
 from __future__ import annotations
@@ -1502,12 +1502,10 @@ class GatingInputPanel(QDockWidget):
         if self._is_refused(path):
             return False
         while True:
-            if self._is_changed_outside(path, present) and not self._changed_outside:
-                # Until a save, the inputs in the panel are in no file.
-                self._changed_outside = True
-                self._refresh()
             losses = self._losses(path, present, text)
             if losses:
+                if self._path is not None and is_same_file(path, self._path):
+                    self._note_lost_file()  # first: the user may answer that nothing is written
                 if ask_if_exists:
                     losses.insert(0, self._exists_question(path))
                 answer = self._ask_about_losses(losses)

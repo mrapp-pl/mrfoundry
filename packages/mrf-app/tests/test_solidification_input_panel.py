@@ -882,8 +882,12 @@ def test_inputs_are_unsaved_when_a_save_fails_because_their_file_is_gone(
     assert not panel.is_modified  # nothing was edited, and no save has looked at the file yet
 
     assert not panel.save_file(path)
-    (error,) = dialogs.errors
-    assert error.startswith("in.toml was not saved.")
+    if taken and dialogs.losses:  # Windows: a folder cannot be read, and the answer is Cancel
+        assert dialogs.losses[0].startswith("in.toml cannot be read")
+        assert dialogs.errors == []
+    else:
+        (error,) = dialogs.errors
+        assert error.startswith("in.toml was not saved.")
     assert panel.is_modified
     assert panel.file_label.full_text() == "File: in.toml\nUnsaved changes"
     assert not panel.maybe_save_changes()
@@ -939,6 +943,32 @@ def test_a_failed_save_to_another_file_finds_that_the_file_of_the_inputs_changed
     assert not panel.is_modified
     assert panel.maybe_save_changes()
     assert dialogs.questions == []
+
+
+@pytest.mark.parametrize("answer", ["cancel", "other file not chosen"])
+def test_inputs_are_unsaved_when_their_file_cannot_be_read_and_is_not_replaced(
+    panel: SolidificationInputPanel,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+) -> None:
+    # On Windows this is what happens when a folder has taken the name of the file.
+    path = _write(tmp_path / "in.toml", FULL)
+    assert panel.open_file(path)
+    if answer == "other file not chosen":
+        dialogs.loss_answers = [QMessageBox.ButtonRole.ActionRole]
+    monkeypatch.setattr(
+        "mrfoundry.app.solidification_input_panel._present_bytes",
+        lambda _path: Unreadable("fictitious reason"),
+    )
+
+    assert not panel.save_file(path)
+    assert "in.toml cannot be read" in dialogs.losses[0]
+    assert dialogs.errors == []
+    assert panel.is_modified
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
 
 
 @pytest.mark.parametrize("language", ["en", "pl"])

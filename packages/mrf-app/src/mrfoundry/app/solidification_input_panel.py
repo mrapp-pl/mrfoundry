@@ -9,9 +9,10 @@ calculated here and nothing is stored in the project.
 focus goes there. The file is written anew as a whole, so the panel asks first when that would lose
 comments, and with them the layout, or what another program changed in the file since it was opened
 or saved here. The file of the open project, a name that ends in ``.mrcast`` and the model of a body
-are refused. After a save that failed or was refused, the panel looks at its own file, whichever
-file the save was for. When that file is gone or has another content, only the form holds the
-inputs, so they count as unsaved until a save works or a later look finds them in the file again.
+are refused. The panel looks at its own file before such a question about it, and after every
+save that failed or was refused, whichever file that was for. When its file is gone, has another
+content or cannot be read, the inputs count as unsaved until a save works or a later look finds them
+in the file again.
 
 **Unsaved changes** are asked about before another file is opened and before the panel closes. Qt
 does not ask a widget when its parent closes: the owner calls
@@ -450,6 +451,8 @@ class SolidificationInputPanel(QWidget):
                     exists = self.tr("{name} already exists. Do you want to replace it?")
                     losses.insert(0, exists.format(name=path.name))
                 if losses:
+                    if self._path is not None and _is_same_file(path, self._path):
+                        self._note_lost_file()  # first: the user may answer that nothing is written
                     answer = self._ask_about_losses(losses)
                     if answer is _Replace.OTHER_FILE:
                         return self.save_as_dialog()
@@ -553,8 +556,6 @@ class SolidificationInputPanel(QWidget):
             and _state_of(present) != self._file_state
             and _is_same_file(path, self._path)
         ):
-            self._changed_outside = True  # until a save, the inputs in the form are in no file
-            self._refresh()
             losses.append(
                 self.tr(
                     "Another program changed {name} after it was opened or saved here. Saving "
