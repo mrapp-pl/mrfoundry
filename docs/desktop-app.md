@@ -540,8 +540,8 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   inputs have unsaved changes. Save them?" Cancel keeps all of them open. While a value is missing or
   wrong, the inputs cannot be saved. The question then says "The inputs have unsaved changes. They cannot
   be saved as they are.", gives the number of such fields and asks "Discard the changes?" It offers only
-  Discard and Cancel (preselected). "New file..." and "Edit file..." ask the same questions before the form
-  shows other inputs.
+  Discard and Cancel (preselected). "New file..." and "Edit file...", and "Open..." in the form, ask the
+  same questions before the form shows other inputs.
 - **Replacing a file** with comments, or one that another program changed, needs your consent first, see
   [Replacing files](#replacing-files).
 
@@ -958,7 +958,8 @@ status bar and in the project list.
   model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
   solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
   grid (the volume or surface check); the voxel volume was not checked against the model, because the
-  triangles of the surface mesh are not consistently oriented (repair the orientation in CAD); a gap
+  triangles of the surface mesh are not consistently oriented, and without a given
+  thinnest wall the thin sections were not checked either (repair the orientation in CAD); a gap
   narrower than a voxel within one body is closed (the gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
@@ -1167,14 +1168,16 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation and
-the [form of the simulation inputs](#the-form-of-the-input-file)) ask before they replace
-an existing file. The system dialog asks about the name you typed. When the app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting
-file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
-replace it?" (preselected answer: No). Declining writes nothing. A name that was not changed gets no
-second question, except for the gating inputs and the inputs of a simulation in the cases
-below. The results file of a solidification simulation is different: the same dialog "Replace file" asks once, when you press "Start simulation". For the
-sheet of a simulation it asks once too, after you have chosen the name.
+The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation and the
+[form of the simulation inputs](#the-form-of-the-input-file)) ask before they replace an existing
+file. The system dialog asks about the name you typed. When the app adds a suffix afterwards
+(`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists, it asks again in a
+dialog "Replace file": "\<name> already exists. Do you want to replace it?" (preselected answer: No;
+the form of the simulation inputs has other buttons, see below). Declining writes nothing. A name that
+was not changed gets no second question, except for the gating inputs and the inputs of a simulation
+in the cases below. The results file of a solidification simulation is different: the same dialog
+"Replace file" asks once, when you press "Start simulation". For the sheet of a simulation it asks
+once too, after you have chosen the name.
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
 another program made to the file shown in the panel after it was loaded or saved there, and when
@@ -1195,8 +1198,12 @@ and no save dialog opens, and with the same three buttons:
 - "\<name> cannot be read, so changes by another program or comments in it may be lost. The reason, in
   English: \<reason>"
 
-If the form added `.toml` to the name and that file exists, this dialog asks about it too, with "Replace"
-and Cancel (preselected) instead of Yes and No, even when nothing else would be lost.
+If the form added `.toml` to the name and that file exists, this dialog asks about it too, even
+when nothing else would be lost. It then has the same three buttons, not Yes and No.
+
+After Cancel, the form shows "Unsaved changes" if another program changed the file, even if you changed
+nothing in the form. To take over the changes of the other program, close the form, answer Discard and
+open the file again.
 
 ## Closing while the app works
 
@@ -1248,6 +1255,7 @@ hold all earlier analyses listed in this window. Save the project to keep them?"
 Discard drops the ones that the file lacks. If the file holds another casting model, the dialog says
 so and offers **Save as...** instead of Save. Unsaved inputs of the Gating inputs panel, which are
 saved to a file of their own, are asked about in the same way, after the project if both have
-unsaved changes. The last questions are about the sheet of a
+unsaved changes. If one of these inputs is missing or wrong, only Discard and Cancel are offered.
+The last questions are about the sheet of a
 [solidification simulation](#solidification-simulation) whose results file was not written, and
 about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).
