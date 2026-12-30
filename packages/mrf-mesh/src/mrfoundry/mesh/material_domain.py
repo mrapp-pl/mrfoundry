@@ -124,6 +124,17 @@ this, so they may share edges or whole faces. When a metal body has inconsistent
 triangles, the faces where it touches another body, or where its own shells touch, cannot be
 told from the surface towards the mold; the surface areas and ratios are then ``None``.
 
+Bodies that touch on a curved face have slits between their facets, and the grid closes nearly all
+of them. As for the modulus, a gap no wider than the error that a STEP import recorded for its
+facets counts as contact (:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`, issue #3046), so
+neither side of it is surface where the grid closes it; :attr:`MetalInterface.contact_gap_area_m2`
+says how much was left out. Where the grid has mold in the gap, the voxel faces on both sides count,
+so the surface stays as well. The largest such width of the metal bodies holds for all of them: one
+body with a record is enough to find the slits that its own facets leave, but not wider ones from
+coarser facets of a body without a record. A real gap that narrow is left out too when the grid
+closes it, also between two bodies without a record. When no body has a record, as in STL files, the
+slits stay in the surface and make the ratio too small.
+
 Along the border where a metal body meets another one and the mold, the split is accurate to
 about a voxel. :attr:`MetalInterface.surface_tolerance_m2` states that uncertainty:
 :data:`CONTACT_BORDER_VOXELS` voxel edges times the length of the border, counted on the
@@ -207,7 +218,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.surface_mesh import SurfaceMesh, recorded_deflection_m
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_gap_m, recorded_deflection_m
 from mrfoundry.mesh.alignment import (
     AXES,
     COORDINATE_BAND_ULPS,
@@ -866,6 +877,9 @@ class MetalInterface:
             surface meshes; ``None`` when it is not known (module docstring).
         surface_tolerance_m2: Uncertainty of that area from the border of the region with other
             metal bodies; 0 without such a border.
+        contact_gap_area_m2: Surface of the region that is not in ``surface_area_m2`` because it
+            lies in gaps between metal bodies that count as contact (module docstring); ``None``
+            when that is not known.
         mold_areas_m2: ``voxel_area_m2`` split by the material ID of the mold cell, for the
             mold materials the region touches.
     """
@@ -876,6 +890,7 @@ class MetalInterface:
     surface_area_m2: float | None
     surface_tolerance_m2: float
     mold_areas_m2: tuple[tuple[int, float], ...]
+    contact_gap_area_m2: float | None = None
 
     @property
     def area_ratio(self) -> float | None:
@@ -892,6 +907,7 @@ class MetalInterface:
             "voxel_area_m2": self.voxel_area_m2,
             "surface_area_m2": self.surface_area_m2,
             "surface_tolerance_m2": self.surface_tolerance_m2,
+            "contact_gap_area_m2": self.contact_gap_area_m2,
             "area_ratio": self.area_ratio,
             "mold_areas_m2": [
                 {"material_id": number, "area_m2": area} for number, area in self.mold_areas_m2
@@ -1468,6 +1484,7 @@ def generate_material_domain(
     deflection_m = max(
         (recorded_deflection_m(given[index].surface_mesh) for index in metal), default=0.0
     )
+    gap_m = max((contact_gap_m(given[index].surface_mesh) for index in metal), default=0.0)
     surface_known = all(fill.oriented for fill in metal.values())
     # The metal regions that can have a staircase.
     stepped = {
@@ -1603,6 +1620,7 @@ def generate_material_domain(
             grid.layout([int(a) - 1 for a in metal_low], around_metal.shape),
             surface,
             deflection_m,
+            gap_m,
         )
         attribution = _without_faces(attribution, (*open_faces, *cut_faces))
     interfaces = _metal_interfaces(domain, attribution, border)
@@ -2636,13 +2654,16 @@ def _attribute_metal(
     layout: GridLayout,
     surface: SurfaceMesh,
     deflection_m: float,
+    gap_m: float,
 ) -> SurfaceAttribution:
     """The surface of the metal split among the metal IDs."""
     metal = np.zeros(MAX_MATERIAL_ID + 1, dtype=np.uint8)
     metal[list(table.metal_ids)] = table.metal_ids
     labels = metal[ids]
     grid = VoxelGrid.from_layout(layout, labels != 0)
-    return attribute_surface(grid, labels, surface, deflection_m=deflection_m)
+    return attribute_surface(
+        grid, labels, surface, deflection_m=deflection_m, contact_gap_m=gap_m, closed_gaps_only=True
+    )
 
 
 def _metal_interfaces(
@@ -2652,7 +2673,10 @@ def _metal_interfaces(
     result = []
     for number in domain.table.metal_ids:
         areas = [(mold, domain.face_area_m2(number, mold)) for mold in domain.table.mold_ids]
-        surface = None if attribution is None else attribution.area_by_label_m2.get(number, 0.0)
+        surface = in_gaps = None
+        if attribution is not None:
+            surface = attribution.area_by_label_m2.get(number, 0.0)
+            in_gaps = attribution.contact_gap_area_by_label_m2.get(number, 0.0)
         result.append(
             MetalInterface(
                 material_id=number,
@@ -2661,6 +2685,7 @@ def _metal_interfaces(
                 surface_area_m2=surface,
                 surface_tolerance_m2=border.tolerance_m2(number),
                 mold_areas_m2=tuple((mold, area) for mold, area in areas if area > 0.0),
+                contact_gap_area_m2=in_gaps,
             )
         )
     return tuple(result)

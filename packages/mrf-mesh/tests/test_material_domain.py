@@ -11,6 +11,7 @@ import math
 import tracemalloc
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
@@ -47,6 +48,7 @@ from mrfoundry.mesh import (
 )
 from mrfoundry.mesh.fill_check import THIN_SECTION_QUANTITY, UNRESOLVED_SURFACE_QUANTITY
 from mrfoundry.mesh.generate import PEAK_BYTES_PER_CELL
+from mrfoundry.project import ProvenanceStep
 
 CASTING = MaterialCategory.CASTING
 RISER = MaterialCategory.RISER
@@ -804,6 +806,167 @@ def test_a_gap_the_grid_closes_makes_the_ratio_smaller_than_one() -> None:
     for warning in warnings:
         assert "too small" in warning.message
         assert "too large" not in warning.message
+
+
+def _imported(mesh: SurfaceMesh, deflection_m: float | None) -> SurfaceMesh:
+    """The mesh as a STEP import with this deflection, or as a file that records none."""
+    if deflection_m is None:
+        return mesh
+    step = ProvenanceStep(
+        name="import",
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        parameters={"reader_linear_deflection_m": deflection_m},
+    )
+    return mesh.with_import("mm", step)
+
+
+NECK_M, PLATE_M, NECK_HEIGHT_M, NECK_SIDES = 0.035, 0.06, 0.04, 32
+NECK_SAGITTA_M = NECK_M * (1.0 - math.cos(math.pi / NECK_SIDES))
+"""How far a facet of the neck or of its hole is from the cylinder at most: the deflection."""
+SLIT_AREA_M2 = 2 * NECK_SIDES * math.sin(math.pi / NECK_SIDES) * NECK_M * NECK_HEIGHT_M
+"""Surface in the slits. Every facet of one body crosses two of the other at its quarter points: it
+lies inside the other body in its middle or beside a slit at its ends, or the other way round. So
+half of both walls is in the slits, which is the area of one wall."""
+
+
+def _neck_in_its_hole() -> tuple[SurfaceMesh, SurfaceMesh]:
+    """A round plate with a hole and the neck in it, whose facets are turned by half a facet."""
+    plate = trimesh.creation.annulus(NECK_M, PLATE_M, NECK_HEIGHT_M, sections=NECK_SIDES)
+    neck = trimesh.creation.cylinder(NECK_M, NECK_HEIGHT_M, sections=NECK_SIDES)
+    neck.apply_transform(
+        trimesh.transformations.rotation_matrix(math.pi / NECK_SIDES, (0, 0, 1))  # type: ignore[no-untyped-call]
+    )
+    return (
+        SurfaceMesh.from_arrays(plate.vertices, plate.faces),
+        SurfaceMesh.from_arrays(neck.vertices, neck.faces),
+    )
+
+
+def _both_in_one(first: SurfaceMesh, second: SurfaceMesh) -> SurfaceMesh:
+    return SurfaceMesh.from_arrays(
+        np.concatenate([first.vertices_m, second.vertices_m]),
+        np.concatenate([first.faces, second.faces + len(first.vertices_m)]),
+        merge_vertices=False,
+    )
+
+
+@pytest.mark.parametrize("one_body", [True, False])
+def test_slits_of_a_step_import_do_not_count_as_metal_surface(one_body: bool) -> None:
+    # Issue #3046: a neck in its hole, as two solids of one body and as two bodies.
+    plate, neck = _neck_in_its_hole()
+    lattice = _lattice(0.002)
+    disk = trimesh.creation.cylinder(PLATE_M, NECK_HEIGHT_M, sections=NECK_SIDES)
+    fused = _domain(
+        _body("casting", CASTING, SurfaceMesh.from_arrays(disk.vertices, disk.faces)),
+        lattice=lattice,
+    )
+
+    def run(deflection_m: float | None) -> GeneratedMaterialDomain:
+        if one_body:
+            mesh = _imported(_both_in_one(plate, neck), deflection_m)
+            return _domain(_body("casting", CASTING, mesh), lattice=lattice)
+        # Only one of the bodies has to know the error of its facets.
+        return _domain(
+            _body("casting", CASTING, _imported(plate, deflection_m)),
+            _body("riser", RISER, neck),
+            lattice=lattice,
+        )
+
+    voxel, surface = _totals(fused)
+    step_voxel, step_surface = _totals(run(1.01 * NECK_SAGITTA_M))
+    assert step_voxel == pytest.approx(voxel, rel=2e-3)
+    assert step_surface == pytest.approx(surface, rel=5e-3)
+
+    # Without a recorded deflection both sides of the slits count, as before.
+    other_voxel, other_surface = _totals(run(None))
+    assert other_voxel == step_voxel
+    assert other_surface - step_surface == pytest.approx(SLIT_AREA_M2, rel=0.02)
+
+
+def test_the_ratio_of_a_neck_in_its_hole_does_not_name_the_wrong_direction() -> None:
+    mesh = _both_in_one(*_neck_in_its_hole())
+    known = _imported(mesh, 1.01 * NECK_SAGITTA_M)
+    sides = {}
+    for name, given in (("step", known), ("other", mesh)):
+        result = _domain(_body("casting", CASTING, given), lattice=_lattice(0.002))
+        (warning,) = _interface_warnings(result)
+        assert warning.value is not None
+        sides[name] = warning.value
+    assert sides["other"] < 1.0 < sides["step"]
+
+
+def test_the_record_of_the_interface_has_the_area_in_contact_gaps() -> None:
+    mesh = _both_in_one(*_neck_in_its_hole())
+    areas = []
+    for deflection_m in (1.01 * NECK_SAGITTA_M, None):
+        given = _body("casting", CASTING, _imported(mesh, deflection_m))
+        (interface,) = _domain(given, lattice=_lattice(0.002)).interfaces
+        assert interface.to_provenance()["contact_gap_area_m2"] == interface.contact_gap_area_m2
+        areas.append(interface.contact_gap_area_m2)
+    assert areas == pytest.approx([SLIT_AREA_M2, 0.0], rel=0.02)
+
+
+def test_the_area_in_contact_gaps_is_that_of_each_region() -> None:
+    # The plate and the neck lose about the same area at the slits, each on its own side: which
+    # region a point next to both gets is known to about a voxel. The coarse record of a chill does
+    # not matter: the slits are between metal bodies.
+    plate, neck = _neck_in_its_hole()
+    deflection_m = 1.01 * NECK_SAGITTA_M
+    chill = _imported(_box((-5, -5, -7), (5, 5, -5)), deflection_m)
+
+    def areas(first_m: float | None, second_m: float | None) -> list[float | None]:
+        result = _domain(
+            _body("casting", CASTING, _imported(plate, first_m)),
+            _body("riser", RISER, _imported(neck, second_m)),
+            _body("chill", CHILL, chill, CHILL_METAL),
+            lattice=_lattice(0.002),
+        )
+        return [interface.contact_gap_area_m2 for interface in result.interfaces]
+
+    for given in ((deflection_m, None), (None, deflection_m)):
+        casting, riser = areas(*given)
+        assert casting is not None
+        assert riser is not None
+        assert casting + riser == pytest.approx(SLIT_AREA_M2, rel=0.02)
+        assert min(casting, riser) > 0.3 * SLIT_AREA_M2
+    assert areas(None, None) == [0.0, 0.0]
+
+
+def test_the_area_in_contact_gaps_is_unknown_with_the_surface() -> None:
+    box = _box((0, 0, 0), (4, 4, 4))
+    faces = box.faces.copy()
+    faces[0] = faces[0][::-1]
+    turned = SurfaceMesh.from_arrays(box.vertices_m, faces)
+    (interface,) = _domain(_body("casting", CASTING, turned)).interfaces
+    assert interface.surface_area_m2 is None
+    assert interface.contact_gap_area_m2 is None
+
+
+@pytest.mark.parametrize(("bottom", "top"), [(10.3, 10.7), (10.4, 11.1)])
+def test_a_narrow_gap_that_the_grid_opens_keeps_its_surface(bottom: float, top: float) -> None:
+    # Two boxes with a gap around the layer of voxel centers at 10.5 cells: the grid has a layer of
+    # sand there, so the faces on both sides count, and so does the surface. The second gap reaches
+    # into the next layer, which is metal: only the middle of the gap tells for both sides.
+    low = _imported(_box((0, 0, 0), (20, 20, bottom)), 0.9 * H)
+    high = _imported(_box((0, 0, top), (20, 20, 21)), 0.9 * H)
+    result = _domain(_body("casting", CASTING, low), _body("riser", RISER, high))
+    for interface, height in zip(result.interfaces, (bottom, 21 - top), strict=True):
+        assert interface.voxel_area_m2 == pytest.approx((2 * 400 + 80 * 10) * H**2)
+        assert interface.contact_gap_area_m2 == 0.0
+        assert interface.surface_area_m2 == pytest.approx((2 * 400 + 80 * height) * H**2)
+
+
+def test_a_gap_wider_than_the_deflection_keeps_its_surface() -> None:
+    # As above, a gap of 0.2 cells between flat faces, 144 faces on each side.
+    casting = _box((0, 0, 0), (20, 20, 19.9))
+    riser = _body("riser", RISER, _box((4, 4, 20.1), (16, 16, 30.1)))
+    counted = {}
+    for name, deflection_m in (("wider", 0.15 * H), ("no wider", 0.25 * H)):
+        body = _body("casting", CASTING, _imported(casting, deflection_m))
+        counted[name] = _totals(_domain(body, riser))[1]
+    # The edge of the contact, 48 cells long, is found to half the distance of two sample points.
+    strip = 48 * H**2 / surface_attribution.SURFACE_SAMPLES_PER_VOXEL_EDGE / 2
+    assert counted["wider"] - counted["no wider"] == pytest.approx(288 * H**2, abs=strip)
 
 
 def _uncertain(result: GeneratedMaterialDomain) -> list[RuleWarning]:

@@ -183,6 +183,10 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
   larger area, so the contact between metal and mold passes too much heat, by at most this factor. Smaller
   voxels do not help against stairs. A factor very close to 1, above or below it, can also come from a
   flat wall that lies between two layers of voxels; it matters little, and there smaller voxels do help.
+- When bodies of an STL file touch on a round face, a riser neck in its hole for example, the factor in
+  that warning is too small and can even be below 1: the thin slits between the facets of the two bodies
+  count as surface. Do not correct the heat transfer coefficient by such a factor. Join the bodies in CAD,
+  or use a STEP file, where slits as thin as the error of the facets are left out.
 - How much the time changes depends on what limits the heat flow, the sand or the contact. In an example
   with made-up materials and a factor of 1.2 it was 2 % with a high heat transfer coefficient and 9 % with
   one ten times lower. To see it for your casting, copy the profile, divide the heat transfer coefficient

@@ -230,5 +230,5 @@ The comparison is not in the results file, because it follows from the times the
 - Half a casting in a box with sand on all sides gives a time that is too short, because the cut face gives off heat to that sand: 28 % for a bar of 80 x 40 x 40 mm cut across its length, 40 to 50 % for a cube, little for a long bar. The program cannot tell that a model is a half, so it warns only when `outer.sides` has a `SymmetryPlane` for a side with sand. Give half a casting as described in "Half a casting".
 - A `SymmetryPlane` on a side with sand is right only when the mold holds the mirror image of the casting at the same distance on the other side of the plane.
 - Insulating and exothermic covers of an open riser are not modeled, and neither is radiation.
-- The staircase area ratio is reported but not corrected.
+- The staircase area ratio is reported but not corrected. Slits between metal bodies that touch on a curved face are left out of the surface it uses where the grid closes them and they are no wider than the error that a STEP import recorded for its facets; `contact_gap_area_m2` of the interface says how much was left out. An STL file records no such error, so the ratio is too small when bodies of STL files touch on a curved face.
 - The results stay in memory; nothing is stored in the project.

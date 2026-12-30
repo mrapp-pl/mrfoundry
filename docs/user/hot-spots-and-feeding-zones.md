@@ -585,6 +585,12 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   nearest body with a zone that has none; between other bodies the gap must be below two voxel
   edges. For a gap that the voxel grid keeps open, the zones named are those at
   the gap; the riser can be on another zone of the same part.
+
+  In a STEP model a gap no wider than the error of its facets counts as contact in the modulus. Where
+  one of the four warnings names such a gap, the app adds: "Where a gap is at most N mm wide, the
+  error of the facets of this model, the modulus takes it for contact: its surface does not count as
+  cooling surface, but no metal flows across it." If the gap is real, the modulus is too large. A
+  warning of its own gives the other value when that surface is more than 1 % of the whole.
 - **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
   be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
   radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone

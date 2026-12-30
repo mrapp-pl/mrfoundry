@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -35,6 +36,7 @@ from mrfoundry.mesh.near_bodies import (
 )
 from mrfoundry.mesh.surface_distance import nearest_triangle
 from mrfoundry.native import TriangleBvh
+from mrfoundry.project import ProvenanceStep
 
 H = 0.01
 
@@ -559,6 +561,55 @@ def test_the_listed_pairs_can_be_read_from_the_message() -> None:
         diagonal_mm="3",
     )
     assert near_bodies_warning((), (0.001, 0.001, 0.001)) is None
+
+
+@pytest.mark.parametrize("voxel_faces", [0, 5])
+def test_a_gap_that_counts_as_contact_says_what_that_means(voxel_faces: int) -> None:
+    """Of two pairs only the narrower one, 0.2 mm, is within the 0.26 mm of the facets."""
+    pairs = tuple(
+        NearBodies((0, body), voxel_faces, (0.0, 0.0, 0.0), gap_m)
+        for body, gap_m in ((1, 5e-4), (2, 2e-4))
+    )
+    warning = near_bodies_warning(pairs, (H, H, H), contact_gap_m=2.6e-4)
+    assert warning is not None
+    assert (
+        "; where a gap is at most 0.26 mm wide, the error of the facets of this model, the modulus "
+        "takes it for contact: its surface does not count as cooling surface, but no metal flows "
+        "across it; "
+    ) in warning.message
+    read = read_near_bodies_message(warning.message)
+    assert read is not None
+    assert read.contact_mm == "0.26"
+    # The given gap can be 1 % wider than the true one.
+    true_gap = near_bodies_warning(pairs, (H, H, H), contact_gap_m=1.985e-4)
+    assert true_gap is not None
+    assert "takes it for contact" in true_gap.message
+    for width_m in (0.0, 1.9e-4):  # an STL file, and facets finer than both gaps
+        plain = near_bodies_warning(pairs, (H, H, H), contact_gap_m=width_m)
+        assert plain is not None
+        assert "contact" not in plain.message
+        read = read_near_bodies_message(plain.message)
+        assert read is not None
+        assert read.contact_mm is None
+
+
+def test_the_grid_gives_the_recorded_error_of_the_facets_to_the_warning() -> None:
+    """Two cubes of 20 mm, 0.2 mm apart, read from a STEP file with facets that are 0.26 mm off."""
+    low, high = (trimesh.creation.box((0.02,) * 3) for _ in range(2))
+    high.apply_translation((0.0, 0.0, 0.0202))
+    mesh = _mesh(low, high)
+    step = ProvenanceStep(
+        name="import",
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        parameters={"reader_linear_deflection_m": 2.6e-4},
+    )
+    for model, noted in ((mesh, False), (mesh.with_import("mm", step), True)):
+        (warning,) = (
+            warning
+            for warning in generate_voxel_grid(model, spacing_m=0.001).warnings
+            if warning.quantity == NEAR_BODIES_QUANTITY
+        )
+        assert ("where a gap is at most 0.26 mm wide" in warning.message) is noted
     assert read_near_bodies_message("another message") is None
 
 
