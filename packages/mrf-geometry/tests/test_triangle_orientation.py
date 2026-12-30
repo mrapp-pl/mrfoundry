@@ -13,8 +13,12 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh
 from mrfoundry.geometry.model_readers import StlReader, SurfaceMeshReadResult
-from mrfoundry.geometry.shells import ShellRole, find_shells
-from mrfoundry.geometry.triangle_orientation import RELATED_SHELL_MAJORITY, orient_triangles
+from mrfoundry.geometry.shells import ParitySurface, ShellRole, find_shells
+from mrfoundry.geometry.triangle_orientation import (
+    RELATED_SHELL_MAJORITY,
+    orient_triangles,
+    shell_sides,
+)
 
 Part = trimesh.Trimesh
 
@@ -531,3 +535,53 @@ def test_the_stl_import_turns_triangles_of_bodies_that_share_an_edge(
     assert [w.code for w in result.warnings[1:]] == [w.code for w in expected.warnings]
     roles = [shell.role for shell in find_shells(result.mesh).shells]
     assert roles == [shell.role for shell in find_shells(expected.mesh).shells]
+
+
+@pytest.mark.parametrize("parts", [(BLOCK, SUNK_RISER), (BLOCK, VOID), (BLOCK, SAME_FOOTPRINT)])
+def test_the_inside_of_every_shell_is_known_whichever_way_its_triangles_face(
+    parts: tuple[Part, ...],
+) -> None:
+    clean = _joined(*parts, merge=False)
+    listed = np.concatenate([np.full(len(p.faces), np.sign(p.volume)) for p in parts])
+    rows = np.random.default_rng(2660).choice(len(clean.faces), 9, replace=False)
+    sides = shell_sides(_flipped(clean, rows))
+    assert sides is not None
+    listed[rows] *= -1
+    np.testing.assert_array_equal(sides.outward, listed)
+    of_part = np.repeat(np.arange(len(parts)), [len(p.faces) for p in parts])
+    assert len(set(zip(of_part.tolist(), sides.face_shell.tolist(), strict=True))) == len(parts)
+
+
+def test_bodies_that_share_edges_have_sides_or_none() -> None:
+    # The rest of the surface tells these two apart at the shared edge.
+    sides = shell_sides(_joined(BLOCK, SHARED_EDGE))
+    assert sides is not None
+    np.testing.assert_array_equal(sides.outward, 1)
+    assert len(np.unique(sides.face_shell)) == 2
+
+
+def test_an_open_or_empty_shell_has_no_sides() -> None:
+    mesh = _joined(BLOCK)
+    assert shell_sides(SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[:-1])) is None
+    # A triangle twice, once for each side, encloses nothing.
+    corners = np.array([[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]])
+    assert shell_sides(SurfaceMesh.from_arrays(corners, np.array([[0, 1, 2], [0, 2, 1]]))) is None
+
+
+def test_the_parity_rule_tells_the_side_of_the_inside() -> None:
+    mesh = _joined(BLOCK, SUNK_RISER)
+    sides = shell_sides(mesh)
+    assert sides is not None
+    centers = mesh.triangles_m.mean(axis=1)
+    index = np.arange(len(centers))
+    parity = ParitySurface(mesh)
+    found = parity.has_inside_behind(centers, index, sides.outward)
+    # The sides of the riser inside the block have the empty overlap behind them.
+    sunk = (index >= 12) & (centers[:, 2] < 0.04) & (centers[:, 2] > 0.0)
+    assert not found[sunk].any()
+    assert found[:12][np.abs(centers[:12, 0] - 0.06) > 0.05].all()
+    np.testing.assert_array_equal(
+        parity.has_inside_behind(centers, index, -sides.outward), parity(centers, index) & ~found
+    )
+    none = np.zeros((0, 3))
+    assert len(parity.has_inside_behind(none, np.zeros(0, dtype=np.int64), sides.outward)) == 0

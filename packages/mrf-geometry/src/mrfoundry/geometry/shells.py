@@ -741,6 +741,37 @@ class ParitySurface:
         _require_finite(points, "points")
         if len(points) == 0:
             return np.zeros(0, dtype=bool)
+        front, back = self._sides(points, face_index)
+        separates: NDArray[np.bool_] = front != back
+        return separates
+
+    def has_inside_behind(
+        self,
+        points_m: NDArray[np.float64],
+        face_index: NDArray[np.int64],
+        outward: NDArray[np.int8],
+    ) -> NDArray[np.bool_]:
+        """Whether the inside lies on one side of each point only, and on the one given.
+
+        Args:
+            points_m: Points on the surface, shape ``(n, 3)``.
+            face_index: The triangle of each point.
+            outward: For every triangle, 1 where the inside is expected behind its normal and -1
+                where it is expected in front of it.
+        """
+        points = np.asarray(points_m, dtype=np.float64)
+        _require_finite(points, "points")
+        if len(points) == 0:
+            return np.zeros(0, dtype=bool)
+        front, back = self._sides(points, face_index)
+        behind = outward[face_index] > 0
+        expected: NDArray[np.bool_] = (front != back) & (back == behind)
+        return expected
+
+    def _sides(
+        self, points: NDArray[np.float64], face_index: NDArray[np.int64]
+    ) -> tuple[NDArray[np.bool_], NDArray[np.bool_]]:
+        """Whether the inside lies just in front of the triangle of each point, and just behind."""
         diagonal = self._mesh.diagonal_m
         corners = self._geometry.triangles[face_index]
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
@@ -748,11 +779,10 @@ class ParitySurface:
         lengths[lengths == 0.0] = 1.0  # a triangle without area carries no point
         off = self._mesh.contact_tolerance_m * normals / lengths[:, None]
         front, back = (
-            _enclosures(points + side, self._geometry, diagonal, keep_columns=True)
+            _enclosures(points + side, self._geometry, diagonal, keep_columns=True) % 2 != 0
             for side in (off, -off)
         )
-        separates: NDArray[np.bool_] = (front - back) % 2 != 0
-        return separates
+        return front, back
 
 
 def on_material_boundary(

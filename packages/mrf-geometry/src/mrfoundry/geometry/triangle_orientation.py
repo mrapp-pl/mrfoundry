@@ -79,7 +79,14 @@ from mrfoundry.geometry.shells import (
 )
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode, SurfaceMesh
 
-__all__ = ["RELATED_SHELL_MAJORITY", "OrientedSurface", "RepairedShell", "orient_triangles"]
+__all__ = [
+    "RELATED_SHELL_MAJORITY",
+    "OrientedSurface",
+    "RepairedShell",
+    "ShellSides",
+    "orient_triangles",
+    "shell_sides",
+]
 
 RELATED_SHELL_MAJORITY: Final = 2.0 / 3.0
 """Smallest share of the area of a shell that must face one way for a repair, when the shell lies
@@ -290,6 +297,56 @@ def _oriented_apart(mesh: SurfaceMesh) -> OrientedSurface:
     turned = np.any(result.mesh.faces != separated.faces, axis=1)
     faces = np.where(turned[:, None], mesh.faces[:, ::-1], mesh.faces)
     return replace(result, mesh=replace(mesh, faces=faces))
+
+
+@dataclass(frozen=True)
+class ShellSides:
+    """The side of every triangle on which its own closed shell lies (:func:`shell_sides`).
+
+    Attributes:
+        face_shell: The shell of every triangle.
+        outward: 1 where the normal of the triangle, as listed, points out of the region that its
+            shell encloses, and -1 where it points into it.
+    """
+
+    face_shell: NDArray[np.int64]
+    outward: NDArray[np.int8]
+
+
+def shell_sides(mesh: SurfaceMesh) -> ShellSides | None:
+    """On which side of every triangle the region lies that its own shell encloses.
+
+    It does not need consistently oriented triangles, since every closed shell has an inside. This
+    does not tell the material: a shell can be a void, and shells can overlap.
+
+    Args:
+        mesh: A closed surface mesh.
+
+    Returns:
+        The sides; ``None`` when an edge does not tell which triangles belong together (bodies
+        that share edges and that :func:`~.mesh_cleanup.separate_by_surface` cannot tell apart), or
+        when a shell has no inside.
+    """
+    faces = mesh.faces
+    starts, ends = faces.reshape(-1), faces[:, [1, 2, 0]].reshape(-1)
+    keys = np.minimum(starts, ends) * len(mesh.vertices_m) + np.maximum(starts, ends)
+    uses = np.argsort(keys, kind="stable")
+    ordered = keys[uses]
+    if len(ordered) % 2 or np.any(ordered[::2] != ordered[1::2]):
+        return None
+    if np.any(ordered[2::2] == ordered[:-2:2]):
+        separated = separate_by_surface(mesh)
+        return None if separated is None else shell_sides(separated)
+    shells = _consistent_shells(len(faces), uses.reshape(-1, 2), starts < ends)
+    if shells is None:
+        return None
+    shell, turned = shells
+    sign = np.where(turned, -1, 1)
+    volumes = np.linalg.det(mesh.triangles_m - mesh.bounds_m.mean(axis=0))
+    total = np.bincount(shell, weights=sign * volumes)
+    if np.any(total == 0.0):
+        return None
+    return ShellSides(shell, (sign * np.sign(total)[shell]).astype(np.int8))
 
 
 def _consistent_shells(

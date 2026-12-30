@@ -46,20 +46,28 @@ was filled from:
   counts alike, whatever its angle up to that limit (issue #1670: the accepted part of the
   ball used to shrink with the angle, to its center at 45 degrees, so that the sections
   next to a sharp edge were hardly counted). It is measured only where the caller gives
-  the threshold and the triangles are consistently oriented (otherwise the material side
-  of a triangle is not known). Two faces meeting at a convex edge are not taken for a
-  section unless their included angle is below :data:`OPPOSITE_FACE_ANGLE_RAD` (a knife
-  edge, which is thin); the 90 degree edges of a box are far from it. An edge of exactly
-  that angle is not thin (issue #1991: the automatic spacing refined a 50 mm wedge with
-  edges of 45 degrees from under 3,000 to almost 5 million cells). The coordinates of a
-  binary STL file are rounded to float32, which tilts each triangle a little, so an edge
-  counts only where its angle is below the limit by more than that rounding can explain:
-  :func:`_normal_error_rad` bounds the tilt of each triangle, and the bounds of the two
-  facing triangles are taken off the limit. For a triangle with a smallest altitude of
-  50 mm and coordinates up to 0.1 m this is about 4e-7 rad (2e-5 degrees); it grows with
-  the largest coordinate and as the triangle gets narrower. Coordinates written with fewer
-  digits than float32 holds (some ASCII STL files) are rounded more than that and can still
-  put an edge of 45 degrees on the thin side.
+  the threshold and the material side of a triangle, or that of its shell, is known. Two
+  faces meeting at a convex edge are not taken for a section unless their included angle is
+  below :data:`OPPOSITE_FACE_ANGLE_RAD` (a knife edge, which is thin); the 90 degree edges of a
+  box are far from it. An edge of exactly that angle is not thin (issue #1991: the automatic
+  spacing refined a 50 mm wedge with edges of 45 degrees from under 3,000 to almost 5 million
+  cells). The coordinates of a binary STL file are rounded to float32, which tilts each triangle a
+  little, so an edge counts only where its angle is below the limit by more than that rounding can
+  explain: :func:`_normal_error_rad` bounds the tilt of each triangle, and the bounds of the two
+  facing triangles are taken off the limit. For a triangle with a smallest altitude of 50 mm and
+  coordinates up to 0.1 m this is about 4e-7 rad (2e-5 degrees); it grows with the largest
+  coordinate and as the triangle gets narrower. Coordinates written with fewer digits than float32
+  holds (some ASCII STL files) are rounded more than that and can still put an edge of 45 degrees
+  on the thin side.
+
+**Unknown orientation.** Where the triangles are not consistently oriented, the directions do not
+tell the material side. Every closed shell has an inside all the same, so the thin-section measure
+is taken inside each shell on its own (:class:`ShellSections`, issue #2660): only points of the same
+shell face each other, and only where the parity rule, which fills the grid, has the inside there.
+It finds a thin fin that is a body of its own or part of one. It does not see a wall between two
+shells, such as the one between an outer surface and a void, and the warning says so. Taking the
+side from the parity rule of the whole model instead invents walls: it leaves the overlap of two
+bodies empty, and what remains beside it can be thin.
 
 The surface is sampled deterministically: points spread over the triangles in proportion to
 their area (systematic sampling of the cumulative area) with barycentric coordinates from
@@ -119,7 +127,7 @@ import itertools
 import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -271,6 +279,9 @@ class FillCheck:
             further refinement. ``None`` otherwise.
         thin_section_skipped: Whether the caller asked for the thin-section measure but it was
             not taken, because the material side of the triangles is not known.
+        thin_section_by_shell: Whether that measure was taken inside each shell on its own
+            (module docstring, "Unknown orientation"), so that walls between two shells are not
+            in it.
     """
 
     voxel_volume_m3: float
@@ -281,6 +292,7 @@ class FillCheck:
     thin_section_fraction: float | None = None
     thin_section_target_m: float | None = None
     thin_section_skipped: bool = False
+    thin_section_by_shell: bool = False
     accepted_gap_fraction: float = 0.0
 
     @property
@@ -337,6 +349,7 @@ class FillCheck:
             "thin_section_m": self.thin_section_m,
             "thin_section_fraction": self.thin_section_fraction,
             "thin_section_target_m": self.thin_section_target_m,
+            "thin_section_by_shell": self.thin_section_by_shell,
             "resolved": self.resolved,
             "sections_resolved": self.sections_resolved,
         }
@@ -349,6 +362,13 @@ measured groups (issue #2702): 0 to 0.037 at walls beside holes, short webs, rib
 0.25 to 0.33 at corners of tetrahedra and wedges with an oblique end. Between two flat faces ``s``
 is the sine of half their opening, so the ridge of a rib with a draft of up to 11.5 degrees on each
 side counts."""
+
+THIN_SECTIONS_NOT_CHECKED: Final = "thin sections were not checked either"
+"""Part of the message of the warning :data:`SURFACE_ORIENTATION_QUANTITY` when the thin-section
+measure was not taken. The desktop app reads it."""
+
+THIN_SECTIONS_BY_SHELL: Final = "thin sections were only checked inside each closed shell"
+"""The same when the measure was taken inside each shell on its own."""
 
 BoundaryTest = Callable[[NDArray[np.float64], NDArray[np.int64]], NDArray[np.bool_]]
 """Which surface points (given with the index of their triangle) lie on the boundary of
@@ -437,6 +457,21 @@ def _normal_error_rad(triangles_m: NDArray[np.float64]) -> NDArray[np.float64]:
     np.divide(rise, doubled, out=sine, where=doubled > rise)
     error: NDArray[np.float64] = np.arcsin(sine)
     return error
+
+
+@dataclass(frozen=True)
+class ShellSections:
+    """What the thin-section measure needs to look inside each closed shell on its own.
+
+    Attributes:
+        inward_normals: Unit normal of every triangle, pointing into its own shell.
+        face_shell: The shell of every triangle.
+        has_inside: Which surface points have the inside of the grid's fill rule on that side.
+    """
+
+    inward_normals: NDArray[np.float64]
+    face_shell: NDArray[np.int64]
+    has_inside: BoundaryTest
 
 
 class _Boundary:
@@ -598,6 +633,7 @@ def _thin_sections(
     stride: int,
     max_queries: int = _MAX_THIN_SECTION_QUERIES,
     material: _Boundary | None = None,
+    shell: NDArray[np.int64] | None = None,
 ) -> _ThinSections:
     """The thin-section measure of the module docstring.
 
@@ -632,6 +668,8 @@ def _thin_sections(
     jumps with the sampling: usually below 3, but up to about 8 on a prism 50 mm deep and
     12.5 mm long (measured in steps of 0.1 degrees from 10 to 44.9 degrees, with a threshold
     20 times the section). So a grid chosen from it has to be measured again.
+
+    With ``shell``, the shell of every sample, only points of the same shell face each other.
     """
     used = np.arange(0, len(points), stride)
     queried = used[:: max(1, math.ceil(len(used) / max_queries))]
@@ -639,7 +677,7 @@ def _thin_sections(
     # when no queried point lies on a thin section with them in, none does without them:
     # the boundary test is needed only when some does.
     thin, thickness = _section_thicknesses(
-        points, inward, normal_error_rad, used, queried, thin_section_m
+        points, inward, normal_error_rad, used, queried, thin_section_m, shell
     )
     if len(thickness):
         on = used[boundary.of(used)]
@@ -648,7 +686,7 @@ def _thin_sections(
             queried = queried[material.of(queried)]
         on_boundary = boundary.of(queried)
         asked_thin, thickness = _section_thicknesses(
-            points, inward, normal_error_rad, on, queried[on_boundary], thin_section_m
+            points, inward, normal_error_rad, on, queried[on_boundary], thin_section_m, shell
         )
         thin = np.zeros(len(queried), dtype=bool)
         thin[np.flatnonzero(on_boundary)[asked_thin]] = True
@@ -665,10 +703,33 @@ def _section_thicknesses(
     facing: NDArray[np.int64],
     asked: NDArray[np.int64],
     thin_section_m: float,
+    shell: NDArray[np.int64] | None = None,
 ) -> tuple[NDArray[np.bool_], NDArray[np.float64]]:
     """Which asked points lie on a section thinner than the threshold, with the given
     points as the facing surface (see :func:`_thin_sections`), and the section thickness
     at each of those."""
+    if shell is not None:
+        flags, section = np.zeros(len(asked), dtype=bool), np.zeros(len(asked))
+        # Sorted by shell once: a model can have hundreds of them. Within a shell the order stays.
+        by_shell = [part[np.argsort(shell[part], kind="stable")] for part in (facing, asked)]
+        rows = np.argsort(shell[asked], kind="stable")
+        for value in np.unique(shell[asked]):
+            of_facing, of_asked = (
+                slice(*np.searchsorted(shell[part], (value, value + 1)).tolist())
+                for part in by_shell
+            )
+            own = rows[of_asked]
+            thin_here, thickness_here = _section_thicknesses(
+                points,
+                inward,
+                normal_error_rad,
+                by_shell[0][of_facing],
+                by_shell[1][of_asked],
+                thin_section_m,
+            )
+            flags[own] = thin_here
+            section[own[thin_here]] = thickness_here
+        return flags, section[flags]
     thickness = np.zeros(len(asked))
     if len(facing) == 0 or len(asked) == 0:
         return np.zeros(len(asked), dtype=bool), thickness[:0]
@@ -874,6 +935,38 @@ class _Samples:
         return cls(points, ordered.position[index], stride)
 
 
+def _measured(
+    samples: _Samples,
+    triangles_m: NDArray[np.float64],
+    inward_normals: NDArray[np.float64] | None,
+    thin_section_m: float,
+    boundary: _Boundary,
+    material: _Boundary,
+    by_shell: ShellSections | None,
+    max_queries: int = _MAX_THIN_SECTION_QUERIES,
+) -> _ThinSections:
+    """:func:`_thin_sections` toward the material, or inside each shell where only ``by_shell``
+    tells a side."""
+    index = samples.index
+    shell: NDArray[np.int64] | None = None
+    if inward_normals is None:
+        if by_shell is None:
+            raise ValueError("inward_normals or by_shell is needed for the thin-section measure")
+        inward_normals, shell = by_shell.inward_normals, by_shell.face_shell[index]
+        boundary = _Boundary(samples.points, index, by_shell.has_inside)
+    return _thin_sections(
+        samples.points,
+        inward_normals[index],
+        _normal_error_rad(triangles_m)[index],
+        boundary,
+        thin_section_m,
+        samples.stride,
+        max_queries,
+        material=material,
+        shell=shell,
+    )
+
+
 def check_fill(
     grid: VoxelGrid,
     triangles_m: NDArray[np.float64],
@@ -886,6 +979,7 @@ def check_fill(
     has_material: BoundaryTest | None = None,
     thin_section_m: float | None = None,
     ordered: OrderedTriangles | None = None,
+    by_shell: ShellSections | None = None,
 ) -> FillCheck:
     """Compare a voxel grid with the closed surface mesh it was filled from.
 
@@ -914,6 +1008,8 @@ def check_fill(
         thin_section_m: Thickness below which a section has fewer voxels across it than
             required; ``None`` to leave the thin-section measure out.
         ordered: The order of ``triangles_m``, when the caller has it; it saves time.
+        by_shell: For the thin-section measure where ``inward_normals`` is ``None``: the inside of
+            each shell. ``None`` leaves the measure out there.
 
     Returns:
         The measures of the module docstring. The order in which the triangles and their
@@ -930,15 +1026,15 @@ def check_fill(
         grid, samples.points, boundary, material, material_known=inward_normals is not None
     ).shares()
     thin: _ThinSections | None = None
-    if thin_section_m is not None and inward_normals is not None:
-        thin = _thin_sections(
-            samples.points,
-            inward_normals[samples.index],
-            _normal_error_rad(triangles_m)[samples.index],
-            boundary,
+    if thin_section_m is not None and (inward_normals is not None or by_shell is not None):
+        thin = _measured(
+            samples,
+            triangles_m,
+            inward_normals,
             thin_section_m,
-            samples.stride,
-            material=material,
+            boundary,
+            material,
+            by_shell,
         )
     return FillCheck(
         voxel_volume_m3=grid.volume_m3 if voxel_volume_m3 is None else voxel_volume_m3,
@@ -948,7 +1044,8 @@ def check_fill(
         thin_section_m=None if thin is None else thin_section_m,
         thin_section_fraction=None if thin is None else thin.share,
         thin_section_target_m=None if thin is None else thin.target_m,
-        thin_section_skipped=thin_section_m is not None and inward_normals is None,
+        thin_section_skipped=thin_section_m is not None and thin is None,
+        thin_section_by_shell=thin is not None and inward_normals is None,
     )
 
 
@@ -1102,6 +1199,7 @@ def locate_fill_check(
     has_material: BoundaryTest | None = None,
     thin_section_m: float | None = None,
     ordered: OrderedTriangles | None = None,
+    by_shell: ShellSections | None = None,
 ) -> LocatedFillCheck:
     """The surface, gap and thin-section measures of :func:`check_fill`, per triangle.
 
@@ -1114,6 +1212,7 @@ def locate_fill_check(
         has_material: As in :func:`check_fill`.
         thin_section_m: As in :func:`check_fill`.
         ordered: As in :func:`check_fill`.
+        by_shell: As in :func:`check_fill`.
 
     Returns:
         The sample counts and flags of each triangle; summed, the shares :func:`check_fill`
@@ -1131,15 +1230,15 @@ def locate_fill_check(
     index = samples.index
     queried: NDArray[np.int64] | None = None
     hits: NDArray[np.int64] | None = None
-    if thin_section_m is not None and inward_normals is not None:
-        thin = _thin_sections(
-            samples.points,
-            inward_normals[index],
-            _normal_error_rad(triangles_m)[index],
-            boundary,
+    if thin_section_m is not None and (inward_normals is not None or by_shell is not None):
+        thin = _measured(
+            samples,
+            triangles_m,
+            inward_normals,
             thin_section_m,
-            samples.stride,
-            material=material,
+            boundary,
+            material,
+            by_shell,
         )
         queried = _per_triangle(index[thin.queried], triangles)
         hits = _per_triangle(index[thin.queried[thin.thin]], triangles)
@@ -1189,7 +1288,7 @@ class SectionShare:
 
 def sections_thinner_than(
     triangles_m: NDArray[np.float64],
-    inward_normals: NDArray[np.float64],
+    inward_normals: NDArray[np.float64] | None,
     thickness_m: float,
     spacing_m: tuple[float, float, float],
     *,
@@ -1198,6 +1297,7 @@ def sections_thinner_than(
     has_material: BoundaryTest | None = None,
     for_warning: bool = False,
     ordered: OrderedTriangles | None = None,
+    by_shell: ShellSections | None = None,
 ) -> SectionShare:
     """The thin-section measure with any threshold, sampled as on a grid of ``spacing_m``.
 
@@ -1209,7 +1309,8 @@ def sections_thinner_than(
 
     Args:
         triangles_m: The triangles of the surface mesh, shape ``(n, 3, 3)``, in meters.
-        inward_normals: Unit normal of every triangle, pointing into the material.
+        inward_normals: Unit normal of every triangle, pointing into the material; ``None`` when
+            that side is not known.
         thickness_m: The threshold; positive.
         spacing_m: Voxel edges that set the sample density (as in :func:`check_fill`).
         on_boundary: Which surface points lie on the boundary of the material; ``None``
@@ -1221,6 +1322,7 @@ def sections_thinner_than(
             :data:`_WARNING_SAMPLES` points (issue #2618). Without it the points are
             those of the fill check, from which the automatic grid is chosen.
         ordered: As in :func:`check_fill`.
+        by_shell: As in :func:`check_fill`; one of it and ``inward_normals`` is needed.
 
     Returns:
         The share and, above the tolerance, the section thickness at the tolerated share.
@@ -1229,15 +1331,15 @@ def sections_thinner_than(
         raise ValueError(f"thickness_m must be positive and finite, got {thickness_m!r}")
     sampled = _Samples.for_warning if for_warning else _Samples.of
     samples = sampled(triangles_m, spacing_m, ordered)
-    thin = _thin_sections(
-        samples.points,
-        inward_normals[samples.index],
-        _normal_error_rad(triangles_m)[samples.index],
-        _Boundary(samples.points, samples.index, on_boundary, between_voids),
+    thin = _measured(
+        samples,
+        triangles_m,
+        inward_normals,
         thickness_m,
-        samples.stride,
+        _Boundary(samples.points, samples.index, on_boundary, between_voids),
+        _Boundary(samples.points, samples.index, has_material),
+        by_shell,
         _WARNING_SAMPLES if for_warning else _MAX_THIN_SECTION_QUERIES,
-        material=_Boundary(samples.points, samples.index, has_material),
     )
     return SectionShare(thickness_m=thickness_m, fraction=thin.share, section_m=thin.target_m)
 
@@ -1253,12 +1355,19 @@ def fill_check_warnings(check: FillCheck, *, finer_possible: bool = True) -> lis
     prefix = "part of the solid is not resolved by the voxel grid"
     if check.mesh_volume_m3 is None:
         # Only where the caller asked for the measure: a given thinnest wall leaves it out.
-        thin_text = (
-            "thin sections were not checked either, so thin parts can be missing from the grid "
-            "and an estimated thinnest wall can be too large; "
-            if check.thin_section_skipped
-            else ""
-        )
+        thin_text = ""
+        if check.thin_section_skipped:
+            thin_text = (
+                f"{THIN_SECTIONS_NOT_CHECKED}, so thin parts can be missing from the grid "
+                "and an estimated thinnest wall can be too large; "
+            )
+        elif check.thin_section_by_shell:
+            thin_text = (
+                f"{THIN_SECTIONS_BY_SHELL}: a thin wall between an outer surface and a void, or "
+                "between two bodies, was not looked for, nor were small narrow places, so such "
+                "parts can be missing from the grid and an estimated thinnest wall can be too "
+                "large; "
+            )
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,

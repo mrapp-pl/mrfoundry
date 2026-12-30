@@ -12,11 +12,14 @@ from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.fill_check import (
     FINER_INPUT_ADVICE,
     SURFACE_ORIENTATION_QUANTITY,
+    THIN_SECTIONS_BY_SHELL,
+    THIN_SECTIONS_NOT_CHECKED,
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
     UNRESOLVED_SURFACE_TOLERANCE,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.generate import locate_grid_quality
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
 from mrfoundry.mesh.voxel_grid import GENERATOR_VERSION
 
@@ -262,30 +265,103 @@ def test_a_closed_gap_is_reported_whatever_the_orientation() -> None:
         assert "give a finer voxel spacing" in warning.message
 
 
-def test_the_warning_says_that_thin_sections_were_not_checked() -> None:
-    # Two touching 50 mm blocks with a 3 mm fin, rotated: the grid settles without the fin.
-    mesh = _boxes(
-        [
-            ((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)),
-            ((0.05, 0.005, 0.005), (0.1, 0.055, 0.055)),
-            ((0.005, 0.0235, 0.05), (0.045, 0.0265, 0.06)),
-        ],
-        6,
-    )
+def _oblique(mesh: SurfaceMesh) -> SurfaceMesh:
     rotation = Rotation.from_euler("xyz", [17.0, 31.0, 43.0], degrees=True).as_matrix()
-    rotated = SurfaceMesh.from_arrays(mesh.vertices_m @ rotation.T, mesh.faces)
-    estimated = generate_voxel_grid(rotated)
-    assert estimated.thinnest_wall_m is not None
-    assert estimated.thinnest_wall_m > 0.04
-    (warning,) = estimated.warnings
+    return SurfaceMesh.from_arrays(mesh.vertices_m @ rotation.T, mesh.faces)
+
+
+# Two touching 50 mm blocks with a 3 mm fin.
+_FIN_ON_BLOCKS: list[_Box] = [
+    ((0.0, 0.0, 0.0), (0.05, 0.05, 0.05)),
+    ((0.05, 0.005, 0.005), (0.1, 0.055, 0.055)),
+    ((0.005, 0.0235, 0.05), (0.045, 0.0265, 0.06)),
+]
+
+
+def test_a_thin_fin_is_found_inside_its_own_shell() -> None:
+    """Up to grid version 27 the grid settled at 7.7 mm without the fin (issue #2660)."""
+    found = generate_voxel_grid(_oblique(_boxes(_FIN_ON_BLOCKS, 6)))
+    clean = generate_voxel_grid(_oblique(_boxes(_FIN_ON_BLOCKS, 0)))
+    assert clean.thinnest_wall_m is not None
+    assert found.thinnest_wall_m == pytest.approx(clean.thinnest_wall_m, rel=0.1)
+    assert found.grid.max_spacing_m == pytest.approx(clean.grid.max_spacing_m, rel=0.1)
+    assert found.fill_check is not None
+    assert found.fill_check.thin_section_by_shell
+    assert found.fill_check.to_provenance()["thin_section_by_shell"] is True
+    assert clean.fill_check is not None
+    assert not clean.fill_check.thin_section_by_shell
+    assert int(GENERATOR_VERSION) >= 28
+
+
+def test_the_warning_says_which_thin_sections_were_not_checked() -> None:
+    rotated = _oblique(_boxes(_FIN_ON_BLOCKS, 6))
+    (warning,) = generate_voxel_grid(rotated).warnings
     assert warning.quantity == SURFACE_ORIENTATION_QUANTITY
-    assert "thin sections were not checked either" in warning.message
-    assert "thin parts can be missing from the grid" in warning.message
+    assert THIN_SECTIONS_BY_SHELL in warning.message
+    assert "a thin wall between an outer surface and a void, or between two" in warning.message
+    assert "can be missing from the grid" in warning.message
     assert "an estimated thinnest wall can be too large" in warning.message
     # A given thinnest wall leaves the check out on any model.
     given = generate_voxel_grid(rotated, thinnest_wall_m=0.02)
     (warning,) = (w for w in given.warnings if w.quantity == SURFACE_ORIENTATION_QUANTITY)
     assert "thin" not in warning.message
+
+
+def test_without_known_shells_the_warning_says_that_nothing_was_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("mrfoundry.mesh.generate.shell_sides", lambda _mesh: None)
+    generated = generate_voxel_grid(_oblique(_boxes(_FIN_ON_BLOCKS, 6)))
+    assert generated.fill_check is not None
+    assert generated.fill_check.thin_section_skipped
+    (warning,) = generated.warnings
+    assert THIN_SECTIONS_NOT_CHECKED in warning.message
+    assert THIN_SECTIONS_BY_SHELL not in warning.message
+
+
+_PLATE: _Box = ((0.0, 0.0, 0.0), (0.12, 0.08, 0.03))
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [
+        # The parity rule leaves 1 mm of the plate beside the overlap; no body is that thin.
+        [_PLATE, ((0.001, 0.02, 0.02), (0.05, 0.06, 0.11))],
+        [_PLATE, ((0.02, 0.02, 0.0295), (0.07, 0.06, 0.11))],
+        # A flat void: thin, but not metal.
+        [((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.03, 0.03, 0.049), (0.07, 0.07, 0.051))],
+    ],
+    ids=["riser_near_an_edge", "shallow_overlap", "flat_void"],
+)
+def test_no_thin_section_is_invented(bounds: list[_Box]) -> None:
+    generated = generate_voxel_grid(_oblique(_boxes(bounds, 6)), 2.5e-3)
+    fill = generated.fill_check
+    assert fill is not None
+    assert fill.thin_section_by_shell
+    assert fill.thin_section_fraction == 0.0
+
+
+def test_the_shells_do_not_depend_on_the_order_of_the_triangles() -> None:
+    mesh = _oblique(_boxes(_FIN_ON_BLOCKS, 6))
+    order = np.random.default_rng(2660).permutation(len(mesh.faces))
+    shuffled = SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[order])
+    first, second = generate_voxel_grid(mesh), generate_voxel_grid(shuffled)
+    assert first.grid.shape == second.grid.shape
+    assert first.thinnest_wall_m == second.thinnest_wall_m
+
+
+def test_the_located_check_has_the_same_thin_sections() -> None:
+    mesh = _oblique(_boxes(_FIN_ON_BLOCKS, 6))
+    generated = generate_voxel_grid(mesh, 2.5e-3)
+    assert generated.fill_check is not None
+    located = locate_grid_quality(mesh, generated)
+    assert located.thin_section_samples is not None
+    assert located.thin_section_hits is not None
+    share = located.thin_section_hits.sum() / located.thin_section_samples.sum()
+    assert share == pytest.approx(generated.fill_check.thin_section_fraction)
+    # Only the fin, the last 12 triangles, is thin.
+    assert located.thin_section_hits[:24].sum() == 0
+    assert located.thin_section_hits[24:].sum() > 0
 
 
 def test_the_generator_version_tells_these_grids_from_older_ones() -> None:

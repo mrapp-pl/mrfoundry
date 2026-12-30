@@ -123,6 +123,7 @@ from mrfoundry.geometry.surface_mesh import ImportWarning
 from mrfoundry.mesh.fill_check import (
     SURFACE_ORIENTATION_QUANTITY,
     THIN_SECTION_QUANTITY,
+    THIN_SECTIONS_BY_SHELL,
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
@@ -1382,6 +1383,19 @@ class FieldPanel(QDockWidget):
                 "The thinnest-wall estimate is unreliable: it did not settle when the voxel "
                 "grid was refined. Give the thinnest wall thickness or the voxel spacing "
                 "explicitly."
+            )
+        if (
+            warning.quantity == SURFACE_ORIENTATION_QUANTITY
+            and THIN_SECTIONS_BY_SHELL in warning.message
+        ):
+            return self.tr(
+                "The voxel volume was not checked against the model: the triangles of the surface "
+                "mesh are not consistently oriented, so the volume of the model is not known. "
+                "Where bodies overlap, the voxel grid is empty, whatever its spacing. Thin "
+                "sections were only checked inside each closed shell: a thin wall between an outer "
+                "surface and a void, or between two bodies, was not looked for, nor were small "
+                "narrow places. Such parts can be missing from the grid, and an estimated thinnest "
+                "wall can be too large. Repair the orientation in CAD."
             )
         if (
             warning.quantity == SURFACE_ORIENTATION_QUANTITY
