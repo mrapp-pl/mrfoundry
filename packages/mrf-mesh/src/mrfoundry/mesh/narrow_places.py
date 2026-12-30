@@ -72,8 +72,6 @@ from typing import Final
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.sparse import coo_array
-from scipy.sparse.csgraph import connected_components
 
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -454,6 +452,10 @@ def _on_straight_edges(
 
     An odd number has the middle of the whole edge: a square pin is narrow only there.
     """
+    # Loaded here: the app imports this module at its start, and must not load SciPy for it.
+    from scipy.sparse import coo_array
+    from scipy.sparse.csgraph import connected_components
+
     count = len(edge)
     length = np.linalg.norm(way, axis=1)
     unit = way / length[:, None]
