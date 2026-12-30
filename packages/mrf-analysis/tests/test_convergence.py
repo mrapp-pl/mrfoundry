@@ -31,6 +31,7 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import Alignment, PlanePlacement, ReferencePlane
 from mrfoundry.mesh.alignment import Axis
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.volume_attribution import VolumeMethod
 
 SIZE_M = 0.1
 WALL_M = 0.02
@@ -354,6 +355,18 @@ def test_a_radius_with_a_wide_bound_is_not_counted_as_exact(
         assert rtol <= 1e-6
 
 
+@pytest.mark.parametrize("offset_m", [10.0, 30.0, 100.0])
+def test_rounding_far_from_the_origin_is_not_a_failed_convergence(offset_m: float) -> None:
+    turn, _ = np.linalg.qr(np.array([[1.0, 0.2, 0.1], [-0.3, 1.0, 0.2], [0.1, -0.2, 1.0]]))
+    turn *= np.sign(np.linalg.det(turn))
+    box = t0.plate(0.03, 0.05, 0.07).mesh
+    far = SurfaceMesh.from_arrays(box.vertices_m @ turn.T + offset_m, box.faces)
+    for spacing_m in (0.004, 0.005, 0.0067):
+        study = convergence_study(far, spacing_m, reference_volume_m3=box.volume_m3)
+        assert study.volume_method is VolumeMethod.CUT_CELL_FRACTIONS
+        assert study.volume.error_decreased is True
+
+
 def test_the_volume_is_counted_where_the_fractions_are_not_known() -> None:
     # Two overlapping cylinders whose surfaces pass through the same voxels (issue #1070).
     first = trimesh.creation.cylinder(radius=0.02, height=0.08, sections=32)
@@ -368,6 +381,7 @@ def test_the_volume_is_counted_where_the_fractions_are_not_known() -> None:
     assert study.volume.fine == study.fine.grid.volume_m3
     assert VOLUME_COUNTED_QUANTITY in [w.quantity for w in study.comparison_warnings]
     assert study.to_provenance()["warnings"]
+    assert study.to_provenance()["volume_method"] == "voxel_count"
     # Not a warning for a caller that asked for the count.
     asked = convergence_study(crossed, 0.004, volume_fractions=False)
     assert VOLUME_COUNTED_QUANTITY not in [w.quantity for w in asked.warnings]
