@@ -7,6 +7,7 @@ For bodies that the grid keeps apart, the panel advises a voxel diagonal smaller
 only thing that removes the error of the distances (#3252).
 """
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -275,14 +276,14 @@ def test_the_advice_for_bodies_kept_apart_removes_the_error_of_the_distances(
     language: str, spacing_mm: float
 ) -> None:
     """Both spacings are smaller than the gap already, so a spacing below it is no advice."""
-    import re
-
     from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.field_panel import FieldPanel
     from mrfoundry.workflow import analyze_casting_model
 
     mesh = _two_boxes(6.0)
+    point = "," if language == "pl" else "."
     panel = FieldPanel()
+    panel.decimal_point = lambda: point
 
     def notice(spacing_m: float) -> str:
         shown = ShownAnalysis.from_model_analysis(analyze_casting_model(mesh, spacing_m))
@@ -294,11 +295,11 @@ def test_the_advice_for_bodies_kept_apart_removes_the_error_of_the_distances(
     before = notice(spacing_mm / 1000.0)
     assert _TOO_LARGE[language] in before
     assert _FINER[language] not in before
-    assert before.endswith(f" {_DIAGONAL[language].format(spacing='3.41')}")
-    advised = re.search(r"([0-9.]+) mm: [^:]*$", before)
+    assert before.endswith(f" {_DIAGONAL[language].format(spacing=f'3{point}41')}")
+    advised = re.search(r"([0-9.,]+) mm: [^:]*$", before)
     assert advised is not None
 
-    after = notice(float(advised[1]) / 1000.0)
+    after = notice(float(advised[1].replace(point, ".")) / 1000.0)
     assert "6 mm" in after  # the bodies are still near ones, kept apart
     assert _TOO_LARGE[language] not in after
     assert _DIAGONAL[language].split("{")[0] not in after
