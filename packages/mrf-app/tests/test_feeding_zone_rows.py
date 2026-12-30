@@ -1,23 +1,34 @@
 """Display rows of the feeding-zone table (mrfoundry.app.feeding_zone_rows)."""
 
+from types import SimpleNamespace
+from typing import cast
+
 import pytest
 
-from mrfoundry.analysis.hot_spot_convergence import NeckComparison
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
 from mrfoundry.analysis.hot_spots import ZoneConnection
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     MISSING_ASCII,
     POSITION_SEPARATOR,
     ZoneRow,
+    convergence_warnings,
     length_mm_text,
     neck_comparison_rows,
     neck_rows,
     position_mm_texts,
+    warning_count_at_h,
     without_repeated_wall,
     zone_row,
     zone_rows,
 )
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZone
 
@@ -317,3 +328,66 @@ def test_wall_counts_are_compared_as_they_read(
 def test_wall_counts_without_a_requirement_are_compared_as_they_read() -> None:
     stored = [_wall_warning(2.0, None), _wall_warning(2.0)]
     assert without_repeated_wall(stored, [_wall_warning(2.0000000949949026, None)]) == stored[1:]
+
+
+_RESOLVED = {HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED, NARROW_PLACE_QUANTITY: PLACE_RESOLVED}
+
+
+def _estimate_warning(quantity: str, resolved: bool) -> RuleWarning:
+    end = f"so {_RESOLVED[quantity]}" if resolved else "if it is relevant, give its thickness"
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=0.01, message=f"thin; {end}"
+    )
+
+
+def _check(
+    coarse: list[RuleWarning], fine: list[RuleWarning], doubtful: tuple[RuleWarning, ...] = ()
+) -> HotSpotConvergence:
+    result = SimpleNamespace(
+        warnings=(*coarse, *fine),
+        grid_warnings=(tuple(coarse), tuple(fine)),
+        doubtful_warnings=doubtful,
+    )
+    return cast(HotSpotConvergence, result)
+
+
+@pytest.mark.parametrize("quantity", [HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY])
+def test_a_warning_about_the_estimate_alone_is_listed_for_one_grid(quantity: str) -> None:
+    # Issue #3248. The two warnings of a pair are equal, so only their identity tells them apart.
+    resolved, unresolved = (_estimate_warning(quantity, enough) for enough in (True, False))
+    again, still_unresolved = resolved.model_copy(), unresolved.model_copy()
+
+    both = _check([resolved], [again])
+    (listed,) = convergence_warnings(both)
+    assert listed is resolved
+    assert warning_count_at_h(both) == 0
+
+    only_fine = _check([unresolved], [again])
+    assert convergence_warnings(only_fine) == (unresolved, again)
+    assert warning_count_at_h(only_fine) == 1
+
+    neither = _check([unresolved], [still_unresolved])
+    assert convergence_warnings(neither) == (unresolved, still_unresolved)
+    assert warning_count_at_h(neither) == 1
+
+    # Without one at h, nothing else tells it.
+    assert convergence_warnings(_check([], [again])) == (again,)
+
+
+def test_warnings_about_something_else_stay_for_both_grids() -> None:
+    section = _estimate_warning(HIDDEN_SECTION_QUANTITY, True)
+    place = _estimate_warning(NARROW_PLACE_QUANTITY, True)
+    # A section at h does not tell about a place at h/2.
+    assert convergence_warnings(_check([section], [place])) == (section, place)
+    # Another quantity stays on both grids and counts at h, also with the same end of its text.
+    other = section.model_copy(update={"quantity": VOXELS_ACROSS_WALL_QUANTITY})
+    check = _check([section, other], [section.model_copy(), other.model_copy()])
+    assert convergence_warnings(check) == (section, other, other)
+    assert warning_count_at_h(check) == 1
+
+
+def test_a_warning_that_the_result_counts_as_a_doubt_is_listed() -> None:
+    # The message rounds the limit of 4 voxels a little, and the check does not.
+    place = _estimate_warning(NARROW_PLACE_QUANTITY, True)
+    fine = place.model_copy()
+    assert convergence_warnings(_check([place], [fine], (fine,))) == (place, fine)

@@ -870,8 +870,11 @@ grid at h/2 has at least 4 voxels across it. A low pin or rib that is named at h
 for the grid at h (less than half a voxel edge tall) does not count either, when the grid at h can
 search for places of its width. With warnings only about the grid at h the line stays
 `result: converged` and ends with `(the grid at h has N warnings)`: the grid at h/2 resolves that
-part. The warnings about the grid at h/2
-start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
+part. A warning about such a section or place does not count there when the grid at h has enough
+voxels across it, because then only the estimate is concerned. The warnings about the grid at h/2
+start with `at h/2:`, because its zones have numbers of their own. One about such a section or place
+is left out when both grids have enough voxels there and the grid at h has a warning of the same
+kind: it would only repeat that nothing has to be done. When a grid of the check joins
 separate bodies that have a gap between them in the model, a `result note:` line after the result
 says which grid does and that the result is about the joined shape: close the gap or resolve it
 with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. For an

@@ -50,6 +50,7 @@ from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.mesh import CellLimitError, VolumeFallback, generate_voxel_grid
+from mrfoundry.mesh.narrow_places import PLACE_RESOLVED
 from mrfoundry.project import AnalysisWarning, load_project, save_project
 from mrfoundry.report import render_html
 from mrfoundry.workflow import (
@@ -1350,3 +1351,46 @@ def test_grids_that_agree_but_warn_are_not_called_converged(
     )
     assert "warning: at h/2: the zone of hot spot 1 holds 1 maximum with a" in printed.err
     assert "; it may be a separate hot spot that the grid does not resolve: " in printed.err
+
+
+_AT_H = " (the grid at h has "
+
+
+@pytest.mark.parametrize(
+    ("spacing_mm", "at_h", "at_half", "counted"),
+    [("2", True, None, None), ("4", False, True, "2 warnings)"), ("6", False, False, None)],
+    ids=["both grids", "only h/2", "neither grid"],
+)
+def test_a_warning_about_the_estimate_alone_is_not_repeated_for_the_finer_grid(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    spacing_mm: str,
+    at_h: bool,
+    at_half: bool | None,
+    counted: str | None,
+) -> None:
+    # Issue #3248: a block with a slot, so that 10 mm of metal are left below it. The flags say
+    # whether the warning about that place ends with "only the estimate is concerned" (None: it is
+    # not listed), and the last value how the result counts the warnings at h.
+    slotted = [
+        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.01)),
+        ((0.0, 0.0, 0.01), (0.047, 0.06, 0.04)),
+        ((0.053, 0.0, 0.01), (0.1, 0.06, 0.04)),
+    ]
+    project = _project(tmp_path, slotted, "slotted", spacing_mm=spacing_mm)
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    printed = capsys.readouterr()
+    warnings = [line for line in printed.err.splitlines() if line.startswith("warning: ")]
+    assert f"warnings: {len(warnings)}" in printed.out.splitlines()
+    places = [line for line in warnings if "the metal is only about 10 mm thick" in line]
+    fine = [line for line in places if line.startswith("warning: at h/2: ")]
+    (coarse,) = (line for line in places if line not in fine)
+    assert coarse.endswith(PLACE_RESOLVED) is at_h
+    assert [line.endswith(PLACE_RESOLVED) for line in fine] == (
+        [] if at_half is None else [at_half]
+    )
+    (verdict,) = (line for line in printed.out.splitlines() if line.startswith("result: "))
+    # The result itself does not depend on what is listed.
+    assert verdict.startswith("result: converged") is (at_half is not False)
+    assert verdict.partition(_AT_H)[2] == (counted or "")

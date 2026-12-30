@@ -7,7 +7,7 @@ does the same for its necks (:class:`~mrfoundry.analysis.hot_spots.ZoneConnectio
 module has no Qt, no ``tr()`` and no state: the column headers and every sentence around
 the numbers are translated by the panel that shows the table. :func:`without_old_volume_check` and
 :func:`without_repeated_wall` pick the stored warnings that the panel and the ``mrf hot-spots``
-command list with a result.
+command list with a result, :func:`convergence_warnings` those of a convergence check.
 
 Units (rule 1): the result is in SI; the lengths (position, inscribed radius, prominence,
 modulus, neck radius) are shown in millimeters, the volume in cubic centimeters and the
@@ -64,13 +64,19 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning, ModulusRecord
 from mrfoundry.workflow import FeedingZone
 
 if TYPE_CHECKING:
     from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
+    from mrfoundry.core.validity import RuleWarning
 
 __all__ = [
     "MISSING",
@@ -79,11 +85,13 @@ __all__ = [
     "NeckComparisonRow",
     "NeckRow",
     "ZoneRow",
+    "convergence_warnings",
     "grids_joining_bodies",
     "length_mm_text",
     "neck_comparison_rows",
     "neck_rows",
     "position_mm_texts",
+    "warning_count_at_h",
     "without_old_volume_check",
     "without_repeated_wall",
     "zone_row",
@@ -440,3 +448,45 @@ def grids_joining_bodies(result: HotSpotConvergence) -> tuple[str, ...]:
             for warning in warnings
         )
     )
+
+
+_RESOLVED_ENDINGS: Final = {
+    HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED,
+    NARROW_PLACE_QUANTITY: PLACE_RESOLVED,
+}
+"""The warnings that the thinnest-wall estimate is too large, and how each ends when the grid has
+enough voxels there. Then only the estimate is concerned and nothing has to be done."""
+
+
+def _asks_for_nothing(warning: RuleWarning) -> bool:
+    ending = _RESOLVED_ENDINGS.get(warning.quantity)
+    return ending is not None and warning.message.endswith(ending)
+
+
+def convergence_warnings(result: HotSpotConvergence) -> tuple[RuleWarning, ...]:
+    """The warnings of the check to list: ``result.warnings`` without the repeated ones at h/2.
+
+    A warning that only the thinnest-wall estimate is concerned is left out for h/2 when the grid
+    at h has one of the same quantity that says so too (issue #3248). One that makes the agreement
+    doubtful always stays, because the result counts it.
+    """
+    coarse, fine = result.grid_warnings
+    named_at_h = {warning.quantity for warning in coarse if _asks_for_nothing(warning)}
+    doubtful = {id(warning) for warning in result.doubtful_warnings}
+    repeated = {
+        id(warning)
+        for warning in fine
+        if warning.quantity in named_at_h
+        and _asks_for_nothing(warning)
+        and id(warning) not in doubtful
+    }
+    return tuple(warning for warning in result.warnings if id(warning) not in repeated)
+
+
+def warning_count_at_h(result: HotSpotConvergence) -> int:
+    """How many warnings of the grid at h to name next to an agreement of the two grids.
+
+    One that only the thinnest-wall estimate is concerned is no doubt about that grid, so it does
+    not count (issue #3248).
+    """
+    return sum(not _asks_for_nothing(warning) for warning in result.grid_warnings[0])
