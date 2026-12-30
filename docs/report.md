@@ -362,9 +362,9 @@ page = render_solidification_page(
   the model file with its original name, SHA-256 and length unit, and the build.
 - The path of the model file is the one inside the project, where the name can differ from that of
   the imported file. A run does not record the original name, so the caller passes it; without it
-  the page says that it is not known. The desktop app takes it from the import step of the project
-  with the same path and SHA-256, and passes none when there is no such step or when several give
-  different names.
+  the page says that it is not known. The solidification job of the app takes it from the import
+  step of the project with the same path and SHA-256, and passes none when there is no such step or
+  when several give different names.
 - The output times are running text, also for a PDF. There the exact value follows a time only when
   the time shown is rounded.
 - Nothing is simulated again. A run does not record the volume of the casting model, so the caller
