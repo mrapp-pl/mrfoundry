@@ -471,6 +471,7 @@ def _fillers(count: int) -> str:
 TABLE_CSS = "<style>table{width:100%}th,td{padding:.25em .6em;border-bottom:1px solid #ddd}</style>"
 WARNING = AnalysisWarning(code="out_of_range", message="the spacing is outside the range")
 # What follows the heading; "Next" is a title too, and not the last line of a page either.
+LONG_ROW = f"<tr><td>{'words ' * 90}</td><td>words</td></tr>"
 AFTER_A_HEADING = {
     "paragraph": "<p>words</p>",
     "list": "<ul><li>some</li><li>words</li></ul>",
@@ -479,6 +480,11 @@ AFTER_A_HEADING = {
     "table-with-header": (
         "<table><thead><tr><th>Next</th></tr></thead><tr><td>words</td></tr></table>"
     ),
+    "header-above-a-long-row": (
+        f"<table><thead><tr><th>Next</th><th>Next</th></tr></thead>{LONG_ROW}</table>"
+    ),
+    "header-without-thead": f"<table><tr><th>Next</th><th>Next</th></tr>{LONG_ROW}</table>",
+    "empty-paragraph": "<p>&nbsp;</p><p>words</p>",
     "warnings": _warnings_block([WARNING]).replace("Warnings (1)", "Next"),
 }
 
@@ -524,8 +530,8 @@ def test_pdf_table_row_is_not_cut_by_a_page_break(header_rows: int) -> None:
 
 @pytest.mark.usefixtures("pdf_fonts")
 def test_pdf_table_row_longer_than_a_page_is_cut_without_losing_a_line() -> None:
-    words = [f"w{i:04d}." for i in range(1500)]
-    long_row = f"<tr><td>long</td><td>{' '.join(words)}</td></tr>"
+    words = [f"w{i:04d}." for i in range(500)]
+    long_row = f"<tr><td>long</td><td style='font-size:24pt'>{' '.join(words)}</td></tr>"
     table = (
         "<table><thead><tr><th>Name</th><th>Value</th></tr></thead>"
         f"<tr><td>before</td><td>x</td></tr>{long_row}<tr><td>after</td><td>x</td></tr></table>"
@@ -578,6 +584,8 @@ def test_pdf_pages_of_the_app_have_no_heading_as_last_line_and_no_cut_cell(
         return {re.sub(r"\s", "", text) for text in plain} - {""}
 
     headings = tuple(texts(r"<h[1-4][^>]*>(.*?)</h[1-4]>"))
+    # The column names of a table are not the last line of a page either.
+    headings += tuple(texts(r"<tr>((?:<th[^>]*>[^<]*</th>){2,})</tr>"))
     cells = texts(r"<t[dh][^>]*>((?:(?!<h3>).)*?)</t[dh]>")  # without the frame of the warnings
     assert len(headings) >= 5
     assert len(cells) >= 20

@@ -322,6 +322,8 @@ def _table_parts(table: QTextTable) -> list[_Part]:
         blocks = _cell_blocks(table, 0, 0)
         return [_paragraph(blocks[0], table), *(_paragraph(block) for block in blocks[1:])]
     header_rows = table.format().toTableFormat().headerRowCount()
+    if header_rows == 0 and rows > 1 and _is_bold_row(table, 0):
+        header_rows = 1  # column names without a <thead>, which Qt does not count
     return [
         _Part(
             tuple(block for column in range(columns) for block in _cell_blocks(table, row, column)),
@@ -331,6 +333,18 @@ def _table_parts(table: QTextTable) -> list[_Part]:
         )
         for row in range(rows)
     ]
+
+
+def _is_bold_row(table: QTextTable, row: int) -> bool:
+    """Whether all text of ``row`` is bold, as in a row of ``<th>`` cells."""
+    weights = []
+    for column in range(table.columns()):
+        for block in _cell_blocks(table, row, column):
+            fragments = block.begin()
+            while not fragments.atEnd():
+                weights.append(fragments.fragment().charFormat().fontWeight())
+                fragments += 1
+    return bool(weights) and min(weights) >= QFont.Weight.DemiBold.value
 
 
 def _cell_blocks(table: QTextTable, row: int, column: int) -> list[QTextBlock]:
