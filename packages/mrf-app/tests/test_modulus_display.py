@@ -41,7 +41,7 @@ from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VolumeFallback, VoxelGrid
 from mrfoundry.mesh.fill_check import (
     SURFACE_ORIENTATION_QUANTITY,
-    THIN_SECTIONS_BY_SHELL,
+    THIN_SECTIONS_WITHOUT_VOIDS,
     VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
@@ -421,15 +421,14 @@ def test_the_orientation_warning_says_when_thin_sections_were_not_checked(
         panel.set_result(_shown(record))
         assert shown in panel.warnings_text()
         assert absent not in panel.warnings_text()
-    by_shell = _translated(
-        f"{start}Thin sections were only checked inside each closed shell: a thin wall between an "
-        "outer surface and a void, or between two bodies, was not looked for, nor were small "
-        "narrow places. Such parts can be missing from the grid, and an estimated thinnest wall "
-        "can be too large. Repair the orientation in CAD."
+    in_part = _translated(
+        f"{start}Thin sections were only checked in part: a thin wall between an outer surface and "
+        "a void was not looked for, nor were small narrow places. Such parts can be missing from "
+        "the grid, and an estimated thinnest wall can be too large. Repair the orientation in CAD."
     )
-    checked = warning.model_copy(update={"message": f"x; {THIN_SECTIONS_BY_SHELL}: y"})
+    checked = warning.model_copy(update={"message": f"x; {THIN_SECTIONS_WITHOUT_VOIDS}: y"})
     panel.set_result(_shown(_record(warnings=[checked], thinnest_wall_source="estimated")))
-    assert by_shell in panel.warnings_text()
+    assert in_part in panel.warnings_text()
     assert unchecked not in panel.warnings_text()
 
 

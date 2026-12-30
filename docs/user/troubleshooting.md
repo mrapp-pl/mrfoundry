@@ -912,11 +912,10 @@ reliable. Each text names the remedy, except the one about the maximum distance 
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
   an overlap of bodies. Unless you gave the thinnest wall, the warning adds that thin sections were
-  only checked inside each closed shell (a body, or a void). A thin wall between an outer surface and
-  a void, or between two bodies, was not looked for, nor were small narrow places. Such parts can be
-  missing from the grid, and an estimated thinnest wall can be too large. Where the program cannot
-  tell the shells apart, and in an analysis stored by an earlier version, the warning says that thin
-  sections were not checked at all.
+  only checked in part. A thin wall between an outer surface and a void was not looked for, nor were
+  small narrow places; in a body whose own surface crosses itself more can be missed. Such parts can
+  be missing from the grid, and an estimated thinnest wall can be too large. For a few models, and in
+  an analysis stored by an earlier version, it says that thin sections were not checked at all.
 - "N % of the surface lies on sections with fewer voxels across them than required ..."
   (thin-section check) The distance field there and the thinnest-wall estimate are unreliable.
   Give the spacing that the warning names, or a finer one, or the thinnest wall. An analysis

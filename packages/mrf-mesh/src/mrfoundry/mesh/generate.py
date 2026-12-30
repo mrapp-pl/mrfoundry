@@ -99,8 +99,8 @@ From an estimate on a grid with largest voxel edge ``h`` the next spacing is
   the estimate does not see a short thin web between thicker sections (issue #239: an
   8 mm web 12 mm tall between two 30 mm flanges stayed at 1.4 voxels and the flange was
   reported as the thinnest wall). Where the triangles are not consistently oriented,
-  the measure is taken inside each closed shell on its own (issue #2660: two blocks with a 3 mm
-  fin settled at 7.7 mm voxels without it).
+  the measure takes the inside of each closed shell for the material (issue #2660: two blocks
+  with a 3 mm fin settled at 7.7 mm voxels without it).
 
 **Gaps between separate bodies.** A riser drawn 0.2 mm above its casting closes on every grid that
 the cell limit allows for most castings, so the search ended at the limit with a wall that had
@@ -279,7 +279,7 @@ from mrfoundry.geometry.shells import (
     find_shells,
 )
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.geometry.triangle_orientation import shell_sides
+from mrfoundry.geometry.triangle_orientation import outward_signs
 from mrfoundry.mesh.alignment import (
     COUNT_RTOL,
     MAX_COORDINATE_BAND_VOXELS,
@@ -302,7 +302,7 @@ from mrfoundry.mesh.fill_check import (
     LocatedFillCheck,
     OrderedTriangles,
     SectionShare,
-    ShellSections,
+    ShellSides,
     _rounded_down,
     check_fill,
     fill_check_warnings,
@@ -861,19 +861,18 @@ def _narrow_limit_m(estimate: WallEstimate) -> float:
     return estimate.thickness_m - WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
 
 
-def _shell_sections(surface_mesh: SurfaceMesh, parity: ParitySurface) -> ShellSections | None:
-    """The inside of each shell of a mesh that is not consistently oriented; ``None`` where the
-    shells do not tell it."""
-    sides = shell_sides(surface_mesh)
-    if sides is None:
+def _shell_sides(surface_mesh: SurfaceMesh, parity: ParitySurface) -> ShellSides | None:
+    """The inside of the shells of a mesh that is not consistently oriented; ``None`` where its
+    edges do not tell it."""
+    outward = outward_signs(surface_mesh)
+    if outward is None:
         return None
-    outward = sides.outward
 
     def has_inside(points: NDArray[np.float64], index: NDArray[np.int64]) -> NDArray[np.bool_]:
         return parity.has_inside_behind(points, index, outward)
 
     inward = -outward[:, None] * _unit_normals(surface_mesh.triangles_m)
-    return ShellSections(inward, sides.face_shell, has_inside)
+    return ShellSides(inward, has_inside)
 
 
 @dataclass(frozen=True)
@@ -889,8 +888,8 @@ class _FillSource:
     surface_mesh: SurfaceMesh
     between_voids: BoundaryTest | None = None
     has_material: BoundaryTest | None = None
-    by_shell: ShellSections | None = None
-    """The inside of each shell, where the material side of the triangles is not known; ``None``
+    shell_sides: ShellSides | None = None
+    """The inside of the shells, where the material side of the triangles is not known; ``None``
     also when the shells do not tell theirs."""
     check_cell_count: Callable[[int], None] | None = None
     """Called with the number of cells before every fill."""
@@ -947,11 +946,11 @@ class _FillSource:
         on_boundary: BoundaryTest | None = None
         between_voids: BoundaryTest | None = None
         has_material: BoundaryTest | None = None
-        by_shell: ShellSections | None = None
+        shell_sides: ShellSides | None = None
         if weights is None:
             parity = ParitySurface(surface_mesh)
             on_boundary = parity
-            by_shell = _shell_sections(surface_mesh, parity)
+            shell_sides = _shell_sides(surface_mesh, parity)
         else:
             crossed = crossed_shells(surface_mesh, structure)
             if len(structure.shells) > 1 or crossed.any():
@@ -968,7 +967,7 @@ class _FillSource:
             surface_mesh,
             between_voids,
             has_material,
-            by_shell,
+            shell_sides,
         )
 
     def fill(self, layout: GridLayout, largest_coordinate_m: float = 0.0) -> MaterialFill:
@@ -1064,7 +1063,7 @@ class _FillSource:
             has_material=self.has_material,
             thin_section_m=thin_section_m,
             ordered=self.ordered,
-            by_shell=self.by_shell,
+            shell_sides=self.shell_sides,
         )
 
     def narrow_place(self, limit_m: float, threads: int) -> NarrowPlace | None:
@@ -1121,7 +1120,7 @@ class _FillSource:
             has_material=self.has_material,
             thin_section_m=thin_section_m,
             ordered=self.ordered,
-            by_shell=self.by_shell,
+            shell_sides=self.shell_sides,
         )
 
     def thinner_section(
@@ -1159,7 +1158,7 @@ class _FillSource:
             neither the material side of the triangles nor the inside of their shells is known.
         """
         uncertainty = estimate.uncertainty_m
-        if (self.inward_normals is None and self.by_shell is None) or uncertainty is None:
+        if (self.inward_normals is None and self.shell_sides is None) or uncertainty is None:
             return None
         lower = estimate.thickness_m - uncertainty
         if not lower > 0.0:
@@ -1175,7 +1174,7 @@ class _FillSource:
             has_material=self.has_material,
             for_warning=True,
             ordered=self.ordered,
-            by_shell=self.by_shell,
+            shell_sides=self.shell_sides,
         )
         return None if share.within_tolerance else share
 
@@ -1217,7 +1216,7 @@ def _denser_spacing(
             between_voids=fill_source.between_voids,
             has_material=fill_source.has_material,
             ordered=fill_source.ordered,
-            by_shell=fill_source.by_shell,
+            shell_sides=fill_source.shell_sides,
         )
         if share.within_tolerance:
             return spacing, True

@@ -36,8 +36,9 @@ GRID_CHECKS_VERSION = "4"
 """Version of the checks behind the warnings of a generated grid. Bump it when a check is added or
 finds more while the grid stays the same; a new :data:`GENERATOR_VERSION` does not replace it. The
 warnings are stored with an analysis and not found again, so this number tells that one can be
-missing there (issue #2678). Another wording needs no new version. Grids from before this number
-existed have none.
+missing there (issue #2678). Another wording needs no new version, nor does a check that finds more
+only where the stored warnings already say that it was not made (issue #2660). Grids from before
+this number existed have none.
 
 The assistant checks the grids of a grid check again and leaves the notice out there. That check
 does not know a given thinnest wall or that the spacing was automatic: a new check of these needs

@@ -12,8 +12,9 @@ from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.fill_check import (
     FINER_INPUT_ADVICE,
     SURFACE_ORIENTATION_QUANTITY,
-    THIN_SECTIONS_BY_SHELL,
+    THIN_SECTION_QUANTITY,
     THIN_SECTIONS_NOT_CHECKED,
+    THIN_SECTIONS_WITHOUT_VOIDS,
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
     UNRESOLVED_SURFACE_TOLERANCE,
@@ -21,6 +22,7 @@ from mrfoundry.mesh.fill_check import (
 )
 from mrfoundry.mesh.generate import locate_grid_quality
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
+from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY
 from mrfoundry.mesh.voxel_grid import GENERATOR_VERSION
 
 type _Box = tuple[tuple[float, float, float], tuple[float, float, float]]
@@ -278,7 +280,7 @@ _FIN_ON_BLOCKS: list[_Box] = [
 ]
 
 
-def test_a_thin_fin_is_found_inside_its_own_shell() -> None:
+def test_a_thin_fin_is_found_without_a_known_orientation() -> None:
     """Up to grid version 27 the grid settled at 7.7 mm without the fin (issue #2660)."""
     found = generate_voxel_grid(_oblique(_boxes(_FIN_ON_BLOCKS, 6)))
     clean = generate_voxel_grid(_oblique(_boxes(_FIN_ON_BLOCKS, 0)))
@@ -286,10 +288,10 @@ def test_a_thin_fin_is_found_inside_its_own_shell() -> None:
     assert found.thinnest_wall_m == pytest.approx(clean.thinnest_wall_m, rel=0.1)
     assert found.grid.max_spacing_m == pytest.approx(clean.grid.max_spacing_m, rel=0.1)
     assert found.fill_check is not None
-    assert found.fill_check.thin_section_by_shell
-    assert found.fill_check.to_provenance()["thin_section_by_shell"] is True
+    assert found.fill_check.thin_section_without_voids
+    assert found.fill_check.to_provenance()["thin_section_without_voids"] is True
     assert clean.fill_check is not None
-    assert not clean.fill_check.thin_section_by_shell
+    assert not clean.fill_check.thin_section_without_voids
     assert int(GENERATOR_VERSION) >= 28
 
 
@@ -297,8 +299,8 @@ def test_the_warning_says_which_thin_sections_were_not_checked() -> None:
     rotated = _oblique(_boxes(_FIN_ON_BLOCKS, 6))
     (warning,) = generate_voxel_grid(rotated).warnings
     assert warning.quantity == SURFACE_ORIENTATION_QUANTITY
-    assert THIN_SECTIONS_BY_SHELL in warning.message
-    assert "a thin wall between an outer surface and a void, or between two" in warning.message
+    assert THIN_SECTIONS_WITHOUT_VOIDS in warning.message
+    assert "a thin wall between an outer surface and a void was not looked for" in warning.message
     assert "can be missing from the grid" in warning.message
     assert "an estimated thinnest wall can be too large" in warning.message
     # A given thinnest wall leaves the check out on any model.
@@ -310,13 +312,13 @@ def test_the_warning_says_which_thin_sections_were_not_checked() -> None:
 def test_without_known_shells_the_warning_says_that_nothing_was_checked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("mrfoundry.mesh.generate.shell_sides", lambda _mesh: None)
+    monkeypatch.setattr("mrfoundry.mesh.generate.outward_signs", lambda _mesh: None)
     generated = generate_voxel_grid(_oblique(_boxes(_FIN_ON_BLOCKS, 6)))
     assert generated.fill_check is not None
     assert generated.fill_check.thin_section_skipped
     (warning,) = generated.warnings
     assert THIN_SECTIONS_NOT_CHECKED in warning.message
-    assert THIN_SECTIONS_BY_SHELL not in warning.message
+    assert THIN_SECTIONS_WITHOUT_VOIDS not in warning.message
 
 
 _PLATE: _Box = ((0.0, 0.0, 0.0), (0.12, 0.08, 0.03))
@@ -325,8 +327,9 @@ _PLATE: _Box = ((0.0, 0.0, 0.0), (0.12, 0.08, 0.03))
 @pytest.mark.parametrize(
     "bounds",
     [
-        # The parity rule leaves 1 mm of the plate beside the overlap; no body is that thin.
+        # The grid keeps 1 mm of the plate beside the empty overlap; no body is that thin.
         [_PLATE, ((0.001, 0.02, 0.02), (0.05, 0.06, 0.11))],
+        # The overlap is empty and 0.5 mm thick.
         [_PLATE, ((0.02, 0.02, 0.0295), (0.07, 0.06, 0.11))],
         # A flat void: thin, but not metal.
         [((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)), ((0.03, 0.03, 0.049), (0.07, 0.07, 0.051))],
@@ -337,17 +340,74 @@ def test_no_thin_section_is_invented(bounds: list[_Box]) -> None:
     generated = generate_voxel_grid(_oblique(_boxes(bounds, 6)), 2.5e-3)
     fill = generated.fill_check
     assert fill is not None
-    assert fill.thin_section_by_shell
+    assert fill.thin_section_without_voids
     assert fill.thin_section_fraction == 0.0
 
 
-def test_the_shells_do_not_depend_on_the_order_of_the_triangles() -> None:
+def test_a_wall_of_two_touching_bodies_counts_as_one() -> None:
+    # Two plates of 6 mm on each other, 12 mm together: four voxels at 2.8 mm, not at 3.2 mm.
+    plates: list[_Box] = [
+        ((0.0, 0.0, 0.0), (0.1, 0.1, 0.006)),
+        ((0.002, 0.002, 0.006), (0.098, 0.098, 0.012)),
+    ]
+    for spacing_m, share in ((2.8e-3, 0.08), (3.2e-3, 0.46)):
+        for turned in (0, 6):
+            fill = generate_voxel_grid(
+                _boxes(plates, turned), spacing_m, min_voxels_across_wall=4
+            ).fill_check
+            assert fill is not None
+            assert fill.thin_section_without_voids == (turned > 0)
+            assert fill.thin_section_fraction == pytest.approx(share, abs=0.01)
+
+
+def test_a_section_without_a_ridge_is_named() -> None:
+    # A 12 mm web 6 mm tall between two flanges of 30 mm: the estimate does not see it.
+    beam: list[_Box] = [
+        ((0.0, 0.0, 0.0), (0.12, 0.1, 0.03)),
+        ((0.054, 0.0, 0.03), (0.066, 0.1, 0.036)),
+        ((0.0, 0.0, 0.036), (0.12, 0.1, 0.066)),
+    ]
+    for spacing_m, quantities in (
+        (3e-3, {HIDDEN_SECTION_QUANTITY}),
+        (4e-3, {HIDDEN_SECTION_QUANTITY, THIN_SECTION_QUANTITY}),
+    ):
+        clean, found = (
+            generate_voxel_grid(_oblique(_boxes(beam, turned)), spacing_m) for turned in (0, 6)
+        )
+        assert {w.quantity for w in clean.warnings} == quantities
+        assert {w.quantity for w in found.warnings} == quantities | {SURFACE_ORIENTATION_QUANTITY}
+        assert clean.fill_check is not None
+        assert found.fill_check is not None
+        assert found.fill_check.thin_section_fraction == clean.fill_check.thin_section_fraction
+
+
+def test_a_sheet_without_volume_does_not_stop_the_check() -> None:
     mesh = _oblique(_boxes(_FIN_ON_BLOCKS, 6))
-    order = np.random.default_rng(2660).permutation(len(mesh.faces))
-    shuffled = SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[order])
-    first, second = generate_voxel_grid(mesh), generate_voxel_grid(shuffled)
-    assert first.grid.shape == second.grid.shape
-    assert first.thinnest_wall_m == second.thinnest_wall_m
+    sheet = np.array([[0.2, 0.0, 0.0], [0.21, 0.0, 0.0], [0.2, 0.01, 0.0]])
+    with_sheet = SurfaceMesh.from_arrays(
+        np.vstack([mesh.vertices_m, sheet]),
+        np.vstack([mesh.faces, np.array([[0, 1, 2], [0, 2, 1]]) + len(mesh.vertices_m)]),
+    )
+    fill = generate_voxel_grid(with_sheet, 2.5e-3).fill_check
+    assert fill is not None
+    assert fill.thin_section_without_voids
+    assert fill.thin_section_fraction == pytest.approx(0.0256, abs=0.002)
+
+
+def test_the_check_does_not_depend_on_the_list_of_triangles() -> None:
+    mesh = _oblique(_boxes(_FIN_ON_BLOCKS, 0))
+    results = []
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        faces = np.array([np.roll(f, rng.integers(3)) for f in mesh.faces])
+        rows = rng.choice(len(faces), 9, replace=False)
+        faces[rows] = faces[rows][:, ::-1]
+        listed = SurfaceMesh.from_arrays(mesh.vertices_m, faces[rng.permutation(len(faces))])
+        generated = generate_voxel_grid(listed)
+        assert generated.fill_check is not None
+        assert generated.fill_check.thin_section_without_voids
+        results.append((generated.grid.shape, generated.thinnest_wall_m))
+    assert results[1:] == results[:-1]
 
 
 def test_the_located_check_has_the_same_thin_sections() -> None:

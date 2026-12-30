@@ -83,9 +83,8 @@ __all__ = [
     "RELATED_SHELL_MAJORITY",
     "OrientedSurface",
     "RepairedShell",
-    "ShellSides",
     "orient_triangles",
-    "shell_sides",
+    "outward_signs",
 ]
 
 RELATED_SHELL_MAJORITY: Final = 2.0 / 3.0
@@ -299,33 +298,21 @@ def _oriented_apart(mesh: SurfaceMesh) -> OrientedSurface:
     return replace(result, mesh=replace(mesh, faces=faces))
 
 
-@dataclass(frozen=True)
-class ShellSides:
-    """The side of every triangle on which its own closed shell lies (:func:`shell_sides`).
-
-    Attributes:
-        face_shell: The shell of every triangle.
-        outward: 1 where the normal of the triangle, as listed, points out of the region that its
-            shell encloses, and -1 where it points into it.
-    """
-
-    face_shell: NDArray[np.int64]
-    outward: NDArray[np.int8]
-
-
-def shell_sides(mesh: SurfaceMesh) -> ShellSides | None:
-    """On which side of every triangle the region lies that its own shell encloses.
+def outward_signs(mesh: SurfaceMesh) -> NDArray[np.int8] | None:
+    """Whether the normal of every triangle, as listed, points out of its own closed shell.
 
     It does not need consistently oriented triangles, since every closed shell has an inside. This
-    does not tell the material: a shell can be a void, and shells can overlap.
+    does not tell the material: a shell can be a void, and shells can overlap. A shell whose
+    surfaces cross each other gets one side for all of it, which is wrong for its smaller part when
+    that is turned inside out.
 
     Args:
-        mesh: A closed surface mesh.
+        mesh: A surface mesh.
 
     Returns:
-        The sides; ``None`` when an edge does not tell which triangles belong together (bodies
-        that share edges and that :func:`~.mesh_cleanup.separate_by_surface` cannot tell apart), or
-        when a shell has no inside.
+        1 where the normal points out of the shell and -1 where it points into it; any of the two
+        for a shell without a volume. ``None`` when some edge does not have exactly two triangles,
+        or a shell cannot be oriented.
     """
     faces = mesh.faces
     starts, ends = faces.reshape(-1), faces[:, [1, 2, 0]].reshape(-1)
@@ -335,18 +322,16 @@ def shell_sides(mesh: SurfaceMesh) -> ShellSides | None:
     if len(ordered) % 2 or np.any(ordered[::2] != ordered[1::2]):
         return None
     if np.any(ordered[2::2] == ordered[:-2:2]):
-        separated = separate_by_surface(mesh)
-        return None if separated is None else shell_sides(separated)
+        return None
     shells = _consistent_shells(len(faces), uses.reshape(-1, 2), starts < ends)
     if shells is None:
         return None
     shell, turned = shells
     sign = np.where(turned, -1, 1)
+    # Relative to the center of the model: less cancellation far from the origin.
     volumes = np.linalg.det(mesh.triangles_m - mesh.bounds_m.mean(axis=0))
-    total = np.bincount(shell, weights=sign * volumes)
-    if np.any(total == 0.0):
-        return None
-    return ShellSides(shell, (sign * np.sign(total)[shell]).astype(np.int8))
+    inverted = np.bincount(shell, weights=sign * volumes) < 0.0
+    return np.where(inverted[shell], -sign, sign).astype(np.int8)
 
 
 def _consistent_shells(
