@@ -12,6 +12,7 @@ import importlib
 import re
 import shutil
 import sys
+import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import timedelta
@@ -710,7 +711,11 @@ def test_a_missing_project_file_needs_a_new_estimate(
 
 
 @pytest.mark.parametrize(
-    ("kind", "reason"), [("full", "not enough free disk space"), ("too large", "would need up to")]
+    ("kind", "reason"),
+    [
+        ("full", "not enough free disk space for the results file."),
+        ("too large", "would need up to"),
+    ],
 )
 @pytest.mark.real_child_process
 def test_a_failed_save_still_shows_the_summary(
@@ -1790,3 +1795,81 @@ def test_the_buttons_have_different_mnemonics(
     texts = [button.text() for button in dialog.findChildren(QPushButton) if button.text()]
     keys = [found[1].casefold() for text in texts if (found := re.search("&(.)", text))]
     assert len(texts) == len(keys) == len(set(keys)) == 11
+
+
+@pytest.fixture
+def temporary_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "temporary"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+def _fill_disk_of(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Let no file be written in ``folder``, as on a full disk; other folders have room."""
+    write = Path.write_bytes
+
+    def write_bytes(path: Path, data: Any) -> int:
+        if path.is_relative_to(folder):
+            raise OSError(errno.ENOSPC, "No space left on device")  # a write names no file
+        return write(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+
+
+@pytest.mark.parametrize("is_run", [False, True], ids=["estimate", "run"])
+def test_a_full_disk_of_the_temporary_files_is_not_blamed_on_the_results_file(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    monkeypatch: pytest.MonkeyPatch,
+    temporary_folder: Path,
+    is_run: bool,
+) -> None:
+    if is_run:
+        _estimate(qapp, dialog, bench)
+        assert dialog.can_start
+        dialog._results = temporary_folder / "out.h5"  # the same folder
+    with monkeypatch.context() as patch:
+        _fill_disk_of(patch, temporary_folder)
+        if is_run:
+            dialog.start()
+            _end(qapp, dialog)
+        else:
+            _estimate(qapp, dialog, bench)
+
+    text = (
+        f"There is not enough free disk space in the folder for temporary files, "
+        f"{temporary_folder}. Free some space on its disk, then try again."
+    )
+    assert dialog.message_label.text() == text
+    assert "TemporaryFolderError: " in dialog.details_text.toPlainText()
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert dialog.message_label.text() == (
+        f"W folderze plików tymczasowych {temporary_folder} jest za mało wolnego miejsca. Zwolnij "
+        "miejsce na dysku z tym folderem i spróbuj ponownie."
+    )
+    switcher.set_language("en")
+    qapp.processEvents()
+
+    if is_run:  # another results file does not help
+        _choose_results(monkeypatch, bench.results)
+        assert dialog.choose_results()
+        assert dialog.message_label.text() == text
+
+
+def test_a_full_disk_of_the_results_file_is_named_before_the_run(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", lambda _path: shutil._ntuple_diskusage(9, 9, 0))
+        dialog.start()
+        _end(qapp, dialog)
+
+    assert dialog.message_label.text() == (
+        "There is not enough free disk space for the results file."
+    )

@@ -732,10 +732,12 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-A warning sign (⚠) after a modulus in the Project panel means that the modulus should not be used.
-The tooltip of the modulus gives the reason, which is a model in another size, an older modulus method,
-triangles that face the wrong way, or more than one of them; the notes below explain them. It also says what to do: run the analysis
-again, or show the current analysis that the project already holds.
+A warning sign (⚠) after a modulus in the Project panel means that the modulus should not be used, or
+that a newer version of mrFOUNDRY computed it. For a newer version the tooltip of the modulus says to
+update mrFOUNDRY. The other reasons are a model in another size, an older modulus method and triangles
+that face the wrong way; the notes below explain them. For these the tooltip also says what to do: run
+the analysis again, or show the current analysis that the project already holds. It gives every reason
+that applies.
 
 The notes below ask for a new analysis only when the project holds no current one with a distance
 field. Otherwise they end differently and name it: "The analysis in row 1 of the Project panel
@@ -788,11 +790,12 @@ both. The Feeding zones panel and `mrf hot-spots` have no note about an older mo
 can show this one while the Distance field panel, `mrf info` and the report show the one about the
 modulus method.
 
-The Distance field panel, the Feeding zones panel, `mrf info`, `mrf hot-spots` or the report says
-that a result comes from a newer version of mrFOUNDRY: a later version of the program saved the
-project. Update mrFOUNDRY. To run the analysis again in the older program would only add a result of
-its older method. The Feeding zones panel and `mrf hot-spots` say it only about the distance
-analysis, not about the modulus method.
+The Distance field panel, the Feeding zones panel, the tooltip of a modulus with a warning sign (⚠),
+`mrf info`, `mrf hot-spots` or the report says that a result comes from a newer version of mrFOUNDRY:
+a later version of the program saved the project. Update mrFOUNDRY. To run the analysis again in the
+older program would only add a result of its older method. The Feeding zones panel and `mrf hot-spots`
+say it only about the distance analysis, not about the modulus method; the tooltip says it only about
+the modulus method.
 
 ## Analysis
 
@@ -853,11 +856,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
   solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
-  helps; giving the thinnest wall does not. Next to a slot in one body the distances are measured to
-  the faces of the slot and are right. Bodies that touch on a curved face can give this warning too,
-  because their surface meshes leave narrow slits between them: merge them in CAD. A gap between two
-  separate bodies is not counted in N. It gives the warning "Separate bodies of the casting model
-  nearly touch ..." instead.
+  helps. If you give a voxel spacing, the thinnest wall does not change the grid. If you do not, the
+  thinnest wall sets the spacing, so another value can close or open the gap; still, enter only the
+  real thickness, and give a voxel spacing if the grid has to be finer. Next to a slot in
+  one body the distances are measured to the faces of the slot and are right. Bodies that touch on a
+  curved face can give this warning too, because their surface meshes leave narrow slits between
+  them: merge them in CAD. A gap between two separate bodies is not counted in N. It gives the
+  warning "Separate bodies of the casting model nearly touch ..." instead.
 - "Bodies of the model that touch or overlap meet in a sharp notch or leave slits between them,
   narrower than one voxel diagonal (D mm) ..." The distances of the whole casting, also far from the
   notch, are then measured to voxel centers outside it and not to its surface. They can be too large
@@ -891,8 +896,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   keeps the bodies apart. For a very narrow gap in a large model, such a grid needs more cells than
   the limit of 100 million. The text then says "If the gap is meant, no voxel spacing within the cell
   limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies."
-  A coarser grid can keep them apart by chance. Bodies that touch or overlap are one casting already
-  and do not give this warning.
+  A coarser grid can keep them apart by chance. The distances are right again when the voxel diagonal
+  is smaller than the gap, that is with a voxel spacing of about half the gap. Bodies that touch or
+  overlap are one casting already and do not give this warning.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill

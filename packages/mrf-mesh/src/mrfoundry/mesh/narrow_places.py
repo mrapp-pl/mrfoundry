@@ -86,6 +86,7 @@ __all__ = [
     "LEAST_HEIGHT_VOXELS",
     "NARROW_PLACE_QUANTITY",
     "PLACE_RESOLVED",
+    "PLACE_WALL_ADVICE",
     "NarrowPlace",
     "narrow_place_warning",
     "narrow_place_warning_on",
@@ -96,6 +97,10 @@ __all__ = [
 
 NARROW_PLACE_QUANTITY: Final = "narrow_place_thickness_m"
 """Quantity of the warning about a narrow place that the thinnest-wall estimate leaves out."""
+
+PLACE_WALL_ADVICE: Final = "give its thickness as the thinnest wall"
+"""Advice of the warning about a narrow place with too few voxels across it. It helps only when the
+voxel spacing is not given."""
 
 PLACE_RESOLVED: Final = "the grid is fine enough there and only the estimate is concerned"
 """End of the warning about a narrow place with enough voxels across it. As with
@@ -876,7 +881,7 @@ def _place_advice(thickness_m: float, spacing_m: float, min_voxels: float) -> st
     """The end of the message of :func:`narrow_place_warning`, after its last semicolon."""
     count = thickness_m / spacing_m
     if count < min_voxels * (1.0 - DISTANCE_FIELD_RTOL):
-        return "if that place is relevant, give its thickness as the thinnest wall"
+        return f"if that place is relevant, {PLACE_WALL_ADVICE}"
     return (
         f"the voxels are small enough for about {format_significant(count, 2)} across that place "
         f"(at least {format_significant(min_voxels)} are needed), so {PLACE_RESOLVED}"

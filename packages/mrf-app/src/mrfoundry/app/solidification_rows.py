@@ -9,8 +9,10 @@ labels and sentences around the numbers belong to the caller; those of the windo
 
 Units (rule 1): the run is in SI. Lengths are shown in millimeters, volumes in cubic centimeters,
 memory in MB (10^6 bytes) and shares in percent. A time has its seconds and, from one minute on, its
-minutes. Numbers have four significant digits, as in :mod:`mrfoundry.app.feeding_zone_rows`, and the
-decimal separator is a parameter. A share never reads 0 % or 100 % unless it is that.
+minutes. How long the computer takes (the estimate and the time that is left) has hours from 2 h on
+and days from 2 days on instead, rounded up. Numbers have four significant digits, as in
+:mod:`mrfoundry.app.feeding_zone_rows`, and the decimal separator is a parameter. A share never
+reads 0 % or 100 % unless it is that.
 
 The last place to freeze is the center of the voxel with the latest solidification time. It exists
 only when all metal is solid at the end of the run. A casting can have several places that freeze at
@@ -23,13 +25,14 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from decimal import ROUND_CEILING, Context, Decimal
 from typing import Final
 
 import numpy as np
 
 from mrfoundry.app.feeding_zone_rows import MISSING, position_mm_texts
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.core.units import format_significant, m3_to_cm3, s_to_min
+from mrfoundry.core.units import format_significant, h_to_s, m3_to_cm3, s_to_min
 from mrfoundry.mesh import MaterialCategory, MaterialDomain
 from mrfoundry.solid import IsolationCause
 from mrfoundry.workflow import (
@@ -52,6 +55,7 @@ __all__ = [
     "SolidificationRows",
     "TimeCell",
     "casting_size_m",
+    "duration_cell",
     "estimate_rows",
     "pocket_rows",
     "progress_row",
@@ -65,14 +69,31 @@ _SIGNIFICANT_DIGITS: Final = 4
 _MINUTES_FROM_S: Final = 60.0
 """A shorter time is shown in seconds alone."""
 
+_HOUR_S: Final = h_to_s(1.0)
+_DAY_S: Final = h_to_s(24.0)
+
+_HOURS_FROM_S: Final = 2.0 * _HOUR_S
+"""A shorter duration on the computer is shown as :func:`time_cell` does."""
+
+_DAYS_FROM_S: Final = 2.0 * _DAY_S
+"""A shorter duration on the computer is shown in hours."""
+
+_ROUND_UP: Final = Context(prec=_SIGNIFICANT_DIGITS, rounding=ROUND_CEILING)
+
 
 @dataclass(frozen=True)
 class TimeCell:
-    """A time as display texts: seconds, and minutes from one minute on."""
+    """A time as display texts: seconds, and at most one of the larger units.
+
+    :func:`time_cell` gives minutes from one minute on. Only :func:`duration_cell` gives hours or
+    days.
+    """
 
     value_s: float
     seconds: str
     minutes: str | None
+    hours: str | None = None
+    days: str | None = None
 
 
 @dataclass(frozen=True)
@@ -210,6 +231,29 @@ def time_cell(time_s: float, decimal_point: str = C_DECIMAL_POINT) -> TimeCell:
     """The texts of a time."""
     minutes = _number(s_to_min(time_s), decimal_point) if time_s >= _MINUTES_FROM_S else None
     return TimeCell(time_s, _number(time_s, decimal_point), minutes)
+
+
+def duration_cell(duration_s: float, decimal_point: str = C_DECIMAL_POINT) -> TimeCell:
+    """The texts of the time a run takes on the computer.
+
+    Hours from 2 h on and days from 2 days on; a shorter one is that of :func:`time_cell`. Hours,
+    days and the seconds beside them are rounded up, because the duration is given as "at most".
+    """
+    if duration_s < _HOURS_FROM_S:
+        return time_cell(duration_s, decimal_point)
+    seconds = _number_up(duration_s, 1.0, decimal_point)
+    if duration_s < _DAYS_FROM_S:
+        hours = _number_up(duration_s, _HOUR_S, decimal_point)
+        return TimeCell(duration_s, seconds, None, hours=hours)
+    days = _number_up(duration_s, _DAY_S, decimal_point)
+    return TimeCell(duration_s, seconds, None, days=days)
+
+
+def _number_up(duration_s: float, unit_s: float, decimal_point: str) -> str:
+    """``duration_s`` in units of ``unit_s``, rounded up."""
+    # Decimal divides without the rounding of a float, which could add one to the last digit.
+    rounded = _ROUND_UP.divide(Decimal(duration_s), Decimal(unit_s))
+    return _number(float(rounded), decimal_point)
 
 
 def _percent(share: float, decimal_point: str) -> str:
@@ -360,7 +404,9 @@ def estimate_rows(
             else _number(estimate.time_step_s, decimal_point)
         ),
         duration=(
-            None if estimate.duration_s is None else time_cell(estimate.duration_s, decimal_point)
+            None
+            if estimate.duration_s is None
+            else duration_cell(estimate.duration_s, decimal_point)
         ),
     )
 
@@ -371,5 +417,5 @@ def progress_row(progress: RunProgress, decimal_point: str = C_DECIMAL_POINT) ->
         time=time_cell(progress.time_s, decimal_point),
         end=time_cell(progress.end_time_s, decimal_point),
         solid_percent=_percent(progress.solid_share, decimal_point),
-        remaining=time_cell(progress.max_remaining_s, decimal_point),
+        remaining=duration_cell(progress.max_remaining_s, decimal_point),
     )

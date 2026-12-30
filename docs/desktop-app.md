@@ -536,6 +536,13 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   close the form and answer Discard, or type the old values back. An estimate that is already shown
   stays and can be started again after that; saving drops it. Unsaved changes of another file, or of
   a new one that has no name yet, stop nothing.
+- **A file changed by another program** while the form is open: when an estimate or a run starts and when it
+  has ended, a form of the chosen input file without unsaved changes shows the inputs that were used. If the
+  file was changed again since, the form keeps those inputs and says "Another program changed \<name> after it
+  was read here." If the file cannot be read, it says "Another program changed \<name>, and the file cannot be
+  read now. The reason, in English: \<reason>" In both cases it adds "The form shows the inputs from before
+  that change." until you change something in it. This also holds when the same file was chosen through
+  another path or a link. A form that shows another file does not change.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
   but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
   this window does not close with unsaved changes."
@@ -783,8 +790,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Flat walls along the grid axes**: how thick the grid makes the walls between two flat faces along
   its axes. The line names the wall with the largest relative thickness error, with its true
   thickness, the thickness on the grid and its area, and says how much of the surface these walls
-  make up. Curved and oblique walls are not compared. It is information, not a warning: there is no
-  limit for it. Another line can propose an "Explicit voxel spacing" that fits these walls better.
+  make up. Curved and oblique walls are not compared. It is information, not a warning. From an
+  error of 0.5 % on, another line can propose an "Explicit voxel spacing" that fits these walls better.
   When a warning says that separate bodies nearly touch, that line is there only for a spacing below
   the narrowest gap, because any other could join the bodies. Without it, a finer spacing below the
   gap may still fit the walls better. A line that starts with "Flat walls missing on the grid" names
@@ -820,9 +827,10 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   wrong. When a newer version of the program stored the analysis, the panel says "Computed with a
   newer version of mrFOUNDRY (distance analysis v7, this program v6). Update mrFOUNDRY.", and the
   same for the modulus method. These lines do not ask for a new analysis, which would only add a
-  result of an older method. Use the model of the whole casting: [the modulus of a half model is too
-  small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and no warning
-  says so.
+  result of an older method. A modulus of a newer modulus method also has the warning sign (⚠) in the
+  column, with the same line in its tooltip. Use the model of the whole casting: [the modulus of a half
+  model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and
+  no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the

@@ -4722,6 +4722,10 @@ wall [mm]</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}).</translation>
     </message>
     <message>
+        <source>Computed with a newer version of mrFOUNDRY (modulus method v{stored}, this program v{current}). Update mrFOUNDRY.</source>
+        <translation>Obliczono w nowszej wersji mrFOUNDRY (metoda modułu v{stored}, ten program v{current}). Zaktualizuj mrFOUNDRY.</translation>
+    </message>
+    <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong. Run the analysis again.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
     </message>
@@ -5469,6 +5473,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Plik wyników zająłby do {size} MB, a największy dozwolony ma {limit} MB. Podaj w pliku danych mniej wartości output_times_s lub termopar, krótszy end_time_s albo większy spacing_m.</translation>
     </message>
     <message>
+        <source>There is not enough free disk space in the folder for temporary files, {folder}. Free some space on its disk, then try again.</source>
+        <translation>W folderze plików tymczasowych {folder} jest za mało wolnego miejsca. Zwolnij miejsce na dysku z tym folderem i spróbuj ponownie.</translation>
+    </message>
+    <message>
         <source>There is not enough free disk space for the results file.</source>
         <translation>Na dysku jest za mało wolnego miejsca na plik wyników.</translation>
     </message>
@@ -6043,6 +6051,18 @@ Powód, po angielsku: {reason}</translation>
         <translation>Trwają obliczenia symulacji. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi zmianami nie można zamknąć.</translation>
     </message>
     <message>
+        <source>Another program changed {name} after it was read here.</source>
+        <translation>Inny program zmienił plik {name} po tym, jak został tu odczytany.</translation>
+    </message>
+    <message>
+        <source>Another program changed {name}, and the file cannot be read now. The reason, in English: {reason}</source>
+        <translation>Inny program zmienił plik {name} i tego pliku nie można teraz odczytać. Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>The form shows the inputs from before that change.</source>
+        <translation>Formularz pokazuje dane sprzed tej zmiany.</translation>
+    </message>
+    <message>
         <source>The inputs can be saved.</source>
         <translation>Dane można zapisać.</translation>
     </message>
@@ -6231,6 +6251,14 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>{seconds} s ({minutes} min)</source>
         <translation>{seconds} s ({minutes} min)</translation>
+    </message>
+    <message>
+        <source>{seconds} s ({hours} h)</source>
+        <translation>{seconds} s ({hours} h)</translation>
+    </message>
+    <message>
+        <source>{seconds} s ({days} days)</source>
+        <translation>{seconds} s ({days} d)</translation>
     </message>
     <message>
         <source>Voxels: {cells}, {metal_cells} of them metal</source>

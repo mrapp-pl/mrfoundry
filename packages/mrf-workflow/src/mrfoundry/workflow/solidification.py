@@ -176,6 +176,7 @@ from mrfoundry.mesh import (
 )
 from mrfoundry.mesh.alignment import COUNT_RTOL
 from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.fill_check import FINER_INPUT_ADVICE
 from mrfoundry.mesh.generate import (
     CELL_LIMIT_QUANTITY,
     FILL_BYTES_PER_CELL,
@@ -184,7 +185,11 @@ from mrfoundry.mesh.generate import (
     finer_spacing_possible,
 )
 from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID, fitting_spacing_m
-from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, narrow_place_warning_on
+from mrfoundry.mesh.narrow_places import (
+    NARROW_PLACE_QUANTITY,
+    PLACE_WALL_ADVICE,
+    narrow_place_warning_on,
+)
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
@@ -1326,6 +1331,10 @@ def prepare_solidification(
     )
     stages.stop()
 
+    if source == "given":
+        # Both, before they are compared. The record of the run keeps the warnings of the grid.
+        grid = replace(grid, warnings=tuple(map(_finer_spacing_advised, grid.warnings)))
+        domain = replace(domain, warnings=tuple(map(_finer_spacing_advised, domain.warnings)))
     domain, on_grid = _casting_checked_once(domain, grid.warnings)
     warnings = [
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
@@ -1465,6 +1474,23 @@ def _casting_checked_once(
             warning = warning.model_copy(update={"message": named})
         warnings.append(warning)
     return replace(domain, warnings=tuple(warnings)), left
+
+
+_FINER_SPACING_ADVICE: Final = "give a finer voxel spacing"
+"""Advice of a warning about a grid whose spacing was given."""
+
+
+def _finer_spacing_advised(warning: RuleWarning) -> RuleWarning:
+    """``warning`` with the only advice that changes a grid whose spacing was given (issue #3247).
+
+    The checks of the grid also advise to give the thinnest wall or the spacing. Next to a
+    ``spacing_m`` the thinnest wall does not change it. A warning that a given wall is thicker than
+    the model keeps its text: there the wall itself is wrong.
+    """
+    message = warning.message
+    for advice in (EXPLICIT_INPUT_ADVICE, FINER_INPUT_ADVICE, PLACE_WALL_ADVICE):
+        message = message.replace(advice, _FINER_SPACING_ADVICE)
+    return warning.model_copy(update={"message": message})
 
 
 def _coarser_grid(
