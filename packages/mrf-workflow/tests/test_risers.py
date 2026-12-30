@@ -325,15 +325,17 @@ def test_the_warning_about_unresolved_walls_sizes_the_riser() -> None:
     assert riser.fed_volume_m3 == zone.volume_m3
     assert riser.required_modulus_m == pytest.approx(1.2 * walls.value)
 
-    # On the zone, the base takes surface of the thick part, whose modulus is that of the warning.
-    (riser,) = propose_risers(analysis, dataclasses.replace(ON_ZONE, margin=_margin(1.01))).risers
+    # On the zone, the metal under the base is that of the thick part, not more: its surface on the
+    # grid holds the roots of the ribs, so with the modulus of the warning it would be too much.
+    (riser,) = propose_risers(analysis, ON_ZONE).risers
     assert riser.riser is not None
-    area_m2 = zone.thick_part.cooling_area_m2
+    volume_m3 = zone.thick_part.volume_m3
+    assert volume_m3 < 0.95 * walls.value * zone.thick_part.cooling_area_m2
     base_m2 = math.pi / 4.0 * riser.riser.diameter_m**2
+    with_riser_m = volume_m3 / (volume_m3 / walls.value - base_m2)
     assert riser.carrier_modulus_m == walls.value
-    assert riser.carrier_modulus_with_riser_m == pytest.approx(
-        walls.value * area_m2 / (area_m2 - base_m2)
-    )
+    assert riser.carrier_modulus_with_riser_m == pytest.approx(with_riser_m)
+    assert riser.riser.modulus_m == pytest.approx(1.2 * with_riser_m)
 
 
 def _margin(value: float) -> SourcedValue:
@@ -360,20 +362,19 @@ def test_the_modulus_of_the_warning_chooses_the_thickest_zone(
     assert set(proposals.blocked_by) == {1}
     assert proposals.risers[1].zone_modulus_m == value_m
 
-    # Without a thick part of its own, the zone loses the base from its whole surface.
+    # Without a thick part, the metal is that of the zone.
     (riser,) = propose_risers(
         dataclasses.replace(
             thin_bar,
-            zones=(first, _warned(second, MODULUS_UNRESOLVED_WALLS_QUANTITY, 0.006)),
+            zones=(first, _warned(second, MODULUS_UNRESOLVED_WALLS_QUANTITY, 0.0105)),
         ),
         dataclasses.replace(ON_ZONE, margin=_margin(1.0)),
         riser_zones=[2],
     ).risers
     assert riser.riser is not None
     base_m2 = math.pi / 4.0 * riser.riser.diameter_m**2
-    area_m2 = second.cooling_area_m2
     assert riser.carrier_modulus_with_riser_m == pytest.approx(
-        0.006 * area_m2 / (area_m2 - base_m2)
+        second.volume_m3 / (second.volume_m3 / 0.0105 - base_m2)
     )
 
 

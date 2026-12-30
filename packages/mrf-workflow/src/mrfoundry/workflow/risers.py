@@ -120,7 +120,8 @@ FEEDING_DISTANCE_NOTE: Final = (
 
 TOO_COARSE_GRID_REASON: Final = (
     "the voxel grid is too coarse for the thin walls of the casting and gives no modulus for a "
-    "riser; analyze again with a finer voxel spacing, or without one"
+    "riser; analyze again with a finer voxel spacing, if the cell limit allows one, or without a "
+    "spacing, so that the program chooses it from the thinnest wall"
 )
 """Why a zone of :attr:`RiserProposals.zones_on_too_coarse_a_grid` has no riser."""
 
@@ -364,14 +365,14 @@ def _on_too_coarse_a_grid(zone: FeedingZone) -> bool:
 
 
 def _covered_area_m2(zone: FeedingZone, modulus_m: float) -> float:
-    """The cooling surface that the base of a riser on ``zone`` takes a part of: that of the thick
-    part, when that or a warning gives ``modulus_m``, else that of the zone."""
-    if zone.thick_part is None:
-        return zone.cooling_area_m2
-    if zone.thick_part.cooling_area_m2 > 0.0:
-        return zone.thick_part.cooling_area_m2
-    # No surface next to the thick part: the surface that gives the modulus with the whole volume.
-    return zone.volume_m3 / modulus_m
+    """The cooling surface that the base of a riser on ``zone`` takes a part of: the one that gives
+    ``modulus_m`` with the volume of the thick part, or of the zone when it has none.
+
+    That is the surface of the part or zone itself, unless a warning names a higher modulus: then
+    the surface found on the grid is too large, for example with the roots of ribs in it."""
+    part = zone.thick_part
+    volume_m3 = part.volume_m3 if part is not None and part.volume_m3 > 0.0 else zone.volume_m3
+    return volume_m3 / modulus_m
 
 
 def _chosen_risers(

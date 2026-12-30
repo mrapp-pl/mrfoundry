@@ -282,6 +282,13 @@ def _unfed_lines(proposals: RiserProposals) -> list[str]:
             lines.append(f"  zone {zone} is not fed: {TOO_COARSE_GRID_REASON}")
         elif (route := proposals.routes.route(zone)) is not None and route.gaps:
             lines.append(f"  zone {zone} is not fed: a gap between bodies on its route")
+        elif route is not None and (
+            unknown := [z for z in route.zones if z in proposals.zones_on_too_coarse_a_grid]
+        ):
+            lines.append(
+                f"  zone {zone} is not fed: its route leads through zone {unknown[0]}, for which "
+                "the voxel grid gives no modulus for a riser"
+            )
     return lines
 
 

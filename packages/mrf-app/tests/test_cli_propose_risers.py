@@ -19,7 +19,7 @@ import pytest
 from mrfoundry import workflow
 from mrfoundry.analysis.modulus import MODULUS_FOR_RISER_UNKNOWN_QUANTITY
 from mrfoundry.app import cli
-from mrfoundry.app.cli_propose_risers import _blocked_text, _size_lines
+from mrfoundry.app.cli_propose_risers import _blocked_text, _size_lines, _unfed_lines
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import WarningCode
@@ -399,6 +399,21 @@ def test_a_grid_without_a_modulus_for_the_riser_is_named(
 
     assert _main(_argv(dumbbell, VALUES, SOURCES, {"--riser-zone": "1"})) == cli.EXIT_ERROR
     assert TOO_COARSE_GRID_REASON in capsys.readouterr().err
+
+
+def test_a_zone_behind_one_without_a_modulus_has_a_reason() -> None:
+    route = SimpleNamespace(gaps=(), zones=(3, 2, 1))
+    proposals: Any = SimpleNamespace(
+        unfed_zones=(2, 3),
+        blocked_by={},
+        zones_on_too_coarse_a_grid=(2,),
+        routes=SimpleNamespace(route=lambda zone: route),
+    )
+    assert _unfed_lines(proposals)[1:] == [
+        f"  zone 2 is not fed: {TOO_COARSE_GRID_REASON}",
+        "  zone 3 is not fed: its route leads through zone 2, for which the voxel grid gives no "
+        "modulus for a riser",
+    ]
 
 
 def test_a_neck_with_an_unknown_error_is_not_shown_as_0() -> None:
