@@ -513,15 +513,15 @@ def test_during_a_run_the_form_is_blocked_and_closes_without_changes(
 def test_a_job_that_begins_during_a_question_of_the_form_forbids_the_save(
     dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mrfoundry.app.gating_input_panel import _Replace
+    from mrfoundry.app.input_file_replacement import Replace
 
     form = _edit(dialog, bench)
     bench.write(bench.inputs.read_text("utf-8") + "# a comment\n")  # the save asks about it
     content = bench.inputs.read_bytes()
 
-    def begin(_losses: object) -> _Replace:
+    def begin(_losses: object) -> Replace:
         form.set_blocked(True)
-        return _Replace.YES
+        return Replace.YES
 
     monkeypatch.setattr(form, "_ask_about_losses", begin)
     assert not form.save()
