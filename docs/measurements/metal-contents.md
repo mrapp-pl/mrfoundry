@@ -83,8 +83,28 @@ the sand and contents:
 | Plate and mixed casting | 2.5 mm | 1.04 to 1.58 | 1.31 to 1.56 |
 | Plate and mixed casting | 1.67 mm | 1.25 to 1.97 | 1.52 to 1.98 |
 
-So the long steps about pay for the contents at 2.5 mm, and more than that on finer grids. The sand is 30 mm thick here;
-with more sand the long steps save more.
+So the long steps about pay for the contents at 2.5 mm, and more than that on finer grids.
+
+**Against the solver before all three changes** (contact area, long steps, contents), at 2.5 mm, h = 500, on 4 threads.
+Best of three runs, or of six for the housing at 45, 0, 0 and 0, 0, 45, in seconds:
+
+| Pose (degrees about x, y, z) | Bracket, before | Bracket, after | Housing, before | Housing, after |
+| --- | ---: | ---: | ---: | ---: |
+| as drawn | 21.9 | 20.7 | 37.0 | 32.5 |
+| 45, 0, 0 | 43.0 | 37.1 | 58.4 | 69.5 |
+| 0, 0, 45 | 44.0 | 39.1 | 47.8 | 41.4 |
+| 0, 0, 10 | 35.7 | 32.5 | 56.4 | 47.8 |
+| 30, 0, 20 | 60.6 | 61.3 | 73.8 | 81.7 |
+| 37, 17, 53 | 68.5 | 71.4 | 72.7 | 70.0 |
+| as drawn, 60 mm of sand | 34.3 | 22.9 | | |
+| 30, 0, 20, 60 mm of sand | 82.8 | 67.8 | | |
+
+- With 30 mm of sand the run takes 0.85 to 1.19 times as long as before, with 60 mm 0.67 and 0.82 times.
+- The same run can take up to 25 % longer at another time on this machine, so a single ratio near 1 says little: the
+  housing at 45, 0, 0 gave 1.19 in one series and 1.01 in the next.
+- The runs after the change take 30 to 45 % more steps. The metal needs shorter ones where cells are not full, and most
+  castings stay liquid a little longer.
+- Making the domain takes 0.2 to 0.5 s longer.
 
 **Finding the contents**, on a ball of 200 mm:
 
@@ -125,6 +145,8 @@ right.
 
 ## What is missing
 
+- **Texts in the app** for the four new warnings, in English and Polish. Until then two tests in
+  `test_warning_quantities.py` fail.
 - **A switch** in the workflow and the app, a new solver version, the theory page and the memory estimate.
 - **The text of the warning about the volume of the grid**, see above.
 

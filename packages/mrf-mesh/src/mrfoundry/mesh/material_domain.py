@@ -2813,38 +2813,49 @@ def _metal_contents_warnings(
     metal_m3 = domain.cell_volume_m3 * sum(map(domain.cells_of, domain.table.metal_ids))
     finer = ". Use a finer grid" if finer_possible else ""
     warnings = []
-    for quantity, volume_m3, allowed, text in (
-        (
-            METAL_WITHOUT_CELL_QUANTITY,
-            contents.without_cell_m3,
-            MAX_METAL_WITHOUT_CELL,
-            "of the metal lie in parts so thin that no cell there is metal. The run leaves this "
-            "metal and its heat out",
-        ),
-        (
-            METAL_ADDED_QUANTITY,
-            contents.added_m3,
-            MAX_METAL_WITHOUT_CELL,
-            "of metal were added in parts much thinner than a voxel, because a nearly empty cell "
-            "would need too short a time step. These parts freeze too late",
-        ),
-        (
-            METAL_UNDECIDED_QUANTITY,
-            contents.undecided_m3,
-            MAX_METAL_UNDECIDED,
-            "is how far the metal can be off where the surfaces of overlapping bodies pass "
-            "through the same voxels, which count as whole voxels",
-        ),
-    ):
-        if volume_m3 > allowed * metal_m3:
-            warnings.append(
-                RuleWarning(
-                    code=WarningCode.OUT_OF_RANGE,
-                    quantity=quantity,
-                    value=volume_m3,
-                    message=f"{1e6 * volume_m3:.3g} cm3 {text}{finer}",
-                )
+    lost_m3, added_m3, open_m3 = (
+        contents.without_cell_m3,
+        contents.added_m3,
+        contents.undecided_m3,
+    )
+    if lost_m3 > MAX_METAL_WITHOUT_CELL * metal_m3:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=METAL_WITHOUT_CELL_QUANTITY,
+                value=lost_m3,
+                message=(
+                    f"{1e6 * lost_m3:.3g} cm3 of the metal lie in parts so thin that no cell there "
+                    f"is metal. The run leaves this metal and its heat out{finer}"
+                ),
             )
+        )
+    if added_m3 > MAX_METAL_WITHOUT_CELL * metal_m3:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=METAL_ADDED_QUANTITY,
+                value=added_m3,
+                message=(
+                    f"{1e6 * added_m3:.3g} cm3 of metal were added in parts much thinner than a "
+                    "voxel, because a nearly empty cell would need too short a time step. These "
+                    f"parts freeze too late{finer}"
+                ),
+            )
+        )
+    if open_m3 > MAX_METAL_UNDECIDED * metal_m3:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=METAL_UNDECIDED_QUANTITY,
+                value=open_m3,
+                message=(
+                    f"the metal can be off by up to {1e6 * open_m3:.3g} cm3 where the surfaces of "
+                    "overlapping bodies pass through the same voxels, which count as whole "
+                    f"voxels{finer}"
+                ),
+            )
+        )
     return warnings
 
 
