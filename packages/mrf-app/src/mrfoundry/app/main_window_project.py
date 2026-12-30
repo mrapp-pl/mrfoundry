@@ -174,7 +174,7 @@ def open_project(window: "MainWindow", path: Path) -> bool:
     whether the job started: ``False`` while another job runs.
 
     When ``path`` is the file of the open project and turns out to lack analyses that the window
-    lists, the user is asked before they are dropped (:func:`_on_open_project_read`). Not when the
+    lists, the user is asked before they are dropped (:func:`on_open_project_read`). Not when the
     window knew before that the file may lack them: ``MainWindow.maybe_save_changes`` has then
     asked already.
     """
@@ -184,12 +184,12 @@ def open_project(window: "MainWindow", path: Path) -> bool:
     return window._start_job(
         JOB_OPEN_PROJECT,
         partial(background_jobs.open_project, path, window._reader_registry),
-        on_success=partial(_on_open_project_read, window, ask),
+        on_success=partial(window._on_open_project_read, ask),
         on_failure=partial(window._on_open_project_failed, path),
     )
 
 
-def _on_open_project_read(window: "MainWindow", ask: bool, opened: object) -> None:
+def on_open_project_read(window: "MainWindow", ask: bool, opened: object) -> None:
     """Show the opened project; with ``ask``, first ask about analyses that this would drop.
 
     Discard shows the project as it was read. Save, or Save as when the file holds another casting

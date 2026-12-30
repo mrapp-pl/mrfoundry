@@ -1067,6 +1067,9 @@ class MainWindow(QMainWindow):
     def _on_open_project_failed(self, path: Path, error: BaseException) -> None:
         main_window_project.on_open_project_failed(self, path, error)
 
+    def _on_open_project_read(self, ask: bool, opened: object) -> None:
+        main_window_project.on_open_project_read(self, ask, opened)
+
     def _on_project_opened(self, opened: object) -> None:
         main_window_project.on_project_opened(self, opened)
 
