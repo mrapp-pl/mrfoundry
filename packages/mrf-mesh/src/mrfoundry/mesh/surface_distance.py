@@ -51,10 +51,6 @@ float32, about 1e-38 m, in place of 0. A marker, not a physical constant."""
 NO_TRIANGLE: Final = -1
 """Triangle of a voxel outside the solid."""
 
-_QUERY_POINTS: Final = 1 << 20
-"""Voxel centers queried at once. It bounds the temporary memory (about 80 bytes per center)
-and does not change any value."""
-
 _MAX_THREADS: Final = 1024
 """Largest thread count ``TriangleBvh.nearest`` takes."""
 
@@ -113,19 +109,16 @@ def surface_distance(
         bvh = TriangleBvh(corners, np.arange(len(corners), dtype=np.int64).reshape(-1, 3))
         rows = surface.face_index.astype(np.int32)
     threads = min(parallel, _MAX_THREADS)
-    distance = np.zeros(grid.shape, dtype=np.float32)
-    triangle = np.full(grid.shape, NO_TRIANGLE, dtype=np.int32)
-    flat_distance, flat_triangle = distance.reshape(-1), triangle.reshape(-1)
-    x, y, z = (grid.centers_m(axis) for axis in range(3))
-    mask = grid.mask.reshape(-1)
-    for start in range(0, mask.size, _QUERY_POINTS):
-        inside = start + np.flatnonzero(mask[start : start + _QUERY_POINTS])
-        if len(inside) == 0:
-            continue
-        i, j, k = np.unravel_index(inside, grid.shape)
-        found_m, found = bvh.nearest(np.column_stack([x[i], y[j], z[k]]), threads=threads)
-        flat_distance[inside] = np.maximum(found_m.astype(np.float32), MIN_INSIDE_DISTANCE_M)
-        flat_triangle[inside] = found if rows is None else rows[found]
+    flat_distance, flat_triangle = bvh.nearest_in_grid(
+        np.ascontiguousarray(grid.mask),
+        *(np.ascontiguousarray(grid.centers_m(axis)) for axis in range(3)),
+        least_m=MIN_INSIDE_DISTANCE_M,
+        threads=threads,
+    )
+    if rows is not None:
+        inside = flat_triangle != NO_TRIANGLE
+        flat_triangle[inside] = rows[flat_triangle[inside]]
+    distance, triangle = flat_distance.reshape(grid.shape), flat_triangle.reshape(grid.shape)
     distance.flags.writeable = False
     triangle.flags.writeable = False
     return SurfaceDistance(distance_m=distance, triangle=triangle)
