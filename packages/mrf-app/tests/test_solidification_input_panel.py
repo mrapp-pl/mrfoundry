@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import os
+import shutil
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from mrfoundry.app.input_entries import Entry
+from mrfoundry.app.input_file_replacement import Unreadable
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.app.side_panel import plain_tool_tip
 from mrfoundry.app.solidification_input_file import (
@@ -219,14 +221,20 @@ class _Dialogs:
             self.errors.append(box.text())
             return
         self.losses.append(box.text())
-        assert box.defaultButton() is box.button(QMessageBox.StandardButton.Cancel)
+        cancel = box.button(QMessageBox.StandardButton.Cancel)
+        assert box.defaultButton() is cancel
+        assert box.escapeButton() is cancel
         role = self.loss_answers.pop(0) if self.loss_answers else QMessageBox.ButtonRole.RejectRole
         (self._clicked,) = (button for button in box.buttons() if box.buttonRole(button) == role)
         self.while_asking()
 
     def _question(self, *args: Any) -> QMessageBox.StandardButton:
         self.questions.append(args[2])
-        self.offered.append(args[3])
+        offered, default = args[3:]
+        self.offered.append(offered)
+        # The Enter key never discards the inputs.
+        buttons = QMessageBox.StandardButton
+        assert default == (buttons.Save if offered & buttons.Save else buttons.Cancel)
         return self.answer
 
     def _file(self, *args: Any) -> tuple[str, str]:
@@ -786,6 +794,32 @@ def test_a_change_of_another_program_is_only_lost_after_a_question(
     assert len(dialogs.losses) == 3
 
 
+def test_a_file_that_cannot_be_read_is_only_replaced_after_a_question(
+    panel: SolidificationInputPanel,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = _write(tmp_path / "in.toml", FULL)
+    assert panel.open_file(path)
+    panel.form.spacing.edit.setText("6")
+    monkeypatch.setattr(
+        "mrfoundry.app.solidification_input_panel._present_bytes",
+        lambda _path: Unreadable("fictitious reason"),
+    )
+    assert not panel.save()
+    (loss,) = dialogs.losses
+    assert "in.toml cannot be read" in loss
+    assert "fictitious reason" in loss
+    assert path.read_text("utf-8") == FULL
+    assert panel.is_modified
+
+    dialogs.loss_answers = [QMessageBox.ButtonRole.AcceptRole]
+    assert panel.save()
+    assert len(dialogs.losses) == 2
+    assert read_solidification_input_file(path).spacing_m == 0.006
+
+
 def test_a_name_without_the_suffix_gets_it_and_an_existing_file_is_asked_about(
     panel: SolidificationInputPanel, tmp_path: Path, dialogs: _Dialogs
 ) -> None:
@@ -858,6 +892,40 @@ def test_unsaved_changes_are_asked_about(
     assert not dialogs.offered[-1] & QMessageBox.StandardButton.Save
     assert not panel.is_modified
     assert spacing.edit.text() == ""
+
+
+@pytest.mark.parametrize("failure", ["question canceled", "write failed"])
+def test_a_save_that_was_not_done_keeps_the_typed_inputs(
+    shown: _Window, tmp_path: Path, dialogs: _Dialogs, failure: str
+) -> None:
+    panel = shown.panel
+    folder = tmp_path / "inputs"
+    folder.mkdir()
+    path = _write(folder / "in.toml", "# a note\n" + FULL)
+    other = _write(tmp_path / "other.toml", REQUIRED)
+    assert panel.open_file(path)
+    shown.show()
+    spacing = panel.form.spacing
+    spacing.edit.setText("6")
+    if failure == "write failed":
+        shutil.rmtree(folder)
+
+    dialogs.answer = QMessageBox.StandardButton.Save
+    ways_to_leave: list[Callable[[], bool]] = [
+        lambda: panel.open_file(other),
+        panel.new_file,
+        panel.close,
+    ]
+    for leave in ways_to_leave:
+        assert not leave()
+        assert panel.path == path
+        assert panel.isVisible()
+        assert panel.is_modified
+        assert spacing.edit.text() == "6"
+    assert len(dialogs.questions) == 3
+    # The save itself asked, or said why it failed, each time.
+    asked = failure == "question canceled"
+    assert (len(dialogs.losses), len(dialogs.errors)) == ((3, 0) if asked else (0, 3))
 
 
 # -- keyboard and screen reader ----------------------------------------------------------
