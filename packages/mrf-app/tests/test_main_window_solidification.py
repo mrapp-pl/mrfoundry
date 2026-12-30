@@ -733,6 +733,33 @@ def test_after_an_estimate_the_main_window_has_the_same_revision(
     assert dialog.can_start  # the estimate stays
 
 
+def test_after_an_estimate_a_released_draft_is_not_shown_as_a_draft(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    from mrfoundry.core.profile import profile_content_hash
+
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _estimate(qapp, dialog)
+    manifest = bench.profile / "profile.toml"
+    draft = manifest.read_text("utf-8")
+    content = profile_content_hash(bench.profile)
+    released = f'status = "released"\ncontent_hash = "{content}"'
+    released_text = draft.replace('status = "draft"', released)
+    manifest.write_text(f'{released_text}content_hash = "{content}"\n', "utf-8")  # the changelog
+    assert profile_content_hash(bench.profile) == content  # the hash alone does not tell
+
+    _estimate(qapp, dialog)
+    assert "draft" not in _estimate_warnings(dialog)
+    assert "DRAFT" not in _status(window)
+    assert "(r1)" in _status(window)
+
+    manifest.write_text(draft, "utf-8")
+    _estimate(qapp, dialog)
+    assert "draft" in _estimate_warnings(dialog)
+    assert "DRAFT" in _status(window)
+
+
 def test_a_run_refused_for_a_changed_profile_updates_the_main_window(
     qapp: QApplication, window: MainWindow, bench: Any
 ) -> None:

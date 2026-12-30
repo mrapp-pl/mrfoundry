@@ -45,6 +45,7 @@ from mrfoundry.app.profile_setting import (
     save_profile_dir,
 )
 from mrfoundry.app.side_panel import plain_tool_tip
+from mrfoundry.core.profile import Manifest, ProfileLoadError, load_manifest
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -101,7 +102,7 @@ def refresh_profile(window: "MainWindow") -> ProfileSettingCheck | None:
 
 
 def check_profile_used(window: "MainWindow", directory: Path, content_hash: str | None) -> None:
-    """Check the stored profile again if a simulation read another content from its directory.
+    """Check the stored profile again if a simulation read another one from its directory.
 
     ``directory`` is the profile of the simulation, which can be one chosen for its window only:
     that changes nothing here. ``content_hash`` is that of the content it read, or ``None`` when it
@@ -114,9 +115,25 @@ def check_profile_used(window: "MainWindow", directory: Path, content_hash: str 
     ):
         return
     check = window._profile_check
-    shown = None if check is None or check.profile is None else check.profile.content_hash
-    if content_hash is None or content_hash != shown:
+    shown = None if check is None else check.profile
+    if (
+        shown is None
+        or content_hash is None
+        or content_hash != shown.content_hash
+        or not _has_manifest(stored, shown.manifest)
+    ):
         refresh_profile(window)
+
+
+def _has_manifest(directory: Path, manifest: Manifest) -> bool:
+    """Whether the profile in ``directory`` still has ``manifest``.
+
+    The content hash leaves out the status, so it does not tell a draft from its release.
+    """
+    try:
+        return load_manifest(directory) == manifest
+    except (ProfileLoadError, OSError, ValueError, RecursionError):  # as check_profile_setting
+        return False
 
 
 def choose_profile_dialog(window: "MainWindow") -> bool:

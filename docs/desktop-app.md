@@ -204,7 +204,7 @@ The app reads the profile:
 - each time the panel "Gating inputs" is opened from the **Analysis** or the **View** menu; the
   entry of the **Analysis** menu also reads it when the panel is open already;
 - after an estimate or a run of the [solidification simulation](user/solidification.md) that used the
-  same directory, when the simulation read another content than the app had, or failed. The simulation
+  same directory, when the simulation failed or the profile is not the one that the app had. The simulation
   itself reads the profile at every estimate and run.
 
 So a profile changed, moved, deleted or brought back while the app runs shows up in the status bar
