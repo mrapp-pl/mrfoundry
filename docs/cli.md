@@ -268,8 +268,10 @@ oblique to the grid, and walls beside a gap that the grid closes. When a voxel s
 of the present one gives a smaller error, the line names it, with the largest error it leaves on
 these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
 line `flat walls missing on the grid:` then gives the number of such walls and the one with the
-largest area. The proposed voxel spacing does not take these into account. For a U profile with walls
-9 and 12 mm thick:
+largest area. The proposed voxel spacing does not take these into account. When a warning says that
+separate bodies nearly touch, the line proposes only a voxel spacing below the narrowest gap, which
+surely keeps the bodies apart. Any other could join them, so the line then ends without a proposal.
+For a U profile with walls 9 and 12 mm thick:
 
 ```text
 $ mrf analyze u_profile.mrcast --spacing-mm 1.6
