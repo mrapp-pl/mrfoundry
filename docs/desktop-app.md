@@ -449,7 +449,8 @@ project: the result is only in the results file." [Solidification simulation](us
   and the end of the app do not.
   The app asks about an unsaved sheet only when the results file of the run was not written, because the
   sheet is then all that is left: "The results file of the last simulation was not written, and its sheet is
-  not saved. The sheet cannot be made later. Go on without it?" It does not ask when another project is
+  not saved. The sheet cannot be made later. Go on without it?" After No, the window keeps the result and the
+  input file that it had, also when the form has just saved another one. It does not ask when another project is
   opened, after **File > Save as** or when **File > Foundry profile** changes the profile.
   The button is disabled without a result, while the app calculates, and when no sheet could be made; the
   window then gives the reason. The sheet never replaces a project, a file that the run read, its results file

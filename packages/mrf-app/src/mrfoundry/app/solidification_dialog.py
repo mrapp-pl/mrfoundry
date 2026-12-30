@@ -196,6 +196,7 @@ class SolidificationDialog(QWidget):
         self._form_project: tuple[Path, object] | None = None
         """The project for which the form was opened, as in ``_files_project``."""
         self._is_opening_inputs = False
+        self._is_closing_form = False
 
         self._preview: SolidificationPreview | None = None
         self._estimate_is_old = False
@@ -449,7 +450,8 @@ class SolidificationDialog(QWidget):
             self.tr("Input files (*.toml);;All files (*)"),
         )
         # Another project can open while the question is shown; the answer was about this one.
-        if name and not self.is_busy and project == self._project and self._may_drop_sheet():
+        # The question about the sheet comes first, because another project can open during it, too.
+        if name and self._may_drop_sheet() and not self.is_busy and project == self._project:
             self.set_inputs(Path(name))
 
     def set_inputs(self, path: Path) -> None:
@@ -534,10 +536,14 @@ class SolidificationDialog(QWidget):
         if path != self._inputs:
             # The inputs that the form has shown before do not replace a file chosen since.
             is_of_before = self._is_opening_inputs and self._inputs is not None
+            # Nor do those saved while the form closes drop a sheet: whoever closes has been asked
+            # about it, or keeps the result.
+            is_kept = self._is_closing_form and self._sheet_is_all_that_is_left()
             if (
                 not is_of_before
-                and self._form_project == self._files_project
+                and not is_kept
                 and self._may_drop_sheet()
+                and self._form_project == self._files_project  # after the question, as above
             ):
                 self.set_inputs(path)
             return
@@ -569,7 +575,11 @@ class SolidificationDialog(QWidget):
         if form.is_modified:
             _bring_to_front(form)  # so that the user sees what the question is about
         # During a question of the form, a second close() returns True and closes nothing.
-        return form.close() and form.isHidden()
+        self._is_closing_form = True
+        try:
+            return form.close() and form.isHidden()
+        finally:
+            self._is_closing_form = False
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         """Take the focus back when the form closes (not when it is minimized)."""
@@ -589,7 +599,7 @@ class SolidificationDialog(QWidget):
             self.tr("Choose the foundry profile"),
             "" if self._profile is None else str(self._profile),
         )
-        if name and not self.is_busy and self._may_drop_sheet():
+        if name and self._may_drop_sheet() and not self.is_busy:
             self._profile = Path(name)
             self._profile_chosen = True
             self._forget_results()
@@ -602,7 +612,7 @@ class SolidificationDialog(QWidget):
             self.tr("Choose the folder of the public materials"),
             "" if self._public_materials is None else str(self._public_materials),
         )
-        if name and not self.is_busy and self._may_drop_sheet():
+        if name and self._may_drop_sheet() and not self.is_busy:
             self._public_materials = Path(name)
             self._forget_results()
             self._update()
@@ -1109,6 +1119,11 @@ class SolidificationDialog(QWidget):
             return self.tr("No sheet of this simulation could be made. The reason is below.")
         if self._sheet_file is not None:
             return self.tr("The sheet {file} was written.").format(file=self._sheet_file.name)
+        if outcome.results is None:
+            return self.tr(
+                "The sheet is all that you can still save of this simulation. Save it now if you "
+                "need it: it cannot be made later."
+            )
         return self.tr(
             "Save the sheet now if you need it: it cannot be made later from the results file."
         )

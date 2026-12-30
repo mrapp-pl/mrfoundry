@@ -4929,6 +4929,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Zapisano kartę {file}.</translation>
     </message>
     <message>
+        <source>The sheet is all that you can still save of this simulation. Save it now if you need it: it cannot be made later.</source>
+        <translation>Karta to wszystko, co można jeszcze zapisać z tej symulacji. Zapisz ją teraz, jeśli jej potrzebujesz: nie da się jej utworzyć później.</translation>
+    </message>
+    <message>
         <source>Save the sheet now if you need it: it cannot be made later from the results file.</source>
         <translation>Zapisz kartę teraz, jeśli jej potrzebujesz: nie da się jej utworzyć później z pliku wyników.</translation>
     </message>

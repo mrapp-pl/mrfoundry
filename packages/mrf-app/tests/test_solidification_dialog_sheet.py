@@ -12,6 +12,7 @@ import os
 import shutil
 import sys
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -322,6 +323,8 @@ def test_a_run_without_a_sheet_says_why(
     message = dialog.message_label.text()
     assert "No sheet of this simulation could be made. The reason is below." in message
     assert NOW_OR_NEVER not in message
+    dialog._result_is_old = True
+    assert "does not show the change either" not in dialog.message_text()
     details = dialog.details_text.toPlainText()
     assert "Why there is no sheet, in English:\n• ValueError: no page today" in details
     assert "All metal is solid after" in details
@@ -353,6 +356,55 @@ def test_after_a_changed_project_the_sheet_is_still_that_of_the_run(
 
     assert answers.save_as.read_bytes() == sheet.html.encode("utf-8")
     assert either in dialog.message_label.text()
+
+
+def test_after_changed_inputs_the_sheet_is_still_that_of_the_run(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    _run(qapp, dialog, bench)
+    bench.write(helpers.INPUTS + "\n# changed\n")
+
+    dialog._on_inputs_saved(bench.inputs)
+
+    either = "The sheet of this simulation does not show the change either."
+    assert either in dialog.message_label.text()
+    assert dialog.save_sheet_button.isEnabled()
+
+
+def test_the_proposed_name_is_that_of_the_file_that_was_written(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, answers: Answers
+) -> None:
+    _run(qapp, dialog, bench)
+    assert dialog._outcome is not None
+    dialog._outcome = replace(dialog._outcome, results=bench.folder / "out-2.h5")
+
+    assert not dialog.save_sheet()
+
+    assert answers.starts == [str(bench.folder / "out-2-sheet.html")]
+
+
+def test_a_sheet_saved_while_another_project_opens_is_not_one_of_that_project(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    _run(qapp, dialog, bench)
+    other = Path(shutil.copy(bench.project, bench.folder / "second.mrcast"))
+    output = bench.folder / "sheet.html"
+
+    def choose(*_args: object, **_options: object) -> tuple[str, str]:
+        _set_state(dialog, bench, project=other)
+        return str(output), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+
+    assert dialog.save_sheet()
+
+    assert output.exists()
+    assert dialog._sheet_file is None
 
 
 @pytest.mark.real_child_process
@@ -446,6 +498,104 @@ def test_a_saved_sheet_needs_no_question(
 
     assert unsaved.close_input_form()
     assert answers.questions == []
+
+
+@pytest.mark.real_child_process
+def test_the_window_says_that_the_sheet_is_all_that_is_left(
+    qapp: QApplication, unsaved: SolidificationDialog, switcher: LanguageSwitcher
+) -> None:
+    text = "The sheet is all that you can still save of this simulation."
+    assert text in unsaved.message_label.text()
+    assert NOW_OR_NEVER not in unsaved.message_label.text()
+
+    switcher.set_language("pl")
+    qapp.processEvents()
+
+    assert "Karta to wszystko, co można jeszcze zapisać" in unsaved.message_label.text()
+
+
+@pytest.mark.real_child_process
+@pytest.mark.parametrize("closed", ["owner", "window"])
+def test_inputs_saved_while_the_form_closes_ask_nothing_more_about_the_sheet(
+    unsaved: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    closed: str,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    unsaved.new_inputs()
+    form = unsaved._input_form
+    assert form is not None
+    asked: list[str] = []
+
+    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return QMessageBox.StandardButton.Yes if len(asked) == 1 else QMessageBox.StandardButton.No
+
+    def close_and_save() -> bool:
+        assert unsaved.isVisible()  # so that the user sees what the question is about
+        assert len(asked) == (1 if closed == "owner" else 0)  # the sheet comes before the inputs
+        form.saved.emit(bench.folder / "new.toml")
+        form.hide()
+        return True
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    monkeypatch.setattr(form, "close", close_and_save)
+    outcome = unsaved._outcome
+    if closed == "owner":
+        unsaved.hide()
+        assert unsaved.close_input_form()
+        assert len(asked) == 1
+        assert GO_ON in asked[0]
+    else:
+        unsaved.close()
+        assert unsaved.isHidden()
+        assert asked == []
+    assert unsaved._outcome is outcome
+    assert unsaved.inputs_edit.text() == str(bench.inputs)
+
+
+@pytest.mark.real_child_process
+@pytest.mark.parametrize("action", ["choose_inputs", "saved in the form", "estimate"])
+def test_another_project_that_opens_during_the_question_gets_nothing_of_the_one_before(
+    unsaved: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    other = Path(shutil.copy(bench.project, bench.folder / "second.mrcast"))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(bench.inputs), ""))
+    unsaved._form_project = unsaved._files_project
+
+    def question(*_args: object) -> object:
+        _set_state(unsaved, bench, project=other)
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    if action == "choose_inputs":
+        unsaved.choose_inputs()
+    elif action == "estimate":
+        assert not unsaved.estimate()
+    else:
+        unsaved._on_inputs_saved(bench.folder / "new.toml")
+
+    assert unsaved.project_edit.text() == str(other)
+    assert unsaved.inputs_edit.text() == ""
+    assert not unsaved.is_busy
+
+
+@pytest.mark.real_child_process
+def test_the_next_run_has_an_unsaved_sheet_again(
+    qapp: QApplication, unsaved: SolidificationDialog, bench: Any, answers: Answers
+) -> None:
+    answers.save_as = bench.folder / "sheet.html"
+    assert unsaved.save_sheet()
+
+    _run(qapp, unsaved, bench)
+
+    assert "sheet.html" not in unsaved.message_label.text()
+    assert not unsaved.close_input_form()
+    assert len(answers.questions) == 1
 
 
 def test_a_run_with_a_results_file_is_dropped_without_a_question(
