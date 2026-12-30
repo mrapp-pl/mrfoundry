@@ -342,6 +342,7 @@ page = render_solidification_page(
     project_name="Block",
     build_commit=build_commit,
     app_version=app_version,
+    model_source_file="Block no. 1.stl",  # its name before the import; None: not known
     model_unit_assumed=False,
     model_volume_m3=prepared.model_volume_m3,  # of the PreparedSolidification; None: not known
 )
@@ -358,7 +359,12 @@ page = render_solidification_page(
   volume of the model and the difference in percent, the highest temperature of each thermocouple
   and the one at the end of the run, the size of the models of the other bodies, the inputs and the
   values of the materials with their sources, the grid, the time step, the assumptions of the model,
-  the model file with its SHA-256 and length unit, and the build.
+  the model file with its original name, SHA-256 and length unit, and the build.
+- The path of the model file is the one inside the project, where the name can differ from that of
+  the imported file. A run does not record the original name, so the caller passes it; without it
+  the page says that it is not known. The desktop app takes it from the import step of the project
+  with the same path and SHA-256, and passes none when there is no such step or when several give
+  different names.
 - The output times are running text, also for a PDF. There the exact value follows a time only when
   the time shown is rounded.
 - Nothing is simulated again. A run does not record the volume of the casting model, so the caller

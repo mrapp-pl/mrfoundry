@@ -394,7 +394,10 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # a table (#3167): a diff of the rendered fixture against main showed the ``@media print`` line and
 # a ``<thead>`` around three header rows as the only change; the print variant of the fixture is
 # byte-identical to main.
-_DEFAULT_REPORT_SHA256 = "7f0ec3d609bc3d9ca6d2bf59e0831a3d00ed4d762c0453253f9235d7a7245c1c"
+# Re-taken after the labels got a minimum width on a narrow screen (#3201): a diff of the rendered
+# fixture with the old and the new rule showed that style line as the only change; the print
+# variant does not have it.
+_DEFAULT_REPORT_SHA256 = "8393b9063ddb67a8945b391be057b76b6e03548931245f1d2e1f6a5f8df521b5"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -592,8 +595,12 @@ def test_long_unbroken_text_may_wrap_anywhere_in_the_browser(tmp_path: Path) -> 
     assert "overflow-wrap:anywhere" in declarations
     # With text that may wrap anywhere, a fixed 16rem label column would squeeze the value
     # column on a phone (83 px value cells at 390 px in Chromium); there it gets an automatic
-    # width instead.
-    narrow_rule = "@media screen and (max-width:40rem){th{width:auto}}"
+    # width instead. A long value then squeezed the labels until they broke inside a word (70 px at
+    # 380 px), so a label, the only <th> of its row, keeps a minimum (#3201). It still may wrap
+    # anywhere: in the table of the hashes it holds a file name.
+    narrow_rule = (
+        "@media screen and (max-width:40rem){th{width:auto}th:only-of-type{min-width:7rem}}"
+    )
     assert narrow_rule in report
     # Qt's QTextDocument applies a screen media rule without its width test, so the print
     # variant (the source of the PDF) leaves it out and its layout stays as before.

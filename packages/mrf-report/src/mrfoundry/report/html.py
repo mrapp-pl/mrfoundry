@@ -83,10 +83,12 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 """
 
 # Screen only: text may wrap anywhere (``overflow-wrap`` above), so on a narrow screen a fixed
-# label column would squeeze the value column to a few characters. Left out of the print
-# variant because Qt's QTextDocument applies a ``screen`` media rule without its width test,
-# which would change the PDF.
-_SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
+# label column would squeeze the value column to a few characters. Without any width a long value
+# squeezes the labels instead, until they break inside a word. So a label, the only ``<th>`` of its
+# row, keeps the width of its longest usual word; a longer one, such as a file name, still wraps
+# anywhere and cannot widen the page. Left out of the print variant because Qt's QTextDocument
+# applies a ``screen`` media rule without its width test, which would change the PDF.
+_SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}th:only-of-type{min-width:7rem}}\n"
 
 # Browser print only (a browser's own "Print" of the HTML report): a table row or a single warning
 # is not split across pages, and a heading stays on the page of the content after it. A red warning
