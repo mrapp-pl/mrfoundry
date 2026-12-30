@@ -442,6 +442,21 @@ project: the result is only in the results file." [Solidification simulation](us
   kept and the result gets a number in its name, unless you had agreed to replace a file of that name; the
   window says so. If the results file cannot be written,
   the summary and the warnings are still shown.
+- **Save sheet...** writes the inputs and the result of the run to a page of its own, an HTML page or a draft
+  PDF, in English ([what it shows](report.md#sheet-of-one-solidification-run)). The suggested name is that of the
+  results file with `-sheet.html`, in the same folder. The file types and names work as in
+  [Report](#report). The sheet can only be made right after the run, so it can be saved only as long as the
+  window shows the result: "Save the sheet now if you need it: it cannot be made later from the results
+  file." Closing this window keeps the result; a new estimate or run, another input file, profile or project
+  and the end of the app do not.
+  The app asks about an unsaved sheet only when the results file of the run was not written, because the
+  sheet is then all that is left: "The results file of the last simulation was not written, and its sheet is
+  not saved. The sheet cannot be made later. Go on without it?" After No, the window keeps the result and the
+  input file that it had, also when the form has just saved another one. It does not ask when another project is
+  opened, after **File > Save as** or when **File > Foundry profile** changes the profile.
+  The button is disabled without a result, while the app calculates, and when no sheet could be made; the
+  window then gives the reason. The sheet never replaces a project, a file that the run read, its results file
+  or a file in the folders of the profile and the public materials.
 - **Missing files.** If the folder for the results file does not exist, before the start or at the end of
   the run, where the summary is still shown, the window says "The folder \<folder>, chosen for the results file, was not found. Create the
   folder or choose another results file, then start the simulation." If the project file is gone, it says
@@ -453,7 +468,8 @@ changes. The simulation reads the file, so save the project first." After a save
 analysis was stored in the project, it drops the estimate and asks for a new one. A save that leaves the file
 as it was keeps the estimate. The first save of a file from an older version changes the file. A result
 stays, with "View results". If the casting model, the mold top or the alloy is another one, the window says "The project was changed after this simulation. The result is for
-the project as it was before." The warnings, the missing inputs and the reasons of errors are in English, as
+the project as it was before." The sheet is still that of the simulation, too: "The sheet of this simulation
+does not show the change either." The warnings, the missing inputs and the reasons of errors are in English, as
 the command prints them.
 
 The installed program has no public materials, on which a foundry profile builds. There the window has
@@ -1110,7 +1126,8 @@ app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) an
 file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
 replace it?" (preselected answer: No). Declining writes nothing. A name that was not changed gets no
 second question, except for the gating inputs in the cases below. The results file of a solidification
-simulation is different: the same dialog "Replace file" asks once, when you press "Start simulation".
+simulation is different: the same dialog "Replace file" asks once, when you press "Start simulation". For the
+sheet of a simulation it asks once too, after you have chosen the name.
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
 another program made to the file shown in the panel after it was loaded or saved there, and when
@@ -1169,5 +1186,6 @@ window open. When the project file may lack earlier analyses that the window lis
 \<name> may no longer hold all earlier analyses listed in this window. Save the project to keep
 them?": Save keeps them, Discard drops the ones that the file lacks. Unsaved inputs of the Gating
 inputs panel, which are saved to a file of their own, are asked about in the same way, after the
-project if both have unsaved changes. The last question is about unsaved inputs in the
-[form of the solidification simulation](#the-form-of-the-input-file).
+project if both have unsaved changes. The last questions are about the
+sheet of a [solidification simulation](#solidification-simulation) whose results file was not written,
+and about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).
