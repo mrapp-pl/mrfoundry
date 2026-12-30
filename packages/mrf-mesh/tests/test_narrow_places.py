@@ -20,8 +20,10 @@ from mrfoundry.mesh.narrow_places import (
     NARROW_PLACE_QUANTITY,
     PLACE_RESOLVED,
     NarrowPlace,
+    _closest_on,
     _Lines,
     _shortest,
+    _starts,
     _Surface,
     narrow_place_warning,
     narrow_place_warning_on,
@@ -216,6 +218,16 @@ def test_a_square_pin_lower_than_wide_is_found_at_its_foot(
     place = place_in(mesh, 0.028)
     assert place is not None
     assert place.thickness_m == pytest.approx(0.01, rel=1e-6)
+
+
+def test_every_start_lies_on_its_triangle() -> None:
+    # A void with slanted faces: the corners of its triangles do not lie above the edges opposite.
+    void = trimesh.creation.box((0.02, 0.02, 0.02))
+    void.vertices[:, 0] += 3.0 * void.vertices[:, 2] + 2.0 * void.vertices[:, 1]
+    mesh = with_voids(trimesh.creation.box((0.3, 0.3, 0.3)), void)
+    starts = _starts(mesh, inward(mesh), 0.012)
+    on_triangle = _closest_on(starts.points, mesh.triangles_m[starts.triangle])
+    assert np.linalg.norm(on_triangle - starts.points, axis=1).max() < 1e-9
 
 
 def test_a_square_pin_lower_than_half_its_width_is_no_narrow_place() -> None:

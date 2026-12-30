@@ -348,8 +348,12 @@ def _starts(mesh: SurfaceMesh, inward_normals: NDArray[np.float64], limit_m: flo
     squared[squared == 0.0] = 1.0
     for side, corner in sides:
         aside = vertices[corner] - a
-        aside -= (_dot(aside, way) / squared)[:, None] * way
-        points.append(samples + _FOOT_SHARE * aside[row])
+        foot = _dot(aside, way) / squared
+        aside -= foot[:, None] * way
+        # Not beyond the other two edges: outside its triangle a start lies in the air or the metal.
+        least = (_FOOT_SHARE * foot)[row]
+        inside = np.clip(along, least, least + 1.0 - _FOOT_SHARE)
+        points.append(a[row] + inside[:, None] * way[row] + _FOOT_SHARE * aside[row])
         inward.append(normals[side[row]])
         index.append(used[side[row]])
     on_faces = sum(map(len, points))
