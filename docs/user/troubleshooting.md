@@ -829,10 +829,10 @@ reliable. Each text names the remedy, except the one about the maximum distance 
 - "There was not enough memory for the finer grid that unclear hot spots may need, ..." The analysis was
   finished on its first grid. Close other programs and run it again, or check the hot spots with a finer
   voxel spacing of your own that fits the memory.
-- "The maximum distance can be too small by up to X of a voxel edge." The search for the largest
-  sphere inside the casting ended early. This happens in curved walls of constant thickness, such as
-  pipes, and in flat walls split into very small triangles. The error is usually far below the voxel
-  spacing and concerns only the maximum distance. There is nothing to correct.
+- "The maximum distance can be too small by up to X mm (Y of a voxel edge)." The search for the
+  largest sphere inside the casting ended early. This happens in curved walls of constant thickness,
+  such as pipes, and in flat walls split into very small triangles. The error is usually far below
+  the voxel spacing and concerns only the maximum distance. There is nothing to correct.
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the

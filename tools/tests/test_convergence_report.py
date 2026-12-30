@@ -62,6 +62,34 @@ def test_mesh_file_report_uses_the_enclosed_volume(
     assert "| part.stl | 10 | 5 | h/2 |" in text
 
 
+@pytest.mark.parametrize(
+    ("shift_mm", "inverted", "reference"),
+    [(30.0, False, "h/2"), (60.0, True, "surface mesh | 128 | 128 | 128")],
+    ids=["overlapping", "apart-one-inverted"],
+)
+def test_the_reference_of_two_bodies_is_the_metal_or_none(
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    shift_mm: float,
+    inverted: bool,
+    reference: str,
+) -> None:
+    import trimesh
+
+    first: trimesh.Trimesh = trimesh.creation.box((40.0, 40.0, 40.0))
+    second = first.copy()
+    second.apply_translation((shift_mm, 0.0, 0.0))
+    if inverted:
+        second.invert()
+    path = tmp_path / "two.stl"
+    both = trimesh.util.concatenate([first, second])
+    assert isinstance(both, trimesh.Trimesh)
+    both.export(path)
+    assert _load_tool().main([str(path), "--voxel-mm", "10", "--check"]) == 0
+    volumes = capsys.readouterr().out.split("### Volume")[1].split("###")[0]
+    assert f"| two.stl | 10 | 5 | {reference} |" in volumes
+
+
 def test_check_fails_when_an_error_does_not_decrease(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

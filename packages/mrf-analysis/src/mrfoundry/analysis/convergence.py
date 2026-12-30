@@ -14,7 +14,7 @@ analyze_distance_field` on both and compares two quantities:
   warns (:data:`VOLUME_COUNTED_QUANTITY`).
 
 Each quantity is compared with a reference: a value given by the caller (for example the
-analytic value of a T0 solid, or the enclosed volume of the surface mesh) or, without one,
+analytic value of a T0 solid, or the volume of the metal inside the surface mesh) or, without one,
 the value on the finer grid. The study reports the relative error at both spacings, the
 relative change from ``h`` to ``h / 2`` and, when both errors are nonzero, the observed
 order of convergence ``p = ln(e_h / e_h2) / ln(h / h2)`` computed with the spacings the grids
@@ -22,13 +22,16 @@ actually have (the bounding-box alignment may reduce the requested spacing per a
 ratio is not exactly 2).
 
 Neither value depends on the grid placement: the radius is that of the largest sphere inside the
-surface mesh, within a proven bound, and the volume is that enclosed by the surface mesh, up to
-rounding. The references have to be those of the surface mesh too, which are smaller than those of a
-round solid (ADR 0015). Only a counted volume depends on the placement: it is exact where the flat
-faces lie on voxel faces, and its error need not decrease with every single placement.
+surface mesh, within a proven bound, and the volume is that of the metal inside it, up to rounding
+(of overlapping bodies, that of their union). The references have to be those of the surface mesh
+too, which are smaller than those of a round solid (ADR 0015). Only a counted volume depends on the
+placement: it is exact where the flat faces lie on voxel faces, and its error need not decrease
+with every single placement.
 
 An error counts as zero when it is within the rounding error of the computation. The volume
-and its fractions are computed in float64 (:data:`ZERO_ERROR_RTOL`). The distance field is stored
+and its fractions are computed in float64 (:data:`ZERO_ERROR_RTOL`), but a surface within the
+coordinate band of a grid plane counts as lying on it, which matters far from the origin
+(:func:`_volume_zero_rtol`). The distance field is stored
 with float32 precision; the bound of its rounding error is taken from the analysis on each grid
 (:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). An error of the radius within
 its proven bound (:attr:`~.inscribed_radius.InscribedRadius.max_error_m`) is zero as well: the
@@ -57,7 +60,8 @@ from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.distance_analysis import DistanceAnalysis, analyze_distance_field
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, generate_voxel_grid
-from mrfoundry.mesh.volume_attribution import attribute_volume
+from mrfoundry.mesh.alignment import coordinate_band_voxels
+from mrfoundry.mesh.volume_attribution import VolumeMethod, attribute_volume
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -247,6 +251,7 @@ class ConvergenceStudy:
         fine: Analysis on the grid with spacing h/2.
         max_distance: Comparison of the maximum distances.
         volume: Comparison of the volumes.
+        volume_method: Whether they are sums of the volume fractions or voxel counts.
         volume_warnings: Warning that the volumes are voxel counts, unless that was asked for.
     """
 
@@ -255,6 +260,7 @@ class ConvergenceStudy:
     fine: DistanceAnalysis
     max_distance: ConvergenceQuantity
     volume: ConvergenceQuantity
+    volume_method: VolumeMethod = VolumeMethod.VOXEL_COUNT
     volume_warnings: tuple[RuleWarning, ...] = ()
 
     @property
@@ -284,6 +290,7 @@ class ConvergenceStudy:
             "refinement_factor": REFINEMENT_FACTOR,
             "coarse": self.coarse.to_provenance(),
             "fine": self.fine.to_provenance(),
+            "volume_method": self.volume_method.value,
             "quantities": [q.to_provenance() for q in self.quantities],
             "warnings": [warning_provenance(w) for w in self.comparison_warnings],
         }
@@ -341,6 +348,24 @@ def _radius_zero_rtol(analysis: DistanceAnalysis) -> float:
     return max(rounding, found.tolerance_m / radius_m)
 
 
+def _volume_zero_rtol(analysis: DistanceAnalysis, surface_mesh: SurfaceMesh) -> float:
+    """Relative error of the volume from the fractions that counts as zero.
+
+    A cell that the surface enters by less than the coordinate band ``b`` counts as whole
+    (:mod:`mrfoundry.mesh.volume_fractions`). Seen along a grid axis, the metal this adds or leaves
+    out is at most ``b`` thick over the area the surface has in that direction. The areas in the
+    three directions add up to at most ``sqrt(3)`` times the surface, so the volume changes by at
+    most ``sqrt(3) * b * A``. (Own derivation.)
+    """
+    volume_m3 = abs(surface_mesh.volume_m3)
+    if not volume_m3 > 0.0:
+        return ZERO_ERROR_RTOL
+    grid = analysis.grid
+    largest_m = float(np.abs(surface_mesh.vertices_m).max())
+    band_m = float((coordinate_band_voxels(largest_m, grid.spacing_m) * grid.spacing_m).max())
+    return max(ZERO_ERROR_RTOL, math.sqrt(3.0) * band_m * surface_mesh.area_m2 / volume_m3)
+
+
 def convergence_study(
     surface_mesh: SurfaceMesh,
     spacing_m: float | tuple[float, float, float],
@@ -364,8 +389,8 @@ def convergence_study(
         reference_max_distance_m: Reference for the maximum distance: the radius of the
             largest sphere inside the surface mesh; ``None`` compares with the finer grid. Any
             real number is used and recorded as the ``float`` it converts to.
-        reference_volume_m3: Reference volume: that enclosed by the surface mesh; ``None`` compares
-            with the finer grid. Converted as ``reference_max_distance_m``.
+        reference_volume_m3: Reference volume: that of the metal inside the surface mesh; ``None``
+            compares with the finer grid. Converted as ``reference_max_distance_m``.
         min_voxels_across_wall: Required voxels across the thinnest wall (see
             :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field`).
         parallel: Number of threads of the exact distance to the surface, at least 1. The
@@ -432,6 +457,8 @@ def convergence_study(
         )
 
     coarse_m3, fine_m3 = coarse.grid.volume_m3, fine.grid.volume_m3
+    volume_zero_rtol = (ZERO_ERROR_RTOL, ZERO_ERROR_RTOL)
+    volume_method = VolumeMethod.VOXEL_COUNT
     volume_warnings: tuple[RuleWarning, ...] = ()
     if volume_fractions:
         volumes = [
@@ -439,6 +466,11 @@ def convergence_study(
         ]
         if all(volume.fallback is None for volume in volumes):
             coarse_m3, fine_m3 = (volume.attributed_volume_m3 for volume in volumes)
+            volume_method = VolumeMethod.CUT_CELL_FRACTIONS
+            volume_zero_rtol = (
+                _volume_zero_rtol(coarse, surface_mesh),
+                _volume_zero_rtol(fine, surface_mesh),
+            )
         else:
             volume_warnings = (_COUNTED_VOLUME,)
 
@@ -454,6 +486,9 @@ def convergence_study(
             reference_max_distance_m,
             (_radius_zero_rtol(coarse), _radius_zero_rtol(fine)),
         ),
-        volume=quantity("volume_m3", "m^3", coarse_m3, fine_m3, reference_volume_m3),
+        volume=quantity(
+            "volume_m3", "m^3", coarse_m3, fine_m3, reference_volume_m3, volume_zero_rtol
+        ),
+        volume_method=volume_method,
         volume_warnings=volume_warnings,
     )

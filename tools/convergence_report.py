@@ -32,10 +32,9 @@ Inputs:
   committed to this repository (it is public); keep them outside it. They are read through
   ``mrfoundry.workflow.import_casting_model`` with the reader registry of the app (ADR
   0008). STL files carry no length unit, so state it with ``--mesh-unit`` (default ``mm``);
-  STEP files declare their own. The
-  reference of the volume is the volume enclosed by the surface mesh; the radius is compared
-  with the finer grid (no analytic value). The grids use the default
-  bounding-box alignment.
+  STEP files declare their own. The reference of the volume is that of the metal inside the surface
+  mesh; the radius, and the volume of bodies that overlap, are compared with the finer grid (no
+  known value). The grids use the default bounding-box alignment.
 
 The tool exits with a one-line error and prints no table when the grid at h/2 is not
 finer than the one at h (for example a voxel spacing larger than the casting, where the grid
@@ -144,11 +143,15 @@ def t0_cases(names: Sequence[str], size_m: float, wall_m: float) -> list[Case]:
 
 
 def mesh_case(path: Path, unit: str) -> Case:
-    """A local model file; the volume reference is the volume enclosed by its surface mesh.
+    """A local model file; the volume reference is that of the metal inside its surface mesh.
+
+    Bodies that overlap have no reference, because the volume of their union is not known: the
+    volume is then compared with the finer grid.
 
     ``unit`` is the length unit of an STL file; STEP files declare their own.
     """
     from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.geometry.shells import find_shells, overlapping_shells
     from mrfoundry.mesh import DEFAULT_ALIGNMENT
     from mrfoundry.workflow import import_casting_model
 
@@ -156,7 +159,10 @@ def mesh_case(path: Path, unit: str) -> Case:
     for warning in result.warnings:
         print(f"warning: {path.name}: {warning.message}", file=sys.stderr)
     mesh = result.mesh
-    volume = abs(mesh.volume_m3) if mesh.is_watertight else None
+    shells = find_shells(mesh) if mesh.is_watertight else None
+    volume = None
+    if shells is not None and shells.oriented and not overlapping_shells(mesh, shells):
+        volume = shells.material_volume_m3
     return Case(
         label=path.name,
         mesh=mesh,

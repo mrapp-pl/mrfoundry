@@ -1212,9 +1212,17 @@ class FieldPanel(QDockWidget):
                 "thinnest wall of the model itself."
             ).format(wall=wall_text, extent=extent_text)
         if warning.quantity == INSCRIBED_RADIUS_ERROR_QUANTITY and warning.value is not None:
+            share = self.number(format_significant(warning.value, 2))
+            if self._result is None:
+                return self.tr(
+                    "The maximum distance can be too small by up to {share} of a voxel edge."
+                ).format(share=share)
+            # The share is one of the longest voxel edge.
+            error_mm = warning.value * max(self._result.spacing_m) * 1e3
             return self.tr(
-                "The maximum distance can be too small by up to {share} of a voxel edge."
-            ).format(share=self.number(format_significant(warning.value, 2)))
+                "The maximum distance can be too small by up to {error} mm ({share} of a voxel "
+                "edge)."
+            ).format(error=self.number(format_significant(error_mm, 2)), share=share)
         if warning.quantity == CELL_LIMIT_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
                 spacing=self.mm(warning.value)

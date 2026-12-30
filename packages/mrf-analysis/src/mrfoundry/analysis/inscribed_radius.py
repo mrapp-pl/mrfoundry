@@ -90,7 +90,8 @@ MAX_PROGRAM_CUBES: Final = 40_000
 bound. A software limit, not a physical constant: such a cube takes 0.2 to 0.4 ms, and every
 other cube is decided in much less time. Curved walls of constant thickness reach it, and flat
 ones whose faces are split into triangles only a few voxels large. The first pass over the voxels
-comes before the limit; it takes about 14 us for each voxel that no block settles."""
+comes before the limit; it takes about 14 us for each voxel that no block settles. Halving a whole
+voxel needs no program and does not count either."""
 
 INSCRIBED_RADIUS_ERROR_QUANTITY: Final = "inscribed_radius_error_voxels"
 """Quantity of the warning about a radius whose error can be above the tolerance."""
