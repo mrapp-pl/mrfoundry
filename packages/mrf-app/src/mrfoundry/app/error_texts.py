@@ -98,8 +98,8 @@ def describe_error(
     :data:`_REFUSED_WRONG_SHAPE` they may be wrong (#2792), and so they may be when the model is
     read with another scale than the project stores (#2820).
     ``window_holds_analyses`` tells that the window lists analyses of its project: after a
-    :class:`~mrfoundry.app.report_export.ProjectReplacedError` only the window has them, so the
-    text advises to save them in a new file instead of opening the project again (#3063).
+    :class:`~mrfoundry.app.report_export.ProjectReplacedError` or a ``ProjectMismatchError`` only
+    the window has them, so the text advises to save them in a new file (#3063, #3196).
     """
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
@@ -189,6 +189,13 @@ def describe_error(
         # The text must not blame the file; the reason is in "Show Details...".
         return QCoreApplication.translate(
             "ErrorTexts", "The casting model could not be imported. See the details."
+        )
+    if isinstance(error, ProjectMismatchError) and window_holds_analyses:
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The file on disk now holds another casting model, so it was not overwritten. To keep "
+            "the analyses listed in this window, save the project under another name (File > Save "
+            "as).",
         )
     if isinstance(error, ProjectMismatchError):
         return QCoreApplication.translate(
