@@ -488,9 +488,14 @@ project: the result is only in the results file." [Solidification simulation](us
   window shows the result: "Save the sheet now if you need it: it cannot be made later from the results
   file." Closing this window and **File > Save as** keep the result; a new estimate or run, another input file,
   profile or project and the end of the app do not.
-  The app asks about an unsaved sheet only when the results file of the run was not written, because the
-  sheet is then all that is left: "The results file of the last simulation was not written, and its sheet is
-  not saved. The sheet cannot be made later. Go on without it?" After No, the window keeps the result and the
+  The app asks about an unsaved sheet only when the results file of the run was not written, or is no longer
+  there as the run wrote it, because the sheet is then all that is left: "The results file of the last
+  simulation was not written, and its sheet is not saved. The sheet cannot be made later. Go on without it?"
+  or "The results file \<file> was changed, moved or deleted after the last simulation, and its sheet is not
+  saved. The sheet cannot be made later. Go on without it?" The app looks at the file only when the sheet
+  would be dropped. Another size or modification time counts as a change, so the question can also come after
+  another program has only given the file a new time. It does not come when the app cannot reach the file, for
+  example on a network drive that does not answer. After No, the window keeps the result and the
   input file that it had, also when the form has just saved another one. The app asks the same before it opens
   another project or a model, makes a new project, or changes the profile with **File > Foundry profile**. The
   question comes after you have chosen the file or folder and before the one about unsaved changes. After No,
@@ -1309,5 +1314,5 @@ so and offers **Save as...** instead of Save. Unsaved inputs of the Gating input
 saved to a file of their own, are asked about in the same way, after the project if both have
 unsaved changes. If one of these inputs is missing or wrong, only Discard and Cancel are offered.
 The last questions are about the sheet of a
-[solidification simulation](#solidification-simulation) whose results file was not written, and
-about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).
+[solidification simulation](#solidification-simulation) whose results file was not written, or was
+changed, moved or deleted since, and about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).
