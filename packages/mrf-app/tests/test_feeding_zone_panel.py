@@ -48,7 +48,7 @@ _DUMBBELL_BOXES = (
     ((0.12, 0.0, 0.0), (0.16, 0.04, 0.04)),
 )
 """Two cubes (60 mm and 40 mm) joined by a 20 mm bar: two zones, one neck."""
-_ZONE_COLUMNS = 10
+_ZONE_COLUMNS = 11
 
 
 def _dumbbell() -> SurfaceMesh:
@@ -619,7 +619,7 @@ def test_the_finer_spacing_is_not_advised_when_it_joins_two_bodies(window: MainW
     assert "finer voxel spacing" not in text
     window.set_language("pl")
     text = panel.convergence_text()
-    assert "\nSiatka przy h/2 łączy osobne bryły, między którymi w modelu jest szczelina" in text
+    assert "\nSiatka przy h/2 łączy oddzielne bryły, między którymi w modelu jest szczelina" in text
     assert "Liczba gorących węzłów zmienia się" in text
     assert "Użyj mniejszego rozmiaru woksela" not in text
 
@@ -638,7 +638,7 @@ def test_an_agreement_on_joined_bodies_says_so_next_to_the_result(window: MainWi
     window.set_language("pl")
     text = panel.convergence_text()
     assert "\nWynik: nie znaleziono różnicy, ale nie jest to potwierdzone" in text
-    assert "\nObie siatki łączą osobne bryły, między którymi w modelu jest szczelina" in text
+    assert "\nObie siatki łączą oddzielne bryły, między którymi w modelu jest szczelina" in text
     window.set_language("en")
     # Joined at h only: the result is confirmed, and the note stands next to it all the same.
     fine = replace(
@@ -784,6 +784,60 @@ def test_a_large_convergence_check_asks_first_with_the_measured_cost_of_the_chec
     assert "one computer only" in text
     assert "a slower computer takes longer" in text
     assert _panel(analyzed).convergence is None
+
+
+@pytest.mark.parametrize("over_the_limit", [True, False])
+def test_a_check_over_the_cell_limit_is_refused_without_the_question(
+    analyzed: MainWindow, monkeypatch: pytest.MonkeyPatch, over_the_limit: bool
+) -> None:
+    """Issue #3065: the window asked for time and memory and then refused the check."""
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app.hot_spot_cost import convergence_check_cost
+    from mrfoundry.mesh import generate_voxel_grid
+
+    _find(analyzed)
+    shown = analyzed.shown_analysis
+    assert shown is not None
+    fine = generate_voxel_grid(_dumbbell(), [step / 2 for step in shown.spacing_m])
+    limit = fine.grid.cell_count - (1 if over_the_limit else 0)
+    monkeypatch.setattr("mrfoundry.app.feeding_zone_extras_job.MAX_CELLS", limit)
+
+    def large_cost(_count: int, *, cells_at_h: int, in_child_process: bool) -> object:
+        return convergence_check_cost(
+            1_000_000, cells_at_h=4_000_000, in_child_process=in_child_process
+        )
+
+    monkeypatch.setattr("mrfoundry.app.main_window_zones.convergence_check_cost", large_cost)
+    asked: list[str] = []
+
+    def decline(_parent: object, title: str, *_rest: object) -> object:
+        asked.append(title)
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", decline)
+    failed: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda box: failed.append((box.windowTitle(), box.text(), box.detailedText())),
+    )
+    assert not analyzed.check_hot_spot_convergence()
+    assert not analyzed.is_busy
+    if not over_the_limit:
+        assert asked == ["Check convergence (h/2)"]
+        assert failed == []
+        return
+    assert asked == []
+    [(title, text, detail)] = failed
+    assert title == "Convergence check failed"
+    assert text == (
+        "The convergence of the hot spots could not be checked:\n"
+        "The finer voxel grid of the check (half the voxel spacing of the shown analysis) "
+        "would exceed the cell limit. Run the analysis with a coarser resolution first, "
+        "then check the convergence again."
+    )
+    assert f"the grid would have {limit + 1} cells, more than max_cells={limit}" in detail
 
 
 def test_closing_the_window_during_the_convergence_check_is_refused(
@@ -990,30 +1044,30 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     if sys.platform == "win32":
         return  # the window is not shown there (see the fixture), so it has no focus
     panel.zone_table.setCurrentCell(0, 0)
-    analyzed.activateWindow()
     panel.zone_table.setFocus(Qt.FocusReason.OtherFocusReason)
     QApplication.processEvents()
-    assert panel.zone_table.hasFocus()
+    # The focus inside the window, which does not change when another window becomes active.
+    assert analyzed.focusWidget() is panel.zone_table
 
     QTest.keyClick(panel.zone_table, Qt.Key.Key_Tab)
     QApplication.processEvents()
 
     # Focus leaves the zone table instead of moving to its next cell. It reaches the text of
     # the necks label first (Tab reaches the panel labels, #1246), then the neck table.
-    assert QApplication.focusWidget() is panel.necks_label
+    assert analyzed.focusWidget() is panel.necks_label
     assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
     QTest.keyClick(panel.necks_label, Qt.Key.Key_Tab)
     QApplication.processEvents()
-    assert QApplication.focusWidget() is panel.neck_table
+    assert analyzed.focusWidget() is panel.neck_table
 
     # Further Tabs still reach the enabled buttons below the tables.
     reached = []
     for _ in range(len(panel.findChildren(QWidget))):
-        focused = QApplication.focusWidget()
+        focused = analyzed.focusWidget()
         assert focused is not None
         QTest.keyClick(focused, Qt.Key.Key_Tab)
         QApplication.processEvents()
-        reached.append(QApplication.focusWidget())
+        reached.append(analyzed.focusWidget())
     buttons = [b for b in (panel.convergence_button, panel.routes_button) if b.isEnabled()]
     assert buttons
     assert all(button in reached for button in buttons)
@@ -1024,10 +1078,16 @@ def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindo
 
     _find(analyzed)
     panel = _panel(analyzed)
-    tables = (panel.zone_table, panel.neck_table, panel.route_table)
+    tables = (
+        panel.zone_table,
+        panel.neck_table,
+        panel.neck_comparison_table,
+        panel.route_table,
+    )
     assert [table.accessibleName() for table in tables] == [
         "Feeding zones",
         "Necks between touching zones",
+        "Necks at h and h/2",
         "Feeding routes",
     ]
     analyzed.set_language("pl")
@@ -1035,6 +1095,7 @@ def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindo
     assert [table.accessibleName() for table in tables] == [
         "Strefy zasilania",
         "Przewężenia między stykającymi się strefami",
+        "Przewężenia przy h i h/2",
         "Drogi zasilania",
     ]
     analyzed.set_language("en")
@@ -1307,7 +1368,7 @@ def test_the_panel_says_the_same_about_an_inversion_as_the_command(
         "voxel grid to tell which is thicker (limit 3.36 mm). If it is thicker, padding the necks "
         "alone is not enough.",
         "Strefa 1, dalsza od nadlewu, jest w pomiarze grubsza o 2,00 mm niż strefa 2, a to za "
-        "mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica 3,36 mm). Jeśli "
+        "mało, żeby ta siatka wokselowa rozstrzygnęła, która jest grubsza (granica 3,36 mm). Jeśli "
         "jest grubsza, samo pogrubienie przewężeń nie wystarczy.",
     )
     # Zone 3 of the chain is fed through zone 1; the route of zone 4 has no inversion.
@@ -1338,10 +1399,10 @@ def test_the_panel_says_the_same_about_an_inversion_as_the_command(
                 assert "farther" not in en
                 assert "or put a chill on it. Because of the voxel grid" in en
                 assert "dalsza" not in pl
-                assert "albo zastosuj ochładzalnik. Z powodu siatki wokseli" in pl
+                assert "albo zastosuj ochładzalnik. Z powodu siatki wokselowej" in pl
             else:
                 assert f"or put a chill on it. {texts[0]} Because of the voxel grid" in en
-                assert f"albo zastosuj ochładzalnik. {texts[1]} Z powodu siatki wokseli" in pl
+                assert f"albo zastosuj ochładzalnik. {texts[1]} Z powodu siatki wokselowej" in pl
 
 
 def test_an_undecided_inversion_that_reads_zero_is_not_named(window: MainWindow) -> None:
@@ -1608,7 +1669,7 @@ def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWind
         ),
         (
             "pl",
-            "Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
+            "Oddzielne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
             "(par brył: 1)",
             "1 mm",
         ),
@@ -2107,13 +2168,11 @@ def _type_height(window: MainWindow, text: str) -> None:
     """Type ``text`` into the height of the parting plane and leave it unconfirmed."""
     from PySide6.QtTest import QTest
 
-    # The window may no longer be active: spin.hasFocus() was once False here on Windows CI,
-    # probably because of another window. The focus and the shortcuts need the active window.
-    window.activateWindow()
-    assert QTest.qWaitForWindowActive(window), "the keys need an active window"
     spin = window.parting_plane_panel.offset_spin
     spin.setFocus()
-    assert spin.hasFocus()
+    # Not hasFocus(), which also needs the window to be active: it was once False here on Windows
+    # CI, probably because of another window.
+    assert window.focusWidget() is spin
     spin.selectAll()
     QTest.keyClicks(spin, text)
     assert window.parting_plane is not None
@@ -2137,6 +2196,10 @@ def _press_in_height_field(
 
     finished: list[str] = []
     window.job_finished.connect(lambda kind, _succeeded: finished.append(kind))
+    # Shortcuts work only in the active window. Another window can take its place, but Qt hears of
+    # that only when it processes events.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(window)
     QTest.keyClick(window.parting_plane_panel.offset_spin, key, modifier)
     # Qt keeps the modifier of the last key event as pressed, also for later tests: a row
     # selected with Shift "held" is not the same selection.
@@ -2560,7 +2623,195 @@ def test_the_neck_table_shows_the_uncertainty_of_the_command(analyzed: MainWindo
 
 def test_the_tool_tip_of_the_volume_fits_both_ways_to_take_it(analyzed: MainWindow) -> None:
     panel = _panel(analyzed)
-    header = panel.zone_table.horizontalHeaderItem(4)
+    header = panel.zone_table.horizontalHeaderItem(5)
     assert header is not None
     assert header.text() == "V (cm³)"
     assert header.toolTip().startswith("Volume of the zone, exact or counted in whole voxels")
+
+
+def _cells(table: Any) -> list[list[str]]:
+    return [
+        [table.item(row, column).text() for column in range(table.columnCount())]
+        for row in range(table.rowCount())
+    ]
+
+
+def _command_lines(project: Path, capsys: pytest.CaptureFixture[str], *options: str) -> list[str]:
+    """What ``mrf hot-spots`` prints on stdout for the saved ``project``."""
+    from mrfoundry.app import cli
+
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), *options]) == cli.EXIT_OK
+    return capsys.readouterr().out.splitlines()
+
+
+_THREE_BLOCKS = (
+    ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+    ((0.06, 0.02, 0.02), (0.12, 0.04, 0.04)),
+    ((0.12, 0.0, 0.0), (0.16, 0.04, 0.04)),
+    ((0.16, 0.011, 0.011), (0.2, 0.029, 0.029)),
+    ((0.2, 0.0, 0.0), (0.25, 0.05, 0.05)),
+)
+"""Meters. Three blocks in a row joined by two bars: three zones, two necks."""
+
+
+def test_radii_and_compared_necks_have_the_numbers_of_the_command(
+    window: MainWindow, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #3078: also when the check finds no difference, in both languages."""
+    _project_of(window, tmp_path, _THREE_BLOCKS, 4.5)
+    _find(window)
+    panel = _panel(window)
+    assert panel.neck_comparison_label.isHidden()
+    assert panel.neck_comparison_table.isHidden()
+    _wait_for_job(window, window.check_hot_spot_convergence())
+    assert panel.convergence is not None
+    assert panel.convergence.comparison.agrees
+
+    out = _command_lines(tmp_path / "model.mrcast", capsys, "--convergence")
+    (radii,) = [line for line in out if line.startswith("radii: ")]
+    larger = re.search(r"up to (\S+) mm larger than r", radii)
+    assert larger is not None
+    matches = [
+        re.fullmatch(
+            r"neck match: zones (\S+) at h = zones (\S+) at h/2: radius (\S+) -> (\S+) mm, "
+            r"change (\S+) mm \(limit (\S+) mm\), true radius .*",
+            line,
+        )
+        for line in out
+        if line.startswith("neck match: ")
+    ]
+    printed = [list(match.groups()) for match in matches if match is not None]
+    assert len(printed) == len(matches) == 2
+
+    for language, point, header, verdict in (
+        ("en", ".", "Larger by up to (mm)", "agrees"),
+        ("pl", ",", "Większy o najwyżej (mm)", "zgodne"),
+    ):
+        window.set_language(language)
+        item = panel.zone_table.horizontalHeaderItem(3)
+        assert item is not None
+        assert item.text() == header
+        shown = larger[1].replace(".", point)
+        assert [row[3] for row in _cells(panel.zone_table)] == [shown] * 3
+        assert panel.radius_note_label.isHidden()
+        assert _cells(panel.neck_comparison_table) == [
+            [*zones, *(number.replace(".", point) for number in numbers), verdict, ""]
+            for *zones, numbers in ((a, b, rest) for a, b, *rest in printed)
+        ]
+    assert not panel.neck_comparison_label.isHidden()
+    assert not panel.neck_comparison_table.isHidden()
+    assert panel.neck_comparison_label.text().startswith("Przewężenia przy h i h/2 (")
+
+    _find(window)  # new zones drop the check with its necks
+    assert panel.neck_comparison_label.isHidden()
+    assert panel.neck_comparison_table.isHidden()
+
+
+def test_a_compared_neck_says_what_its_numbers_do_not(analyzed: MainWindow) -> None:
+    from mrfoundry.app.cli_hot_spots import _neck_comparison_line
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    (found,) = result.comparison.necks
+    neck = replace(
+        found,
+        coarse_zones=(1, 2),
+        fine_zones=(3, 4),
+        coarse_radius_m=0.004,
+        coarse_way_m=0.004,
+        fine_radius_m=0.0065,
+        fine_way_m=0.0065,
+        limit_m=0.003,
+    )
+    necks = (
+        neck,
+        replace(neck, limit_m=0.002),
+        replace(neck, fine_radius_m=None),  # at h/2 the way leads through another zone
+        replace(neck, coarse_radius_m=None, coarse_way_m=0.0),
+        replace(neck, limit_m=None, coarse_range_m=None, fine_range_m=None),
+    )
+    panel.set_convergence(replace(result, comparison=replace(result.comparison, necks=necks)))
+    table = panel.neck_comparison_table
+    start = ["1-2", "3-4", "4"]
+    assert _cells(table) == [
+        [*start, "6.5", "2.5", "3", "agrees", ""],
+        [*start, "6.5", "2.5", "2", "differs", ""],
+        [
+            *start,
+            "—",
+            "2.5",
+            "3",
+            "agrees",
+            "Widest way between the zones: 4 mm at h, 6.5 mm at h/2.",
+        ],
+        ["1-2", "3-4", "—", "6.5", "6.5", "—", "differs", "Joined on one grid only."],
+        [*start, "6.5", "2.5", "—", "not checked", "No limit is known."],
+    ]
+    for shown, row in zip(necks, _cells(table), strict=True):
+        line = _neck_comparison_line(shown)
+        assert f"change {row[4]} mm" in line
+        assert (f"(limit {row[5]} mm)" in line) is (row[5] != "—")
+    note = table.columnCount() - 1
+    assert table.columnWidth(note) >= table.sizeHintForColumn(note)  # not cut off
+
+    analyzed.set_language("pl")
+    assert [row[-2:] for row in _cells(table)] == [
+        ["zgodne", ""],
+        ["różne", ""],
+        ["zgodne", "Najszersza droga między strefami: 4 mm przy h, 6,5 mm przy h/2."],
+        ["różne", "Połączone tylko na jednej siatce."],
+        ["nie sprawdzono", "Granica nie jest znana."],
+    ]
+
+    panel.set_convergence(replace(result, comparison=replace(result.comparison, necks=())))
+    assert not panel.convergence_label.isHidden()
+    assert panel.neck_comparison_label.isHidden()
+    assert table.isHidden()
+
+
+def test_many_compared_necks_scroll_in_their_own_table(analyzed: MainWindow) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    QApplication.processEvents()
+    table = panel.neck_comparison_table
+    height = table.sizeHint().height(), table.minimumHeight()
+    text = panel.convergence_text()
+    necks = result.comparison.necks * 200
+    panel.set_convergence(replace(result, comparison=replace(result.comparison, necks=necks)))
+    QApplication.processEvents()
+    assert table.rowCount() == 200
+    assert (table.sizeHint().height(), table.minimumHeight()) == height
+    assert panel.convergence_text() == text
+
+
+def test_the_uncertainty_of_r_is_unknown_without_distances_to_the_surface(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.analysis.edt_field import DistanceReference
+
+    panel = _panel(analyzed)
+    assert panel.radius_note_label.isHidden()  # no zones yet
+    _find(analyzed)
+    result = panel.analysis
+    assert result is not None
+    bare = replace(result.hot_spots.field, reference=DistanceReference.OUTSIDE_VOXEL_CENTER)
+    panel.set_analysis(replace(result, hot_spots=replace(result.hot_spots, field=bare)))
+    for language, text in (
+        ("en", "Uncertainty of r not known: the distances were not measured to the surface."),
+        ("pl", "Niepewność r nie jest znana: odległości nie zmierzono do powierzchni."),
+    ):
+        analyzed.set_language(language)
+        assert [row[3] for row in _cells(panel.zone_table)] == ["—", "—"]
+        assert not panel.radius_note_label.isHidden()
+        assert panel.radius_note_label.text() == text
+    panel.set_analysis(result)
+    assert panel.radius_note_label.isHidden()

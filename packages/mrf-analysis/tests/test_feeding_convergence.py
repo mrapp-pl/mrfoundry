@@ -73,7 +73,7 @@ ROW: tuple[Box, ...] = (
 )
 
 
-EQUAL_WAYS = "two ways to the riser are nearly equally wide"
+EQUAL_WAYS = "two ways to a riser are nearly equally wide"
 
 
 def _analyze(
@@ -273,6 +273,25 @@ def test_a_neck_that_both_ways_share_does_not_make_them_equally_wide() -> None:
     assert _equal_ways(_with_necks(necks), (4, 2, 3), (4, 2, 1, 3)) is False
     necks[(1, 2)] = necks[(1, 3)] = 0.011
     assert _equal_ways(_with_necks(necks), (4, 2, 3), (4, 2, 1, 3)) is True
+
+
+@pytest.mark.parametrize(
+    ("seed", "risers", "at_h", "at_half_h"),
+    [
+        (13, (2, 3), (4, 1, 2), (4, 3)),
+        (51, (2, 4), (3, 4), (3, 1, 2)),
+        (33, (3, 4), (2, 1, 3), (2, 4)),
+    ],
+)
+def test_the_cause_holds_when_the_routes_end_at_different_risers(
+    seed: int, risers: tuple[int, int], at_h: tuple[int, ...], at_half_h: tuple[int, ...]
+) -> None:
+    result = _routes(_plate(seed), *risers)
+    changed = _zone(result, at_h[0])
+    assert (changed.coarse.zones, changed.fine_zones) == (at_h, at_half_h)
+    assert changed.change == RouteChange(RouteChangeCause.EQUAL_WAYS)
+    assert changed.warning is not None
+    assert "; two ways to a riser are nearly equally wide: " in changed.warning.message
 
 
 @pytest.mark.parametrize(

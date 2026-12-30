@@ -28,7 +28,7 @@ waiting for geometry.
 - This document states **no expected modulus**. Every number shown comes from running the
   analysis code. The output samples below were produced on `main` at commit `60a6160`,
   the cylinder samples at commit `261b290`, and the analysis of the cube with
-  `mrfoundry.analysis.distance_field v6` (issue #1067); the date and timing lines
+  `mrfoundry.analysis.distance_field v7` (issue #1068); the date and timing lines
   vary and are not compared.
 - The analytic values of the T0 solids (volume, area, V/A, inscribed radius) and the M0
   acceptance checks are in `tools/m0_acceptance_report.py`; run it for the comparison
@@ -80,23 +80,23 @@ $ uv run mrf info demo-t0/cube.mrcast
 ```text
 pipeline: analysis
 ran demo-t0/cube.mrcast
-analysis: mrfoundry.analysis.distance_field v6
+analysis: mrfoundry.analysis.distance_field v7
 grid: 100 x 100 x 100 voxels
 spacing: 1.02 mm
 thinnest wall: 100 mm ± 33 mm (estimated, settled after 2 grid passes on voxels of 16.67 mm, 98 voxels across; at least 4 needed)
-max distance: 49.49 mm
+max distance: 50 mm (at a voxel center: 49.49 mm)
 modulus: 16.67 mm (V = 1000 cm3, A = 600 cm2)
 modulus volume: exact, from the part of every voxel that is metal
-shape-factor comparison, r = max distance (not the modulus): r/1 = 49.49 mm (plate), r/2 = 24.74 mm (cylinder), r/3 = 16.5 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 50 mm (plate), r/2 = 25 mm (cylinder), r/3 = 16.67 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 ```
 
 Talking point: the modulus line is V/A computed on the voxel grid; the
 `shape-factor comparison` line is only the maximum distance divided by a shape factor, not
-the modulus. That distance is taken at a voxel center. With an even number of voxels across the
-cube no center lies in its middle, so the value is half a voxel below the 50 mm from the middle to
-the faces. See [cli.md](cli.md).
+the modulus. That distance is the radius of the largest sphere inside the cube, 50 mm on any grid.
+The value in brackets is the largest one at a voxel center. With an even number of voxels across the
+cube no center lies in its middle, so it is lower. See [cli.md](cli.md).
 
 Another grid on the same project, here a coarser one (the project then holds two analyses; compare their
 `max distance` and `modulus` lines):
@@ -121,7 +121,7 @@ solid: cad/cube.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.001 m3
+volume: 1000 cm3
 wrote demo-t0/cube-ap242.step
 schema: AP242
 ```
@@ -152,7 +152,7 @@ import` always reports the volume of the triangle mesh it stores in the project,
 STEP file that is the mesh tessellated from the solid (here with fewer triangles than the
 STL). The volume of the exact solid is the `volume:` line that `mrf export-step` prints: the
 volume of the solid stored in the project, which the export checks against the STEP file it
-reads back. The export prints it in m3: 0.000785398 m3 is 785.398 cm3.
+reads back.
 
 ```console
 $ uv run mrf import demo-t0/cylinder.step -o demo-t0/cylinder.mrcast
@@ -168,7 +168,7 @@ triangles: 212
 volume: 783.6 cm3
 solid: cad/cylinder.step
 wrote demo-t0/cylinder-out.step
-volume: 0.000785398 m3
+volume: 785.4 cm3
 ```
 
 Talking point: both mesh volumes are below the exported solid's, and the STEP import's is the

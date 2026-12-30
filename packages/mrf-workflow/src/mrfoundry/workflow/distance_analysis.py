@@ -66,6 +66,7 @@ from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_VERSION,
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
+    STAGE_INSCRIBED_RADIUS,
     DistanceAnalysis,
     analyze_distance_field,
 )
@@ -314,8 +315,9 @@ def analyze_casting_model(
             :func:`~mrfoundry.workflow.hot_spots.analyze_hot_spots` refuses the cut mesh, but the
             convergence check, the mass and the gating would take it and give the values of
             the part. A whole model with a flat face on that side is doubled without a warning.
-        parallel: Number of threads of the exact distance to the surface, at least 1. The
-            distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        parallel: Number of threads of the exact distance to the surface and, in making the grid,
+            of the checks of narrow gaps and the search for thin places, at least 1. The distance
+            transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,
             :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage; before a
             second grid with :data:`STAGE_FINER_GRID`, and then :data:`STAGE_DISTANCE_FIELD` again.
@@ -358,7 +360,12 @@ def analyze_casting_model(
         grid_s = time.perf_counter() - start
         report(STAGE_DISTANCE_FIELD)
         with timed(STAGE_DISTANCE_FIELD):
-            return analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
+            found = analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
+        # A stage of its own, as in the analysis itself.
+        if (search_s := found.timings_s.get(STAGE_INSCRIBED_RADIUS)) is not None:
+            timings[STAGE_DISTANCE_FIELD] -= search_s
+            timings[STAGE_INSCRIBED_RADIUS] = timings.get(STAGE_INSCRIBED_RADIUS, 0.0) + search_s
+        return found
 
     def modulus_of(analysis: DistanceAnalysis) -> RegionModulus:
         report(STAGE_MODULUS)
@@ -616,8 +623,9 @@ def run_distance_analysis(
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate (for the spacing, when it is chosen, and for the check).
         now: Time of the analysis; the current UTC time when ``None``. Stored in UTC.
-        parallel: Number of threads of the exact distance to the surface, at least 1. The
-            distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        parallel: Number of threads of the exact distance to the surface and, in making the grid,
+            of the checks of narrow gaps and the search for thin places, at least 1. The distance
+            transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with a stage key before each stage: :data:`STAGE_MODEL_IMPORT`,
             then those of :func:`analyze_casting_model`, then :data:`STAGE_RESULTS_FILE`
             (writing the results and saving the project).
@@ -697,6 +705,9 @@ def run_distance_analysis(
         grid=grid_record,
         spacing_m=analysis.grid.spacing_m,
         max_distance_m=analysis.max_distance_m,
+        sampled_max_distance_m=(
+            None if analysis.inscribed is None else analysis.sampled_max_distance_m
+        ),
         thinnest_wall_m=analysis.thinnest_wall_m,
         thinnest_wall_source=_wall_source(analysis.thinnest_wall_source),
         thinnest_wall_uncertainty_m=analysis.thinnest_wall_uncertainty_m,

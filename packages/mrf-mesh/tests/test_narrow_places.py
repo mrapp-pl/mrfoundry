@@ -20,11 +20,14 @@ from mrfoundry.mesh.narrow_places import (
     NARROW_PLACE_QUANTITY,
     PLACE_RESOLVED,
     NarrowPlace,
+    _closest_on,
+    _foot_starts,
     _Lines,
     _shortest,
     _Surface,
     narrow_place_warning,
     narrow_place_warning_on,
+    narrowest_low_place,
     narrowest_place,
     read_narrow_place_message,
 )
@@ -108,6 +111,12 @@ def place_in(
     return narrowest_place(one, limit_m, inward(one), threads=threads)
 
 
+def low_place_in(
+    mesh: SurfaceMesh, limit_m: float, spacing_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+) -> NarrowPlace | None:
+    return narrowest_low_place(mesh, limit_m, inward(mesh), spacing_m)
+
+
 def warning_of(generated: GeneratedVoxelGrid) -> RuleWarning | None:
     found = [w for w in generated.warnings if w.quantity == NARROW_PLACE_QUANTITY]
     assert len(found) <= 1
@@ -177,6 +186,51 @@ def test_the_search_slides_along_coarse_faces(seed: int) -> None:
     assert place.thickness_m == pytest.approx(expected_m, rel=0.03)
 
 
+def random_void(rng: np.random.Generator) -> trimesh.Trimesh:
+    """A convex void of random shape and size, turned at random, with its middle in the origin."""
+    size_m = rng.uniform(0.006, 0.02)
+    kind = rng.integers(5)
+    if kind == 0:
+        points = trimesh.creation.box(rng.uniform(0.4, 2.0, 3) * size_m).vertices
+    elif kind == 1:
+        points = trimesh.creation.icosphere(subdivisions=1, radius=size_m).vertices
+    elif kind == 2:
+        sides = int(rng.integers(3, 24))
+        points = trimesh.creation.cone(size_m, 2.0 * size_m, sections=sides).vertices
+    elif kind == 3:
+        sides = int(rng.integers(3, 24))
+        points = trimesh.creation.cylinder(0.5 * size_m, 3.0 * size_m, sections=sides).vertices
+    else:
+        points = 0.6 * size_m * rng.normal(size=(int(rng.integers(4, 9)), 3))
+    turn = trimesh.transformations.random_rotation_matrix(rng.random(3))[:3, :3]
+    points = np.asarray(points) @ turn.T
+    hull: trimesh.Trimesh = trimesh.convex.convex_hull(points - points.mean(axis=0))
+    return hull
+
+
+def two_voids_in_a_block(seed: int) -> tuple[SurfaceMesh, float]:
+    """A block with two random voids at least 1 mm apart, and their true distance."""
+    rng = np.random.default_rng(seed)
+    one, two = random_void(rng), random_void(rng)
+    way = rng.normal(size=3)
+    way /= np.linalg.norm(way)
+    aside = rng.uniform(-0.004, 0.004, 3)
+    apart_m = (one.vertices @ way).max() - (two.vertices @ way).min() + rng.uniform(0.001, 0.01)
+    two.apply_translation(apart_m * way + aside - (aside @ way) * way)
+    thickness_m = distance_of_hulls(one, two)
+    return with_voids(trimesh.creation.box((0.3, 0.3, 0.3)), one, two), thickness_m
+
+
+@pytest.mark.parametrize("seed", [141, 143, 317, 386])
+def test_the_metal_between_two_voids_of_any_shape_is_their_distance(seed: int) -> None:
+    # Of many such blocks, these four show the most wrong ways to take a start or to slide. Not
+    # every one is as close: some places are missed (module docstring of narrow_places, "Limits").
+    mesh, thickness_m = two_voids_in_a_block(seed)
+    place = place_in(mesh, 0.012)
+    assert place is not None
+    assert place.thickness_m == pytest.approx(thickness_m, rel=0.01)
+
+
 def on_a_block(width_m: float, height_m: float) -> SurfaceMesh:
     """A square pin on a block of 120 x 120 x 50 mm."""
     low, high = 0.06 - 0.5 * width_m, 0.06 + 0.5 * width_m
@@ -203,6 +257,183 @@ def test_a_raised_mark_is_no_narrow_place(pose: tuple[float, float, float]) -> N
     turn = trimesh.transformations.euler_matrix(*pose)  # type: ignore[no-untyped-call]
     turned_mesh = SurfaceMesh.from_arrays(mesh.vertices_m @ turn[:3, :3].T, mesh.faces)
     assert place_in(turned_mesh, 0.03) is None
+    assert low_place_in(turned_mesh, 0.03, (0.01, 0.01, 0.01)) is None
+
+
+@pytest.mark.parametrize("pose", POSES)
+@pytest.mark.parametrize("height_m", [0.0055, 0.007, 0.009])
+def test_a_square_pin_lower_than_wide_is_found_at_its_foot(
+    height_m: float, pose: tuple[float, float, float]
+) -> None:
+    mesh = on_a_block(0.01, height_m)
+    turn = trimesh.transformations.euler_matrix(*pose)  # type: ignore[no-untyped-call]
+    mesh = SurfaceMesh.from_arrays(mesh.vertices_m @ turn[:3, :3].T, mesh.faces)
+    assert place_in(mesh, 0.028) is None
+    place = low_place_in(mesh, 0.028)
+    assert place is not None
+    assert place.thickness_m == pytest.approx(0.01, rel=1e-6)
+
+
+@pytest.mark.parametrize("cuts", [(0.4,), (0.2,), (0.03,), (0.1, 0.45, 0.6)])
+@pytest.mark.parametrize("pose", POSES)
+def test_a_low_square_pin_is_found_however_the_mesh_divides_its_foot(
+    pose: tuple[float, float, float], cuts: tuple[float, ...]
+) -> None:
+    mesh = on_a_block(0.01, 0.007)
+    vertices, faces = mesh.vertices_m.tolist(), mesh.faces.tolist()
+    low, high = 0.055, 0.065
+    foot = {
+        i
+        for i, (x, y, z) in enumerate(vertices)
+        if z == 0.05 and all(low - 1e-9 < one < high + 1e-9 for one in (x, y))
+    }
+    assert len(foot) == 4
+    for x_or_y, at in itertools.product((0, 1), (low, high)):
+        ends = [i for i in foot if vertices[i][x_or_y] == pytest.approx(at)]
+        a, b = sorted(ends, key=lambda i: vertices[i][1 - x_or_y])
+        start, way = np.array(vertices[a]), np.array(vertices[b]) - np.array(vertices[a])
+        new = range(len(vertices), len(vertices) + len(cuts))
+        vertices += [(start + cut * way).tolist() for cut in cuts]
+        for face in [f for f in faces if a in f and b in f]:
+            faces.remove(face)
+            (c,) = set(face) - {a, b}
+            chain = [a, *new, b]
+            forward = face[(face.index(a) + 1) % 3] == b
+            faces += [[p, q, c] if forward else [q, p, c] for p, q in itertools.pairwise(chain)]
+    turn = trimesh.transformations.euler_matrix(*pose)  # type: ignore[no-untyped-call]
+    divided = SurfaceMesh.from_arrays(np.array(vertices) @ turn[:3, :3].T, np.array(faces))
+    assert divided.is_watertight
+    place = low_place_in(divided, 0.028, (0.002, 0.002, 0.002))
+    assert place is not None
+    assert place.thickness_m == pytest.approx(0.01, rel=1e-6)
+
+
+def test_every_start_beside_a_foot_lies_on_its_triangle() -> None:
+    # A void with slanted faces: the corners of its triangles do not lie above the edges opposite.
+    void = trimesh.creation.box((0.02, 0.02, 0.02))
+    void.vertices[:, 0] += 3.0 * void.vertices[:, 2] + 2.0 * void.vertices[:, 1]
+    mesh = with_voids(trimesh.creation.box((0.3, 0.3, 0.3)), void)
+    starts = _foot_starts(mesh, inward(mesh), 0.012, (0.01, 0.01, 0.01))
+    assert len(starts.points) > 0
+    on_triangle = _closest_on(starts.points, mesh.triangles_m[starts.triangle])
+    assert np.linalg.norm(on_triangle - starts.points, axis=1).max() < 1e-9
+
+
+def test_a_square_pin_lower_than_half_its_width_is_no_narrow_place() -> None:
+    mesh = on_a_block(0.01, 0.0045)
+    assert place_in(mesh, 0.028) is None
+    assert low_place_in(mesh, 0.028) is None
+
+
+LOW_PIN_HEIGHT_M = 0.007
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_a_low_pin_has_to_be_half_the_voxel_edge_along_its_height(axis: int) -> None:
+    mesh = on_a_block(0.01, LOW_PIN_HEIGHT_M)
+    mesh = SurfaceMesh.from_arrays(np.roll(mesh.vertices_m, axis + 1, axis=1), mesh.faces)
+
+    def found(edge_m: float, other_m: float) -> bool:
+        x, y, z = (edge_m if k == axis else other_m for k in range(3))
+        return low_place_in(mesh, 0.028, (x, y, z)) is not None
+
+    assert found(1.98 * LOW_PIN_HEIGHT_M, 0.03)
+    assert not found(2.02 * LOW_PIN_HEIGHT_M, 0.001)
+
+
+def test_the_height_of_a_turned_low_pin_is_measured_across_the_grid() -> None:
+    mesh = on_a_block(0.01, LOW_PIN_HEIGHT_M)
+    turn = trimesh.transformations.euler_matrix(0.6, 0.0, 0.0)  # type: ignore[no-untyped-call]
+    turned_mesh = SurfaceMesh.from_arrays(mesh.vertices_m @ turn[:3, :3].T, mesh.faces)
+    spacing = np.array([0.03, 0.012, 0.016])
+    edge_m = float(np.linalg.norm(turn[:3, 2] * spacing))
+    for factor, named in ((1.98, True), (2.02, False)):
+        x, y, z = (factor * LOW_PIN_HEIGHT_M / edge_m * spacing).tolist()
+        place = low_place_in(turned_mesh, 0.028, (x, y, z))
+        assert (place is not None) == named
+
+
+def test_a_tall_pin_with_a_draft_is_not_taken_for_a_low_one() -> None:
+    # 6 mm wide, 15 mm tall and 10 degrees of draft: a way along one side ends at the other side.
+    mesh = on_a_block(0.006, 0.015)
+    vertices = mesh.vertices_m.copy()
+    top = vertices[:, 2] > 0.064
+    vertices[top, :2] += np.sign(0.06 - vertices[top, :2]) * 0.015 * math.tan(math.radians(10.0))
+    drafted = SurfaceMesh.from_arrays(vertices, mesh.faces)
+    for edge_m, named in ((0.028, True), (0.032, False)):
+        assert (low_place_in(drafted, 0.03, (edge_m,) * 3) is not None) == named
+
+
+@pytest.mark.parametrize("first", ["low", "tall"])
+def test_each_pin_is_measured_with_its_own_height(first: str) -> None:
+    pins = {
+        "low": ((0.03, 0.03, 0.05), (0.036, 0.036, 0.0535)),
+        "tall": ((0.07, 0.07, 0.05), (0.08, 0.08, 0.058)),
+    }
+    second = "tall" if first == "low" else "low"
+    block = ((0.0, 0.0, 0.0), (0.12, 0.12, 0.05))
+    mesh = surface(t0.boxes_union_mesh([block, pins[first], pins[second]]))
+    for edge_m, width_m in ((0.006, 0.006), (0.01, 0.01)):
+        place = low_place_in(mesh, 0.028, (edge_m,) * 3)
+        assert place is not None
+        assert place.thickness_m == pytest.approx(width_m, rel=1e-6)
+
+
+def test_a_low_pin_is_told_besides_the_place_that_was_named_before() -> None:
+    block = ((0.0, 0.0, 0.0), (0.12, 0.12, 0.05))
+    tall = ((0.08, 0.08, 0.05), (0.09, 0.09, 0.062))
+    low = ((0.03, 0.03, 0.05), (0.036, 0.036, 0.0545))
+    before = generate_voxel_grid(surface(t0.boxes_union_mesh([block, tall])), 0.008)
+    after = generate_voxel_grid(surface(t0.boxes_union_mesh([block, tall, low])), 0.008)
+    (named,) = (w for w in before.warnings if w.quantity == NARROW_PLACE_QUANTITY)
+    first, second = (w for w in after.warnings if w.quantity == NARROW_PLACE_QUANTITY)
+    assert named.value == pytest.approx(0.01, rel=1e-6)
+    assert first.value == pytest.approx(0.01, rel=1e-6)
+    assert second.value == pytest.approx(0.006, rel=1e-6)
+    middle = read_narrow_place_message(first.message)
+    assert middle is not None
+    assert middle[:2] == ("85", "85")
+
+
+def test_a_low_pin_replaces_only_the_hidden_section_that_it_is() -> None:
+    # 20 mm wide and 12 mm tall on voxels of 8 mm: found as a section, too, and named once.
+    pin = generate_voxel_grid(on_a_block(0.02, 0.012), 0.008)
+    assert [w.quantity for w in pin.warnings if "thickness" in str(w.quantity)] == [
+        NARROW_PLACE_QUANTITY
+    ]
+    # Beside a pin of 10 mm it stays, although 2 voxels are more than the difference.
+    block = ((0.0, 0.0, 0.0), (0.12, 0.12, 0.05))
+    wide = ((0.07, 0.07, 0.05), (0.09, 0.09, 0.062))
+    small = ((0.03, 0.03, 0.05), (0.04, 0.04, 0.057))
+    both = generate_voxel_grid(surface(t0.boxes_union_mesh([block, wide, small])), 0.008)
+    values = {w.quantity: w.value for w in both.warnings}
+    assert values[NARROW_PLACE_QUANTITY] == pytest.approx(0.01, rel=1e-6)
+    assert values[HIDDEN_SECTION_QUANTITY] == pytest.approx(0.02, rel=0.02)
+
+
+def test_a_low_pin_as_wide_as_the_place_that_was_named_before_brings_no_second_warning() -> None:
+    block = ((0.0, 0.0, 0.0), (0.12, 0.12, 0.05))
+    tall = ((0.08, 0.08, 0.05), (0.09, 0.09, 0.062))
+    low = ((0.03, 0.03, 0.05), (0.0399, 0.0399, 0.057))
+    generated = generate_voxel_grid(surface(t0.boxes_union_mesh([block, tall, low])), 0.008)
+    warning = warning_of(generated)
+    assert warning is not None
+    assert warning.value == pytest.approx(0.01, rel=1e-6)
+
+
+def test_the_warning_about_a_low_pin_does_not_change_the_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mesh = on_a_block(0.01, LOW_PIN_HEIGHT_M)
+    generated = generate_voxel_grid(mesh)
+    assert warning_of(generated) is not None
+    monkeypatch.setattr("mrfoundry.mesh.generate.narrowest_low_place", lambda *_, **__: None)
+    without = generate_voxel_grid(mesh)
+    assert warning_of(without) is None
+    assert without.grid.spacing_m == generated.grid.spacing_m
+    assert without.grid.shape == generated.grid.shape
+    assert without.wall_estimate == generated.wall_estimate
+    assert without.estimate_stable == generated.estimate_stable
 
 
 def test_a_round_raised_mark_is_no_narrow_place() -> None:
@@ -401,6 +632,8 @@ def test_the_result_does_not_depend_on_threads_and_hardly_on_the_order() -> None
     first = place_in(mesh, 0.02)
     assert first is not None
     assert place_in(mesh, 0.02, threads=3) == first
+    # More than the native code takes: as many as it takes are used, as in the other gap checks.
+    assert place_in(mesh, 0.02, threads=5000) == first
     order = np.random.default_rng(1).permutation(len(mesh.faces))
     other = place_in(SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[order]), 0.02)
     assert other is not None

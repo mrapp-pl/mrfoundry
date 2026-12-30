@@ -14,8 +14,9 @@ Contents: [Start-up and the 3D view](#start-up-and-the-3d-view),
 [Opening and saving a project](#opening-and-saving-a-project), [Analysis](#analysis),
 [Report](#report), [Hot spots (`mrf hot-spots`)](#hot-spots-mrf-hot-spots),
 [Hot spots in the desktop app](#hot-spots-in-the-desktop-app),
-[STEP and the command line](#step-and-the-command-line). How large a model can be, and how much
-memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.md).
+[STEP and the command line](#step-and-the-command-line),
+[Other messages of the desktop app](#other-messages-of-the-desktop-app). How large a model can be,
+and how much memory and time a step takes: [model-size-and-memory.md](model-size-and-memory.md).
 
 ## Start-up and the 3D view
 
@@ -192,7 +193,7 @@ line prints the reason itself after `error:`. The reason is one of:
 | `<path> is too short to be an STL file: ...` or `<path> is not an STL file: ...` | The file is empty, shorter than a binary STL header, or text that is not an ASCII STL. Check that you picked the right file, or export it again from CAD. | `model_readers.py` (`_binary_stl_records`) |
 | `<path> is truncated or its triangle count is wrong: ...` or `<path> has a wrong triangle count or extra data: ...` | A binary STL file was cut off (for example by an interrupted copy or download), or the writer stored a wrong triangle count. The message gives the count from the file header and the bytes found. Export the file again from CAD. Padding after the last triangle is ignored when it is shorter than one triangle or holds only zero bytes. | `model_readers.py` (`_binary_stl_records`) |
 | `<path> is truncated or malformed: it has N 'solid' lines but M 'endsolid' lines; ...` or `<path> is malformed: it has N 'facet' lines but M triangles were read` | An ASCII STL file was cut off, so a body (for example the riser in a file with several solids) would be missing, or a facet is damaged. Export the file again from CAD. | `model_readers.py` (`_count_ascii_stl_facets`, `StlReader.read`) |
-| `cannot parse STEP file: <path>` or `STEP file produced an empty shape: <path>` | OCCT cannot read the file, or it holds no geometry. | `mrf-cad/src/mrfoundry/cad/step_read.py` (`_read_step_in_process`) |
+| `cannot parse STEP file: <path>` or `STEP file produced an empty shape: <path>` | OCCT cannot read the file, or it holds no geometry. A file that was cut off, for example by an interrupted copy or download, gives the first message. Check that you picked the right file and that the model in CAD holds a body, then export it again from CAD. | `mrf-cad/src/mrfoundry/cad/step_read.py` (`_read_step_in_process`) |
 | `STEP file contains no transferable shape: <path>` | The file can be parsed, but OCCT finds no shape in it, for example because its data section is empty or holds only loose entities that no shape uses. Check that you picked the right file and that the model in CAD holds a body, then export it again. | `mrf-cad/src/mrfoundry/cad/step_read.py` (`_read_step_in_process`) |
 | `the length unit of STEP file <path> has an invalid conversion factor (... mm per file unit); it must be positive and finite` | The file declares its own length unit with a conversion factor that is zero, negative or not finite, so the size of the model is unknown. The message gives the factor. `--unit` does not help: for a STEP file it applies only when the file declares no unit. Check the length unit in CAD and export the file again. | `mrf-cad/src/mrfoundry/cad/step_read.py` (`_read_step_in_process`), `step_units.py` (`_declared_length_unit`) |
 | `STEP file has syntax errors (... first: ...); the geometry would be incomplete: <path>` | The file has a syntax error, for example a coordinate written as `NaN`, or an entity the model is built from is damaged or refers to a type OCCT does not know. The message names the line or the first such entity. Export the file again from CAD. (An annotation or a drawing text that OCCT does not know does not cause this message; it is left out and the part is read.) | `mrf-cad/src/mrfoundry/cad/step_damage.py` (`_reject_damaged_files`) |
@@ -210,7 +211,7 @@ line prints the reason itself after `error:`. The reason is one of:
 | `the STEP reader process could not start (exit code N), so the file was not read: <path>` (unless N is negative, followed by ``. In a Python script the usual cause is a missing `if __name__ == "__main__":` around the main code``) | mrFOUNDRY reads STEP files in a separate process, and that process ended before it opened the file. So the message says nothing about the file, which need not be damaged. A negative exit code (Linux and macOS) means that a signal ended the process, for example for lack of memory: close other programs and open the file again. If you call mrFOUNDRY from a Python script of your own, put the main code of the script under `if __name__ == "__main__":`. In the app and in `mrf` the sentence about a Python script does not apply. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
 | `OCCT cannot read the file (...): <path>` | OCCT reported an error of its own while it read the file, which is usually damaged. The parentheses hold the type and the text of that error. Export the file again from CAD. If the type is `Standard_OutOfMemory`, the computer ran out of memory: close other programs and open the file again. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_picklable`) |
 | `the shape read from the STEP file could not be restored (...); export the file again from CAD: <path>` or `the shape read from the STEP file could not be restored: <path>` | OCCT read the file, but the shape it made could not be passed on to the program, for example because a number in the file is damaged and extremely large. The parentheses hold the type and the text of the error of OCCT. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_shape_from_brep`) |
-| `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message adds `the model's bounding-box diagonal is ... mm when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py` |
+| `cannot tessellate <path>: ...` or `the STEP shape has an empty bounding box` | The STEP geometry cannot be turned into a surface. Check the model in CAD. When the message says `OCCT made no triangles for N of the M faces`, OCCT, the library that reads STEP files, could not mesh those faces. mrFOUNDRY does not leave them out, because the model would have a hole. The two points in the message are opposite corners of a box around the first such face, in the coordinates of the model and in the length unit that the message names, so you can find it in CAD. They are missing when OCCT cannot measure the face. Export the model as STL instead, or repair that face in CAD (for example delete it and make it again) and export the model again. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). When the message adds `the model's bounding-box diagonal is ... mm when read in '...', outside the plausible range ...`, the model is far too small or too large: check the length unit of the file (for example a part drawn in meters in a file that declares millimeters), or the file holds no faces at all (only points or curves). | `mrf-cad/src/mrfoundry/cad/step_reader.py`, `mrf-cad/src/mrfoundry/cad/tessellation.py` |
 | `the STEP geometry of <path> is degenerate (collapsed below the OCCT tolerance or unbounded), so it has no measurable size; ...` | The geometry is so small that OCCT cannot measure it (for example coordinates written with a wrong exponent, or a length unit with a conversion factor that is far too small), or it is unbounded. Check the length unit of the file and the model in CAD. | `mrf-cad/src/mrfoundry/cad/step_reader.py` (`_bounding_box_diagonal_m`) |
 | `casting model file not found: <path>` | The file was moved or deleted. | `model_readers.py`, `mrf-workflow/src/mrfoundry/workflow/model_import.py`, `mrf-app/src/mrfoundry/app/cli.py` |
 | `casting model path is a folder, not a file: <path>` | `mrf import` was given a folder. Give the path of the model file inside it, not the folder. | `mrf-app/src/mrfoundry/app/cli.py` (`_import`) |
@@ -223,10 +224,14 @@ line prints the reason itself after `error:`. The reason is one of:
   length unit." On the command line: `warning: the model's bounding-box diagonal is ... mm when
   read in 'mm', outside the plausible range 1 mm to 10000 mm; check the length unit of the file`.
 - **Cause:** an STL file has no unit, so the unit chosen in "STL unit" (or `--unit`; the default
-  is mm) was wrong. The check accepts bounding-box diagonals from 1 mm to 10 m. That range is a
-  software sanity limit, not a casting rule.
-- **What to do:** create the project again with the right unit: "millimeters (mm)",
-  "centimeters (cm)", "meters (m)" or "inches (in)".
+  is mm) was wrong. A STEP file normally declares its unit, and the declared unit can be wrong too,
+  for example kilometers. The check accepts bounding-box diagonals from 1 mm to 10 m. That range is
+  a software sanity limit, not a casting rule.
+- **What to do:** for an STL file, create the project again with the right unit: "millimeters (mm)",
+  "centimeters (cm)", "meters (m)" or "inches (in)". For a STEP file that declares a unit, `--unit`
+  is ignored: correct the unit in CAD, export the file again and create the project from the new
+  file. For a STEP file without a unit, see "The file declares no length unit ..." under
+  [Other import warnings](#other-import-warnings).
 - **Code:** `mrf-geometry/src/mrfoundry/geometry/surface_mesh.py` (`IMPLAUSIBLE_SIZE`,
   `PLAUSIBLE_DIAGONAL_RANGE_M`). See [STL unit question](../desktop-app.md#stl-unit-question).
 
@@ -255,6 +260,16 @@ line prints the reason itself after `error:`. The reason is one of:
   `overlapping bodies were not checked: the surface has N separate shells, ...`. The wall of a
   closed cavity inside a body is a separate shell too, so N can be larger than the number of
   bodies.
+- **Faces that do not meet:** for a STEP file the text can go on: "Faces of the model do not meet
+  near the point x = ... mm, y = ... mm, z = ... mm: the gap between them is ... mm wide there.
+  Rebuild this joint in CAD." The file describes the body as closed, but two of its faces miss each
+  other there, for example where the bend of a pipe meets the straight part. A check of the body in
+  a CAD program can still call it closed. Look at the place in CAD and build the joint there again.
+  Only the widest gap is given, so import the repaired model again: there can be more. A gap up to
+  about twice the distance that the triangles may have from the exact surface (0.1 % of the diagonal
+  of the model) can go without this text, and so can a gap in a body that also lacks a face. The
+  command line and the tooltip give the place in the length unit of the file
+  (`mrf-cad/src/mrfoundry/cad/step_open_joints.py`, `widest_open_joint`).
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
 are checked for watertightness one by one, so they do not cause this warning. An STL file rounds its
@@ -356,7 +371,9 @@ column):
   panel shows this one text for four cases. The tooltip of the warnings and the command line
   (`warning: ...`) name the case (`mrf-cad/src/mrfoundry/cad/step_reader.py`):
   - `the model file declares no length unit; millimeters were assumed`: check "Size" in the Casting model
-    panel.
+    panel. If it is wrong, the window has no way to choose a unit for a STEP file. Make the project
+    on the command line with the right unit (`mm`, `cm`, `m` or `in`), for example
+    `mrf import part.step --unit in -o part.mrcast`, and open that project in the app.
   - `the model file declares a length unit for some parts only; the parts without one were not converted
     ...`: the numbers of the parts without a unit, or their positions, were read as meters, so
     those parts may be 1000 times too large or too far away if the author meant millimeters.
@@ -392,6 +409,23 @@ column):
   tooltip of the warnings and the command line name the two:
   `the model file has a part with two shape representations in the same place (N found, first: ... and ...); ...`
   (`mrf-cad/src/mrfoundry/cad/step_repeated_shapes.py`, `overlapping_representations`).
+
+### Solid not stored
+
+- **The dialog shows:** "Solid not stored" after **File > New project from model...** with a STEP
+  file, or after **File > Save as...** of a STEP model opened with **File > Open model...**: "The
+  project \<name> was created, but the solid of the STEP model could not be stored in it, so the
+  project cannot be exported to a STEP file:\n\<reason>". `mrf import` prints it as a `warning:`, see
+  [STEP and the command line](#step-and-the-command-line).
+- **Cause:** mostly the reason "The model is not a closed solid (an open shell or a surface)." The
+  same reason appears when faces or shells lie outside a closed solid.
+- **What to do:** look at the warnings in the Casting model panel first. With this reason the surface
+  is usually open too, and then the model cannot be analyzed either, see
+  [The surface is not watertight](#the-surface-is-not-watertight). In CAD, make every body a closed
+  solid and delete loose faces and shells, then export the model again and create a new project from
+  the new file. You can go on without the solid only if the panel does not say that the surface is
+  open and you do not need **File > Export STEP...**.
+- **Code:** `mrf-app/src/mrfoundry/app/main_window_project.py` (`on_project_created`).
 
 ## Opening and saving a project
 
@@ -509,7 +543,11 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Cause:** the content of the file is wrong, for example an incomplete copy or a `.mrcast` edited
   with a ZIP tool (`CorruptedProjectError`). An error while reading the file is reported
   differently, see [The project file cannot be read](#the-project-file-cannot-be-read).
-- **What to do:** restore the file from a copy.
+- **What to do:** if the project is still open in the window, do not restore a copy yet. **File >
+  Save** fails with this same reason, but **File > Save as...** with a new file name writes a
+  complete project with all analyses that the window lists. "Analyses not merged" then says that the
+  damaged file could not be read; that is expected. If the project is not open, restore the file
+  from a copy; analyses made after that copy are lost.
 
 ### The project file cannot be read
 
@@ -562,19 +600,30 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   because its folder is read-only, the disk is full or, on Windows, the project file itself is
   read-only. The file may also have been removed or damaged during the calculation; the app then
   leaves it as it is (`on_analysis_failed` in `mrf-app/src/mrfoundry/app/main_window_analysis.py`).
-- **What to do:** remove the cause (make the folder or the file writable, free some disk
-  space), then run the analysis again.
+- **What to do:** it depends on the reason.
+  - "The file was not found.": the file was removed or moved. Use **File > Save** first: it writes
+    the project of the window to the same place again. If the folder is gone too, use **File > Save
+    as...**. Then run the analysis again. A file that was only moved or renamed stays at its new
+    place, so you then have two copies.
+  - "The file is damaged or is not a valid mrFOUNDRY project.": use **File > Save as...** with a new
+    file name first, as in [The project file is damaged](#the-project-file-is-damaged). Then run the
+    analysis again.
+  - Any other reason: remove the cause (make the folder or the file writable, free some disk
+    space), then run the analysis again.
+
+  If the file is gone or damaged and you do not save first, the next **Analyze** stops with
+  "Analysis failed" and the same reason.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
   project \<name>, but the project could not be read back", the result is not lost. Do not run the
   analysis again: open the project again to see it. If the window lists earlier analyses, the dialog
   says to save the project first (**File > Save**): another program may have replaced the file by an
-  older one, and saving puts back the analyses that it lacks. Opening the project again without
-  saving would then drop them. If the save fails too, for example because the file is in use, remove
-  the cause and save again before you open the project. Until a save works, the app asks "Unsaved
-  changes" before it opens a project, creates a new one or closes; Discard drops the analyses that
-  the file lacks. It may not ask if you did something else with analyses before the failed save:
-  started or showed one, or ran **Find hot spots**, **Check convergence (h/2)** or **Feeding
-  routes**.
+  older one, and saving puts back the analyses that it lacks. If you do not save, the app asks
+  "Unsaved changes" before it opens a project or a model, creates a new project or closes: Save keeps
+  the earlier analyses, Discard drops the ones that the file lacks. **File > Export report...** asks
+  too, because the report is made from the file: "Save and export" gives a report with all analyses
+  listed in the window, "Export saved version" one without those that the file lacks. If the save
+  fails too, for example because the file is in use, choose Cancel when the app asks, remove the
+  cause and save again before you open the project.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
@@ -703,14 +752,14 @@ The note "Computed with an older modulus method (v3, current v4); run the analys
 analysis was computed with an earlier version of the modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
-The note "Computed with an older distance analysis (v5, current v6); run the analysis again", or a
+The note "Computed with an older distance analysis (v5, current v7); run the analysis again", or a
 warning about it with the hot spots: the stored distance field was made by an earlier version of the
 program, and what is found in it (the hot spot radii, the shape factors, the feeding zones and their
 moduli, the necks, the feeding routes and the padding advice) can be wrong. Where a body runs
 through itself, the modulus of a zone can be far off, not only by a few percent. Run **Analysis >
 Analyze** again (or `mrf analyze`) and find the hot spots in the new analysis.
 
-The note "Computed with an older distance analysis (v5, current v6), before the program turned
+The note "Computed with an older distance analysis (v5, current v7), before the program turned
 triangles that face the wrong way at import; ...", or a warning about both with the hot spots (`mrf
 info` and the report show two notes instead; the tooltip of a modulus with a warning sign (⚠) too):
 some triangles of the model face the other way than their neighbors, and an earlier version of the program left the overlap of two bodies of such a
@@ -763,6 +812,8 @@ be stored" instead; see
 | "The calculation stopped, because parts of the model take away more material than there is: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void. In CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out. Then import the model again." | `parts of the model take away more material than there is on this voxel grid: voids overlap, a void reaches out of its body, a part runs through itself, or a body is turned inside out and counts as a void; in CAD, join voids that overlap into one, keep every void inside its body, repair parts that run through themselves and turn bodies that are inside out, then import the model again` | Every void takes its volume away once, so the overlap of two voids is taken away twice. In a part with thin walls this can be more than all its metal. A body whose normals point inwards and that lies half or more in another body counts as a void of it, and takes its volume away too. Another voxel spacing can avoid the message, but the volume is wrong at every spacing. | `mrf-mesh/src/mrfoundry/mesh/errors.py` (`NegativeMaterialError`) |
 | "The voxel grid would exceed the cell limit at this resolution. Enter a coarser voxel spacing." | `the grid would have N cells, more than max_cells=100000000; use a coarser spacing or raise max_cells` | The explicit voxel spacing in "Analysis resolution" is too small for this model. Enter a larger spacing, or untick it for the automatic spacing. The app and `mrf` do not let you raise the limit of 100 million cells. | `mrf-mesh/src/mrfoundry/mesh/generate.py` (`MAX_CELLS`, `CellLimitError`) |
 | "The model is too thin or too large for the voxel grid cell limit, so the automatic voxel spacing found no usable resolution. Try entering a voxel spacing explicitly." | `no voxel center lies inside the solid even at the finest spacing allowed by the cell limit; give spacing_m explicitly or raise max_cells` | The automatic estimate found no voxel inside the solid (a very thin model). Give an explicit spacing or the thinnest wall. | `generate.py` (`CellLimitError`) |
+| "The file was not found." | `[Errno 2] No such file or directory: '<path>'` (`mrf analyze` prints `project file not found: <path>` instead) | The project file was moved, renamed or deleted while the window had it open. **Analyze** reads the model from this file. Use **File > Save**: it writes the project of the window, with its analyses, to the same place again. If the folder is gone too, use **File > Save as...**. Then analyze again. A file that was only moved or renamed stays at its new place, so you then have two copies; or open the project from there instead, but then analyses that only the window holds are lost. | `mrf-project/src/mrfoundry/project/archive.py` (`load_project`) |
+| "The file is damaged or is not a valid mrFOUNDRY project." | one of the messages under [The project file is damaged](#the-project-file-is-damaged) | The project file was damaged or overwritten while the window had it open. **File > Save** fails with the same reason. Use **File > Save as...** with a new file name, then analyze again. | `archive.py` (`CorruptedProjectError`) |
 
 Not an "Analysis failed" reason: if a field of the "Analysis resolution" dialog is not a
 positive, finite number, the dialog stays open and shows "Invalid length: enter a positive
@@ -773,15 +824,18 @@ Cancel (`mrf-app/src/mrfoundry/app/analysis_resolution.py`).
 
 These do not stop the analysis. The Distance field panel lists them and the status bar counts
 them: "Distance field ready. Voxel spacing ... mm, warnings: N." The numbers they concern are not
-reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source column):
+reliable. Each text names the remedy, except the one about the maximum distance (texts: `i18n/mrfoundry_app_pl.ts`, source column):
 
 - "Only N voxels across the thinnest wall (at least M are needed); the distance field may be
-  inaccurate." Use a finer spacing.
+  inaccurate. Give a finer voxel spacing." This helps with an estimated wall and with one that you
+  gave. It is not possible at the cell limit, see the next point.
 - "The cell limit forces a coarser voxel spacing of X mm." The model is too large for the
   requested resolution (limit: 100 million cells). A noticeably finer spacing is then not possible,
   also not by hand, so the other warnings say "The cell limit does not allow a finer voxel spacing." instead of
-  advising one. A slot in one body, or a gap between bodies that hides a thin wall, can be the
-  reason why the program looked for such a fine grid. If it is not meant, close it in CAD.
+  advising one. Only the text about separate bodies that nearly touch (below) has a sentence of its
+  own when the gap is too narrow for the limit. A slot in one body, or a gap between bodies that hides
+  a thin wall, can be the reason why the program looked for such a fine grid. If it is not meant,
+  close it in CAD.
 - "The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined.
   Give the thinnest wall thickness or the voxel spacing explicitly." Tick one of them in
   "Analysis resolution". When the cell limit set the grid, the text is "The thinnest-wall estimate is
@@ -790,6 +844,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "There was not enough memory for the finer grid that unclear hot spots may need, ..." The analysis was
   finished on its first grid. Close other programs and run it again, or check the hot spots with a finer
   voxel spacing of your own that fits the memory.
+- "The maximum distance can be too small by up to X mm (Y of a voxel edge)." The search for the
+  largest sphere inside the casting ended early. This happens in curved walls of constant thickness,
+  such as pipes, and in flat walls split into very small triangles. The error is usually far below
+  the voxel spacing and concerns only the maximum distance. There is nothing to correct.
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
@@ -830,16 +888,19 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
   not when they only come close at an edge or a corner. If the bodies belong together, close the gap
   and merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
-  keeps the bodies apart. For a gap of a few tenths of a millimeter, such a grid often needs more
-  cells than the limit allows. Bodies that touch or overlap are one casting already and do not give
-  this warning.
+  keeps the bodies apart. For a very narrow gap in a large model, such a grid needs more cells than
+  the limit of 100 million. The text then says "If the gap is meant, no voxel spacing within the cell
+  limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies."
+  A coarser grid can keep them apart by chance. Bodies that touch or overlap are one casting already
+  and do not give this warning.
 
   Without a given spacing, the program does not refine a grid of 1 million cells or more only to
   open such a gap. So it usually joins a riser that stands 0.2 mm above its casting, and this
   warning says so. The modulus still counts both sides of the gap as cooling area. The joint can
   hide a thin wall, such as a thin plate under a block. So when bodies are joined and the model has a
   place thinner than the estimated wall, anywhere, the program refines the grid as for a slot, up to
-  the cell limit if needed. It also does so when the triangles are not consistently oriented.
+  the cell limit if needed. A pin or rib lower than it is wide does not count for this; it has a
+  warning of its own. The program also refines when the triangles are not consistently oriented.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
@@ -859,6 +920,11 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   entered in "Analysis resolution" is larger than the smallest dimension of the model.
 - "The solidification modulus is unreliable: the voxel volume differs from the volume of the
   model by P % ..." Give a finer spacing.
+- "The solidification modulus cannot be checked: the triangles of the surface mesh are not
+  consistently oriented, so the volume of the model is not known and the voxel volume has no
+  reference volume. Repair the model." The modulus is shown, but nothing tells how far the voxel
+  volume in it is from the volume of the model. The import could not repair the orientation. Fix it
+  in CAD, see [Other import warnings](#other-import-warnings); a finer spacing does not help.
 - "The solidification modulus may be too large: up to N % of its cooling surface has no voxel of the
   casting nearby ..." Walls thinner than a voxel are missing from the cooling area. The modulus can
   be up to N % lower than the value shown. Give a finer spacing.
@@ -901,9 +967,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   coordinates of the model are so large compared with the voxel spacing that rounding them, as an
   STL file does, may change which voxels lie inside the solid. Move the model nearer the origin in
   CAD, export it again and create the project again.
-- "A section of about T mm next to a thicker one is not counted as a wall ..." Nothing has
-  to be done when the grid has enough voxels across that section; `mrf analyze` then says so.
-  Otherwise give the thinnest wall if that section matters. When the warning also says how much of
+- "A section of about T mm next to a thicker one is not counted as a wall ..." When the message
+  says that the voxels are small enough for that section, do not give T as the thinnest wall: with
+  the automatic spacing that can make the grid coarser. Otherwise give the thinnest wall if that
+  section matters. When the warning also says how much of
   the surface lies on such sections, a share just above the limit is a close case, and a small thin
   place can be the reason.
 - "The metal is only about T mm thick at (x; y; z) mm ..." The thinnest-wall estimate misses that
@@ -920,12 +987,22 @@ All of them, and the meaning of the numbers: [Warnings](../desktop-app.md#warnin
 
 ### Analyze, Save, Quit are grayed out
 
-A job (opening, saving, exporting, analysis, Find hot spots, Check convergence (h/2), Feeding
-routes) is running. Actions that would conflict are disabled until it ends. An analysis, Find hot
-spots and Check convergence (h/2) can be stopped with the button **Cancel** in the status bar
-([Canceling a job](../desktop-app.md#canceling-a-job)); the other jobs cannot. Closing the window meanwhile shows "Please wait until the current operation has
-finished, then close." See
-[Closing while the app works](../desktop-app.md#closing-while-the-app-works).
+A job is running: opening, creating, saving or exporting a project, importing a model, the analysis,
+Find hot spots, Check convergence (h/2), Feeding routes, the gating calculation, the estimate or the
+run of a solidification simulation, or the reading of a results file of a simulation. Actions that
+would conflict are disabled until it ends.
+
+A simulation shows its progress in its own window, which can be behind the main window. The status
+bar of the main window then says "The solidification simulation is calculating in its own window."
+While a results file is read, it says "Reading a results file of a solidification simulation..."
+
+An analysis, Find hot spots and Check convergence (h/2) can be stopped with the button **Cancel** in
+the status bar ([Canceling a job](../desktop-app.md#canceling-a-job)), and a simulation in its own
+window; the other jobs cannot. Closing the main window meanwhile shows "Please wait until the current
+operation has finished, then close.", or during a simulation "A solidification simulation is running.
+Stop or cancel it in its window, then close." See
+[Closing while the app works](../desktop-app.md#closing-while-the-app-works)
+(`mrf-app/src/mrfoundry/app/main_window_solidification.py`, `is_busy`).
 
 ### Nothing is saved after the analysis
 
@@ -968,7 +1045,11 @@ finished, then close." See
 
 "This analysis was stored without its distance field." means the analysis was made with `mrf
 analyze --no-field`; run it again. "The stored distance field could not be read:" followed by a
-reason means the results file in the project is damaged (see above).
+reason mostly means that the results file of this one analysis is damaged. The project itself opens,
+so you need no copy of it: run **Analysis > Analyze** again. The new analysis is added to the list,
+and the damaged entry stays there. If the reason is "Not enough memory. Try a coarser resolution or
+close other programs.", the file need not be damaged: close other programs and choose the analysis
+again.
 
 ## Report
 
@@ -1114,6 +1195,9 @@ number but not a zone label gives one `error:` line without the usage text, also
 
 ## STEP and the command line
 
+If Windows does not find `mrf` after the installation, see
+[how to call it in PowerShell](getting-started.md#call-mrf-in-powershell-on-windows).
+
 Errors of `mrf` are normally one line starting with `error:` and exit code 1; a wrong command line gives
 code 2, mostly with the usage text; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
 `mrf-app/src/mrfoundry/app/cli_args.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
@@ -1149,7 +1233,7 @@ available only when the project holds a STEP solid.
 | `error: the project has no STEP solid in 'cad/': the solid of its STEP model '...' was not stored: ...` | The STEP model is not a closed solid (an open shell or a surface), or the project was made by an app version that did not store a solid yet. Open the STEP file again in the desktop app, or run `mrf import` on the STEP file again (`--force` replaces the project). | `step_export.py` |
 | `warning: the project was created, but its solid could not be stored in 'cad/': the STEP model is not a closed solid` (during `mrf import`; with `: faces or shells lie outside a closed solid` at the end when a closed solid has extra faces or shells) | The project is created and the exit code is 0, but it has no solid, so no STEP export. | `cli.py` (`_store_solid`, the text up to the colon), `mrf-cad/src/mrfoundry/cad/project_solids.py` (`casting_model_to_cad`, `NotClosedSolidError`: the reason), called through `step_export.py` (`store_casting_solid`) |
 | `error: cannot read the casting model 'input/...', so the solid 'cad/...' made from it may be incomplete: <reason>; nothing was written; export the model again from CAD and make a new project from it` | `mrf export-step` reads the STEP model of the project first, and the model is refused. An older version may have read it without a part of it, so the solid stored in the project can lack that part. `<reason>` is one of the messages under [Opening a model](#opening-a-model). Do what is said there, export the model again from CAD and make a new project from it. | `step_export.py` (`_require_readable_model`) |
-| `error: the solid 'cad/...' does not have the size of the STEP model it was made from: volume ... m3 and area ... m2, but the model as read today has ... m3 and ... m2; an earlier version may have stored the solid in the wrong size; nothing was written; create a new project from the STEP file` | An earlier version could read some STEP files 1000 times too small and store a solid of that size. Running the analysis again does not replace the solid. Create a new project from the STEP file (the project file is a ZIP archive with a copy in its `input/` folder), check the size of the model and export the solid again. | `step_export.py` (`_require_model_size`) |
+| `error: the solid 'cad/...' does not have the size of the STEP model it was made from: volume ... cm3 and area ... cm2, but the model as read today has ... cm3 and ... cm2; an earlier version may have stored the solid in the wrong size; nothing was written; create a new project from the STEP file` | An earlier version could read some STEP files 1000 times too small and store a solid of that size. Running the analysis again does not replace the solid. Create a new project from the STEP file (the project file is a ZIP archive with a copy in its `input/` folder), check the size of the model and export the solid again. | `step_export.py` (`_require_model_size`) |
 | `error: the project has several solids in 'cad/': <names>; choose one with --solid` | More than one STEP file in `cad/`. Pick one with `--solid`. | `step_export.py` (`_select_solid`) |
 | `error: the solid '...' fails the OCCT validity check (BRepCheck_Analyzer); nothing was written` or `refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); repair the geometry first` | The stored solid is invalid; nothing is written. Repair the model in CAD. | `step_export.py`, `mrf-cad/src/mrfoundry/cad/step_io.py` |
 | `error: the STEP file written cannot be read back: ...`, `error: the STEP file read back has no geometry (its bounding box is void): ...` or `error: the STEP file written does not match the solid: ...` | The read-back check failed. The last message lists every difference, for example in the volume or the center of mass. No file is created, and an existing file is left unchanged. | `step_io.py` (`verify_step_file`) |
@@ -1177,6 +1261,12 @@ available only when the project holds a STEP solid.
   (`mrf-app/src/mrfoundry/app/main_window_zones.py`, `_convergence_failure_reason`). Any other
   reason is one of the usual short sentences (`error_texts.py`, `describe_error`), for example
   "Not enough memory. Try a coarser resolution or close other programs."
+- **"Feeding routes failed".** The dialog shows "The feeding routes could not be found:" and the
+  reason, one of the usual short sentences. The zones and the project stay as they are. If the reason
+  is "Not enough memory. Try a coarser resolution or close other programs.", close other programs and
+  click **Feeding routes** again. For any other reason the English message is under **Show
+  Details...** and in [the log file](#where-the-log-file-is)
+  (`mrf-app/src/mrfoundry/app/main_window_zones.py`, `_on_routes_failed`).
 - **The question "Find hot spots ... Continue?".** It appears from 5 x 10^6 voxels in the
   metal or 2 x 10^7 cells in the box around the solid, and names the size that caused it. Answer
   No (the default) to analyze again with a coarser spacing, or Yes to wait. The figures are a
@@ -1184,3 +1274,25 @@ available only when the project holds a STEP solid.
   [model-size-and-memory.md](model-size-and-memory.md#hot-spots-and-feeding-zones).
 - **The panel is gone or empty.** The result is "Not stored in the project yet": it is removed
   when you analyze again, choose another analysis, open another project or close the project. Run **Find hot spots** again.
+
+## Other messages of the desktop app
+
+- **"Project not found"** after a choice in **File > Open recent**: the file was moved, renamed or
+  deleted, and the entry is removed from the list. Open the project from where it is now with **File >
+  Open project...**. See [Open recent](../desktop-app.md#open-recent).
+- **"Analysis results will be lost"** at **File > Save as...** of a model opened with **File > Open
+  model...**: the analysis shown was run without a project and cannot be stored in the new one. "Save
+  without results" goes on; run **Analysis > Analyze** again in the new project. Cancel writes nothing.
+  See [Save as](../desktop-app.md#save-as).
+- **"Gating calculation failed":** the dialog gives the reason, and there is no result. Correct the
+  inputs and calculate again. See
+  [Calculate and read the result](gating.md#calculate-and-read-the-result).
+- **"Foundry profile not changed":** the path of the chosen directory contains characters that are not
+  valid UTF-8, so the app cannot store it. The dialog says which directory stays set, if any. Rename
+  the folder, or the folder above it that has such characters, and choose it again with **File >
+  Foundry profile > Choose directory...** (`mrf-app/src/mrfoundry/app/main_window_profile.py`,
+  `_show_not_stored`).
+- **"Invalid number of threads: enter a whole number from 1 to N."** in **Analysis > Computation
+  settings**: the dialog stays open and keeps the old choice until the number is right. N is the
+  number of threads available to the app. Correct the number, or choose "All available threads". See
+  [Threads](computer-resources.md#threads).

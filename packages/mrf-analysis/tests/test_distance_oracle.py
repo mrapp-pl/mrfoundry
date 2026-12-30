@@ -29,10 +29,8 @@ sees. It is computed here independently of the method under test:
 * L, T and X junctions: flat faces only, so r_mesh is the closed-form radius of
   :mod:`mrfoundry.geometry.t0`; also confirmed against the oracle below.
 
-The field of a generated grid is the exact distance (issue #1067), so test 1a holds on every
-case. Test 1b, the sub-voxel refined radius, waits for issue #1068: its cases are strict xfails
-that name the issue. A strict xfail that starts to pass fails the run, so the PR that closes the
-gap removes its entry from :data:`PENDING`.
+The field of a generated grid is the exact distance (issue #1067), and the radius of the analysis is
+searched between the voxel centers (issue #1068), so both tests hold on every case.
 """
 
 from __future__ import annotations
@@ -41,7 +39,6 @@ import dataclasses
 import functools
 import math
 from collections.abc import Callable, Sequence
-from typing import Any
 
 import numpy as np
 import pytest
@@ -616,21 +613,6 @@ def field_mismatches(
 # Restated M0 test 1 (ADR 0015 decision 6) on the T0 solids
 # ---------------------------------------------------------------------------
 
-REFINED_REASON = (
-    "issue #1068: max_distance_m is still the sampled maximum of the field, not the sub-voxel "
-    "refined inscribed radius (ADR 0015 decision 2)"
-)
-
-CASE_TESTS = ("1a-field", "1a-field-many", "1a-bound", "1a-bound-many", "1b", "1b-many")
-"""Labels of the parametrized restated tests ("-many": the slow run on more placements)."""
-
-PENDING: dict[tuple[str, str], str] = {
-    (test, name): REFINED_REASON for test in ("1b", "1b-many") for name in T0_SOLIDS
-}
-"""Cases of the restated test 1 that fail today, keyed by (test label of :data:`CASE_TESTS`, T0
-solid), with the issue that turns them into passes. Strict xfails: a case that passes fails the
-run, so this list cannot go stale."""
-
 PLACEMENTS: tuple[Placement, ...] = (("bb", 5), ("random", 1), ("random", 2))
 """Grid placements per T0 solid in the default run."""
 
@@ -642,37 +624,6 @@ SLOW_PLACEMENTS: tuple[Placement, ...] = (
 at 4 to 12 voxels across the thinnest wall and 21 random ones. On the bounding-box grids the
 exact field of the sphere reaches the bound of the sampled maximum (``max - r_mesh`` equal
 to minus half the voxel diagonal, at every even n here), the worst case ADR 0015 reports."""
-
-
-def _cases(test: str) -> list[Any]:
-    """The T0 solids as parameters, with a strict xfail on the pending cases of ``test``."""
-    if test not in CASE_TESTS:
-        raise ValueError(f"unknown test label {test!r}; add it to CASE_TESTS")
-    params = []
-    for name in T0_SOLIDS:
-        reason = PENDING.get((test, name))
-        marks = (
-            [pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)] if reason else []
-        )
-        params.append(pytest.param(name, id=name, marks=marks))
-    return params
-
-
-def test_every_pending_case_names_a_known_test_and_solid() -> None:
-    for test, name in PENDING:
-        assert test in CASE_TESTS
-        assert name in T0_SOLIDS
-
-
-def test_only_the_refined_radius_is_pending_and_it_cites_issue_1068() -> None:
-    for (test, name), reason in PENDING.items():
-        assert test.startswith("1b"), (test, name)
-        assert reason.startswith("issue #1068"), (test, name)
-
-
-def test_case_parameters_reject_an_unknown_test_label() -> None:
-    with pytest.raises(ValueError, match="unknown test label"):
-        _cases("1c")
 
 
 def _check_placements(
@@ -805,13 +756,13 @@ def test_field_mismatches_reports_non_finite_and_negative_values(where: str, bad
     assert field_mismatches(broken, solid.mesh) != ""
 
 
-@pytest.mark.parametrize("name", _cases("1a-field"))
+@pytest.mark.parametrize("name", T0_SOLIDS)
 def test_1a_field_equals_the_exact_distance_at_every_inside_voxel(name: str) -> None:
     """Test 1a, the field: every inside voxel holds the exact distance to the mesh."""
     _check_placements(name, PLACEMENTS, _field_check(name))
 
 
-@pytest.mark.parametrize("name", _cases("1a-bound"))
+@pytest.mark.parametrize("name", T0_SOLIDS)
 def test_1a_sampled_maximum_is_within_half_a_voxel_diagonal_below_r_mesh(name: str) -> None:
     """Test 1a, the sampled maximum: ``-1/2 voxel diagonal <= max - r_mesh <= 0``.
 
@@ -823,30 +774,29 @@ def test_1a_sampled_maximum_is_within_half_a_voxel_diagonal_below_r_mesh(name: s
     _check_placements(name, PLACEMENTS, _bound_check(name))
 
 
-@pytest.mark.parametrize("name", _cases("1b"))
+@pytest.mark.parametrize("name", T0_SOLIDS)
 def test_1b_refined_radius_is_within_1e_3_voxel_of_r_mesh(name: str) -> None:
     """Test 1b: the reported inscribed radius (``max_distance_m``) against r_mesh.
 
-    Issue #1068 makes ``DistanceAnalysis.max_distance_m`` the refined radius (ADR 0015
-    implementation step 4), so this test reads it there.
+    It is the refined radius, searched between the voxel centers (issue #1068, ADR 0015).
     """
     _check_placements(name, PLACEMENTS, _refined_check(name))
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name", _cases("1a-field-many"))
+@pytest.mark.parametrize("name", T0_SOLIDS)
 def test_1a_field_on_many_placements(name: str) -> None:
     _check_placements(name, SLOW_PLACEMENTS, _field_check(name))
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name", _cases("1a-bound-many"))
+@pytest.mark.parametrize("name", T0_SOLIDS)
 def test_1a_sampled_maximum_on_many_placements(name: str) -> None:
     _check_placements(name, SLOW_PLACEMENTS, _bound_check(name))
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name", _cases("1b-many"))
+@pytest.mark.parametrize("name", T0_SOLIDS)
 def test_1b_refined_radius_on_many_placements(name: str) -> None:
     _check_placements(name, SLOW_PLACEMENTS, _refined_check(name))
 

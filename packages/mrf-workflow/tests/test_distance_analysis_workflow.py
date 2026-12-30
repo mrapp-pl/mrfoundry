@@ -15,6 +15,7 @@ from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_VERSION,
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
+    STAGE_INSCRIBED_RADIUS,
 )
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
@@ -113,11 +114,13 @@ def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> Non
     assert record.thinnest_wall_uncertainty_m == run.analysis.thinnest_wall_uncertainty_m
     assert record.voxels_across_thinnest_wall is not None
     assert record.voxels_across_thinnest_wall >= record.min_voxels_across_wall
-    assert record.max_distance_m == pytest.approx(PLATE_THICKNESS_M / 2, rel=0.35)
+    assert record.max_distance_m == pytest.approx(PLATE_THICKNESS_M / 2, rel=1e-3)
+    assert record.sampled_max_distance_m == run.analysis.field.max_m
     assert set(record.timings_s) == {
         STAGE_MODEL_IMPORT,
         STAGE_GRID_GENERATION,
         STAGE_DISTANCE_FIELD,
+        STAGE_INSCRIBED_RADIUS,
         distance_analysis.STAGE_HOT_SPOT_CHECK,
         STAGE_MODULUS,
         STAGE_RESULTS_FILE,
@@ -352,11 +355,13 @@ def test_analysis_without_a_project_gives_the_stored_values(tmp_path: Path) -> N
     assert record.spacing_m == analysis.grid.spacing_m
     assert record.thinnest_wall_m == analysis.thinnest_wall_m
     assert record.max_distance_m == analysis.max_distance_m
+    assert record.sampled_max_distance_m == analysis.sampled_max_distance_m
     assert record.voxels_across_thinnest_wall == analysis.voxels_across_thinnest_wall
     assert list(result.warnings) == record.warnings
     assert set(result.timings_s) == {
         STAGE_GRID_GENERATION,
         STAGE_DISTANCE_FIELD,
+        STAGE_INSCRIBED_RADIUS,
         distance_analysis.STAGE_HOT_SPOT_CHECK,
         STAGE_MODULUS,
     }
@@ -383,7 +388,7 @@ def test_stored_field_is_read_back_without_recomputing(tmp_path: Path) -> None:
     assert field.grid.origin_m == run.analysis.grid.origin_m
     assert field.grid.spacing_m == run.analysis.grid.spacing_m
     np.testing.assert_array_equal(field.grid.mask, run.analysis.grid.mask)
-    assert field.max_m == run.record.max_distance_m
+    assert field.max_m == run.record.sampled_max_distance_m
 
 
 def test_stored_field_must_exist_and_match_the_record(tmp_path: Path) -> None:

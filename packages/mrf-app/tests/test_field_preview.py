@@ -141,7 +141,8 @@ def test_analysis_of_the_demo_model_shows_a_slice(
     result = _run_analysis(window, wait_until)
 
     assert result.record is None  # no project: nothing is stored
-    assert result.max_distance_m == result.field.max_m > 0.0
+    assert result.sampled_max_distance_m == result.field.max_m > 0.0
+    assert result.max_distance_m > result.field.max_m
     assert window.slice_actor is not None
     assert window.plotter is not None
     assert window.slice_actor in window.plotter.renderer.actors.values()

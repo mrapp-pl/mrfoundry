@@ -4,6 +4,7 @@ STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
 import json
+import math
 import os
 import re
 import shutil
@@ -286,7 +287,7 @@ def test_import_analyze_info_on_stl(project_of: ProjectOf) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v6"
+    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v7"
     assert _line(summary, "grid: ").endswith(" voxels")
     assert _line(summary, "spacing: ").endswith(" mm")
     assert _line(summary, "thinnest wall: ").startswith("thinnest wall: ")
@@ -294,9 +295,12 @@ def test_import_analyze_info_on_stl(project_of: ProjectOf) -> None:
     assert _line(summary, "results file: ") == "results file: results/distance_field_001.npz"
     assert "distance_field" in _line(summary, "timings: ")
     max_distance_mm = float(_line(summary, "max distance: ").split()[2])
-    # Largest inscribed sphere of the 40 mm thick block: radius 20 mm, within one voxel.
+    # Largest inscribed sphere of the 40 mm thick block, on any grid.
+    assert max_distance_mm == 20.0
+    # Beside it the largest value at a voxel center, within one voxel.
     spacing_mm = max(float(v) for v in _line(summary, "spacing: ")[9:-3].split(" x "))
-    assert abs(max_distance_mm - 20.0) <= spacing_mm
+    sampled_mm = float(_line(summary, "max distance: ").rpartition(": ")[2].split()[0])
+    assert 20.0 - spacing_mm <= sampled_mm <= 20.0
     assert "analyses: 1" in info
     assert "  results file: results/distance_field_001.npz" in info
     # The block's faces lie on voxel faces, so V is exact: 120 x 80 x 40 mm gives
@@ -380,7 +384,7 @@ def test_import_analyze_info_on_step(project_of: ProjectOf) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert "analysis: mrfoundry.analysis.distance_field v6" in summary
+    assert "analysis: mrfoundry.analysis.distance_field v7" in summary
     assert "analyses: 1" in info
     loaded = load_project(project)
     record = loaded.project.analyses[0]
@@ -647,6 +651,8 @@ def test_a_resolved_section_does_not_hide_the_hint_about_a_narrow_place(
         assert "hint:" not in notes(*resolved)
     hint = "hint: if that place matters, give its thickness with --thinnest-wall-mm"
     assert _hint(notes(section, place)) == _hint(notes(place)) == hint
+    # One place is fine on the grid and the other one is not (issue #3143).
+    assert _hint(notes(fine, place)) == _hint(notes(place, fine)) == hint
 
 
 def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) -> None:
@@ -685,7 +691,8 @@ def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) 
 
 
 def test_the_lines_about_flat_walls_name_missing_walls_and_do_not_round_an_error_away() -> None:
-    from mrfoundry.app.cli_analysis import _flat_walls_lines, _percent
+    from mrfoundry.app.cli_analysis import _flat_walls_lines
+    from mrfoundry.app.flat_walls_text import percent_text
     from mrfoundry.geometry import t0
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
     from mrfoundry.mesh import generate_voxel_grid
@@ -709,10 +716,14 @@ def test_the_lines_about_flat_walls_name_missing_walls_and_do_not_round_an_error
     sphere = t0.sphere(0.03).mesh
     (line,) = _flat_walls_lines(generate_voxel_grid(sphere, 0.004).grid, sphere)
     assert line == f"{title}none found, so no thickness error is stated"
-    assert [_percent(0.0121, up=True), _percent(0.0121), _percent(0.121, up=True)] == [
-        "1.3 %",
-        "1.2 %",
-        "13 %",
+    assert [
+        percent_text(0.0121, up=True),
+        percent_text(0.0121),
+        percent_text(0.121, up=True),
+    ] == [
+        "1.3",
+        "1.2",
+        "13",
     ]
 
 
@@ -893,6 +904,33 @@ def _open_housing_stl(path: Path) -> Path:
         path, file_type="stl"
     )
     return path
+
+
+def test_the_reason_for_no_thinnest_wall_is_the_gap_between_two_bodies(tmp_path: Path) -> None:
+    # Two 40 mm cubes with a gap of 1 mm, turned by 30 degrees so that no grid plane lies in the
+    # gap: voxels of 4 mm join them. No wall is lost, and the only warning names the two bodies.
+    cubes = trimesh.util.concatenate(
+        [trimesh.creation.box(bounds=[(x, 0.0, 0.0), (x + 40.0, 40.0, 40.0)]) for x in (0.0, 41.0)]
+    )
+    assert isinstance(cubes, trimesh.Trimesh)
+    cos, sin = math.cos(math.radians(30.0)), math.sin(math.radians(30.0))
+    turn = np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]])
+    model, project = tmp_path / "cubes.stl", tmp_path / "cubes.mrcast"
+    trimesh.Trimesh(np.asarray(cubes.vertices) @ turn, cubes.faces, process=False).export(
+        model, file_type="stl"
+    )
+    assert _mrf("import", model, "-o", project).returncode == 0
+
+    analyzed = _mrf("analyze", project, "--spacing-mm", "4", "--no-field")
+
+    assert analyzed.returncode == 0, analyzed.stderr
+    line = "thinnest wall: not determined (separate bodies nearly touch)"
+    assert _line(analyzed.stdout, "thinnest wall: ") == line
+    assert _line(analyzed.stdout, "warnings: ") == "warnings: 1"
+    assert "warning: separate bodies of the casting model nearly touch, 1 pair" in analyzed.stderr
+    assert "not resolved" not in analyzed.stdout + analyzed.stderr
+    assert f"  {line}" in _mrf("info", project).stdout.splitlines()
+    assert line in _mrf("mesh", project, "--spacing-mm", "4").stdout.splitlines()
 
 
 def test_no_thinnest_wall_is_printed_when_part_of_the_solid_is_lost(tmp_path: Path) -> None:

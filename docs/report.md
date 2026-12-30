@@ -20,12 +20,19 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
   Converted values are shown with at most 6 significant digits; the height of the parting
   plane is shown with at most two decimals instead, and an estimated thinnest wall is rounded to
   its uncertainty (`81 mm ± 33 mm`), as in the app and `mrf analyze`.
+- **It prints from the browser.** A table that goes on over a page repeats its header row there. A
+  red warning block can go on over the next page too, but a table row or a single warning that
+  fits on one page is not split, and a heading stays with what follows it. The gating sheet and
+  the solidification sheet print in the same way.
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
 The report describes the project **as saved in its file**. In the desktop app, a change of the mold
 top, the parting plane or the alloy that is not saved yet would be missing from it, so the app first
-asks "Save them before exporting?" and leaves the change out only after "Export saved version".
+asks "Save them before exporting?" and leaves the change out only after "Export saved version". It
+also asks when the file [may lack earlier analyses](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
+that the window lists: "Save and export" gives a report with all of them, "Export saved version" one
+without those that the file lacks.
 
 ## Sections
 
@@ -163,15 +170,15 @@ and when the project has no casting model. The "Project" table counts these anal
 
 | Row | Meaning |
 | --- | --- |
-| Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v6`. |
-| Analysis note | Shown only when another version of the program stored the analysis and its results or warnings can differ today. For an older version: "computed with an older distance analysis (v5, current v6); run the analysis again". The largest distance below, and the hot spots that the program finds in the stored distance field, can then be wrong. For an analysis that a later version of the program stored: "computed with a newer version of mrFOUNDRY (distance analysis v7, the program that made this report has v6); update mrFOUNDRY". An analysis from before the program turned triangles that face the wrong way at import, of a model that has such triangles, has a row of its own: "stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again first, and repair the orientation in CAD only if the new analysis still asks for it". When the project also holds a current analysis with a distance field, the notes name it by its number in the report instead of asking for a new one: "computed with an older distance analysis (v5, current v6); analysis 1 is current", and for the triangles "...; analysis 1 is current; repair the orientation in CAD only if that one still asks for it". An analysis from before a check of the voxel grid was added has this row when no other note about its version is there: "stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers; run the analysis again", or "...; analysis 1 is current" when that analysis has all checks. An analysis of a STEP file by an older version, whose stored import warnings say that the length unit was assumed and the size is implausible, has one more row when no current analysis is named: an older program may have read the model in the wrong size, so compare the size that the program shows today with the drawing first, and create a new project from the STEP file if the program refuses the model. The report does not read the model, so it cannot compare the sizes itself. The desktop app and `mrf report` pass the current version, the check for such triangles, the check for a missing grid check and the number of the current analysis to the report renderer; without the first three no note is shown. |
+| Analysis | Name and version of the analysis, for example `mrfoundry.analysis.distance_field v7`. |
+| Analysis note | Shown only when another version of the program stored the analysis and its results or warnings can differ today. For an older version: "computed with an older distance analysis (v5, current v7); run the analysis again". The largest distance below, and the hot spots that the program finds in the stored distance field, can then be wrong. For an analysis that a later version of the program stored: "computed with a newer version of mrFOUNDRY (distance analysis v8, the program that made this report has v7); update mrFOUNDRY". An analysis of version 6 gets no note, because its distance field is that of version 7. An analysis from before the program turned triangles that face the wrong way at import, of a model that has such triangles, has a row of its own: "stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again first, and repair the orientation in CAD only if the new analysis still asks for it". When the project also holds a current analysis with a distance field, the notes name it by its number in the report instead of asking for a new one: "computed with an older distance analysis (v5, current v7); analysis 1 is current", and for the triangles "...; analysis 1 is current; repair the orientation in CAD only if that one still asks for it". An analysis from before a check of the voxel grid was added has this row when no other note about its version is there: "stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers; run the analysis again", or "...; analysis 1 is current" when that analysis has all checks. An analysis of a STEP file by an older version, whose stored import warnings say that the length unit was assumed and the size is implausible, has one more row when no current analysis is named: an older program may have read the model in the wrong size, so compare the size that the program shows today with the drawing first, and create a new project from the STEP file if the program refuses the model. The report does not read the model, so it cannot compare the sizes itself. The desktop app and `mrf report` pass the current version, the check for such triangles, the check for a missing grid check and the number of the current analysis to the report renderer; without the first three no note is shown. |
 | Run at (UTC) | When it ran. |
 | Input model, Input model SHA-256 | The model file the analysis used and its hash. It should equal the hash in "Model import"; if not, the analysis belongs to another model. |
 | Input length unit | The unit of the input and its scale to meters. |
 | Grid | The voxel grid size, for example `20 x 14 x 8 voxels`. |
 | Voxel spacing (x, y, z) | The voxel edge lengths in mm. |
 | Thinnest wall | The value in mm, with `± uncertainty` when one is stored (an estimate is then rounded to its uncertainty), then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not determined` when the estimate was left out because the grid does not resolve the whole solid (a missing part or a closed gap, as in the app), `not found` when none was determined otherwise. |
-| Largest distance | The largest distance value of the stored distance field, in mm. This is **not** the modulus. |
+| Largest distance | The radius of the largest sphere inside the casting, in mm, with the largest value of the stored distance field (which has one value per voxel center) in brackets. An analysis without the search between the voxel centers, for example one of an older version, shows only the largest value of the field. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |
 | Modulus note | Shown only when the stored modulus was computed with another modulus method version than the current one. For an older version: "computed with an older modulus method (v3, current v4); run the analysis again", or "...; analysis 1 is current" as in the row "Analysis note". For a newer one: "computed with a newer version of mrFOUNDRY (modulus method v12, the program that made this report has v11); update mrFOUNDRY". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
@@ -320,6 +327,54 @@ Get-FileHash -Algorithm SHA256 .\block-unpacked\input\block.stl
 The result must equal "Model file SHA-256" and "File input/block.stl SHA-256". In the example
 it also equals the hash recorded for the source file in the `import` workflow step.
 
+## Sheet of one solidification run
+
+`mrfoundry.report.solidification_page.render_solidification_page` makes a separate HTML page of one
+solidification simulation. **It is not part of the project report**, and the page says so: a project
+does not store a solidification run. **Save sheet...** in the window of the
+[solidification simulation](desktop-app.md#solidification-simulation) writes it right after a run. No
+command writes it yet. Python code can make it too:
+
+```python
+from mrfoundry.report.solidification_page import render_solidification_page
+
+page = render_solidification_page(
+    inputs,  # the SolidificationInputs of the run
+    run,  # the SolidificationRun it returned
+    project_name="Block",
+    build_commit=build_commit,
+    app_version=app_version,
+    model_unit_assumed=False,
+    model_volume_m3=prepared.model_volume_m3,  # of the PreparedSolidification; None: not known
+)
+```
+
+- It has the styles of the report, with no script and nothing from the network. `for_print=True`
+  gives the variant for a PDF, with the exact SI values in the text.
+- It shows every warning, the result (whether all metal was solid at the end, whether the run was
+  stopped, the time of the last solid of each body, the last place to freeze, each riser that was
+  solid before the casting), the size and the volume of the casting on the voxel grid with the
+  volume of the model and the difference in percent, the highest temperature of each thermocouple
+  and the one at the end of the run, the size of the models of the other bodies, the inputs and the
+  values of the materials with their sources, the grid, the time step, the assumptions of the model,
+  the model file with its SHA-256 and length unit, and the build. It says that the results have not
+  been compared with measured castings.
+- Nothing is simulated again. A run does not record the volume of the casting model, so the caller
+  passes it; without it the page says that it is not known. Lengths are in millimeters, volumes in
+  cm3, temperatures in degC and times in seconds, from one minute on also in minutes. The
+  temperatures in the tables of a material stay in K.
+- A value without a source reads `TODO(source)`. What is not known is named as not known, for example
+  the last place to freeze when not all metal was solid, or the model file of a run that was made
+  from a surface mesh.
+- A run does not know the warnings of reading the models of the risers, chills and other bodies. Put
+  them into `run.warnings` first, as `mrf solidify` does.
+- Inputs that contradict the record of the run are refused. The surfaces of the bodies and the values
+  of the materials are not compared: the page shows those that the run recorded, and the sizes of the
+  models of the other bodies from the inputs.
+- For a casting that is cut at a plane of symmetry, the page says that the size and the volumes
+  are those of the part that was simulated.
+- The page can name the foundry profile, the project and the bodies. Look at it before you pass it on.
+
 ## PDF (draft)
 
 `mrf report block.mrcast -o block.pdf` (or `--format pdf`) renders the same report content to an
@@ -335,6 +390,11 @@ HTML report; the look is plainer. Known limitations:
   honors, so labels do not touch their values.
 - The text and the tables start 15 mm from every edge of the page. The page number is in the
   bottom margin, at the right.
+- A heading stays on the page of the text after it, and a table row that fits on one page is not cut
+  by a page break: the program moves the heading or the row to the next page and leaves the rest of
+  the page empty. Two things can still be cut: a row that is longer than a page (or that does not fit
+  on one together with the heading above its table), and the red frame of the warnings, which is a
+  box and not a row.
 - `max-width` and `word-break` are ignored. The font is the one that the system gives for the
   font families of the report (`system-ui`, `sans-serif`), or else the default system font.
   Very long hashes and file names wrap at fixed points, not at a chosen one.

@@ -3,6 +3,7 @@
 This page explains how to simulate the freezing of a casting for the first time, from an STL file to
 the result, with the command `mrf solidify` in a terminal. The app does the same steps with the same
 input file: see [In the app](#in-the-app). [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
+[A worked example](solidification-example.md) is one complete case to repeat, with every file.
 
 Read this first:
 
@@ -27,6 +28,9 @@ Terms follow the [glossary](../GLOSSARY.md).
 
 ## Step 1: make the project
 
+Type the commands of this page in a terminal. In the Windows installation, first
+[make PowerShell find `mrf`](getting-started.md#call-mrf-in-powershell-on-windows).
+
 ```text
 mrf import casting.stl -o casting.mrcast --unit mm
 mrf set-alloy casting.mrcast --alloy ALLOY_ID --profile PROFILE_DIR
@@ -41,7 +45,16 @@ The mold top is needed only when a riser, the gating system or the casting has a
 
 ## Step 2: write the input file
 
-Copy this into `solidify.toml` and replace every `...`. The file cannot be read before that, so no
+There are two ways to the same file: fill in the form of the app, or write the file by hand.
+
+**With the form**, open the project in the app, choose **Analysis > Solidification simulation** and press
+**New file...** next to "Input file:". The fields have the units of the foundry, such as °C and mm; the app
+writes the file in SI units. No physical value is filled in for you, and what is missing or wrong is named
+below its field. **Save** asks where to put the file, and `mrf solidify` can read it too. The notes below
+on the values hold for the form as well. It has a field for each of them, with its unit beside it, so skip
+the table of units and what is said about blocks.
+
+**By hand**, copy this into `solidify.toml` and replace every `...`. The file cannot be read before that, so no
 value is used by accident.
 
 ```toml
@@ -106,6 +119,12 @@ and how much memory and time the run needs at most. A temperature that comes fro
 only after the run. Check the temperatures, the sand and the sizes first: a body of the wrong size has the
 wrong `unit`. Read the warnings, too.
 
+The line `casting volume on the voxel grid:` compares the casting that is simulated with your drawing. The
+simulation holds whole voxels, so a wall can become up to a voxel thicker or thinner. If the difference is
+too large for you, give a smaller `spacing_m`: more metal than drawn takes longer to freeze. A small
+difference is no proof that every wall is right, because one that is too thick and one that is too thin
+cancel each other. If the line says that the volume of the model is not available, a warning says why.
+
 The lines `material ...:` and `contact ...:` show the values of the profile that the run calculates with:
 density, latent heat, the temperatures at which the metal freezes, specific heat, thermal conductivity
 and heat transfer coefficients. **Compare them with your data sheets.** A number in another unit, such
@@ -119,7 +138,7 @@ the run needs about 7.5 GB there. A very short run can need as much for its esti
 window the command says how much memory these steps can take before it starts them. On a computer with
 less memory add a limit in MB, for example `--max-memory-mb 4000`. If the run needs more, the command
 stops with a message. It stops as early as it can, so the message can name a part of the memory only:
-"at least". The limit is not exact: while the grid of a casting with thin walls is made, the memory can
+`at least`. The limit is not exact: while the grid of a casting with thin walls is made, the memory can
 reach nearly twice the limit, and the program itself needs up to about 0.4 GB on top, most of it when
 the model is a STEP file. The line `estimate memory` leaves out the program itself, too.
 
@@ -139,7 +158,10 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
 ## Read the result
 
 - `result:` says first whether the run is complete. After `INCOMPLETE` the times below it are not those
-  of the whole casting.
+  of the whole casting. Look for the warning `the grid may be too coarse ...` before you give a later
+  `end_time_s`: too large voxels make the metal freeze too late, and then a later end only costs time.
+  The warning names a freezing time: only a casting that takes longer than that can do with your
+  voxels.
 - `all metal solid after:` is the time from the full mold until the last metal is solid.
 - `casting:` and a line `body ...:` for each riser and the gating system have the time of that body. A
   riser that is solid before the casting can no longer feed it, and a line `note on body ...:` says so. It
@@ -187,8 +209,8 @@ section between them can be solid long before. Add `--pockets` to the command to
 that were cut off from **every** riser while they were not solid. The run then takes longer; the estimate
 counts it. The window of the app does not show them yet.
 
-All values below are fictitious, so only compare the lines with each other. First a cube of 60 mm with a
-riser of 40 x 40 x 50 mm on it, which is too small:
+All values below are fictitious, so only compare the lines with each other. Both examples have voxels of
+2.5 mm (`spacing_m = 0.0025`). First a cube of 60 mm with a riser of 40 x 40 x 50 mm on it, which is too small:
 
 ```text
 casting: solid after 11.64 s, volume 216 cm3
@@ -241,14 +263,19 @@ How to read a pocket:
 
 ## In the app
 
-**Analysis > Solidification simulation** opens a window for the run. It has no fields for temperatures
-or materials: they stay in the input file of [step 2](#step-2-write-the-input-file). Make the project
-([step 1](#step-1-make-the-project)) and the input file first, then:
+**Analysis > Solidification simulation** opens a window for the run. Temperatures and materials stay in
+the input file of [step 2](#step-2-write-the-input-file), which has a form of its own. Make the project
+([step 1](#step-1-make-the-project)) first, then:
 
 1. Open the project. Set the alloy with **Material > Alloy** and, for an open top, the mold top with
    **Orientation > Mold top**, if the project does not have them yet. Save the project.
-2. Choose the input file. The foundry profile is the one of the app; you can choose another one for this
-   window.
+2. Choose the input file with **Choose input file...**, or make one with **New file...**. **Edit file...**
+   opens the chosen file in the form. A file that you save in the form becomes the input file of the window,
+   unless you have opened another project since then.
+   The estimate and the run read the saved file. While the form has unsaved changes of the chosen file,
+   neither can start: save the changes, or close the form and discard them. When you
+   save a file that you wrote by hand, the app asks before its comments are lost.
+   The foundry profile is the one of the app; you can choose another one for this window.
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
    [step 3](#step-3-look-at-the-estimate). With an open top, check the line "Direction that is up" too: it
@@ -266,12 +293,32 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
    of the run only, unless the input file asks for more times with `output_times_s`.
    The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
    at the time shown. It also works on a computer that cannot show the 3D view.
+   The 3D view has keys that move the camera, see
+   [The solidification results window](keyboard-shortcuts.md#the-solidification-results-window).
+7. **Save sheet...** writes the inputs and the result of the run to one page, as HTML or as a draft PDF, in
+   English. **Do this before you go on:** the sheet cannot be made later, because the results file does not
+   hold all that the page shows. A new estimate or run, another input file, profile or project, and the end
+   of the app drop it. You can also save it after a run that you ended early, and after one whose results
+   file could not be written. If the project or the input file was changed after the run, the sheet is still that
+   of the run.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare
 two runs. It is not available while the app works.
 
-The curves of thermocouples are only in the results file.
+**The curves of thermocouples** are in the same window. A thermocouple is a point of the input file whose
+temperature is recorded in every step ([All keys](#all-keys)). The tab "Temperature curves" plots the
+temperature in °C over the time in s, and the tab "Curve values" lists every recorded value.
+
+- Each curve has a number, which is on the curve, in the list beside the plot and in the table. Color
+  and dashes differ as well.
+- The vertical line in the plot and the pointer in the table mark the time that the player shows. The list
+  gives the values of the last step up to that time and names the time of that step. Nothing is calculated
+  between two steps.
+- **"voxel" beside a value** means that another material or an open surface is too near to interpolate. The
+  curve is then that of the voxel, not of the point. In the sand beside the metal it can be hundreds of kelvin
+  too low, so do not compare it with a measurement. The warnings below name these thermocouples.
+- Without `[[thermocouples]]` in the input file the tabs say that the file has none.
 
 **In the installed program** the window also asks for the folder of the public materials that a foundry
 profile builds on, because the installation does not contain them. Press **Choose public materials...** and
@@ -369,4 +416,4 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 | `bodies touch on the grid although the model has a gap` | The drawing leaves a gap that is narrower than a voxel, and the simulation closes it: a riser above it feeds the casting as if they were one piece. The message gives the width of the gap. If the bodies are meant to touch, close the gap in the drawing. |
 | `the metal cannot freeze` or `the metal cannot become fully solid` | The mold starts so hot that nothing can take the heat of the metal away. Often the pouring temperature was written in `mold_temperature_k`. A larger `end_time_s` does not help. If the mold really is that hot, give the side that cools it its condition (`[outer.sides...]`). |
 | `the outer mold cells warmed by up to ... K` | There are two reasons. With an open top, check first that the upper side of the mold has its condition ([step 2](#step-2-write-the-input-file)): a larger `sand_thickness_m` does not help there, because `mold_above_open_top_m` replaces it on that side. Otherwise the sand around the metal is too thin: give a larger `sand_thickness_m`. |
-| `all metal solid after: not reached` | The run ended first: give a larger `end_time_s`, unless a warning says that the metal cannot freeze. |
+| `all metal solid after: not reached` | The run ended first. If there is a warning `the grid may be too coarse ...`, smaller voxels can be the answer ([Read the result](#read-the-result)). Otherwise give a larger `end_time_s`, unless a warning says that the metal cannot freeze. |

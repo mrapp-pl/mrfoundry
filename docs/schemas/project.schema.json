@@ -60,7 +60,7 @@
           "description": "The casting model analyzed."
         },
         "max_distance_m": {
-          "description": "Largest value of the distance field.",
+          "description": "Radius of the largest sphere inside the casting, searched between the voxel centers; without sampled_max_distance_m the largest value of the distance field.",
           "minimum": 0.0,
           "title": "Max Distance M",
           "type": "number"
@@ -101,6 +101,20 @@
           "default": null,
           "description": "Archive path of the results file under 'results/', if any.",
           "title": "Results File"
+        },
+        "sampled_max_distance_m": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Largest value of the distance field, which has one value per voxel center, when max_distance_m was searched between them; None otherwise, as in older analyses.",
+          "title": "Sampled Max Distance M"
         },
         "spacing_m": {
           "description": "Voxel edge lengths along x, y and z.",

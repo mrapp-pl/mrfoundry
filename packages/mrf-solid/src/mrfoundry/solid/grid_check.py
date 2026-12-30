@@ -41,6 +41,14 @@ of the error. Plates of 4 voxels with a freezing range of 5 K were up to 7 % too
 warning. Only castings that touch a chill are checked: in the measured cases in sand the layer in
 the metal was never the thinner one.
 
+**A run that ends before all metal is solid** has no last solidification time, so the thickness of
+the layer at that time is not known. A coarse grid makes the times too long and can be the reason
+why the metal was not solid in time. When the layer was below the limit at the end of the run, the
+warning therefore names the time from which on it is thick enough, ``(limit * voxel size)^2 / a``,
+to be compared with the time that the casting takes to become solid. A run that the caller stopped
+before any metal was solid has no solidification time that could be wrong, and gets no warning. Nor
+does one in which nothing is cold enough to make the metal solid.
+
 **What it does not show.** No warning is no proof of a small error:
 
 * It speaks for the *last* solidification time. A region that is solid earlier had a thinner layer
@@ -86,8 +94,8 @@ __all__ = [
 ]
 
 MIN_HEATED_LAYER_VOXELS: Final = 4.0
-"""Thickness of the heated layer of the mold in voxels, when the last metal is solid, from which on
-the run gives no warning. A numerical parameter (module docstring)."""
+"""Thickness of the heated layer of the mold in voxels, when the last metal is solid or the run
+ends, from which on the run gives no warning. A numerical parameter (module docstring)."""
 
 MAX_CONDUCTIVITY_OVER_LEAST: Final = 1.5
 """How many times its least conductivity over its mean heat capacity the diffusivity of a mold
@@ -121,7 +129,12 @@ HEATED_METAL_LAYER_QUANTITY: Final = "heated_metal_layer_voxels"
 
 
 def heated_layer_warnings(
-    domain: MaterialDomain, problem: ConductionProblem, pour_k: float, last_solid_s: float
+    domain: MaterialDomain,
+    problem: ConductionProblem,
+    pour_k: float,
+    time_s: float,
+    *,
+    all_solid: bool = True,
 ) -> list[RuleWarning]:
     """The warnings about the grid, at most one for the mold and one for the metal.
 
@@ -132,7 +145,8 @@ def heated_layer_warnings(
         domain: the casting and its mold.
         problem: the conduction problem of the run.
         pour_k: the pouring temperature.
-        last_solid_s: the time at which the last metal cell became solid.
+        time_s: the time at which the last metal cell became solid, or the end of the run.
+        all_solid: whether all metal was solid at ``time_s``.
     """
     metal = [
         entry
@@ -155,9 +169,9 @@ def heated_layer_warnings(
     if not diffusivity:
         return []
     thinnest = min(diffusivity, key=lambda entry: diffusivity[entry])
-    warnings = _mold_warnings(domain, thinnest, diffusivity[thinnest], last_solid_s)
+    warnings = _mold_warnings(domain, thinnest, diffusivity[thinnest], time_s, all_solid)
     if any(entry.category is MaterialCategory.CHILL for entry in diffusivity):
-        warnings += _metal_warnings(domain, problem, metal[0], pour_k, last_solid_s)
+        warnings += _metal_warnings(domain, problem, metal[0], pour_k, time_s, all_solid)
     return warnings
 
 
@@ -165,14 +179,29 @@ def _mold_warnings(
     domain: MaterialDomain,
     thinnest: MaterialEntry,
     diffusivity_m2_per_s: float,
-    last_solid_s: float,
+    time_s: float,
+    all_solid: bool,
 ) -> list[RuleWarning]:
-    layer_m = math.sqrt(diffusivity_m2_per_s * last_solid_s)
+    layer_m = math.sqrt(diffusivity_m2_per_s * time_s)
     voxel_m = max(domain.spacing_m)
     voxels = layer_m / voxel_m
     if voxels >= MIN_HEATED_LAYER_VOXELS:
         return []
     shown = math.floor(10.0 * voxels) / 10.0  # rounded down: never the 4 it should have
+    if not all_solid:
+        text = (
+            f"the grid may be too coarse for the heat that {thinnest.material} takes up, so "
+            f"that the metal freezes too late: the heated layer was {_layer_text(voxels)} thick "
+            "when the run ended"
+        )
+        chill = thinnest.category is MaterialCategory.CHILL
+        error = "inexact, too short or too long" if chill else "inexact, mostly too long"
+        enough_s = _time_of_layer_s(domain, MIN_HEATED_LAYER_VOXELS, diffusivity_m2_per_s)
+        return [
+            _unfinished_warning(
+                HEATED_LAYER_QUANTITY, voxels, MIN_HEATED_LAYER_VOXELS, enough_s, text, error
+            )
+        ]
     if thinnest.category is MaterialCategory.CHILL:
         error = (
             "In test cases with such a layer in fictitious chills the last solidification time was "
@@ -212,14 +241,31 @@ def _metal_warnings(
     problem: ConductionProblem,
     metal: MaterialEntry,
     pour_k: float,
-    last_solid_s: float,
+    time_s: float,
+    all_solid: bool,
 ) -> list[RuleWarning]:
     diffusivity = _least_diffusivity_m2_per_s(problem, metal.material_id, pour_k)
-    layer_m = math.sqrt(diffusivity * last_solid_s)
+    layer_m = math.sqrt(diffusivity * time_s)
     voxels = layer_m / max(domain.spacing_m)
     if voxels >= MIN_HEATED_METAL_LAYER_VOXELS:
         return []
     shown = math.floor(10.0 * voxels) / 10.0
+    if not all_solid:
+        text = (
+            f"the grid may be too coarse for {metal.material} next to a chill: the layer of metal "
+            f"that heat crosses was {_layer_text(voxels)} thick when the run ended"
+        )
+        enough_s = _time_of_layer_s(domain, MIN_HEATED_METAL_LAYER_VOXELS, diffusivity)
+        return [
+            _unfinished_warning(
+                HEATED_METAL_LAYER_QUANTITY,
+                voxels,
+                MIN_HEATED_METAL_LAYER_VOXELS,
+                enough_s,
+                text,
+                "inexact, too short or too long",
+            )
+        ]
     return [
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,
@@ -239,6 +285,42 @@ def _metal_warnings(
             ),
         )
     ]
+
+
+def _time_of_layer_s(domain: MaterialDomain, voxels: float, diffusivity_m2_per_s: float) -> float:
+    """When the heated layer is ``voxels`` thick."""
+    return (voxels * max(domain.spacing_m)) ** 2 / diffusivity_m2_per_s
+
+
+def _rounded_up(time_s: float) -> str:
+    """Two digits, never less than the time: a run that ends at it gets no warning."""
+    step = 10.0 ** (math.floor(math.log10(time_s)) - 1)
+    return f"{float(f'{math.ceil(time_s / step * (1.0 - 1e-9)) * step:.2g}'):.12g}"
+
+
+def _layer_text(voxels: float) -> str:
+    """The thickness of the layer, rounded down: never the number that it should have."""
+    shown = math.floor(10.0 * voxels) / 10.0
+    return f"about {shown:g} voxels" if shown > 0.0 else "less than 0.1 voxels"
+
+
+def _unfinished_warning(
+    quantity: str, voxels: float, needed: float, enough_s: float, text: str, error: str
+) -> RuleWarning:
+    """The warning of a run that ended before all metal was solid (module docstring)."""
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=quantity,
+        value=voxels,
+        valid_range=ValidityRange(min=needed, max=math.inf, unit="1"),
+        message=(
+            f"{text}, and at least {needed:g} are needed when the last metal becomes solid. These "
+            f"voxels give that only if it takes about {_rounded_up(enough_s)} s or longer. If it "
+            f"is sooner, the solidification times are {error}, and a later end time alone does "
+            "not help: take smaller voxels. A run without this warning can still be inexact: "
+            "compare the times of two voxel sizes"
+        ),
+    )
 
 
 def _least_diffusivity_m2_per_s(problem: ConductionProblem, material: int, pour_k: float) -> float:

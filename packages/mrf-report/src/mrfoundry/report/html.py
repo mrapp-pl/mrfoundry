@@ -88,14 +88,17 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 # which would change the PDF.
 _SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
 
-# Browser print only (a browser's own "Print" of the HTML report): a table row or a red warning
-# block is not split across pages, and a heading stays on the page of the content after it. Each
+# Browser print only (a browser's own "Print" of the HTML report): a table row or a single warning
+# is not split across pages, and a heading stays on the page of the content after it. A red warning
+# block can go on over the next page: it is a table with one row, so the rule of the rows is taken
+# back for it. Moved as a whole, a long block left the page before it nearly empty (#3167). Each
 # rule is given twice, as ``break-*`` and as the older ``page-break-*`` that older browsers read.
 # Left out of the print variant (the source of the PDF) so its output stays as before. A closed
 # ``<details>`` (the grid provenance) prints as its summary line only: CSS cannot open it.
 _BROWSER_PRINT_CSS = (
-    "@media print{tr,.warnings{break-inside:avoid;page-break-inside:avoid}"
-    "h1,h2,h3{break-after:avoid;page-break-after:avoid}}\n"
+    "@media print{tr,.warnings li{break-inside:avoid;page-break-inside:avoid}"
+    ".warnings tr{break-inside:auto;page-break-inside:auto}"
+    "h1,h2,h3,h4{break-after:avoid;page-break-after:avoid}}\n"
 )
 
 # Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
@@ -118,6 +121,9 @@ _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
 # The version of the distance analysis of that program, or ``None`` (then no note), as above.
 _CURRENT_ANALYSIS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_analysis_version", default=None
+)
+_OLDEST_CURRENT_ANALYSIS_VERSION: ContextVar[str | None] = ContextVar(
+    "mrf_report_oldest_current_analysis_version", default=None
 )
 
 # Tells whether an analysis was stored before the import turned wrongly facing triangles, or
@@ -153,13 +159,14 @@ def render_project_file(
     for_print: bool = False,
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
+    oldest_current_analysis_version: str | None = None,
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
     predates_grid_checks: Callable[[AnalysisRecord], bool] | None = None,
     current_analysis_number: int | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print``, the two current versions, ``predates_triangle_repair``,
+    ``for_print``, the versions, ``predates_triangle_repair``,
     ``predates_grid_checks`` and ``current_analysis_number`` are passed to :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
@@ -184,6 +191,7 @@ def render_project_file(
         for_print=for_print,
         current_modulus_version=current_modulus_version,
         current_analysis_version=current_analysis_version,
+        oldest_current_analysis_version=oldest_current_analysis_version,
         predates_triangle_repair=predates_triangle_repair,
         predates_grid_checks=predates_grid_checks,
         current_analysis_number=current_analysis_number,
@@ -197,6 +205,7 @@ def render_html(
     for_print: bool = False,
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
+    oldest_current_analysis_version: str | None = None,
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
     predates_grid_checks: Callable[[AnalysisRecord], bool] | None = None,
     current_analysis_number: int | None = None,
@@ -215,7 +224,9 @@ def render_html(
     modulus with an older version gets a note to run the analysis again, one with a newer version a
     note to update the program; the report package does not depend on the analysis package, so the
     caller passes the version. ``None`` (the default) adds no note. ``current_analysis_version`` is
-    the same for the version of the distance analysis.
+    the same for the version of the distance analysis. ``oldest_current_analysis_version`` is the
+    oldest version of it that gives the same distance field; an analysis of that version or a later
+    one gets no note to run it again. ``None`` (the default) means the current version.
 
     ``predates_triangle_repair`` tells whether an analysis was stored before the import turned
     triangles that face the wrong way, on a model that has some; such an analysis gets a note to
@@ -229,13 +240,14 @@ def render_html(
     notes about an older one then name it instead of asking to run the analysis again. ``None`` (the
     default) names none.
 
-    The two versions and ``predates_triangle_repair`` also tell which analyses an older program
+    The versions and ``predates_triangle_repair`` also tell which analyses an older program
     ran; those do not replace the import warnings of the import step. What is ``None`` is not
     checked.
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
     analysis_token = _CURRENT_ANALYSIS_VERSION.set(current_analysis_version)
+    oldest_token = _OLDEST_CURRENT_ANALYSIS_VERSION.set(oldest_current_analysis_version)
     repair_token = _PREDATES_TRIANGLE_REPAIR.set(predates_triangle_repair)
     checks_token = _PREDATES_GRID_CHECKS.set(predates_grid_checks)
     number_token = _CURRENT_ANALYSIS_NUMBER.set(current_analysis_number)
@@ -247,6 +259,7 @@ def render_html(
         _CURRENT_ANALYSIS_NUMBER.reset(number_token)
         _PREDATES_GRID_CHECKS.reset(checks_token)
         _PREDATES_TRIANGLE_REPAIR.reset(repair_token)
+        _OLDEST_CURRENT_ANALYSIS_VERSION.reset(oldest_token)
         _CURRENT_ANALYSIS_VERSION.reset(analysis_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
@@ -359,7 +372,7 @@ def _import_section(loaded: LoadedProject) -> str:
         out.append(
             "<h3>Workflow steps</h3>"
             + _table_open()
-            + "<tr><th>Step</th><th>Time</th><th>Details</th></tr>"
+            + _header_row(("Step", "Time", "Details"), group_for_pdf=False)
         )
         for step in steps:
             params = ", ".join(_step_parameter(k, v) for k, v in step.parameters.items())
@@ -410,13 +423,21 @@ def _triangle_repair_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     ]
 
 
+def _largest_distance(record: AnalysisRecord) -> str:
+    """The largest distance, with the one at a voxel center when it was searched between them."""
+    text = _mm(record.max_distance_m)
+    if record.sampled_max_distance_m is None:
+        return text
+    return f"{text} (at a voxel center: {_mm(record.sampled_max_distance_m)})"
+
+
 def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     current = _CURRENT_ANALYSIS_VERSION.get()
     if current is None:
         return []
     if record.is_newer_than(current):
         return [("Analysis note", _newer_note("distance analysis", record.version, current))]
-    if not record.is_older_than(current):
+    if not record.is_older_than(_OLDEST_CURRENT_ANALYSIS_VERSION.get() or current):
         return []
     return [
         (
@@ -509,7 +530,7 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         ("Grid", f"{_grid_shape(record)} voxels"),
         ("Voxel spacing (x, y, z)", " x ".join(_mm(h) for h in record.spacing_m)),
         ("Thinnest wall", _wall(record)),
-        ("Largest distance", _mm(record.max_distance_m)),
+        ("Largest distance", _largest_distance(record)),
         *_modulus_rows(record.modulus, record.warnings),
         (
             "Voxels required across the wall",
@@ -681,7 +702,9 @@ def _by_an_older_program(record: AnalysisRecord) -> bool:
     analysis without a modulus was stored before the modulus was computed.
     """
     analysis, modulus = _CURRENT_ANALYSIS_VERSION.get(), _CURRENT_MODULUS_VERSION.get()
-    if analysis is not None and record.is_older_than(analysis):
+    if analysis is not None and record.is_older_than(
+        _OLDEST_CURRENT_ANALYSIS_VERSION.get() or analysis
+    ):
         return True
     if modulus is not None and (record.modulus is None or record.modulus.is_older_than(modulus)):
         return True
@@ -928,8 +951,11 @@ def _assumptions_section(loaded: LoadedProject) -> str:
             for who, what, value, field in rows
         )
         out.append(
-            _table_open() + "<tr><th>Applies to</th><th>Assumption</th><th>Value</th>"
-            f"<th>Stored field</th></tr>{body}</table>"
+            _table_open()
+            + _header_row(
+                ("Applies to", "Assumption", "Value", "Stored field"), group_for_pdf=False
+            )
+            + f"{body}</table>"
         )
     else:
         out.append("<p>No casting model and no analysis is stored in this project.</p>")
@@ -1069,8 +1095,17 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
     ]
     if rows:
         out.append(
-            _table_open() + "<tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
-            "<th>Method and validation</th><th>Validity range</th></tr>"
+            _table_open()
+            + _header_row(
+                (
+                    "Analysis",
+                    "Quantity",
+                    "Literature source",
+                    "Method and validation",
+                    "Validity range",
+                ),
+                group_for_pdf=False,
+            )
             + "".join(rows)
             + "</table>"
         )
@@ -1234,6 +1269,15 @@ def _isolated(value: object) -> str:
 def _table_open() -> str:
     attributes = ' cellpadding="4" cellspacing="0"' if _FOR_PRINT.get() else ""
     return f"<table{attributes}>"
+
+
+def _header_row(names: Iterable[str], *, group_for_pdf: bool = True) -> str:
+    """The header row in a ``<thead>``, which a browser and the PDF repeat after a page break.
+
+    ``group_for_pdf=False`` leaves the ``<thead>`` out of the print variant, the source of the PDF.
+    """
+    row = "<tr>" + "".join(f"<th>{_e(name)}</th>" for name in names) + "</tr>"
+    return f"<thead>{row}</thead>" if group_for_pdf or not _FOR_PRINT.get() else row
 
 
 def _units_note() -> str:

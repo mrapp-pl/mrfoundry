@@ -266,6 +266,26 @@ def test_the_deflection_of_the_import_reaches_the_solidification_domain() -> Non
     assert areas[1] == pytest.approx(bar.area_m2, rel=SAME_RTOL)
 
 
+def test_the_largest_deflection_of_the_metal_bodies_holds_for_the_solidification_domain() -> None:
+    # A riser from a finer import stands apart from the bar. The crossing of the bar is still within
+    # the deflection of its own import.
+    bar = _bar(CROSSED)
+    low = bar.bounds_m[1] + 4 * SPACING_M
+    side_m = 4 * SPACING_M
+    box = t0.boxes_union_mesh([(tuple(low.tolist()), tuple((low + side_m).tolist()))])
+    cube = SurfaceMesh.from_arrays(box.vertices, box.faces)
+    bodies = [
+        DomainBody("bar", MaterialCategory.CASTING, "alloy", _with_deflection(bar, BAR_M)),
+        DomainBody("riser", MaterialCategory.RISER, "alloy", _with_deflection(cube, BAR_M / 100)),
+    ]
+    lattice = generate_voxel_grid(bar, SPACING_M).grid
+    result = generate_material_domain(
+        bodies, lattice, sand_thickness_m=2 * SPACING_M, sand_material="sand"
+    )
+    area_m2 = sum(interface.surface_area_m2 or 0.0 for interface in result.interfaces)
+    assert area_m2 == pytest.approx(bar.area_m2 + 6 * side_m**2, rel=SAME_RTOL)
+
+
 def _twisted_bar() -> SurfaceMesh:
     """A straight bar whose far end is mirrored: its last arm runs through itself in the middle, and
     behind that it is inside out. The arm is short, so that the metal before the crossing ends in
