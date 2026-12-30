@@ -772,8 +772,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Flat walls along the grid axes**: how thick the grid makes the walls between two flat faces along
   its axes. The line names the wall with the largest relative thickness error, with its true
   thickness, the thickness on the grid and its area, and says how much of the surface these walls
-  make up. Curved and oblique walls are not compared. It is information, not a warning: there is no
-  limit for it. Another line can propose an "Explicit voxel spacing" that fits these walls better, and
+  make up. Curved and oblique walls are not compared. It is information, not a warning. From an error
+  of 0.5 % on, another line can propose an "Explicit voxel spacing" that fits these walls better, and
   one that starts with "Flat walls missing on the grid" names walls that lie between two voxel
   centers. The figures are those of [`mrf analyze`](cli.md#mrf-analyze), which has more about them.
   A project does not store them, so they are there only right after an analysis; a stored analysis
