@@ -483,6 +483,7 @@ def test_the_new_analysis_is_in_the_file_before_the_second_write(
     assert _spacings_mm(with_the_new_one) == [4.0]
     assert len(result.put_back) == 1
     assert result.put_back_error is None
+    assert result.flat_walls is not None
     stored = load_project(project)
     assert _spacings_mm(stored) == [5.0, 4.0]
     assert stored.provenance.tool_versions == with_the_new_one.provenance.tool_versions

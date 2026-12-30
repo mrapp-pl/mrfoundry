@@ -88,6 +88,7 @@ _STATES: Final[Mapping[str, str]] = {
     "from_thinnest_wall": "chosen from the thinnest wall",
     "not_determined": "not determined",
     "solid_not_resolved": "not determined (part of the solid is not resolved)",
+    "bodies_nearly_touch": "not determined (separate bodies nearly touch)",
     "not_found": "not found",
     "not_measured": "not measured",
     "settled": "settled",

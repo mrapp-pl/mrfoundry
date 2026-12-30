@@ -815,7 +815,8 @@ them: "Distance field ready. Voxel spacing ... mm, warnings: N." The numbers the
 reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source column):
 
 - "Only N voxels across the thinnest wall (at least M are needed); the distance field may be
-  inaccurate." Use a finer spacing.
+  inaccurate. Give a finer voxel spacing." This helps with an estimated wall and with one that you
+  gave. It is not possible at the cell limit, see the next point.
 - "The cell limit forces a coarser voxel spacing of X mm." The model is too large for the
   requested resolution (limit: 100 million cells). A noticeably finer spacing is then not possible,
   also not by hand, so the other warnings say "The cell limit does not allow a finer voxel spacing." instead of
@@ -934,9 +935,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   coordinates of the model are so large compared with the voxel spacing that rounding them, as an
   STL file does, may change which voxels lie inside the solid. Move the model nearer the origin in
   CAD, export it again and create the project again.
-- "A section of about T mm next to a thicker one is not counted as a wall ..." Nothing has
-  to be done when the grid has enough voxels across that section; `mrf analyze` then says so.
-  Otherwise give the thinnest wall if that section matters. When the warning also says how much of
+- "A section of about T mm next to a thicker one is not counted as a wall ..." When the message
+  says that the voxels are small enough for that section, do not give T as the thinnest wall: with
+  the automatic spacing that can make the grid coarser. Otherwise give the thinnest wall if that
+  section matters. When the warning also says how much of
   the surface lies on such sections, a share just above the limit is a close case, and a small thin
   place can be the reason.
 - "The metal is only about T mm thick at (x; y; z) mm ..." The thinnest-wall estimate misses that

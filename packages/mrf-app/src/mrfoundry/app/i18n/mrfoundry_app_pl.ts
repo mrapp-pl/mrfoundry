@@ -130,8 +130,8 @@
         <translation>Wątki</translation>
     </message>
     <message>
-        <source>The distance field and the solidification simulation use this number of threads; the other steps use one.</source>
-        <translation>Pole odległości i symulacja krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.</translation>
+        <source>The distance field, the narrow gap checks of the analysis and the solidification simulation use this number of threads; the other steps use one.</source>
+        <translation>Pole odległości, sprawdzanie wąskich szczelin podczas analizy i symulacja krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.</translation>
     </message>
     <message>
         <source>&amp;All available threads</source>
@@ -344,6 +344,10 @@
         <translation>Przewężenia między stykającymi się strefami</translation>
     </message>
     <message>
+        <source>Necks at h and h/2</source>
+        <translation>Przewężenia przy h i h/2</translation>
+    </message>
+    <message>
         <source>Show mar&amp;kers in the 3D view</source>
         <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
     </message>
@@ -398,6 +402,18 @@
     <message>
         <source>Necks between touching zones (the neck radius is the highest pass between the hot spots, in mm):</source>
         <translation>Przewężenia między stykającymi się strefami (promień przewężenia to najwyższa przełęcz między gorącymi węzłami, w mm):</translation>
+    </message>
+    <message>
+        <source>Uncertainty of r not known: the distances were not measured to the surface.</source>
+        <translation>Niepewność r nie jest znana: odległości nie zmierzono do powierzchni.</translation>
+    </message>
+    <message>
+        <source>Uncertainty of r not known for this analysis: it was stored by another version of mrFOUNDRY, or with another surface or size of the model.</source>
+        <translation>Niepewność r nie jest znana dla tej analizy: zapisano ją w innej wersji mrFOUNDRY albo z inną powierzchnią lub innym rozmiarem modelu.</translation>
+    </message>
+    <message>
+        <source>Necks at h and h/2 (a change within its limit does not show that a radius is accurate):</source>
+        <translation>Przewężenia przy h i h/2 (zmiana w swojej granicy nie dowodzi, że promień jest dokładny):</translation>
     </message>
     <message>
         <source>No warnings.</source>
@@ -724,6 +740,10 @@
         <translation>Promień największej kuli wpisanej w gorącym węźle</translation>
     </message>
     <message>
+        <source>How much larger than r the true radius can be because of the voxel grid; empty when it is not known</source>
+        <translation>O ile prawdziwy promień może być większy od r z powodu siatki wokseli; puste, gdy nie jest to znane</translation>
+    </message>
+    <message>
         <source>Prominence (mm)</source>
         <translation>Wysokość maksimum (mm)</translation>
     </message>
@@ -920,6 +940,62 @@
         <translation>nie sprawdzono</translation>
     </message>
     <message>
+        <source>Zones at h</source>
+        <translation>Strefy przy h</translation>
+    </message>
+    <message>
+        <source>The check finds the zones at h again, so for an analysis that another version stored the numbers can differ from those of the zone table</source>
+        <translation>Sprawdzenie wyznacza strefy przy h ponownie, więc dla analizy zapisanej w innej wersji numery mogą się różnić od numerów w tabeli stref</translation>
+    </message>
+    <message>
+        <source>Zones at h/2</source>
+        <translation>Strefy przy h/2</translation>
+    </message>
+    <message>
+        <source>The numbers of the same zones on the grid with half the voxel spacing</source>
+        <translation>Numery tych samych stref na siatce o połowę mniejszym rozmiarze woksela</translation>
+    </message>
+    <message>
+        <source>Neck radius at h (mm)</source>
+        <translation>Promień przewężenia przy h (mm)</translation>
+    </message>
+    <message>
+        <source>Neck radius at h/2 (mm)</source>
+        <translation>Promień przewężenia przy h/2 (mm)</translation>
+    </message>
+    <message>
+        <source>Empty when the two zones do not touch on this grid</source>
+        <translation>Puste, gdy te dwie strefy nie stykają się na tej siatce</translation>
+    </message>
+    <message>
+        <source>Change (mm)</source>
+        <translation>Zmiana (mm)</translation>
+    </message>
+    <message>
+        <source>The change is that of the widest way between the zones, which can lead through other zones; the note then gives it</source>
+        <translation>Jest to zmiana najszerszej drogi między strefami, która może prowadzić przez inne strefy; podaje ją wtedy uwaga</translation>
+    </message>
+    <message>
+        <source>The largest change that the grids explain; empty when it is not known or only one grid joins the zones</source>
+        <translation>Największa zmiana, którą tłumaczą siatki; puste, gdy nie jest znana albo tylko jedna siatka łączy strefy</translation>
+    </message>
+    <message>
+        <source>Whether both grids join the zones and the change is within its limit</source>
+        <translation>Czy obie siatki łączą strefy i czy zmiana mieści się w swojej granicy</translation>
+    </message>
+    <message>
+        <source>Widest way between the zones: {coarse} mm at h, {fine} mm at h/2.</source>
+        <translation>Najszersza droga między strefami: {coarse} mm przy h, {fine} mm przy h/2.</translation>
+    </message>
+    <message>
+        <source>Joined on one grid only.</source>
+        <translation>Połączone tylko na jednej siatce.</translation>
+    </message>
+    <message>
+        <source>No limit is known.</source>
+        <translation>Granica nie jest znana.</translation>
+    </message>
+    <message>
         <source>unfed</source>
         <translation>niezasilana</translation>
     </message>
@@ -983,6 +1059,10 @@
         <translation>Oś p&amp;rzekroju:</translation>
     </message>
     <message>
+        <source>Thinnest wall: not determined (separate bodies nearly touch)</source>
+        <translation>Najcieńsza ścianka: nie wyznaczono (osobne bryły prawie się stykają)</translation>
+    </message>
+    <message>
         <source>Thinnest wall: not determined (part of the solid is not resolved)</source>
         <translation>Najcieńsza ścianka: nie wyznaczono (część bryły nie jest odwzorowana)</translation>
     </message>
@@ -993,6 +1073,42 @@
     <message>
         <source>Maximum distance: {distance} mm</source>
         <translation>Największa odległość: {distance} mm</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: thickness error not known (calculated only during an analysis, not stored)</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: błąd grubości nieznany (jest obliczany tylko podczas analizy i nie jest zapisywany)</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: the thickness error could not be calculated</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: nie udało się obliczyć błędu grubości</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: none found, so no thickness error is stated</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: nie znaleziono, więc błędu grubości nie podano</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: no thickness error on the grid; these walls make up about {share} % of the surface</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: brak błędu grubości na siatce; te ścianki stanowią około {share} % powierzchni</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: largest thickness error {error} %: the wall from {axis} = {start} to {end} mm is too thin on the grid ({thickness} mm thick, {grid} mm on the grid, voxels across it: {voxels}, area {area} cm²); these walls make up about {share} % of the surface</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: największy błąd grubości {error} %: ścianka od {axis} = {start} do {end} mm jest na siatce za cienka (grubość {thickness} mm, na siatce {grid} mm, liczba wokseli na jej grubości: {voxels}, pole {area} cm²); te ścianki stanowią około {share} % powierzchni</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: largest thickness error {error} %: the wall from {axis} = {start} to {end} mm is too thick on the grid ({thickness} mm thick, {grid} mm on the grid, voxels across it: {voxels}, area {area} cm²); these walls make up about {share} % of the surface</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: największy błąd grubości {error} %: ścianka od {axis} = {start} do {end} mm jest na siatce za gruba (grubość {thickness} mm, na siatce {grid} mm, liczba wokseli na jej grubości: {voxels}, pole {area} cm²); te ścianki stanowią około {share} % powierzchni</translation>
+    </message>
+    <message>
+        <source>An explicit voxel spacing of {spacing} mm would leave no error on these walls, with {factor} times as many voxels</source>
+        <translation>Rozmiar woksela {spacing} mm, podany jawnie, nie zostawiłby błędu na tych ściankach; wokseli byłoby {factor} razy tyle</translation>
+    </message>
+    <message>
+        <source>An explicit voxel spacing of {spacing} mm would leave at most {error} % error on these walls, with {factor} times as many voxels</source>
+        <translation>Rozmiar woksela {spacing} mm, podany jawnie, zostawiłby na tych ściankach błąd co najwyżej {error} %; wokseli byłoby {factor} razy tyle</translation>
+    </message>
+    <message>
+        <source>Flat walls missing on the grid: {count}, the one with the largest area from {axis} = {start} to {end} mm ({thickness} mm thick, area {area} cm²)</source>
+        <translation>Płaskie ścianki, których brakuje na siatce: {count}, ta o największym polu od {axis} = {start} do {end} mm (grubość {thickness} mm, pole {area} cm²)</translation>
     </message>
     <message>
         <source>Computed in {seconds} s</source>
@@ -1155,8 +1271,8 @@
         <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli.</translation>
     </message>
     <message>
-        <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
-        <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
+        <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate. Give a finer voxel spacing.</source>
+        <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
@@ -1289,6 +1405,10 @@
     <message>
         <source>Give a voxel spacing of at most {spacing} mm (it may need a further refinement) or the thinnest wall thickness.</source>
         <translation>Podaj rozmiar woksela najwyżej {spacing} mm (może być potrzebne dalsze zagęszczenie siatki) albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. The voxels are small enough for that section, so the grid needs no change for it.</source>
+        <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Woksele są wystarczająco małe dla tego przekroju, więc z jego powodu siatka nie wymaga zmian.</translation>
     </message>
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
@@ -1473,6 +1593,10 @@
     <message>
         <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
         <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
+    </message>
+    <message>
+        <source>When the voxel spacing is halved, the largest deficit on the feeding route of a zone changes by {change} mm, more than the grid error allows. Plan for at least the larger deficit, or check on a finer grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę największy niedobór na drodze zasilania strefy zmienia się o {change} mm, bardziej niż pozwala błąd siatki. Przyjmij co najmniej większy niedobór albo sprawdź na drobniejszej siatce.</translation>
     </message>
     <message>
         <source>When the voxel spacing is halved, the largest deficit on the feeding route of a zone changes by {change} mm, more than the grid error allows. This can happen when two ways to a riser are nearly equally wide. Plan for at least the larger deficit, or check on a finer grid.</source>
