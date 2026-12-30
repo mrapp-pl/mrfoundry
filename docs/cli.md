@@ -1041,7 +1041,7 @@ today's words. A stored warning about the voxel volume is left out when an older
 it: the command checks the volumes of its own moduli with the current method. A stored warning about
 cooling area in closed gaps loses its values when a modulus method before version 19 gave it and a
 zone now counts such gaps as contact; it then says that a new analysis tells whether wider gaps are
-left. When more than four
+left, or names the current analysis when the project holds one, as above. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
 undecided metal, for surface in narrow gaps between bodies that counts as contact, for walls that
@@ -1785,7 +1785,9 @@ options:
   --max-memory-mb N     do not start a run that is estimated to need more
                         memory, in MB (10^6 bytes); making the voxel grid of
                         thin walls can take nearly twice as much before the
-                        run is refused
+                        run is refused, and the memory for the triangles of
+                        the casting and the bodies is not counted: with more
+                        than a million it can be gigabytes
   --threads N           processor threads of the run (default: 1); more do not
                         change the result and are faster only on an idle
                         computer
@@ -1884,8 +1886,22 @@ wrote cube.h5
   the run. On a terminal the command says how much before these steps. `--max-memory-mb` holds for
   the estimate too: the command stops before it fills a grid or tries steps that take more. The limit
   is not exact: while the grid of a casting with thin walls is made, the memory can reach nearly twice
-  the limit. Checks of the surface can add up to 0.3 GB, and the program itself up to about 0.4 GB, most of
-  it when the model is a STEP file.
+  the limit. With few triangles, checks of the surface can add up to 0.3 GB, and the program itself up to
+  about 0.4 GB, most of it when the model is a STEP file.
+  **Many triangles need much more**, in the casting or in the file of a body, and neither the limit nor
+  `estimate memory:` counts them. The command reads the models before it first compares anything with the
+  limit, and checks more of the surface before later comparisons, so a refused run can need most or all of
+  this memory. Measured with `--estimate-only` on two invented plates with bosses (STL files,
+  voxels of 5 mm), as the highest memory of the whole command:
+
+  | Triangles | `estimate memory:` | Whole command |
+  | ---: | ---: | ---: |
+  | 12 108 | 27.8 MB | 0.19 GB |
+  | 193 728 (the same plate, divided more finely) | 27.8 MB | 0.46 GB |
+  | 1 290 432 (a larger plate) | 102.3 MB | 2.2 GB |
+
+  These are examples, not upper limits: another shape or more triangles can need more. A riser file of
+  1 290 432 triangles beside the casting of 12 108 took about 2 GB, with `estimate memory: 104.4 MB`.
 - **`result:`** is the first line after the run. It says `INCOMPLETE` when not all metal was solid at
   `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed

@@ -1355,6 +1355,10 @@
         <translation>{share} % powierzchni oddawania ciepła leży w szczelinach węższych niż woksel między bryłami, które siatka wokselowa łączy. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest poprawny. Jeśli bryły stykają się w tym miejscu, jest on za mały: bez tej powierzchni wynosi {joined} mm, przy czym szersze części szczelin nadal się liczą. Połącz bryły w jedną w programie CAD albo narysuj jedną z nich tak, żeby wchodziła w drugą, bez otworu na nią. Mniejszy rozmiar woksela tego nie poprawi.</translation>
     </message>
     <message>
+        <source>An older modulus method warned of cooling area in closed gaps between bodies of this model. Gaps no wider than the error of its facets count as contact now. The current analysis tells whether wider ones are left: if the bodies touch there, the solidification modulus is too small.</source>
+        <translation>Starsza metoda modułu ostrzegała o powierzchni oddawania ciepła w zamkniętych szczelinach między bryłami tego modelu. Szczeliny nie szersze niż błąd jego siatki trójkątów liczą się teraz jako styk. Aktualna analiza pokazuje, czy zostały szersze: jeśli bryły się w nich stykają, moduł krzepnięcia jest za mały.</translation>
+    </message>
+    <message>
         <source>An older modulus method warned of cooling area in closed gaps between bodies of this model. Gaps no wider than the error of its facets count as contact now. Run the analysis again to see whether wider ones are left: if the bodies touch there, the solidification modulus is too small.</source>
         <translation>Starsza metoda modułu ostrzegała o powierzchni oddawania ciepła w zamkniętych szczelinach między bryłami tego modelu. Szczeliny nie szersze niż błąd jego siatki trójkątów liczą się teraz jako styk. Uruchom analizę ponownie, aby sprawdzić, czy zostały szersze: jeśli bryły się w nich stykają, moduł krzepnięcia jest za mały.</translation>
     </message>
@@ -4331,11 +4335,15 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
     <message>
         <source>The solidification simulation is calculating in its own window.</source>
-        <translation>Symulacja krzepnięcia trwa w osobnym oknie.</translation>
+        <translation>Trwają obliczenia w oknie symulacji krzepnięcia.</translation>
     </message>
     <message>
         <source>A solidification simulation is running. Stop or cancel it in its window, then close.</source>
         <translation>Trwa symulacja krzepnięcia. Zatrzymaj ją lub anuluj w jej oknie, a potem zamknij program.</translation>
+    </message>
+    <message>
+        <source>An estimate of the solidification simulation is running. Cancel it in its window, then close.</source>
+        <translation>Trwa szacowanie symulacji krzepnięcia. Anuluj je w oknie symulacji, a potem zamknij program.</translation>
     </message>
     <message>
         <source>&amp;Open solidification results...</source>
@@ -5017,6 +5025,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Pliku wyników ostatniej symulacji nie zapisano, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
     </message>
     <message>
+        <source>The results file {name} was changed, moved or deleted after the last simulation, and its sheet is not saved. The sheet cannot be made later. Go on without it?</source>
+        <translation>Plik wyników {name} został zmieniony, przeniesiony lub usunięty po ostatniej symulacji, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
+    </message>
+    <message>
         <source>Results file changed</source>
         <translation>Plik wyników zmieniony</translation>
     </message>
@@ -5081,6 +5093,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Zatrzymaj lub anuluj obliczenia, zanim zamkniesz to okno.</translation>
     </message>
     <message>
+        <source>Cancel the estimate before you close this window.</source>
+        <translation>Anuluj szacowanie, zanim zamkniesz to okno.</translation>
+    </message>
+    <message>
         <source>No sheet of this simulation could be made. The reason is below.</source>
         <translation>Nie udało się utworzyć karty tej symulacji. Powód jest poniżej.</translation>
     </message>
@@ -5109,8 +5125,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Symulacja krzepnięcia</translation>
     </message>
     <message>
-        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: the result is only in the results file.</source>
-        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: wynik jest tylko w pliku wyników.</translation>
+        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: save the results file or the sheet to keep the result.</source>
+        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: aby zachować wynik, zapisz plik wyników lub kartę.</translation>
     </message>
     <message>
         <source>Project:</source>
@@ -5393,8 +5409,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>{value}, z profilu odlewni</translation>
     </message>
     <message>
-        <source>{coefficient} W/(m2*K), environment {temperature}, {source}</source>
-        <translation>{coefficient} W/(m2*K), otoczenie {temperature}, {source}</translation>
+        <source>{coefficient} W/(m²·K), environment {temperature}, {source}</source>
+        <translation>{coefficient} W/(m²·K), otoczenie {temperature}, {source}</translation>
     </message>
     <message>
         <source>plane of symmetry</source>
@@ -6260,6 +6276,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>The 3D view shows only the metal, without the mold.</source>
         <translation>Widok 3D pokazuje tylko metal, bez formy.</translation>
+    </message>
+    <message>
+        <source>An older version of the solver calculated this run. Its times and temperatures can differ from those of today. Run the simulation again.</source>
+        <translation>Tę symulację obliczyła starsza wersja solvera. Jej czasy i temperatury mogą się różnić od tych, które daje obecna wersja. Uruchom symulację ponownie.</translation>
     </message>
     <message>
         <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>

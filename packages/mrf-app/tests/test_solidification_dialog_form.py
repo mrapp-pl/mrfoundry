@@ -12,6 +12,7 @@ import shutil
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -775,12 +776,296 @@ def test_a_changed_file_that_cannot_be_read_is_named_in_the_form(
     _end(qapp, dialog)
 
     assert _CHANGED_AND_UNREADABLE[language] in form.status_label.text()
+    assert _FROM_BEFORE[language] in form.status_label.text()
     assert form.form.spacing.edit.text() == _SPACING_MM[language]
-    assert not form.is_modified
+    assert form.is_modified  # the inputs are in no file
     bench.write(content)  # repaired
+    _come_back(form, dialog)
     _estimate(qapp, dialog)
     assert _CHANGED_AND_UNREADABLE[language] not in form.status_label.text()
     assert (answers.questions, answers.messages) == ([], [])
+
+
+def _come_back(form: SolidificationInputPanel, dialog: SolidificationDialog) -> None:
+    """Give the focus to a window of the app, as after the work in another program."""
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtWidgets import QApplication
+
+    def has_focus(window: QWidget) -> bool:
+        return QGuiApplication.focusWindow() == window.windowHandle()
+
+    app = QApplication.instance()
+    for window in (form, dialog):  # one of the two may have it already
+        _activate(window)
+        helpers.wait_until(app, partial(has_focus, window))
+
+
+def _damage(bench: Any, damage: str) -> None:
+    if damage == "not valid":
+        bench.write("spacing_m = 'wide'\n")
+        return
+    bench.inputs.unlink()
+    if damage == "folder":
+        bench.inputs.mkdir()
+
+
+def _find_damaged(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, damage: str, job: str
+) -> SolidificationInputPanel:
+    """Open the form, damage its file and let an estimate or a run find that out."""
+    form = _edit(dialog, bench)
+    if job == "run":
+        _estimate(qapp, dialog)
+        dialog._results = bench.results
+    _damage(bench, damage)
+    (dialog.start_button if job == "run" else dialog.estimate_button).click()
+    _end(qapp, dialog)
+    assert dialog._error is not None
+    assert dialog._outcome is None
+    return form
+
+
+@pytest.mark.parametrize("job", ["estimate", "run"])
+@pytest.mark.parametrize("damage", ["not valid", "gone", "folder"])
+@pytest.mark.parametrize("end", ["form", "dialog", "main window", "new file", "other file"])
+def test_inputs_whose_file_a_job_cannot_read_are_asked_about_once(
+    qapp: QApplication,
+    window: MainWindow,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    language: str,
+    job: str,
+    damage: str,
+    end: str,
+) -> None:
+    other = Path(shutil.copy(bench.inputs, bench.folder / "other.toml"))
+    form = _find_damaged(qapp, dialog, bench, damage, job)
+    ends: dict[str, Callable[[], object]] = {
+        "form": form.close,
+        "dialog": dialog.close,
+        "main window": window.close,
+        "new file": dialog.new_inputs_button.click,
+        "other file": lambda: form.open_file(other),
+    }
+
+    assert _refuses(dialog, language)
+    ends[end]()
+
+    assert answers.questions == [_UNSAVED[language]]  # and the answer was Cancel
+    assert all(shown.isVisible() for shown in (form, dialog, window))
+    assert form.path == bench.inputs
+    assert form.form.spacing.edit.text() == _SPACING_MM[language]
+    answers.answer = "Discard"
+    ends[end]()
+    assert answers.questions == [_UNSAVED[language]] * 2
+    assert not form.is_modified
+
+
+@pytest.mark.parametrize("damage", ["not valid", "gone"])
+@pytest.mark.parametrize("job", ["estimate", "run"])
+def test_save_in_the_question_brings_back_a_file_that_a_job_cannot_read(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    monkeypatch: pytest.MonkeyPatch,
+    job: str,
+    damage: str,
+) -> None:
+    from mrfoundry.app.input_file_replacement import Replace
+
+    inputs = read_solidification_input_file(bench.inputs)
+    form = _find_damaged(qapp, dialog, bench, damage, job)
+    replaced: list[object] = []
+
+    def replace(losses: object) -> Replace:
+        replaced.append(losses)
+        return Replace.YES
+
+    monkeypatch.setattr(form, "_ask_about_losses", replace)
+    answers.answer = "Save"
+
+    assert form.close()
+
+    assert len(answers.questions) == 1
+    assert len(replaced) == (damage == "not valid")  # what another program wrote would be lost
+    assert read_solidification_input_file(bench.inputs) == inputs
+    _estimate(qapp, dialog)
+
+
+@pytest.mark.parametrize("damage", ["not valid", "gone"])
+@pytest.mark.parametrize("back", ["same content", "another comment"])
+def test_nothing_is_asked_once_the_file_has_the_inputs_again(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    language: str,
+    damage: str,
+    back: str,
+) -> None:
+    content = bench.inputs.read_text("utf-8")
+    form = _find_damaged(qapp, dialog, bench, damage, "estimate")
+    _come_back(form, dialog)
+    assert _refuses(dialog, language)  # the file is still damaged
+    bench.write(content if back == "same content" else f"# FICTITIOUS\n{content}")
+
+    _come_back(form, dialog)
+
+    assert not form.is_modified
+    assert _CHANGED_AND_UNREADABLE[language] not in form.status_label.text()
+    assert not _refuses(dialog, language)
+    _estimate(qapp, dialog)
+    assert form.close()
+    assert (answers.questions, answers.messages) == ([], [])
+
+
+def test_nothing_is_asked_about_a_file_that_came_back_while_the_app_had_the_focus(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, answers: _Answers
+) -> None:
+    content = bench.inputs.read_text("utf-8")
+    form = _find_damaged(qapp, dialog, bench, "gone", "estimate")
+    bench.write(content)
+
+    assert form.close()
+
+    assert answers.questions == []
+
+
+def test_other_inputs_in_a_repaired_file_do_not_replace_those_of_the_form(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, answers: _Answers, language: str
+) -> None:
+    content = bench.inputs.read_text("utf-8")
+    form = _find_damaged(qapp, dialog, bench, "gone", "estimate")
+    bench.write(content.replace("0.0125", "0.011"))
+
+    _come_back(form, dialog)
+
+    assert form.form.spacing.edit.text() == _SPACING_MM[language]
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert _refuses(dialog, language)
+    answers.answer = "Discard"
+    dialog.edit_inputs_button.click()  # shows the inputs that are being edited
+    assert form.close()
+    assert len(answers.questions) == 1
+    dialog.edit_inputs_button.click()
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    _estimate(qapp, dialog)
+
+
+@pytest.mark.parametrize("first_read", [None, "FICTITIOUS reason"])
+def test_a_look_that_could_not_read_the_file_does_not_hide_a_second_loss(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    monkeypatch: pytest.MonkeyPatch,
+    first_read: str | None,
+) -> None:
+    """The file comes back between the two reads of one look, and goes again."""
+    from mrfoundry.app import solidification_input_panel
+    from mrfoundry.app.input_file_replacement import Unreadable
+
+    content = bench.inputs.read_text("utf-8")
+    form = _find_damaged(qapp, dialog, bench, "gone", "estimate")
+    bench.write(content)
+    present = None if first_read is None else Unreadable(first_read)
+    with monkeypatch.context() as patch:
+        patch.setattr(solidification_input_panel, "_present_bytes", lambda _path: present)
+        form.follow_file()
+    assert form.is_modified
+    bench.inputs.unlink()
+
+    form.follow_file()
+
+    assert not form.close()
+    assert len(answers.questions) == 1
+
+
+@pytest.mark.parametrize("look", ["follow_file", "show_used", "failed save"])
+def test_every_look_at_the_file_finds_the_inputs_again(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    language: str,
+    look: str,
+) -> None:
+    content = bench.inputs.read_text("utf-8")
+    form = _find_damaged(qapp, dialog, bench, "gone", "estimate")
+    bench.write(content)
+
+    if look == "follow_file":
+        form.follow_file()
+    elif look == "show_used":
+        sha256 = solidification_job._file_hash(bench.inputs)
+        assert sha256 is not None
+        form.show_used(read_solidification_input_file(bench.inputs), sha256)
+    else:
+        assert not form.save_file(bench.folder / "missing" / "other.toml")
+
+    assert not form.is_modified
+    assert _CHANGED_AND_UNREADABLE[language] not in form.status_label.text()
+    assert not _refuses(dialog, language)
+
+
+def test_a_canceled_save_over_a_new_comment_leaves_the_inputs_unsaved(
+    dialog: SolidificationDialog, bench: Any, answers: _Answers, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    bench.write("# FICTITIOUS\n" + bench.inputs.read_text("utf-8"))
+    assert not form.save()  # the default answer is Cancel
+    assert len(answers.messages) == 1
+
+    _come_back(form, dialog)
+
+    assert form.is_modified
+    assert _refuses(dialog, language)
+
+
+@pytest.mark.parametrize("inputs", ["same", "other"])
+def test_the_window_follows_when_the_target_of_a_chosen_link_comes_back(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str, inputs: str
+) -> None:
+    content = bench.inputs.read_text("utf-8")
+    form = _edit(dialog, bench)
+    dialog.set_inputs(_link(bench, "symbolic link"))
+    bench.inputs.unlink()
+    dialog.estimate_button.click()
+    _end(qapp, dialog)
+    assert form.is_modified
+    bench.write(content if inputs == "same" else content.replace("0.0125", "0.011"))
+
+    _come_back(form, dialog)
+
+    assert _refuses(dialog, language) == (inputs == "other")
+    if inputs == "same":
+        _estimate(qapp, dialog)
+
+
+def test_a_file_that_is_gone_after_the_job_has_read_it_makes_the_inputs_unsaved(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+) -> None:
+    form = _edit(dialog, bench)
+    _change_outside(bench)
+    _hold(qapp, dialog, bench, monkeypatch)
+    content = bench.inputs.read_text("utf-8")
+    bench.inputs.unlink()
+
+    bench.let_go()
+    _end(qapp, dialog)
+
+    assert dialog._preview is not None
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _refuses(dialog, language)
+    bench.write(content)
+    _come_back(form, dialog)
+    assert not _refuses(dialog, language)
+    assert dialog.can_start  # the estimate stays
 
 
 @pytest.mark.parametrize("way", ["path", "symbolic link"])
