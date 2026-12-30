@@ -71,6 +71,7 @@ _UNSAVED = {
     "en": "The inputs have unsaved changes. Save them?",
     "pl": "Dane mają niezapisane zmiany. Czy je zapisać?",
 }
+_NOT_SAVED = {"en": "{name} was not saved.", "pl": "Plik {name} nie został zapisany."}
 _UNSAVED_IN_FORM = {
     "en": "The inputs in the form have unsaved changes. The simulation reads the file, so save or "
     "discard them first.",
@@ -623,7 +624,8 @@ def test_inputs_whose_file_is_gone_after_a_failed_save_let_nothing_start(
 
     assert not form.save()
 
-    assert len(answers.messages) == 1
+    ((_title, text),) = answers.messages
+    assert text.startswith(_NOT_SAVED[language].format(name="in.toml"))
     assert form.is_modified  # nothing was edited, but its inputs are in no file
     assert _refuses(dialog, language)
 
@@ -632,6 +634,7 @@ def test_inputs_whose_file_is_gone_after_a_failed_save_let_nothing_start(
         assert form.save()
     else:
         assert not form.save_file(bench.folder / "missing" / "other.toml")
+        assert answers.messages[-1][1].startswith(_NOT_SAVED[language].format(name="other.toml"))
 
     assert not form.is_modified
     assert not _refuses(dialog, language)
