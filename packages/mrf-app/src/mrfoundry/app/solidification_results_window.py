@@ -24,7 +24,8 @@ during a job. An open result stays until the new one has been read, so both are 
 **Size.** A file name without spaces breaks between any two characters, so it does not make the
 window wider; a name that does not fit beside the button gets a row of its own. The 3D view and all
 texts keep the height they need at the width the window has. In a low window the list of warnings,
-which scrolls, gives way first.
+which scrolls, gives way first. The window opens at its default size, or smaller on a small screen
+(:func:`~mrfoundry.app.window_placement.fit_to_screen`).
 
 **Keyboard.** The camera keys of the main window act here too
 (:func:`~mrfoundry.app.main_window_camera.add_view_keys`). Tab goes down the window.
@@ -73,6 +74,7 @@ from mrfoundry.app.solidification_series import (
 from mrfoundry.app.solidification_texts import time_text
 from mrfoundry.app.thermocouple_curves import ThermocoupleCurvesPage, ThermocoupleTable
 from mrfoundry.app.time_series_view import TimeSeriesView
+from mrfoundry.app.window_placement import fit_to_screen
 from mrfoundry.core.units import CELSIUS_ZERO_K
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.solid import (
@@ -282,7 +284,7 @@ class SolidificationResultsWindow(QWidget):
         self.quantity_combo.currentIndexChanged.connect(self._on_quantity_changed)
         self.tabs.currentChanged.connect(self._show_tab)
         self._show_tab()
-        self.resize(*_DEFAULT_SIZE_PX)
+        fit_to_screen(self, _DEFAULT_SIZE_PX)
         self.retranslate_ui()
 
     def _text_label(self) -> QLabel:

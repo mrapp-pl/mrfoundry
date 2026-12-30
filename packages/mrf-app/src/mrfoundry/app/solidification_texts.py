@@ -18,6 +18,7 @@ from PySide6.QtCore import QCoreApplication
 from mrfoundry.app.feeding_zone_rows import POSITION_SEPARATOR
 from mrfoundry.app.solidification_job import STAGE_BODY_IMPORT
 from mrfoundry.app.solidification_rows import (
+    EarlyRiser,
     EstimateRows,
     ProgressRow,
     SolidificationRows,
@@ -121,6 +122,32 @@ def progress_text(row: ProgressRow) -> str:
     )
 
 
+def _early_riser_text(riser: EarlyRiser) -> str:
+    """The note on a riser that was solid before the casting, with the meaning of the command."""
+    if riser.casting_solid_after_s is None:
+        text = QCoreApplication.translate(
+            "SolidificationTexts",
+            "Riser ({name}) was solid after {time} s, before the casting (part of it not solid at "
+            "the end of the run, {end} s): from then on it feeds nothing.",
+        ).format(name=riser.name, time=riser.solid_after_s, end=riser.end_s)
+    else:
+        text = QCoreApplication.translate(
+            "SolidificationTexts",
+            "Riser ({name}) was solid after {time} s, before the casting ({casting_time} s): from "
+            "then on it feeds nothing.",
+        ).format(
+            name=riser.name, time=riser.solid_after_s, casting_time=riser.casting_solid_after_s
+        )
+    if not riser.separate_castings:
+        return text
+    more = QCoreApplication.translate(
+        "SolidificationTexts",
+        "The casting model holds separate bodies, and the riser is compared with all of them "
+        "together: the casting that this riser feeds may have been solid first.",
+    )
+    return f"{text} {more}"
+
+
 def summary_texts(rows: SolidificationRows) -> list[str]:
     """The lines of a result, without its warnings (only counted)."""
     lines = []
@@ -169,6 +196,7 @@ def summary_texts(rows: SolidificationRows) -> list[str]:
                 volume=body.volume_cm3,
             )
         lines.append(text)
+    lines += [_early_riser_text(riser) for riser in rows.early_risers]
     if rows.last_place is not None:
         lines.append(
             QCoreApplication.translate(
