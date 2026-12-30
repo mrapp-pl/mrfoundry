@@ -11,7 +11,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+from OCP.BRepGProp import BRepGProp
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCP.GProp import GProp_GProps
 from OCP.STEPControl import STEPControl_Reader
 
 from mrfoundry.cad import read_step, write_step
@@ -113,3 +116,125 @@ def test_a_self_referencing_curve_is_reported_with_its_entity_type(tmp_path: Pat
     assert _shape_reference_cycle(path, model) == (
         "reference cycle #264 (StepGeom_SurfaceCurve) -> #264 (StepGeom_SurfaceCurve)"
     )
+
+
+# A property as in the file of #3089: the REPRESENTATION lists itself as its item.
+# In the box file, #4 is the PRODUCT_DEFINITION_SHAPE, #10 the shape representation, #11 its
+# placement and #345 its context.
+DENSITY = "#9001 = REPRESENTATION('density',(#9001),#345);\n"
+PROPERTY = (
+    "#9002 = PROPERTY_DEFINITION('density','',#4);\n"
+    "#9003 = PROPERTY_DEFINITION_REPRESENTATION(#9002,#9001);\n"
+)
+DENSITY_CYCLE = "reference cycle #9001 (StepRepr_Representation) -> #9001 (StepRepr_Representation)"
+
+
+def _box_with(tmp_path: Path, extra: str, replace: tuple[str, str] | None = None) -> Path:
+    """The box file with the entities ``extra`` at its end and one text replaced."""
+    path = _box_file(tmp_path)
+    text = path.read_text(encoding="latin-1")
+    for entity in (
+        "#4 = PRODUCT_DEFINITION_SHAPE(",
+        "#10 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#11,#15),#345);",
+        "#11 = AXIS2_PLACEMENT_3D(",
+        "#345 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3)",
+    ):
+        assert entity in text
+    if replace is not None:
+        assert text.count(replace[0]) == 1
+        text = text.replace(*replace)
+    end = "ENDSEC;\nEND-ISO-10303-21;"
+    assert text.count(end) == 1
+    path.write_text(text.replace(end, extra + end), encoding="latin-1", newline="")
+    return path
+
+
+def _cycle_of(path: Path) -> str | None:
+    """The cycle found on the parsed model only, so a regression cannot crash pytest."""
+    model = _parsed_model(STEPControl_Reader(), path)
+    assert model is not None
+    return _shape_reference_cycle(path, model)
+
+
+def test_a_property_that_lists_itself_does_not_reject_the_file(tmp_path: Path) -> None:
+    path = _box_with(tmp_path, DENSITY + PROPERTY)
+    assert _reference_cycle(_instance_references(path.read_bytes()), _any) == [9001, 9001]
+    properties = GProp_GProps()
+    BRepGProp.VolumeProperties_s(read_step(path), properties)
+    assert properties.Mass() == pytest.approx(BOX_M[0] * BOX_M[1] * BOX_M[2], rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("extra", "replace", "cycle"),
+    [
+        pytest.param(
+            "",
+            ("SURFACE_CURVE('',#265,", "SURFACE_CURVE('',#264,"),
+            "reference cycle #264 (StepGeom_SurfaceCurve) -> #264 (StepGeom_SurfaceCurve)",
+            id="surface-curve",
+        ),
+        pytest.param(
+            "#9010 = ORIENTED_EDGE('',*,*,#9010,.T.);\n",
+            None,
+            "reference cycle #9010 (StepShape_OrientedEdge) -> #9010 (StepShape_OrientedEdge)",
+            id="oriented-edge",
+        ),
+        pytest.param(
+            "#9010 = REPRESENTATION_MAP(#11,#10);\n#9011 = MAPPED_ITEM('',#9010,#11);\n",
+            ("(#11,#15),#345)", "(#11,#15,#9011),#345)"),
+            "reference cycle #10 (StepShape_AdvancedBrepShapeRepresentation) -> "
+            "#9011 (StepRepr_MappedItem) -> #9010 (StepRepr_RepresentationMap) -> "
+            "#10 (StepShape_AdvancedBrepShapeRepresentation)",
+            id="mapped-item",
+        ),
+    ],
+)
+@pytest.mark.parametrize("density_first", [True, False])
+def test_a_property_that_lists_itself_does_not_hide_a_cycle_occt_crashes_on(
+    tmp_path: Path, extra: str, replace: tuple[str, str] | None, cycle: str, density_first: bool
+) -> None:
+    path = _box_with(tmp_path, extra + PROPERTY + ("" if density_first else DENSITY), replace)
+    if density_first:
+        text = path.read_text(encoding="latin-1")
+        assert text.count("DATA;\n") == 1
+        text = text.replace("DATA;\n", "DATA;\n" + DENSITY)
+        path.write_text(text, encoding="latin-1", newline="")
+    assert _cycle_of(path) == cycle
+
+
+def test_a_second_cycle_through_the_same_property_is_still_found(tmp_path: Path) -> None:
+    density = "#9001 = REPRESENTATION('density',(#9001,#9004),#345);\n"
+    back = "#9004 = PROPERTY_DEFINITION_REPRESENTATION(#9002,#9001);\n"
+    cycle = _cycle_of(_box_with(tmp_path, density + PROPERTY + back))
+    assert cycle is not None
+    assert "#9004" in cycle
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        "#9004 = SHAPE_DEFINITION_REPRESENTATION(#4,#9001);\n",
+        "#9004 = SHAPE_REPRESENTATION_RELATIONSHIP('','',#10,#9001);\n",
+        "#9004 = REPRESENTATION_MAP(#11,#9001);\n",
+    ],
+    ids=["shape-definition", "relationship", "map"],
+)
+def test_a_representation_a_shape_uses_may_not_list_itself(tmp_path: Path, user: str) -> None:
+    assert _cycle_of(_box_with(tmp_path, DENSITY + PROPERTY + user)) == DENSITY_CYCLE
+
+
+@pytest.mark.parametrize(
+    "entity",
+    [
+        "#9001 = SHAPE_REPRESENTATION('',(#9001),#345);\n",
+        "#9001 = REPRESENTATION('density',(),#9001);\n",
+        "#9001 = REPRESENTATION('density',(#9001),#9001);\n",
+    ],
+    ids=["shape-representation", "context", "item-and-context"],
+)
+def test_other_representations_that_refer_to_themselves_are_refused(
+    tmp_path: Path, entity: str
+) -> None:
+    cycle = _cycle_of(_box_with(tmp_path, entity + PROPERTY))
+    assert cycle is not None
+    assert cycle.startswith("reference cycle #9001 ")

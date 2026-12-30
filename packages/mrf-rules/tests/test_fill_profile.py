@@ -296,10 +296,10 @@ def test_the_numbers_of_the_warning_are_rounded_but_differ_where_they_do() -> No
         return warning.message
 
     text = message(0.05, 0.07000000074505806)
-    assert "H = 0.05 m is below the top of the casting, 0.07 m above" in text
+    assert "H = 50 mm is below the top of the casting, 70 mm above" in text
     assert "volume that fills is 0.8, and" in text
     text = message(0.07, 0.07000000074505806)
-    assert "H = 0.07 m is below the top of the casting, 0.070000001 m above" in text
+    assert "H = 70 mm is below the top of the casting, 70.000001 mm above" in text
     share = re.search(r"volume that fills is (\S+), and", text)
     assert share is not None
     assert 0.99 < float(share[1]) < 1.0

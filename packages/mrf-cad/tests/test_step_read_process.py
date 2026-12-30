@@ -13,12 +13,15 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from multiprocessing import util
 from multiprocessing.connection import Connection, wait
+from multiprocessing.context import SpawnProcess
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
@@ -65,6 +68,10 @@ _IMPOSSIBLE_TIMEOUT_S = 1e-6
 
 # How long to wait for a new reader process to say that it is ready; it takes about a second.
 _READER_START_WAIT_S = 60.0
+
+# How long to wait for the end of a process that was killed; it takes a few milliseconds. Only a
+# test that fails waits this long.
+_KILLED_PROCESS_WAIT_S = 20.0
 
 
 def _box_with_hole() -> TopoDS_Shape:
@@ -491,6 +498,38 @@ def test_a_ctrl_c_while_a_reader_starts_interrupts_the_caller_and_leaves_no_read
     (pid,) = pids
     with pytest.raises(ProcessLookupError):  # ended, and its exit code was fetched
         os.kill(pid, 0)
+
+
+def test_a_reader_that_hangs_when_its_start_fails_is_killed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reader that works ends on its own when the pipe is closed, so this one only sleeps."""
+    started: list[SpawnProcess] = []
+    start, join = SpawnProcess.start, SpawnProcess.join
+
+    def sleeping_process(**options: Any) -> SpawnProcess:
+        return SpawnProcess(**{**options, "target": time.sleep, "args": (3600.0,)})
+
+    def start_then_fail(process: SpawnProcess) -> None:
+        start(process)
+        started.append(process)
+        raise OSError("failed after the start")
+
+    def join_with_a_limit(process: SpawnProcess, timeout: float | None = None) -> None:
+        join(process, _KILLED_PROCESS_WAIT_S)  # without a limit the test could hang
+
+    monkeypatch.setattr(step_read_process._STEP_READ_CONTEXT, "Process", sleeping_process)
+    monkeypatch.setattr(SpawnProcess, "start", start_then_fail)
+    monkeypatch.setattr(SpawnProcess, "join", join_with_a_limit)
+    try:
+        with pytest.raises(OSError, match="failed after the start"):
+            _StepReader()
+        (process,) = started
+        assert not process.is_alive()
+    finally:
+        for process in started:
+            process.kill()
+            join(process)
 
 
 def test_a_dead_idle_reader_is_replaced(tmp_path: Path) -> None:

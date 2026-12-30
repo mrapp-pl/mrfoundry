@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 from html import unescape
 from pathlib import Path
 
+import pytest
+
 from mrfoundry.core.units import format_significant
 from mrfoundry.project import (
     AnalysisInputRef,
@@ -136,6 +138,22 @@ def test_the_note_about_turned_triangles_needs_the_check_of_the_caller(tmp_path:
     assert note not in render_project_file(path)
 
 
+def test_the_note_about_grid_checks_needs_the_check_of_the_caller(tmp_path: Path) -> None:
+    _sample_report(tmp_path)
+    path = tmp_path / "sample.mrcast"
+    note = "stored before a check of the voxel grid was added, so a warning can be missing"
+    report = render_project_file(path, predates_grid_checks=lambda record: True)
+    assert report.count(note) == 1
+    assert "does not change the numbers; run the analysis again<" in report
+    assert note not in render_project_file(path, predates_grid_checks=lambda record: False)
+    assert note not in render_project_file(path)
+    # A note about another version is enough.
+    for version in ("0", "99"):
+        assert note not in render_project_file(
+            path, predates_grid_checks=lambda record: True, current_analysis_version=version
+        )
+
+
 def test_the_notes_name_the_current_analysis_that_the_caller_gives(tmp_path: Path) -> None:
     _sample_report(tmp_path)
 
@@ -152,6 +170,33 @@ def test_the_notes_name_the_current_analysis_that_the_caller_gives(tmp_path: Pat
     assert notes(None) == (3, 0)
     assert notes(7) == (0, 3)
     assert notes(None) == (3, 0)  # nothing is left of the last call
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_the_note_names_what_the_project_does_not_store(tmp_path: Path, for_print: bool) -> None:
+    note = (
+        "The report holds only what the project stores: hot spots, feeding zones, necks, feeding "
+        "routes, solidification times, riser sizes, gating results and the casting yield are not "
+        "stored in the project and are therefore not in this report."
+    )
+    assert _sample_report(tmp_path, for_print=for_print).count(note) == 1
+    assert note in " ".join(REPORT_DOC.read_text(encoding="utf-8").replace("\n> ", " ").split())
+
+
+def test_the_project_has_no_place_for_what_the_note_names() -> None:
+    # A schema that stores one of them changes a set below: shorten the note then.
+    assert set(Project.model_fields) == {
+        "schema_version",
+        "name",
+        "units",
+        "casting_model",
+        "alloy_id",
+        "created_at",
+        "modified_at",
+        "analyses",
+    }
+    named = re.compile("hot_?spot|zone|neck|route|solidif|riser|gating|ingate|yield")
+    assert not [name for name in AnalysisRecord.model_fields if named.search(name)]
 
 
 def _titles(report: str) -> set[str]:

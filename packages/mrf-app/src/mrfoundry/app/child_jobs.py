@@ -26,15 +26,18 @@ import os
 import sys
 import tempfile
 import threading
+import traceback
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
+from mrfoundry.analysis.distance_analysis import DistanceAnalysis
 from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.analysis.feeding_convergence import FeedingRouteComparison, compare_feeding_routes
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, hot_spot_convergence
+from mrfoundry.app.flat_walls_text import FlatWallsText, flat_walls_text
 from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_readers
 from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
 from mrfoundry.app.solver_process import (
@@ -65,6 +68,7 @@ __all__ = [
     "compared_convergence_in_child",
     "convergence_in_child",
     "feeding_zones_in_child",
+    "flat_walls_of",
     "model_analysis_in_child",
     "project_analysis_in_child",
     "require_same_model",
@@ -198,19 +202,40 @@ def require_same_model(loaded: LoadedProject, held: LoadedProject) -> None:
         raise ProjectReplacedError(str(error)) from error
 
 
+def flat_walls_of(analysis: DistanceAnalysis, warn: Callable[[str], None]) -> FlatWallsText | None:
+    """The figures about the flat walls on the grid of an analysis that just ran.
+
+    They are only information next to the analysis, which is already calculated and, in a project,
+    stored. So an error here must not turn it into a failed one: ``warn`` gets it as a text for the
+    log, and there are no figures (``None``).
+    """
+    mesh = analysis.field.surface_mesh
+    if mesh is None:
+        return None
+    try:
+        return flat_walls_text(analysis.grid, mesh, analysis.warnings)
+    except MemoryError as error:  # without a traceback, which needs memory too
+        warn(f"no comparison of the flat walls with the voxel grid: MemoryError: {error}")
+        return None
+    except Exception:
+        warn(f"no comparison of the flat walls with the voxel grid:\n{traceback.format_exc()}")
+        return None
+
+
 def project_analysis_in_child[R](
     project: Path,
     held: LoadedProject,
     spacing_m: float | None,
     thinnest_wall_m: float | None,
     threads: int,
-    finish: Callable[[DistanceAnalysisRun], R],
+    finish: Callable[[DistanceAnalysisRun, FlatWallsText | None], R],
 ) -> ChildJob[R]:
     """``mrfoundry.workflow.run_distance_analysis`` as a job in a child process.
 
     It is the only job that writes a file. As in ``analysis_worker.analyze_project``, the file must
     hold the casting model of ``held``, checked before the analysis starts and by the workflow
-    right before it saves. ``finish`` reads the project back, from the ``project_path`` of the run.
+    right before it saves. ``finish`` gets the run and the figures of :func:`flat_walls_of`, and
+    reads the project back, from the ``project_path`` of the run.
 
     A relative ``project`` is taken against the current folder of this moment. If that was deleted,
     the job raises :class:`FileNotFoundError`.
@@ -222,7 +247,11 @@ def project_analysis_in_child[R](
     with contextlib.suppress(FileNotFoundError):  # no current folder: the child refuses the path
         project = absolute_path(project)
     args = (project, slim, spacing_m, thinnest_wall_m, threads, _temporary_folder())
-    return ChildJob(_analyze_and_store_job, args, finish)
+
+    def finish_pair(result: tuple[DistanceAnalysisRun, FlatWallsText | None]) -> R:
+        return finish(*result)
+
+    return ChildJob(_analyze_and_store_job, args, finish_pair)
 
 
 def _temporary_folder() -> str | None:
@@ -241,7 +270,7 @@ def _analyze_and_store_job(
     thinnest_wall_m: float | None,
     threads: int,
     temporary_folder: str | None,
-) -> DistanceAnalysisRun:
+) -> tuple[DistanceAnalysisRun, FlatWallsText | None]:
     if not project.is_absolute():
         # The current folder of the parent was deleted. In that of this process the path could
         # name another project.
@@ -261,7 +290,7 @@ def _analyze_and_store_job(
 
     require_same_model(read_project_once(project)[0], held)
     try:
-        return run_distance_analysis(
+        run = run_distance_analysis(
             project,
             spacing_m,
             registry=build_reader_registry(),
@@ -271,6 +300,9 @@ def _analyze_and_store_job(
         )
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
+    # After the save, so a cancel is refused meanwhile: the workflow gives the analysis only then.
+    # It is short next to the analysis.
+    return run, flat_walls_of(run.analysis, report.warning)
 
 
 def _name_temporary_paths(report: JobReport, project: Path) -> None:
@@ -300,15 +332,23 @@ def _name_temporary_paths(report: JobReport, project: Path) -> None:
     sys.addaudithook(hook)
 
 
-def model_analysis_in_child(
-    mesh: SurfaceMesh, spacing_m: float | None, thinnest_wall_m: float | None, threads: int
-) -> ChildJob[CastingModelAnalysis]:
-    """``mrfoundry.workflow.analyze_casting_model`` as a job in a child process."""
+def model_analysis_in_child[R](
+    mesh: SurfaceMesh,
+    spacing_m: float | None,
+    thinnest_wall_m: float | None,
+    threads: int,
+    finish: Callable[[CastingModelAnalysis, FlatWallsText | None], R],
+) -> ChildJob[R]:
+    """``mrfoundry.workflow.analyze_casting_model`` as a job in a child process.
 
-    def finish(result: CastingModelAnalysis) -> CastingModelAnalysis:
-        return _with_surface_mesh(result, mesh)
+    ``finish`` gets the analysis and the figures of :func:`flat_walls_of`.
+    """
 
-    return ChildJob(_analyze_model_job, (mesh, spacing_m, thinnest_wall_m, threads), finish)
+    def finish_pair(result: tuple[CastingModelAnalysis, FlatWallsText | None]) -> R:
+        analysis, flat_walls = result
+        return finish(_with_surface_mesh(analysis, mesh), flat_walls)
+
+    return ChildJob(_analyze_model_job, (mesh, spacing_m, thinnest_wall_m, threads), finish_pair)
 
 
 def _analyze_model_job(
@@ -317,11 +357,11 @@ def _analyze_model_job(
     spacing_m: float | None,
     thinnest_wall_m: float | None,
     threads: int,
-) -> CastingModelAnalysis:
+) -> tuple[CastingModelAnalysis, FlatWallsText | None]:
     result = analyze_casting_model(
         mesh, spacing_m, thinnest_wall_m=thinnest_wall_m, parallel=threads, report_stage=report
     )
-    return _with_surface_mesh(result, None)
+    return _with_surface_mesh(result, None), flat_walls_of(result.analysis, report.warning)
 
 
 def _with_surface_mesh(

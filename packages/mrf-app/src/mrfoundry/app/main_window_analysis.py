@@ -42,9 +42,11 @@ from mrfoundry.app.analysis_resolution import (
 )
 from mrfoundry.app.analysis_version_text import (
     analyzed_in_another_size,
+    predates_grid_checks,
     surface_turned_since_stored,
 )
 from mrfoundry.app.analysis_worker import (
+    ModelAnalysis,
     ProjectAnalysis,
     model_analysis_job,
     project_analysis_job,
@@ -71,6 +73,7 @@ from mrfoundry.app.main_window_settings import (
     settings_changed_text,
     tell_settings_changed,
 )
+from mrfoundry.app.main_window_unsaved import holds_earlier_analyses, note_file_error
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.project_panel import DATE_FORMAT, format_analysis_time
 from mrfoundry.app.report_export import ProjectReplacedError
@@ -83,7 +86,6 @@ from mrfoundry.workflow import (
     STAGE_MODEL_IMPORT,
     STAGE_RESULTS_FILE,
     AnalysisTooLargeToStoreError,
-    CastingModelAnalysis,
     format_megabytes,
     load_distance_field,
 )
@@ -120,6 +122,13 @@ FAILURES_ABOUT_THE_FILE: Final = (
 """The failures that say what the project file holds, which can change with the next save."""
 
 
+_FAILURES_WITHOUT_READING_BACK: Final = (
+    AnalysisFailure.MAYBE_STORED,
+    AnalysisFailure.STORED_NOT_SHOWN,
+)
+"""The failures after which it is not known whether the file still holds the earlier analyses."""
+
+
 # Distance-field display.
 _MM_PER_M = m_to_mm(1.0)
 _MODEL_OPACITY_WITH_FIELD = 0.25
@@ -143,7 +152,13 @@ def analyze_with_chosen_resolution(window: "MainWindow") -> None:
 
 
 def chosen_threads(window: "MainWindow") -> int:
-    """Return the threads the next analysis uses: the stored choice, at most those available.
+    """Return the threads of an analysis or a convergence check that starts now.
+
+    This is the stored choice, at most the available threads. The exact distance to the surface
+    and the checks of narrow gaps in a model of several bodies run on them; the distance
+    transforms do not (:data:`mrfoundry.mesh.resolution.EDT_THREADS`). The solidification
+    simulation reads the choice with
+    :func:`mrfoundry.app.main_window_solidification.threads_of_run`.
 
     A stored number above the available count (a settings file from another computer) is
     reduced with a warning in the log; the settings dialog shows the same warning.
@@ -185,7 +200,7 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
     if window._modified:
         return window.save_current_project(then=partial(window.start_analysis, resolution))
     threads = chosen_threads(window)
-    job: ChildJob[ProjectAnalysis] | ChildJob[CastingModelAnalysis]
+    job: ChildJob[ProjectAnalysis] | ChildJob[ModelAnalysis]
     if window._project_path is not None and window._loaded_project is not None:
         job = project_analysis_job(
             window._project_path, window._loaded_project, resolution, threads=threads
@@ -210,8 +225,12 @@ def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
     if isinstance(result, ProjectAnalysis):
         _on_project_analyzed(window, result)
         return
-    if isinstance(result, CastingModelAnalysis):
-        window._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
+    if isinstance(result, ModelAnalysis):
+        shown = ShownAnalysis.from_model_analysis(result.result)
+        shown = replace(
+            shown, flat_walls=result.flat_walls, flat_walls_failed=result.flat_walls is None
+        )
+        window._show_analysis(shown, stored=False)
     main_window_camera.refit_untouched_view(window)
 
 
@@ -222,7 +241,10 @@ def _on_project_analyzed(window: "MainWindow", result: ProjectAnalysis) -> None:
     # and wrote it afterwards has dropped the analysis.
     overwritten = record not in analyses
     shown = replace(
-        ShownAnalysis.from_record(record, result.run.analysis.field), overwritten=overwritten
+        ShownAnalysis.from_record(record, result.run.analysis.field),
+        overwritten=overwritten,
+        flat_walls=result.flat_walls,
+        flat_walls_failed=result.flat_walls is None,
     )
     window._show_analysis(shown, stored=False)
     shown_mold = (window.mold_orientation, window.parting_plane)
@@ -234,6 +256,7 @@ def _on_project_analyzed(window: "MainWindow", result: ProjectAnalysis) -> None:
     window.project_panel.set_shown(None if overwritten else analyses.index(record))
     if result.put_back_error is not None:
         # Only the window holds these analyses: File > Save writes them, and closing asks.
+        window._file_may_lack_analyses = True
         window._set_modified(True)
     elif result.put_back:
         put_back = QCoreApplication.translate(
@@ -303,25 +326,29 @@ def _tell_analyses_not_stored(
     box.deleteLater()
 
 
-def _not_put_back_text(
-    window: "MainWindow", path: Path, records: Collection[AnalysisRecord], error: Exception
-) -> str:
-    """Name ``records``, which the file ``path`` has lost and which only the window holds."""
+def named_analyses(window: "MainWindow", records: Collection[AnalysisRecord]) -> str:
+    """Name ``records`` in a dialog, each on a line with its date and voxel spacing."""
     decimal_point = window.decimal_point()
-    named = "\n".join(
+    return "\n".join(
         QCoreApplication.translate("MainWindow", "- {date}, voxel spacing {spacing} mm").format(
             date=format_analysis_time(record.created_at, DATE_FORMAT),
             spacing=format_spacing_range_mm(record.spacing_m, decimal_point=decimal_point),
         )
         for record in records
     )
+
+
+def _not_put_back_text(
+    window: "MainWindow", path: Path, records: Collection[AnalysisRecord], error: Exception
+) -> str:
+    """Name ``records``, which the file ``path`` has lost and which only the window holds."""
     return QCoreApplication.translate(
         "MainWindow",
         "Another program replaced the project file {name}, and these earlier analyses are no "
         "longer in it:\n{analyses}\nThey could not be stored again:\n{reason}\n"
         "Only this window still holds them. To store them, save the project. To go on without "
         "them, open the project again without saving.",
-    ).format(name=path.name, analyses=named, reason=describe_error(error))
+    ).format(name=path.name, analyses=named_analyses(window, records), reason=describe_error(error))
 
 
 def show_stored_analysis(window: "MainWindow", index: int) -> bool:
@@ -422,9 +449,11 @@ def update_current_analysis(window: "MainWindow") -> None:
     if loaded is None or index is None:
         changed = window.field_panel.set_current_analysis(None)
     else:
-        created_at = loaded.project.analyses[index].created_at
-        date = format_analysis_time(created_at, DATE_FORMAT)
-        changed = window.field_panel.set_current_analysis(index + 1, date)
+        current = loaded.project.analyses[index]
+        date = format_analysis_time(current.created_at, DATE_FORMAT)
+        changed = window.field_panel.set_current_analysis(
+            index + 1, date, checked=not predates_grid_checks(current)
+        )
     if changed:
         window.feeding_zone_panel.retranslate_ui()
 
@@ -487,12 +516,69 @@ def _analysis_failure(window: "MainWindow", error: BaseException) -> AnalysisFai
     return AnalysisFailure.NOT_STORED
 
 
+def _stored_not_shown_text(window: "MainWindow") -> str:
+    """Return the text of ``STORED_NOT_SHOWN``, with ``{name}`` and ``{reason}`` to fill in."""
+    if holds_earlier_analyses(window):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The analysis finished and was stored in the project {name}, but the project "
+            "could not be read back:\n{reason}\n"
+            "Save the project first, then open it again to see the result. Saving also keeps the "
+            "earlier analyses listed in this window, should the file no longer hold them.",
+        )
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The analysis finished and was stored in the project {name}, but the project "
+        "could not be read back:\n{reason}\n"
+        "Open the project again to see the result.",
+    )
+
+
+def _maybe_stored_text(window: "MainWindow") -> str:
+    """Return the text of ``MAYBE_STORED``, with ``{name}`` and ``{reason}`` to fill in."""
+    if holds_earlier_analyses(window):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The analysis finished, but the program failed while it stored the result in "
+            "the project {name}:\n{reason}\n"
+            "Save the project first, then open it again to see whether the result was stored. "
+            "Saving also keeps the earlier analyses listed in this window, should the file no "
+            "longer hold them.",
+        )
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The analysis finished, but the program failed while it stored the result in "
+        "the project {name}:\n{reason}\n"
+        "Open the project again to see whether the result was stored.",
+    )
+
+
+def _project_replaced_text(window: "MainWindow") -> str:
+    """Return the text of ``PROJECT_REPLACED``."""
+    if holds_earlier_analyses(window):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The project file now holds another casting model than the one shown, so there "
+            "is no new analysis. To keep the analyses listed in this window, first save the "
+            "project under another name (File > Save as), then analyze again. Opening the project "
+            "again without that drops them.",
+        )
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The project file now holds another casting model than the one shown, so there "
+        "is no new analysis. Reopen the project, then analyze again.",
+    )
+
+
 def on_analysis_failed(
     window: "MainWindow", error: BaseException, *, automatic_spacing: bool
 ) -> None:
     log_error(_log, "analysis", error)
     failure = _analysis_failure(window, error)
     window._analysis_failure = failure
+    if failure in _FAILURES_WITHOUT_READING_BACK and holds_earlier_analyses(window):
+        window._file_may_lack_analyses = True
+    note_file_error(window, error)
     window.statusBar().showMessage(window.status_text())
     if isinstance(error, AnalysisTooLargeToStoreError):
         size_text, limit_text = (
@@ -515,12 +601,8 @@ def on_analysis_failed(
     if failure is AnalysisFailure.PROJECT_REPLACED:
         show_error_dialog(
             window,
-            QCoreApplication.translate("MainWindow", "Analysis not run"),
-            QCoreApplication.translate(
-                "MainWindow",
-                "The project file now holds another casting model than the one shown, so the "
-                "analysis was not stored. Reopen the project, then analyze again.",
-            ),
+            QCoreApplication.translate("MainWindow", "No new analysis"),
+            _project_replaced_text(window),
             error,
         )
         return
@@ -532,12 +614,7 @@ def on_analysis_failed(
             show_error_dialog(
                 window,
                 QCoreApplication.translate("MainWindow", "Cannot show analysis"),
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "The analysis finished and was stored in the project {name}, but the project "
-                    "could not be read back:\n{reason}\n"
-                    "Open the project again to see the result.",
-                ).format(name=name, reason=reason),
+                _stored_not_shown_text(window).format(name=name, reason=reason),
                 error,
             )
             return
@@ -545,12 +622,7 @@ def on_analysis_failed(
             show_error_dialog(
                 window,
                 QCoreApplication.translate("MainWindow", "Analysis may not be stored"),
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "The analysis finished, but the program failed while it stored the result in "
-                    "the project {name}:\n{reason}\n"
-                    "Open the project again to see whether the result was stored.",
-                ).format(name=name, reason=reason),
+                _maybe_stored_text(window).format(name=name, reason=reason),
                 error,
             )
             return

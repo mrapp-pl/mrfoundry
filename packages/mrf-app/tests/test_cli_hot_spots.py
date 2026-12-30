@@ -50,6 +50,7 @@ from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.mesh import CellLimitError, VolumeFallback, generate_voxel_grid
+from mrfoundry.mesh.narrow_places import PLACE_RESOLVED
 from mrfoundry.project import AnalysisWarning, load_project, save_project
 from mrfoundry.report import render_html
 from mrfoundry.workflow import (
@@ -338,7 +339,7 @@ def test_a_reworded_import_warning_is_printed_once_in_the_words_of_today(
     assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
     new = capsys.readouterr()
     (today,) = _warning_lines(new.err)
-    assert "do not merge it, which would delete it" in today
+    assert "do not merge a void or the space of a core, which would delete it" in today
 
     loaded = load_project(project)
     (record,) = loaded.project.analyses
@@ -446,7 +447,7 @@ def test_given_wall_equal_to_the_estimate_is_printed_once(
 ) -> None:
     """Issue #2317: the counts 2.0 (given) and 2.0000000949949026 (estimate) both read 2.00."""
     stored, walls = _wall_warnings_of_the_bar(tmp_path, capsys, "8")
-    assert "only 2.00 voxels across a 0.008 m wall" in stored
+    assert "only 2.00 voxels across a wall of 8 mm" in stored
     (line,) = walls
     assert "only about 2.00 voxels across the thinnest wall of the casting" in line
 
@@ -455,7 +456,7 @@ def test_given_wall_that_reads_differently_from_the_estimate_is_printed_too(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stored, walls = _wall_warnings_of_the_bar(tmp_path, capsys, "7")
-    assert "only 1.75 voxels across a 0.007 m wall" in stored
+    assert "only 1.75 voxels across a wall of 7 mm" in stored
     assert walls[0] == stored
     (line,) = walls[1:]
     assert "only about 2.00 voxels across the thinnest wall of the casting" in line
@@ -781,6 +782,41 @@ def test_the_command_prints_the_cost_note_once_before_a_large_check(
     assert "note: the convergence check" not in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("over_the_limit", [True, False])
+def test_the_command_prints_no_cost_of_a_check_over_the_cell_limit(
+    dumbbell: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    over_the_limit: bool,
+) -> None:
+    """Issue #3065: the note gave time and memory directly above the error about the limit."""
+    loaded = load_project(dumbbell)
+    spacing_m = loaded.project.analyses[-1].spacing_m
+    mesh = import_casting_model_from_project(loaded, build_reader_registry()).mesh
+    fine = generate_voxel_grid(mesh, [step / 2 for step in spacing_m])
+    limit = fine.grid.cell_count - (1 if over_the_limit else 0)
+    monkeypatch.setattr("mrfoundry.app.feeding_zone_extras_job.MAX_CELLS", limit)
+    large = convergence_check_cost(700_000, cells_at_h=3_000_000)
+    monkeypatch.setattr(
+        "mrfoundry.app.hot_spot_cost.convergence_check_cost", lambda *_args, **_options: large
+    )
+    code = cli.main(["hot-spots", str(dumbbell), "--convergence"])
+    captured = capsys.readouterr()
+    assert "zones: 2" in captured.out
+    if not over_the_limit:
+        assert code == cli.EXIT_OK
+        assert captured.err.startswith("note: the convergence check at h/2 ")
+        assert "convergence: spacing h" in captured.out
+        return
+    assert code == cli.EXIT_ERROR
+    assert "note: the convergence check" not in captured.err
+    assert "convergence: spacing h" not in captured.out
+    assert captured.err.splitlines()[-1].startswith(
+        "error: the convergence check needs a finer grid (h/2), which would exceed the cell "
+        f"limit: the grid would have {limit + 1} cells, more than max_cells={limit}; "
+    )
+
+
 def test_convergence_cost_note_only_from_the_size_the_window_asks() -> None:
     """Same threshold as the window's question (625 000 inside voxels or 2.5 million cells at h)."""
     small = io.StringIO()
@@ -1052,6 +1088,7 @@ def test_unmatched_positions_use_the_spacing_of_their_own_grid() -> None:
         study=SimpleNamespace(coarse=study(0.002), fine=study(0.001)),
         fine=SimpleNamespace(warnings=()),
         warnings=(),
+        grid_warnings=((), ()),
     )
     out = io.StringIO()
     _print_convergence(result, out)  # type: ignore[arg-type]
@@ -1225,6 +1262,49 @@ def test_undecided_lines_come_only_with_one_warning_for_all() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("spacing_mm", "result", "grids", "see"),
+    [
+        (
+            "2.8",
+            "result: not converged: the hot spots depend on the grid",
+            "grid at h/2 joins",
+            "warning",
+        ),
+        (
+            "1.4",
+            "result: no difference found, but not confirmed",
+            "grids at h and h/2 join",
+            "warnings",
+        ),
+    ],
+)
+def test_a_result_about_joined_bodies_says_so(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    spacing_mm: str,
+    result: str,
+    grids: str,
+    see: str,
+) -> None:
+    # Issue #2950: two separate cubes of 40 mm, 0.3 mm apart.
+    boxes = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0403, 0.0, 0.0), (0.0803, 0.04, 0.04)))
+    model, project = tmp_path / "gap.stl", tmp_path / "gap.mrcast"
+    boxes_union_mesh(boxes).export(model)
+    assert cli.main(["import", str(model), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", spacing_mm]) == cli.EXIT_OK
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    lines = capsys.readouterr().out.splitlines()
+    (verdict,) = (i for i, line in enumerate(lines) if line.startswith("result: "))
+    assert lines[verdict].startswith(result)
+    assert lines[verdict + 1] == (
+        f"result note: the {grids} separate bodies that have a gap between them in the model, so "
+        "this result is about the joined shape; close the gap in CAD or resolve it with the voxel "
+        f"grid (see the {see} about the bodies)"
+    )
+
+
 def test_fields_that_do_not_measure_the_same_are_not_called_converged(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1269,4 +1349,70 @@ def test_grids_that_agree_but_warn_are_not_called_converged(
         "result: no difference found, but not confirmed, because of 1 warning about the grid at "
         "h/2: every hot spot has a counterpart"
     )
-    assert "warning: at h/2: the zone of hot spot 1 holds 1 maxima" in printed.err
+    assert "warning: at h/2: the zone of hot spot 1 holds 1 maximum with a" in printed.err
+    assert "; it may be a separate hot spot that the grid does not resolve: " in printed.err
+
+
+_AT_H = " (the grid at h has "
+
+
+@pytest.mark.parametrize(
+    ("spacing_mm", "at_h", "at_half", "counted"),
+    [("2", True, None, None), ("4", False, True, "2 warnings)"), ("6", False, False, None)],
+    ids=["both grids", "only h/2", "neither grid"],
+)
+def test_a_warning_about_the_estimate_alone_is_not_repeated_for_the_finer_grid(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    spacing_mm: str,
+    at_h: bool,
+    at_half: bool | None,
+    counted: str | None,
+) -> None:
+    # Issue #3248: a block with a slot, so that 10 mm of metal are left below it. The flags say
+    # whether the warning about that place ends with "only the estimate is concerned" (None: it is
+    # not listed), and the last value how the result counts the warnings at h.
+    slotted = [
+        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.01)),
+        ((0.0, 0.0, 0.01), (0.047, 0.06, 0.04)),
+        ((0.053, 0.0, 0.01), (0.1, 0.06, 0.04)),
+    ]
+    project = _project(tmp_path, slotted, "slotted", spacing_mm=spacing_mm)
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    printed = capsys.readouterr()
+    warnings = [line for line in printed.err.splitlines() if line.startswith("warning: ")]
+    assert f"warnings: {len(warnings)}" in printed.out.splitlines()
+    places = [line for line in warnings if "the metal is only about 10 mm thick" in line]
+    fine = [line for line in places if line.startswith("warning: at h/2: ")]
+    (coarse,) = (line for line in places if line not in fine)
+    assert coarse.endswith(PLACE_RESOLVED) is at_h
+    assert [line.endswith(PLACE_RESOLVED) for line in fine] == (
+        [] if at_half is None else [at_half]
+    )
+    (verdict,) = (line for line in printed.out.splitlines() if line.startswith("result: "))
+    # The result itself does not depend on what is listed.
+    assert verdict.startswith("result: converged") is (at_half is not False)
+    assert verdict.partition(_AT_H)[2] == (counted or "")
+
+
+def test_a_pin_that_only_the_finer_grid_resolves_is_listed_next_to_a_repeated_place(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The block with a slot and a pin of 6 x 6 mm on top: 3 voxels across the pin at h, 6 at h/2.
+    pinned = [
+        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.01)),
+        ((0.0, 0.0, 0.01), (0.047, 0.06, 0.04)),
+        ((0.053, 0.0, 0.01), (0.1, 0.06, 0.04)),
+        ((0.017, 0.027, 0.04), (0.023, 0.033, 0.044)),
+    ]
+    project = _project(tmp_path, pinned, "pinned", spacing_mm="2")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    lines = capsys.readouterr().err.splitlines()
+    places = [
+        (line.startswith("warning: at h/2: "), found[1], line.endswith(PLACE_RESOLVED))
+        for line in lines
+        if (found := re.search(r"the metal is only about (\S+) mm thick", line))
+    ]
+    assert places == [(False, "10", True), (False, "6", False), (True, "6", True)]

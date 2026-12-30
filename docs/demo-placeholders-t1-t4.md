@@ -67,10 +67,11 @@ created demo-placeholders/t1.mrcast
 project: t1_placeholder
 reader: step
 source unit: mm
-size: 0.299787 x 0.299894 x 0.1 m
+size: 299.8 x 299.9 x 100 mm
 triangles: 368
 watertight: yes
-volume: 0.00329065 m3
+surface area: 1976 cm2
+volume: 3291 cm3
 solid: cad/t1_placeholder.step
 ```
 
@@ -126,13 +127,13 @@ solid: cad/t1_placeholder.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.00329867 m3
+volume: 3299 cm3
 ```
 
 ## 2. T4 (PLACEHOLDER): the same chain
 
 The placeholder T4 is the 600 x 400 x 30 mm plate with ribs (2 along, 3 across), so its
-envelope is 0.6 x 0.4 x 0.07 m. A larger part, hence a larger grid: expect a second or two
+envelope is 600 x 400 x 70 mm. A larger part, hence a larger grid: expect a second or two
 more than for T1.
 
 ```console
@@ -142,10 +143,11 @@ $ uv run mrf analyze demo-placeholders/t4.mrcast --spacing-mm 5
 
 ```text
 project: t4_placeholder
-size: 0.6 x 0.4 x 0.07 m
+size: 600 x 400 x 70 mm
 triangles: 188
 watertight: yes
-volume: 0.009024 m3
+surface area: 7208 cm2
+volume: 9024 cm3
 grid: 122 x 82 x 16 voxels
 spacing: 5 mm
 max distance: 17.22 mm
@@ -169,7 +171,7 @@ solid: cad/t4_placeholder.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.009024 m3
+volume: 9024 cm3
 ```
 
 Open `demo-placeholders/t1.html` and `t4.html` in a browser and the exported STEP files in a

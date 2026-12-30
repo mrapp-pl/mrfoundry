@@ -30,6 +30,7 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.core.units import cm3_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.solid.conduction import ConductionProblem
 from mrfoundry.solid.enthalpy import EnthalpyTable
@@ -116,8 +117,8 @@ class LocalTimeCheck:
             volume_m3 = thin.size * self._cell_volume_m3
             share = thin.size / np.count_nonzero(frozen)
             message = (
-                f"{volume_m3:.6g} m3 of the solid metal ({share:.1%}) froze in a zone less than "
-                f"{MIN_FREEZING_ZONE_VOXELS:g} voxels wide. "
+                f"{cm3_text(volume_m3)} cm3 of the solid metal ({share:.1%}) froze in a zone less "
+                f"than {MIN_FREEZING_ZONE_VOXELS:g} voxels wide. "
             )
             if float(np.median(thin)) * self._range_over_width < THIN_ZONE_VOXELS:
                 message += (

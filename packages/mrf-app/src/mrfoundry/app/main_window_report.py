@@ -38,9 +38,24 @@ from PySide6.QtWidgets import QMessageBox
 from mrfoundry.app import background_jobs
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem, file_suffix
+from mrfoundry.app.main_window_analysis import named_analyses
+from mrfoundry.app.main_window_settings import changed_settings, conflict_text
+from mrfoundry.app.main_window_unsaved import (
+    holds_earlier_analyses,
+    is_stored,
+    missing_analyses,
+    note_file_error,
+    note_file_read,
+    only_analyses_in_doubt,
+    other_model_question,
+    save_as_button_text,
+    with_earlier_analyses_note,
+)
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.report_export import report_format, write_report_bytes
+from mrfoundry.project import AnalysisRecord, LoadedProject
 from mrfoundry.project.errors import ProjectFileError
+from mrfoundry.workflow import MoldSetting, ProjectSetting, SettingConflict
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -93,11 +108,15 @@ def export_report_dialog(window: "MainWindow") -> bool:
 
     The report is rendered from the project file as saved. Analyses are stored when they
     finish. When the window knows that another program overwrote the one shown
-    (``ShownAnalysis.overwritten``; a file replaced later is not noticed), the user is asked
-    first whether to go on without it (:func:`_ask_export_without_shown_analysis`). Edits
-    that are not saved yet (mold top, parting plane, alloy) would be missing too, so with
-    unsaved changes the user is asked next: save and export, export the saved version, or cancel
-    (see :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
+    (``ShownAnalysis.overwritten``; a file changed later is noticed only when the report is
+    written, see :func:`_tell_report_differs`), the user is asked first whether to go on
+    without it (:func:`_ask_export_without_shown_analysis`). Edits that are not saved yet (mold
+    top, parting plane, alloy) would be missing too, and so would earlier analyses that the file may
+    lack (``MainWindow._file_may_lack_analyses``). With either, or both, the user is asked one
+    question next: save and export, export the saved version, or cancel
+    (see :func:`_ask_export_with_unsaved_changes`). When the file holds another casting model, a
+    save would be refused: the question then offers File > Save as, and this function starts again
+    with the new file. Saving runs as a background job and the
     export starts once it has succeeded (``then`` of ``MainWindow.save_current_project``);
     when the save fails, its error dialog shows and nothing is exported. The file is
     asked for after that question, so a cancelled file dialog saves nothing. The format
@@ -117,10 +136,13 @@ def export_report_dialog(window: "MainWindow") -> bool:
     ):
         return False
     save_first = False
-    if window._modified:
+    if window._could_lose_changes:
         answer = _ask_export_with_unsaved_changes(window, path)
         if answer is None:
             return False
+        if answer and window._file_holds_another_model:
+            # The report is then made from the new file, so its name is suggested from that one.
+            return window._save_as_then(window.export_report_dialog)
         save_first = answer
     suggested = path.with_name(file_stem(path) + REPORT_SUFFIX)
     output = window._ask_save_path(
@@ -174,31 +196,43 @@ def _ask_export_without_shown_analysis(window: "MainWindow", path: Path) -> bool
 
 
 def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool | None:
-    """Ask what to do with the unsaved changes of ``path`` before a report export.
+    """Ask what to do before a report export with what the file ``path`` does not, or may not, hold.
 
-    Returns ``True`` to save and export, ``False`` to export the saved version, ``None``
-    to cancel.
+    That is the unsaved changes, earlier analyses that the file may lack, or both. Returns
+    ``True`` to save and export, ``False`` to export the saved version, ``None`` to cancel. When
+    the file holds another casting model, ``True`` means to save the project to another file.
     """
+    save_text = QCoreApplication.translate("MainWindow", "Save and export")
+    if window._file_holds_another_model:
+        text = other_model_question(window, path)
+        save_text = save_as_button_text()
+    elif not only_analyses_in_doubt(window):
+        text = QCoreApplication.translate(
+            "MainWindow",
+            "The project {name} has unsaved changes that the report would not show. "
+            "Save them before exporting?",
+        ).format(name=path.name)
+        text = with_earlier_analyses_note(window, text)
+    else:
+        text = QCoreApplication.translate(
+            "MainWindow",
+            "The project file {name} may no longer hold all earlier analyses listed in this "
+            "window. The report would not show the missing ones. Save the project before "
+            "exporting?",
+        ).format(name=path.name)
     box = QMessageBox(window)
     box.setIcon(QMessageBox.Icon.Question)
     # A file name may contain "<": never read it as rich text.
     box.setTextFormat(Qt.TextFormat.PlainText)
     box.setWindowTitle(QCoreApplication.translate("MainWindow", "Unsaved changes"))
-    box.setText(
-        QCoreApplication.translate(
-            "MainWindow",
-            "The project {name} has unsaved changes that the report would not show. "
-            "Save them before exporting?",
-        ).format(name=path.name)
-    )
-    save_button = box.addButton(
-        QCoreApplication.translate("MainWindow", "Save and export"),
-        QMessageBox.ButtonRole.AcceptRole,
-    )
-    saved_button = box.addButton(
-        QCoreApplication.translate("MainWindow", "Export saved version"),
-        QMessageBox.ButtonRole.ActionRole,
-    )
+    box.setText(text)
+    save_button = box.addButton(save_text, QMessageBox.ButtonRole.AcceptRole)
+    saved_button = None
+    if not window._file_holds_another_model:  # that export would be refused
+        saved_button = box.addButton(
+            QCoreApplication.translate("MainWindow", "Export saved version"),
+            QMessageBox.ButtonRole.ActionRole,
+        )
     cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
     box.setEscapeButton(cancel_button)
     box.setDefaultButton(save_button)
@@ -206,7 +240,7 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
     clicked = box.clickedButton()
     if clicked is save_button:
         return True
-    if clicked is saved_button:
+    if saved_button is not None and clicked is saved_button:
         return False
     return None
 
@@ -216,7 +250,8 @@ def export_report(window: "MainWindow", output: Path) -> bool:
 
     The format follows the suffix of ``output`` (``.pdf`` is PDF, anything else HTML).
     The file dialog has already confirmed overwriting an existing file. Errors are shown
-    in a message box. Returns whether the job started: ``False`` without a project or
+    in a message box, and so is what the written report has otherwise than the window
+    (:func:`_tell_report_differs`). Returns whether the job started: ``False`` without a project or
     while another job runs.
     """
     path = window._project_path
@@ -251,27 +286,176 @@ def _write_report_pdf(window: "MainWindow", result: object) -> None:
     guarantee the PDF is made on the GUI thread (a short, bounded step after the slow
     project read).
     """
-    assert isinstance(result, tuple)
-    output, html = result
-    assert isinstance(output, Path)
-    assert isinstance(html, str)
+    assert isinstance(result, background_jobs.RenderedReport)
     try:
         from mrfoundry.app.report_pdf import html_to_pdf_bytes
 
-        write_report_bytes(output, html_to_pdf_bytes(html))
+        write_report_bytes(result.output, html_to_pdf_bytes(result.html))
     except Exception as error:
         # The thread's part succeeded, the job as a whole did not: job_finished says so.
         window._job_handler_failed = True
-        _show_export_error(window, output, error)
+        note_file_read(window, result.loaded)
+        _show_export_error(window, result.output, error)
         return
-    _on_report_written(window, output)
+    _on_report_written(window, result)
 
 
-def _on_report_written(window: "MainWindow", output: object) -> None:
-    assert isinstance(output, Path)
+def _on_report_written(window: "MainWindow", report: object) -> None:
+    """Say in the status bar that the report is written, and in a message what it has otherwise."""
+    assert isinstance(report, background_jobs.RenderedReport)
     window._job_done_message = QCoreApplication.translate(
         "MainWindow", "Report written: {file}"
-    ).format(file=output.name)
+    ).format(file=report.output.name)
+    settings = _settings_changed_in_file(window, report.loaded)
+    lacks_analysis = _lacks_shown_analysis(window, report.loaded)
+    others = _other_missing_analyses(window, report.loaded, lacks_shown=lacks_analysis)
+    note_file_read(window, report.loaded)
+    if settings or lacks_analysis or others:
+        _tell_report_differs(
+            window, report.output, settings, lacks_analysis=lacks_analysis, others=others
+        )
+
+
+def _settings_changed_in_file(
+    window: "MainWindow", loaded: LoadedProject
+) -> tuple[SettingConflict, ...]:
+    """Return the settings that another program gave another value than the window shows.
+
+    ``loaded`` is the project file as read for the report. A setting that still has the value the
+    window last read or wrote differs only by an unsaved change of the user, who was asked about
+    that before the export, so it is left out.
+    """
+    by_others = {change.setting for change in changed_settings(window._saved_project, loaded)}
+    return tuple(
+        SettingConflict(change.setting, held=change.before, on_disk=change.now)
+        for change in changed_settings(window._loaded_project, loaded)
+        if change.setting in by_others
+    )
+
+
+def _lacks_shown_analysis(window: "MainWindow", loaded: LoadedProject) -> bool:
+    """Whether the analysis shown is missing in ``loaded`` and the user was not asked about that.
+
+    An analysis known to be overwritten was the subject of
+    :func:`_ask_export_without_shown_analysis`.
+    """
+    shown = window._shown
+    if shown is None or shown.record is None or shown.overwritten:
+        return False
+    return not is_stored(shown.record, loaded)
+
+
+def _other_missing_analyses(
+    window: "MainWindow", loaded: LoadedProject, *, lacks_shown: bool
+) -> tuple[AnalysisRecord, ...]:
+    """Return the analyses listed but not shown that ``loaded`` lacks, if the user was not asked.
+
+    When the window already knew that the file may lack analyses, the question before the export
+    said that the report would not show them (:func:`_ask_export_with_unsaved_changes`). They are
+    still named when the message names the missing analysis shown (``lacks_shown``): it would
+    otherwise read as if only that one were missing.
+    """
+    if window._file_may_lack_analyses and not lacks_shown:
+        return ()
+    shown = window._shown.record if window._shown is not None else None
+    return tuple(record for record in missing_analyses(window, loaded) if record != shown)
+
+
+def _can_be_set_again(setting: SettingConflict) -> bool:
+    """Whether the window has a command that sets its value of ``setting`` again.
+
+    It has none that changes the project name, or that clears a mold top or an alloy.
+    """
+    return setting.setting is not ProjectSetting.NAME and setting.held not in (None, MoldSetting())
+
+
+def _tell_report_differs(
+    window: "MainWindow",
+    output: Path,
+    settings: tuple[SettingConflict, ...],
+    *,
+    lacks_analysis: bool,
+    others: tuple[AnalysisRecord, ...],
+) -> None:
+    """Say what the report ``output``, made from the project file, has otherwise than the window.
+
+    ``lacks_analysis`` tells that it lacks the analysis shown; ``others`` are listed, not shown.
+
+    The window keeps what it shows: an export does not change the open project.
+    """
+    path = window._project_path
+    assert path is not None  # a report is made of an open project, which no job closes
+    _log.warning(
+        "another program changed %s, the report %s differs from the window: %s",
+        path.name,
+        output.name,
+        ", ".join(
+            [
+                *(item.setting.value for item in settings),
+                *(["analysis"] if lacks_analysis or others else []),
+            ]
+        ),
+    )
+    parts = [
+        QCoreApplication.translate(
+            "MainWindow",
+            "Another program changed the project file {name} while it was open here. The report "
+            "{report} was made from the file, so it differs from this window.",
+        ).format(name=path.name, report=output.name)
+    ]
+    if settings:
+        parts.append(
+            QCoreApplication.translate(
+                "MainWindow", "The report has the values of the file for these settings:"
+            )
+        )
+        parts.extend(conflict_text(window, setting) for setting in settings)
+        parts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "The window keeps its values. File > Save takes over a setting changed only in the "
+                "file, and asks about one changed both in this window and in the file.",
+            )
+        )
+    if any(_can_be_set_again(setting) for setting in settings):
+        parts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "To get the mold top, parting plane or alloy of this window into the report, use "
+                "File > Save, set it again if the save took over the value of the file, save, and "
+                "export the report again.",
+            )
+        )
+    if lacks_analysis:
+        parts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "The report does not contain the analysis shown in the window, because it is no "
+                "longer in the file. To get it into the report, use File > Save, which stores it "
+                "again, and then export the report again.",
+            )
+        )
+    if others:
+        parts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "The report does not contain these analyses, which are listed in the window but "
+                "not shown, because they are no longer in the file:\n{analyses}\nTo get them into "
+                "the report, use File > Save, which stores them again, and then export the report "
+                "again.",
+            ).format(analyses=named_analyses(window, others))
+        )
+    box = QMessageBox(
+        QMessageBox.Icon.Warning,
+        QCoreApplication.translate("MainWindow", "Report differs from the window"),
+        "\n\n".join(parts),
+        QMessageBox.StandardButton.Ok,
+        window,
+    )
+    # A project name, alloy id or file name may contain "<": never read it as rich text.
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.exec()
+    box.deleteLater()
 
 
 def is_project_read_error(project: Path, error: BaseException) -> bool:
@@ -312,6 +496,7 @@ def _show_export_error(
     ``project`` is the project file the job read. When ``error`` came from reading it
     (:func:`is_project_read_error`), the text names the project, not the report.
     """
+    note_file_error(window, error)
     if project is not None and is_project_read_error(project, error):
         log_error(_log, f"project {project.name}", error)
         text = QCoreApplication.translate(
@@ -321,7 +506,10 @@ def _show_export_error(
         log_error(_log, f"report {output.name}", error)
         text = QCoreApplication.translate(
             "MainWindow", "The report {name} could not be written:\n{reason}"
-        ).format(name=output.name, reason=describe_error(error))
+        ).format(
+            name=output.name,
+            reason=describe_error(error, window_holds_analyses=holds_earlier_analyses(window)),
+        )
     show_error_dialog(
         window, QCoreApplication.translate("MainWindow", "Cannot export report"), text, error
     )

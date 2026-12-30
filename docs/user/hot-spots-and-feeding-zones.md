@@ -4,8 +4,8 @@ This page explains the hot spot and feeding zone analysis: what it computes from
 field of a casting, how to read its table, and what each warning means. It describes what the
 code on `main` does. In the desktop app you start it with **Analysis > Find hot spots** (see
 [In the desktop app](#in-the-desktop-app)); the [`mrf hot-spots`](../cli.md#mrf-hot-spots)
-command prints the same zones, moduli and necks. **The app shows the result but does not store
-it in the project yet** (see [Not yet](#not-yet)).
+command prints the same zones, moduli and necks. **The app does not store the result yet** (see
+[Not yet](#not-yet)).
 
 Terms follow the [glossary](../GLOSSARY.md).
 
@@ -27,6 +27,8 @@ from every voxel inside the casting to the nearest surface, on a voxel grid; see
    of the largest sphere that can move from one zone to the other. Separate bodies
    of the model with mold between them have no neck, and no zone or feeding route joins them. A
    gap narrower than about a voxel can be lost on the grid: the bodies then count as joined.
+   A [feeding route](#feeding-routes-and-the-heuvers-check) is the way through zones and necks from a
+   zone to a riser.
 4. **Computes the modulus of every zone.** The modulus is `M = V / A`, the volume of the zone
    over its cooling area (the casting surface that belongs to the zone). The necks to
    neighboring zones are not cooling surface.
@@ -94,6 +96,28 @@ For each zone the step gives:
 | Contact area | Area of the sections shared with neighboring zones. Not cooling surface. |
 | `M` | Modulus `V / A` of the zone. Empty when it is undefined, and a warning says why. |
 | `k = r / M` | Shape factor, see below. |
+
+### Size a riser from a zone
+
+[`mrf size-riser`](../cli.md#mrf-size-riser) sizes a cylindrical riser. It reads no project, so type
+the values in by hand: the modulus `M` of the zone as `--zone-modulus-mm` and, for the check of the
+feed volume, its volume as `--fed-volume-cm3`. When the riser also feeds other zones, add their
+volumes. Read the [warnings](#warnings) of the zone first. When it warns about its thick part, enter
+the modulus of the thick part, but the volume of the whole zone. When it warns that its metal could
+belong to another zone, do not rely on its values. The command
+also needs values of your alloy and foundry practice, such as the margin, and suggests none.
+
+**Take both values from the casting without its riser.** A riser drawn into the model is metal like
+any other. When it drains toward the same hot spot as the section below it, `V` and `M` of that zone
+hold the riser too, and no warning says so. Example: cubes of 50 mm and 40 mm joined by a bar of
+14 x 14 x 40 mm, on the automatic grid. The zone of the larger cube has V = 129 cm³ and
+M = 8.10 mm. With a riser of 50 mm diameter and 75 mm height on that cube, joined to it in CAD, the
+zone has V = 276 cm³ and M = 9.96 mm.
+
+The contact with the riser takes cooling surface from the zone, so with the riser on it the zone has a
+higher modulus than the one you enter. The command does not correct for this: the real margin is
+smaller than the one entered (see `--zone-modulus-mm` under
+[`mrf size-riser`](../cli.md#mrf-size-riser)).
 
 ### How the volume is taken
 
@@ -164,8 +188,9 @@ the case in practice:
 - where bodies meet on a round face, for example a neck cut to the round of a cylinder: from a STEP
   file as from an STL file, and however the model lies.
 
-Bodies that only touch on a flat face keep the exact volume from a STEP file. From an STL file, which
-rounds the coordinates, they mostly lose it when the contact face is tilted against the axes.
+Bodies that only touch on a flat face keep the exact volume, from a STEP file as from an STL file. A
+round body that lies on a flat face touches it along a line only; from an STL file, this can still
+count as an overlap. So can any contact in a text STL file with few decimals (four or fewer, in mm).
 
 Models whose surface is not closed or whose triangles do not all face the same way are counted in
 whole voxels too. A single zone can then be several percent off, in measured cases up to 10 %, and
@@ -196,12 +221,14 @@ new analysis (the old entry stays in the list). When the project already holds a
 the warning names it instead: "The analysis in row 1 of the Project panel (2026-12-28 10:00) is
 current: show that one instead." Click that row and find the hot spots again; the warning of
 `mrf hot-spots` ends with `analysis 1 is current; use --analysis 1`. Until then, a field from before version 5 has two
-notes next to the numbers they are about (a field of version 5 has the warning only):
+notes next to the numbers they are about (a field of version 5 has the warning only, except after
+turned triangles, see below):
 
 - With the advice to pad the necks: "The deficits come from the old distance field, so the padding of
   the necks can be too small." On a dumbbell of a 40 mm cube, a 14 mm square bar and a 50 mm cube, a
   field of version 4 gives a padding of 11.11 mm, a new one on the same grid 13 mm. The drawing gives
-  13 mm.
+  13 mm. Padding is metal added to a neck, and the deficit is how much thinner the neck is than the
+  thickest hot spot it has to feed ([Heuvers check](#feeding-routes-and-the-heuvers-check)).
 - With the convergence check: "The check calculates new distance fields with the current version, so
   its numbers cannot be compared with those of the stored field."
 
@@ -209,10 +236,21 @@ The warning names what can be wrong, also the moduli of the zones, from which a 
 body that runs through itself, a field from before version 6 can give zones that do not exist, with
 moduli that are far too large.
 
+An analysis of the present version can still be from before a check of the voxel grid was added. The
+first warning then says: "Stored before a check of the voxel grid was added, so a warning can be
+missing; the missing check does not change the numbers. Run the analysis again." The hot spots,
+zones and moduli in the list stay as they are.
+
 For an analysis from before the program turned triangles that face the wrong way at import, of a
-model that has such triangles, the same warning gives this as a second cause: the overlap of two
+model that has such triangles, the warning about the old distance field gives this as a second cause: the overlap of two
 bodies was then empty in the voxel grid, so the necks, the radii and the modulus can be much too
-small.
+small. The convergence check reads the model as it is today, so where bodies overlap or touch it looks at another
+shape than such an analysis and can find no difference for other hot spots than those in the list. Next to its result
+stands then: "The import now turns triangles that face the wrong way, which it did not do when the
+analysis was stored, so the check can be about another shape: do not take its result for the hot
+spots, necks and feeding routes of the stored analysis." `mrf hot-spots` prints the same as `result note:`,
+and as `route result note:` for the routes. Check a new analysis instead, or the
+current one of the project when the warning names it.
 
 A model with separate bodies that touch on a curved face, such as a riser cut to the round of a
 cylinder, is still measured the old way, and so is any model whose separate bodies face each other
@@ -237,7 +275,8 @@ spurious prominence was 0.45 of the default threshold, and on a plate tilted by 
 was 0.58. A larger threshold gives fewer
 hot spots, and a smaller one risks hot spots that are only grid noise. The value used is
 recorded in the provenance of the result. In [`mrf hot-spots`](../cli.md#mrf-hot-spots) the
-threshold is set with `--min-prominence-mm`, and the value used is printed.
+threshold is set with `--min-prominence-mm`, and the value used is printed. The app has no setting
+for it and always uses the default.
 
 ## Warnings
 
@@ -256,7 +295,9 @@ the grid and of the modulus are explained in
 [troubleshooting.md](troubleshooting.md#analysis-warnings). After them come the warnings of the hot
 spot step, described below. The same text is listed once. [`mrf hot-spots`](../cli.md#mrf-hot-spots)
 prints the warnings of the analysis first too. When the distance field was stored by an older
-analysis version, a warning about that comes before all others. A stored warning about
+analysis version, a warning about that comes before all others. When a newer version of mrFOUNDRY
+stored it, one of the first warnings says so and asks you to update mrFOUNDRY; do not run the analysis again
+for it. A stored warning about
 the voxel volume is left out when an older modulus method gave it: it is about the stored modulus, and
 the hot spot step checks the volumes of its own moduli.
 
@@ -268,10 +309,10 @@ position and its existence depend on the grid. Give a finer voxel spacing."
 the voxel grid, has fewer than 4 voxels across, also where it holds no hot spot (a fin, or a
 plate that drains into a thicker section). The distance field in that wall, and so the zones,
 the necks and any hot spot a finer grid would show there, depend on the grid. "Only N voxels
-across the thinnest wall (at least 4 are needed); the distance field may be inaccurate." The
-Distance field panel can show the same warning from the voxel grid; with the same count, the
-Feeding zones panel lists it once. When you gave the thinnest wall yourself, the count from the
-grid comes from your value and the one of this step from the estimate, so the two counts can
+across the thinnest wall (at least 4 are needed); the distance field may be inaccurate. Give a
+finer voxel spacing." The Distance field panel can show the same warning from the voxel grid; with
+the same count, the Feeding zones panel lists it once. When you gave the thinnest wall yourself, the
+count from the grid comes from your value and the one of this step from the estimate, so the two counts can
 differ; the Feeding zones panel then lists each one that is below 4. A thin rib only a few voxels
 long on a thicker section is not recognized as a wall and gives no warning; check such ribs with a
 finer voxel spacing.
@@ -283,6 +324,15 @@ a neck only slightly thinner. "A feeding zone holds a local maximum N mm high th
 the hot spot threshold; it may be a separate hot spot that the grid does not resolve. Repeat
 the analysis with a finer voxel spacing." The zone, and its modulus, may then cover two hot
 spots.
+
+How fine? The default threshold is one voxel diagonal, about 1.73 times the spacing of a cubic voxel.
+The maximum becomes a hot spot of its own once the diagonal is smaller than its height N, so give a
+spacing below about 0.58 times N (N itself can change a little with the grid): in the app as
+"Explicit voxel spacing (mm):" of **Analysis > Analyze**, on the command line with
+`mrf analyze --spacing-mm`. Example: two cubes of 40 mm joined by a bar of 36 x 36 x 30 mm, with
+N = 2 mm. At a spacing of 1.5 mm the warning comes, at 1 mm there are two zones. A lower
+threshold does the same on the same grid: `mrf hot-spots --min-prominence-mm 1.9` gives two zones at
+1.5 mm. It can also let grid noise through (see [Settings](#settings)).
 
 **A zone holds a thick part and thinner ones.** The modulus of a zone counts everything that drains
 into its hot spot, thin walls and bars too, and they pull it down. A plate of 120 x 120 x 8 mm with
@@ -391,39 +441,56 @@ with its hot spot, for example "Hot spot 1 at h, position X; Y; Z mm", and those
 casting with "Grid at h" or "Grid at h/2". The position is always that of the named hot spot. The
 comparison warnings are:
 
-- **The number of hot spots changes** when the spacing is halved. "The number of hot spots
-  changes when the voxel spacing is halved; the hot spots depend on the grid. Use the finer
-  voxel spacing."
-- **A hot spot has no counterpart** on the other grid. "A hot spot found at one voxel spacing
-  has no counterpart at the other; the hot spots depend on the grid. Use the finer voxel
-  spacing." In front of it stands, for example, "Hot spot 3 at h/2, position X; Y; Z mm".
-- **A position moves.** "When the voxel spacing is halved, a hot spot lies N mm from where
-  the finer grid places it, more than the two voxel sizes allow; its position depends on the
-  grid. Use the finer voxel spacing." In front of it stands, for example, "Hot spot 1 at h,
-  position X; Y; Z mm, matched with hot spot 2 at h/2".
+- **The number of hot spots changes** when the spacing is halved. "The number of hot spots changes
+  when the voxel spacing is halved; the hot spots depend on the grid."
+- **A hot spot has no counterpart** on the other grid. "A hot spot found at one voxel spacing has no
+  counterpart at the other; the hot spots depend on the grid." In front of it stands, for example,
+  "Hot spot 3 at h/2, position X; Y; Z mm".
+- **A position moves.** "When the voxel spacing is halved, a hot spot lies N mm from where the finer
+  grid places it, more than the two voxel sizes allow; its position depends on the grid." In front
+  of it stands, for example, "Hot spot 1 at h, position X; Y; Z mm, matched with hot spot 2 at h/2".
 - **Two hot spots are joined on one grid only.** "A neck with a radius of N mm found at one voxel
-  spacing does not exist at the other; the necks depend on the grid. Use the finer voxel spacing." A
-  thin neck can be closed on the coarser grid, and then its zone cannot be fed through it. There is
-  no warning when only the neck between two zones is missing and the metal still joins them as
-  widely through other zones: where several zones meet around a point, the position of the grid
-  decides which of them touch. In front of it stands, for example, "Neck between zones 1 and 2 at
-  h/2 (zones 1 and 3 at h)": first the zones on the grid that has the neck, then the same two on the
-  other grid. The zone table shows the zones at `h`.
-- **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a
-  neck changes by N mm, more than the two voxel sizes allow; it depends on the grid. Use the finer
-  voxel spacing." In front of it stands, for example, "Neck between zones 1 and 2 at h (zones 1 and 2
-  at h/2)". When the widest way between the two zones leads through other zones, it is "Narrowest neck
-  on the widest way between zones 1 and 2 at h (zones 1 and 2 at h/2)" instead.
+  spacing does not exist at the other; the necks depend on the grid." A thin neck can be closed on
+  the coarser grid, and then its zone cannot be fed through it. There is no warning when only the
+  neck between two zones is missing and the metal still joins them as widely through other zones:
+  where several zones meet around a point, the position of the grid decides which of them touch. In
+  front of it stands, for example, "Neck between zones 1 and 2 at h/2 (zones 1 and 3 at h)": first
+  the zones on the grid that has the neck, then the same two on the other grid. The zone table shows
+  the zones at `h`.
+- **The radius of a neck changes too much.** "When the voxel spacing is halved, the radius of a neck
+  changes by N mm, more than the two voxel sizes allow; it depends on the grid." In front of it
+  stands, for example, "Neck between zones 1 and 2 at h (zones 1 and 2 at h/2)". When the widest way
+  between the two zones leads through other zones, it is "Narrowest neck on the widest way between
+  zones 1 and 2 at h (zones 1 and 2 at h/2)" instead.
+
+Each of these texts ends with "Use the finer voxel spacing.", except in the case described below.
 
 With one of the first three warnings the app says "Result: the hot spots depend on the grid."; when
 only a neck differs, it says "Result: the necks depend on the grid." All of them mean the same thing:
-the result depends on the grid, so **use the finer voxel spacing** and check again. A comparison
+the result depends on the grid, so **use the finer voxel spacing** and check again.
+
+There is one exception: **a grid of the check joins separate bodies that have a gap between them in
+the model.** The finer grid can join two bodies that the coarser one keeps apart. With the finer
+spacing the check can then find no difference, but on one zone for two bodies. So the app does not
+advise the finer spacing here. Below the result it says "The grid at h/2 joins separate bodies that
+have a gap between them in the model, so this result is about the joined shape. Close the gap in CAD
+or resolve it with the voxel grid: see the warning about the bodies." (or "The grid at h joins ...",
+or "Both grids join ..."), also when the check finds no difference. `mrf hot-spots` prints the same
+as `result note:`. If the bodies belong together, merge them in CAD; if the gap is meant, give a
+voxel spacing smaller than the gap. When only the grid at h joins the bodies, h/2 can be such a
+spacing: the warning about the bodies gives the width of the gap. Then check again.
+
+A comparison
 without these warnings means that the set of hot spots and the necks did not change between `h` and
 `h / 2` by more than the grids allow; it does not prove that the hot spots are where a casting
 engineer would put them, nor that the radius of a thin neck is accurate. The neck table of the app
 and `mrf hot-spots` give next to each neck radius how much smaller or larger the true one can be, and
 say so when the grid cannot tell a neck from two parts that do not touch. For a neck on a feeding
 route neither is more than half a voxel diagonal, and a finer grid lowers this limit.
+
+Both also give every compared neck on the two grids, with its radius at `h` and `h / 2`, the change and
+the largest change that the grids explain, whatever the result of the check: the app in a table, and
+`mrf hot-spots` in the `neck match:` lines, which add the true radii that each grid allows.
 
 Two grids can agree and both be wrong: a hot spot that neither grid resolves, for example a junction
 of walls next to a thicker section, is missing on both. When the comparison finds no difference but
@@ -433,8 +500,10 @@ found, but not confirmed` instead of `result: converged`. Read those warnings fi
 puts `at h/2:` in front of those about the finer grid. Warnings only about the coarser grid leave
 the result as it is, because the finer grid resolves those places; their number is given with the
 result. A warning that the thinnest wall may be estimated too large does not count either when the
-finer grid has enough voxels across the thinner section that it names, as is common with a riser that
-is sunk into a block.
+finer grid has enough voxels across the thinner section or narrow place that it names, as is common with a riser that
+is sunk into a block. Nor does one about a low pin or rib that only the finer grid names, because the
+coarser grid cannot contain it. When both grids have enough voxels across the section or place, the
+warning is listed for the grid at h only, and it is not in the number given with the result.
 
 A converged result is no proof either. In a test with 55 made-up castings, each at two voxel
 spacings, the check called 59 of the 110 results converged, and for 6 of these 59 a grid twice as
@@ -468,13 +537,19 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
 
 - **Unfed zone.** "A feeding zone whose hot spot has an inscribed radius of N mm is in a part
   of the casting without a riser, so it is not fed. Add a riser to it."
-  When the voxel grid kept a body near this zone apart from it, there may be a riser already that
-  does not touch. The text then reads "This feeding zone is in a part of the casting without a
+  When a separate body with a riser stands beside this part of the casting, there may be a riser
+  already that does not touch. The text then reads "This feeding zone is in a part of the casting without a
   riser, so it is not fed. Zone N, which carries a riser, lies behind a gap of N mm at N; N;
   N mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and
   repeat the analysis. If the gap is meant, add a riser to this zone." The words about a riser are
-  left out when no near body has one. Near means a gap below two voxel edges. A body so thin that it
-  has no feeding zone is not named.
+  left out when no riser is found this way: the program looks for one among the bodies closer than
+  two voxel edges, among the bodies whose zones all carry risers and that stand nearest to this
+  part, and, when neither gives any body, among all others. So a riser
+  whose zones are all marked as carrying a riser is named at any distance, and a fine grid does not
+  hide the gap. Mark all zones of a riser drawn as a separate body: with one left unmarked it looks
+  like another casting with its own riser, and a fed zone then names it only when the gap is below
+  two voxel edges. When the riser belongs to another casting of the same file, the last
+  sentence holds. A body so thin that it has no feeding zone is not named.
 - **Route across a gap.** "The route from this feeding zone to the riser leads across a gap between
   two separate bodies that the voxel grid joined. If they form one casting, merge them in CAD and
   repeat the analysis. If the gap is meant, no metal flows across it: give the part behind it its
@@ -492,7 +567,9 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   N, position N; N; N mm" or "Zones N and N, position N; N; N mm". It is given for a gap at a riser
   zone that no route and no unfed zone names, for example when every zone carries a riser, when
   another riser feeds the zone behind the gap, or when riser and casting are one zone. The riser may
-  then not touch the casting. For a gap that the voxel grid keeps open, the zones named are those at
+  then not touch the casting. A body whose zones all carry risers is named at any distance from the
+  nearest body with a zone that has none; between other bodies the gap must be below two voxel
+  edges. For a gap that the voxel grid keeps open, the zones named are those at
   the gap; the riser can be on another zone of the same part.
 - **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
   be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
@@ -500,7 +577,10 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
   every fed zone whose route crosses no gap, because two touching zones are always two hot spots
   whose neck is thinner than the lower one. It is not a pass/fail test; its number is how much
-  padding the weakest neck would need. When a zone farther from the riser on the route is thicker
+  padding the weakest neck would need. When a riser stands at this zone without
+  touching the casting, the app adds: "But zone N, which carries a riser, lies behind a gap of N mm at N; N;
+  N mm between two separate bodies. If it is meant to feed this casting, do not pad a neck: merge
+  them in CAD and repeat the analysis." `mrf hot-spots` says the same. When a zone farther from the riser on the route is thicker
   than a zone nearer to it (a radius inversion), the app adds: "Zone A, farther from the riser, is
   thicker than zone B by X mm, so padding the necks alone is not enough." The thinner zone needs padding too. When the grid
   cannot tell which of the two is thicker, it adds instead: "Zone A, farther from the riser,
@@ -556,12 +636,13 @@ so too. An agreement does not show that there is no second way of nearly the sam
 
 ## In the desktop app
 
-**Start.** Run **Analyze** first, so that a distance field is shown, then choose
-**Analysis > Find hot spots** (Polish: **Analiza > Znajdź gorące węzły**). The menu item is
+**Start.** Open a model and run **Analyze** first, so that a distance field is shown
+([Getting started](getting-started.md) shows both). Then choose **Analysis > Find hot spots**
+(Polish: **Analiza > Znajdź gorące węzły**) or press Shift+F5. The menu item is
 disabled until an analysis is shown and while another job runs. The status bar shows
 "Finding hot spots..." (Polish: "Szukanie gorących węzłów...") and then "Computing the moduli of
 the feeding zones..." ("Obliczanie modułów stref zasilania..."). The prominence threshold is the
-default one; the app has no setting for it, unlike `--min-prominence-mm` of the command. The step
+default one ([Settings](#settings)). The step
 and the convergence check below can be stopped while they run
 ([Canceling a job](../desktop-app.md#canceling-a-job)).
 
@@ -613,12 +694,18 @@ opens at the bottom of the window. It shows:
   are counted in whole voxels (see the warnings)." says [how they were taken](#how-the-volume-is-taken);
   before any run: "No hot spots yet. Use Analysis > Find hot spots.";
 - the check box "Show markers in the 3D view" (on by default);
-- the zone table, with the columns Zone, "Hot spot x; y; z (mm)", "r (mm)", "Prominence (mm)",
+- the zone table, with the columns Zone, "Hot spot x; y; z (mm)", "r (mm)", "Larger by up to (mm)"
+  (how much larger than `r` the true radius can be because of the voxel grid), "Prominence (mm)",
   "V (cm³)", "M (mm)", "Cooling surface (cm²)", "Contact area (cm²)", "k = r/M" and "Warnings"
   (the number of warnings of the zone). The columns are those of
   [How to read the table](#how-to-read-the-table); a value that does not exist is an em dash.
-  The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Wysokość maksimum (mm)",
-  "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia;
+  The Polish headers are Strefa, "Gorący węzeł x; y; z (mm)", "Większy o najwyżej (mm)", "Wysokość
+  maksimum (mm)", "Powierzchnia oddawania ciepła (cm²)", "Przekrój styku (cm²)" and Ostrzeżenia. When
+  it is not known how much larger the radius can be, that column has em dashes and a line below the
+  table says why:
+  "Uncertainty of r not known: the distances were not measured to the surface." or "Uncertainty of r not
+  known for this analysis: it was stored by another version of mrFOUNDRY, or with another surface or size
+  of the model.";
 - the necks, "Necks between touching zones (the neck radius is the highest pass between the hot
   spots, in mm):", as a table, or "Necks: no two zones touch.". The columns are "Zone A", "Zone B",
   "Neck radius (mm)", "Smaller by up to (mm)" and "Larger by up to (mm)" (how far the true radius can
@@ -639,10 +726,9 @@ writes the decimal comma in all of them.
 **Convergence check and feeding routes.** Under the zone and neck tables the panel has a note
 "Feeding routes: select the zones that carry a riser in the zone table (Ctrl+click for more
 than one); there is no default." and two buttons. Both are disabled while no zones are shown or
-while another job runs. Nothing they compute is stored in the project: the label "Not stored in the
-project yet:
+while another job runs. The label "Not stored in the project yet:
 these results are lost when the analysis changes or the project is closed." appears with each
-result, and a new analysis or new zones drop them.
+result (see [Not yet](#not-yet)). New zones remove both results too.
 
 - **Check convergence (h/2)** (Polish: "Sprawdź zbieżność (h/2)") finds the hot spots again on
   a grid with half the voxel spacing and compares them with the zones shown, as described in
@@ -659,6 +745,16 @@ result, and a new analysis or new zones drop them.
   center of the position region at h/2) against its limit (half the sum of the two voxel
   diagonals), not by the shift. Where the geometry does not fix one position, for example on
   the mid-plane of a plate, the shift can exceed the limit while the offset stays within it.
+  Below the text, the table "Necks at h and h/2" has one row for each compared neck, also when the
+  check finds no difference. Its columns are (Polish headers in parentheses) "Zones at h" (Strefy przy h),
+  "Zones at h/2" (Strefy przy h/2), "Neck radius at h (mm)" (Promień przewężenia przy h (mm)), "Neck
+  radius at h/2 (mm)" (Promień przewężenia przy h/2 (mm)), "Change (mm)" (Zmiana (mm)), "Limit (mm)"
+  (Granica (mm)), Result (Wynik): "agrees", "differs" or "not checked", and Note (Uwaga). A radius is an
+  em dash when the two zones do not touch on that grid. The change is that of the widest way between
+  the zones; when it leads through other zones, the note gives it: "Widest way between the zones: N
+  mm at h, N mm at h/2." The note is "Joined on one grid only." or "No limit is known." when there is
+  no limit. The check finds the zones at h again, so for an analysis that another version stored their
+  numbers can differ from those of the zone table. A casting with many necks has a long table, which scrolls by itself.
   The status bar shows the stage of the job.
 - **Feeding routes** (Polish: "Drogi zasilania") needs at least one row chosen in the zone
   table; several rows can be chosen (Ctrl+click). The chosen zones are the riser zones;
@@ -707,8 +803,13 @@ background. It shows:
   with its number there. A route is "unfed" when no riser reaches the zone on that grid;
 - the warnings; one about a single zone has that zone in front. When the larger deficit comes from
   another hot spot on the way, the app adds: "The larger deficit comes from hot spot N on the way,
-  so a riser there can be an alternative." The warning of `mrf hot-spots` also names the cause of a
-  changed route when the grids show it.
+  so a riser there can be an alternative." When the grids show why the route changed, the warning
+  names the cause, as `mrf hot-spots` does:
+  - "The route changed because two ways to a riser are nearly equally wide.";
+  - "The route changed because not every zone of the two routes exists on both grids: ...", with
+    each such zone as "\<zone> only at h" or "[\<zone> at h/2]";
+  - "The route changed because not all neighboring zones of the two routes touch on both grids:
+    ...", with each such pair as "\<a> and \<b> only at \<grid>". Both numbers are those at `h`.
 
 Choosing other rows in the zone table removes the routes and the comparison, because both are for
 the riser zones chosen before; click **Feeding routes** again for the new ones. The same happens
@@ -747,6 +848,9 @@ and has the buttons Yes and No (No is the default). Its text gives:
 - at the end, "Each figure comes from one computer only and is a rough guide: a
   slower computer takes longer. Continue?".
 
+When the grid at h/2 would have more than 100 million cells, the check cannot run. The app then does
+not ask: it says so at once, in a message titled "Convergence check failed".
+
 The time and the memory were measured for the whole check: grids and distance fields at h and h/2,
 the hot spots on both, and the comparison
 ([time and sizes](../measurements/hot-spots.md#box-and-metal-2026-12-25),
@@ -759,10 +863,7 @@ apart. Choosing a row of the table highlights its sphere; with several rows chos
 the row you clicked or moved to last. The check box switches the markers on
 and off. The markers do not show the extent of a zone, only its hot spot.
 
-**What it does not do.** The results of the step, the convergence check, the feeding routes and their
-comparison live in memory. They disappear when you analyze again, open
-another project or close the project, and nothing is written to the `.mrcast` file. If the step
-fails, a dialog "Hot spots failed" (Polish: "Szukanie gorących węzłów nie powiodło się") shows
+**When the step fails.** A dialog "Hot spots failed" (Polish: "Szukanie gorących węzłów nie powiodło się") shows
 "The hot spots could not be found:" and the reason.
 
 ## Time and memory
@@ -798,20 +899,18 @@ agreed roughly with the memory for a plain block and did not agree for tilted sh
 The desktop app shows the zones (see [In the desktop app](#in-the-desktop-app)). Not available
 to a user yet:
 
-- **Stored results of the convergence check and the feeding routes.** The panel runs both (see
-  [In the desktop app](#in-the-desktop-app)), but their results are not stored either. The
-  app does not offer to pick a riser by position, only by zone.
-- **The app has no setting for the prominence threshold.** Only
-  [`mrf hot-spots`](../cli.md#mrf-hot-spots) takes `--min-prominence-mm`.
-- **Not stored in the `.mrcast` project.** The project file (schema 3) has no place for hot
-  spots or zones, so a result lives only in memory and is lost when the analysis changes or the
-  project is closed. Storing
-  them needs a schema change.
-- **Not in the report.** [report.md](../report.md) has no section for them, so the "Geometric
+- **Stored results.** The results of the step, the convergence check, the feeding routes and their
+  comparison live in memory only. They disappear when you analyze again, choose another stored
+  analysis in the Project panel, open another project or model, or close the project. Nothing is
+  written to the `.mrcast` file: the project file (schema 3) has no place for hot spots or zones, so
+  storing them needs a schema change.
+- **A riser given by its position.** The app offers to pick a riser only by zone.
+- **A setting for the prominence threshold** in the app (see [Settings](#settings)).
+- **Not in the report.** [report.md](../report.md) has no section for hot spots or zones, so the "Geometric
   method" label has not been added to a report yet.
-- **No risers.** A function for sizing a cylindrical riser from a zone modulus exists in
-  `mrf-rules`, but it is not connected to the zones or to the app, and riser placement is not
-  done. Feeding routes (above) take the zones that carry a riser as an input from the caller.
+- **No risers in the app.** [`mrf size-riser`](../cli.md#mrf-size-riser) sizes a cylindrical riser,
+  but it is not connected to the zones: you [type the values in](#size-a-riser-from-a-zone). Riser
+  placement is not done. Feeding routes (above) take the zones that carry a riser as an input from the caller.
 - **No validation against a casting engineer's hot spots** yet: the acceptance of the method
   (the share of hot spots found where the engineer indicated, within a distance) is still open.
 - **Plate and bar distinction** per zone for feeding-distance rules is not done; it needs

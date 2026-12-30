@@ -11,12 +11,16 @@ import ast
 import dataclasses
 import importlib
 import inspect
+import logging
+import os
 import shutil
 import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import h5py
@@ -28,7 +32,18 @@ from numpy.typing import NDArray
 from mrfoundry.app import cli_solidify, solidification_series
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
+from mrfoundry.app.main_window_camera import (
+    CameraPose,
+    Direction,
+    StandardView,
+    _camera_pose,
+    panned_pose,
+    rotated_pose,
+    standard_view,
+    zoomed_pose,
+)
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS
 from mrfoundry.app.side_panel import BREAK_OPPORTUNITY
 from mrfoundry.app.solidification_rows import solidification_rows
 from mrfoundry.app.solidification_series import (
@@ -42,6 +57,7 @@ from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.solid import (
     RESULTS_FORMAT_VERSION,
+    ResultsFileError,
     ResultsFileTooLargeError,
     RunSettings,
     SolidificationResult,
@@ -59,6 +75,7 @@ from mrfoundry.workflow import (
 )
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
@@ -185,6 +202,32 @@ def switcher(qapp: QApplication) -> Iterator[LanguageSwitcher]:
 
 
 @pytest.fixture
+def make_parent(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> Iterator[Callable[[QRect], QWidget]]:
+    """Makes a window on a screen with a given available area; request it before make_window."""
+    from PySide6.QtWidgets import QWidget
+
+    class Parent(QWidget):
+        def __init__(self, available: QRect) -> None:
+            super().__init__()
+            self.available = available
+
+        def screen(self) -> Any:
+            return SimpleNamespace(availableGeometry=lambda: self.available)
+
+    parents: list[QWidget] = []
+
+    def make(available: QRect) -> QWidget:
+        parents.append(Parent(available))
+        return parents[-1]
+
+    yield make
+    for parent in parents:
+        dispose_window(qapp, parent)
+
+
+@pytest.fixture
 def make_window(
     qapp: QApplication,
     switcher: LanguageSwitcher,
@@ -194,10 +237,14 @@ def make_window(
 
     windows: list[SolidificationResultsWindow] = []
 
-    def make(*, view_3d: bool = False) -> SolidificationResultsWindow:
+    def make(
+        *, view_3d: bool = False, parent: QWidget | None = None
+    ) -> SolidificationResultsWindow:
         windows.append(
             SolidificationResultsWindow(
-                view_3d=view_3d, decimal_point=lambda: language_decimal_point(switcher.language)
+                parent,
+                view_3d=view_3d,
+                decimal_point=lambda: language_decimal_point(switcher.language),
             )
         )
         return windows[-1]
@@ -457,6 +504,22 @@ def test_an_alloy_without_a_solid_fraction_offers_only_the_temperature(
     assert window.player.legend_title() == "Temperature [°C]"
 
 
+def test_another_file_keeps_the_chosen_quantity(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    window.quantity_combo.setCurrentIndex(1)
+    assert _open(qapp, window, stopped)
+    assert window.path == stopped
+    assert window.quantity_combo.currentText() == "Solid fraction"
+    assert window.player is not None
+    assert window.player.legend_title() == "Solid fraction [%]"
+
+
 def test_a_stopped_run_says_so(
     qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], stopped: Path
 ) -> None:
@@ -686,6 +749,47 @@ def test_the_name_is_beside_the_button_whenever_it_fits_there(
     assert not beside()
 
 
+@pytest.mark.parametrize(
+    ("available_px", "opens_at_px"),
+    [
+        ((1920, 1040), (900, 760)),
+        ((1280, 680), (900, 640)),  # 1920 x 1080 at 150 %, less a task bar of 40
+        ((853, 440), (837, 400)),  # 1280 x 720 at 150 %, less a task bar of 40
+    ],
+)
+def test_the_window_opens_no_larger_than_its_screen(
+    make_parent: Callable[[QRect], QWidget],
+    make_window: Callable[..., SolidificationResultsWindow],
+    available_px: tuple[int, int],
+    opens_at_px: tuple[int, int],
+) -> None:
+    from PySide6.QtCore import QRect, QSize
+
+    available = QRect(0, 0, *available_px)
+    window = make_window(parent=make_parent(available))
+    # Before it is shown: a small real screen (a Windows CI runner) can limit the size then.
+    assert window.size().toTuple() == opens_at_px
+    assert available.contains(QRect(window.pos(), window.size() + QSize(16, 40)))
+
+
+def test_the_window_keeps_its_least_height_on_a_lower_screen(
+    qapp: QApplication,
+    make_parent: Callable[[QRect], QWidget],
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+) -> None:
+    from PySide6.QtCore import QRect
+
+    window = make_window(parent=make_parent(QRect(0, 0, 600, 240)))
+    assert window.size().toTuple() == (584, 200)
+    window.show()
+    assert _open(qapp, window, results)
+    for _ in range(5):
+        qapp.processEvents()
+    assert window.height() == window.minimumHeight() > 200
+    _assert_texts_are_whole(window)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the 3D view has no size to measure")
 @pytest.mark.parametrize("language", ["en", "pl"])
 @pytest.mark.parametrize("case", ["finished", "stopped", "message"])
@@ -721,6 +825,47 @@ def test_a_low_window_cuts_off_no_number_of_the_color_bar(
             label.GetBoundingBox(plotter.renderer, box)
             _x, y = label.GetPositionCoordinate().GetComputedDisplayValue(plotter.renderer)
             assert y + box[2] >= 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the 3D view has no size to measure")
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_color_bar_has_a_background_and_leaves_the_camera_alone(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+    language: str,
+) -> None:
+    """The casting can lie behind the texts; test_time_series_view.py measures their contrast."""
+    switcher.set_language(language)
+    window = make_window(view_3d=True)
+    window.show()
+    assert _open(qapp, window, results)
+    plotter = window.plotter
+    assert plotter is not None
+
+    def assert_background() -> None:
+        assert window.player is not None
+        (bar,) = plotter.scalar_bars.values()
+        labels = window.player._legend_label_actors
+        assert labels
+        for text in (bar.GetTitleTextProperty(), *(label.GetTextProperty() for label in labels)):
+            assert text.GetBackgroundOpacity() >= 0.8
+            assert text.GetBackgroundColor() == pytest.approx((1.0, 1.0, 1.0))
+
+    default_size = window.width(), window.height()
+    plotter.renderer.GetActiveCamera().Azimuth(30.0)
+    plotter.renderer.GetActiveCamera().Dolly(1.5)
+    moved = _camera(window)
+    for quantity in (0, 1):
+        window.quantity_combo.setCurrentIndex(quantity)
+        assert window.player is not None
+        for size in (default_size, (1, 1)):
+            _resize(qapp, window, *size)
+            for frame in range(window.player.source.frame_count):
+                window.player.set_frame(frame)
+                assert_background()
+                assert _same_pose(_camera(window), moved)
 
 
 # -- files that cannot be shown ------------------------------------------------------------
@@ -909,6 +1054,26 @@ def test_without_h5py_the_window_says_what_is_missing(
     )
 
 
+@pytest.mark.parametrize("error", [ResultsFileError("made up"), ImportError("made up")])
+def test_the_worker_does_not_log_what_the_window_logs(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    def fail(_path: Path) -> SolidificationPlayback:
+        raise error
+
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.load_playback", fail)
+    window = make_window()
+    with caplog.at_level(logging.WARNING, logger="mrfoundry"):
+        assert not _open(qapp, window, results)
+    (record,) = caplog.records
+    assert record.name == "mrfoundry.app.solidification_results_window"
+
+
 # -- reading and closing -------------------------------------------------------------------
 
 
@@ -1014,3 +1179,311 @@ def test_no_shortcut_letter_is_used_twice(
         used = [text[text.index("&") + 1].lower() for text in letters]
         assert len(set(used[:4])) == 4, used
         assert used[4] not in used[:3], used
+
+
+# -- the keyboard --------------------------------------------------------------------------
+
+_needs_opengl = pytest.mark.skipif(
+    sys.platform == "win32" and "CI" in os.environ,
+    reason="the Windows CI runners cannot create a VTK OpenGL context",
+)
+
+
+def _tab_stops(window: SolidificationResultsWindow) -> list[QWidget]:
+    """The widgets that Tab stops at, from the button at the top until it comes round again."""
+    from PySide6.QtCore import Qt
+
+    stops: list[QWidget] = []
+    widget: QWidget = window.open_button
+    while not stops or widget is not window.open_button:
+        if (
+            widget.focusPolicy() & Qt.FocusPolicy.TabFocus
+            and widget.isEnabled()
+            and widget.isVisibleTo(window)
+        ):
+            stops.append(widget)
+        following = widget.nextInFocusChain()
+        assert following is not None
+        widget = following
+    return stops
+
+
+@pytest.mark.parametrize("view_3d", [True, False])
+def test_tab_goes_down_the_window(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    stopped: Path,
+    unfinished: Path,
+    view_3d: bool,
+) -> None:
+    long_name = stopped.with_name("a" * 150 + ".h5")
+    if not long_name.exists():
+        shutil.copy(stopped, long_name)
+    window = make_window(view_3d=view_3d)
+
+    def expected() -> list[QWidget]:
+        player = window.player
+        assert player is not None
+        view: list[QWidget] = [window.tabs]
+        if window.plotter is not None:
+            view.append(window.plotter)
+        controls: list[QWidget] = [
+            player.slider,
+            player.frame_values_label,
+            player.play_button,
+            player.speed_combo,
+        ]
+        assert player.range_label.text()  # with a text it is a Tab stop
+        controls.append(player.range_label)
+        top: list[QWidget] = [window.file_label, window.quantity_combo]
+        if window.path == long_name:  # its row is below that of the quantity
+            top.reverse()
+        return [window.open_button, *top, *view, *controls, window.warnings_text]
+
+    assert _open(qapp, window, stopped)
+    assert window.warnings_text.toPlainText()
+    assert _tab_stops(window) == expected()
+    window.quantity_combo.setCurrentIndex(1)
+    assert _tab_stops(window) == expected()
+    for path in (unfinished, long_name, unfinished):
+        assert _open(qapp, window, path)
+        window._keep_texts_whole()  # places the name, as a shown window does
+        assert window.warnings_text.toPlainText()
+        assert _tab_stops(window) == expected()
+
+
+def test_the_3d_view_has_a_name_in_both_languages(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+) -> None:
+    window = make_window(view_3d=True)
+    assert window.plotter is not None
+    assert window.plotter.accessibleName() == "3D view"
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert window.plotter.accessibleName() == "Widok 3D"
+    polish = make_window(view_3d=True)
+    assert polish.plotter is not None
+    assert polish.plotter.accessibleName() == "Widok 3D"
+
+
+def _camera(window: SolidificationResultsWindow) -> CameraPose:
+    assert window.plotter is not None
+    return _camera_pose(window.plotter.renderer)
+
+
+def _same_pose(one: CameraPose, other: CameraPose) -> bool:
+    return all(
+        np.allclose(a, b, rtol=0, atol=1e-9)
+        for a, b in (
+            (one.position_m, other.position_m),
+            (one.focal_point_m, other.focal_point_m),
+            (one.up, other.up),
+        )
+    )
+
+
+def _shown(qapp: QApplication, window: SolidificationResultsWindow) -> None:
+    from PySide6.QtTest import QTest
+
+    window.show()
+    window.activateWindow()
+    assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
+    qapp.processEvents()
+
+
+def _press(qapp: QApplication, widget: QWidget, keys: str) -> None:
+    """Focus ``widget`` and press ``keys``, for example ``Ctrl+Left``, in it."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtTest import QTest
+
+    widget.setFocus()
+    assert qapp.focusWidget() is widget
+    combination = QKeySequence(keys)[0]  # type: ignore[index]  # missing in the PySide6 stubs
+    QTest.keyClick(widget, combination.key(), combination.keyboardModifiers())
+    QTest.keyRelease(widget, Qt.Key.Key_Shift)  # no modifier stays held
+    qapp.processEvents()
+
+
+@_needs_opengl
+def test_the_camera_keys_of_the_main_window_move_the_camera(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window(view_3d=True)
+    _shown(qapp, window)
+    assert _open(qapp, window, results)
+    assert window.plotter is not None
+    diagonal_m = float(np.linalg.norm((0.040, 0.030, 0.035)))
+    angle_deg = window.plotter.renderer.GetActiveCamera().GetViewAngle()
+    moves: dict[str, Callable[[CameraPose], CameraPose]] = {
+        "+": lambda pose: zoomed_pose(pose, zoom_in=True, diagonal_m=diagonal_m),
+        "-": lambda pose: zoomed_pose(pose, zoom_in=False, diagonal_m=diagonal_m),
+    }
+    for direction in Direction:
+        arrow = direction.value.capitalize()
+        moves[arrow] = partial(rotated_pose, direction=direction, angle_deg=15)
+        moves[f"Shift+{arrow}"] = partial(rotated_pose, direction=direction, angle_deg=90)
+        moves[f"Ctrl+{arrow}"] = partial(panned_pose, direction=direction, view_angle_deg=angle_deg)
+    in_view_only = {
+        shortcut.fallback for shortcut in WINDOW_SHORTCUTS.values() if shortcut.view_3d_only
+    }
+    assert {*moves, "F"} == in_view_only
+    for keys, move in moves.items():
+        before = _camera(window)
+        _press(qapp, window.plotter, keys)
+        assert not _same_pose(_camera(window), before), keys
+        assert _same_pose(_camera(window), move(before)), keys
+
+
+@_needs_opengl
+def test_a_held_zoom_key_stops_at_the_limits_for_the_casting(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window(view_3d=True)
+    _shown(qapp, window)
+    assert _open(qapp, window, results)
+    assert window.plotter is not None
+    diagonal_m = float(np.linalg.norm((0.040, 0.030, 0.035)))
+    for keys, limit in (("+", 5e-3), ("-", 1e2)):
+        for _ in range(100):
+            _press(qapp, window.plotter, keys)
+        pose = _camera(window)
+        distance_m = np.linalg.norm(pose.position_m - pose.focal_point_m)
+        assert distance_m == pytest.approx(limit * diagonal_m), keys
+
+
+@_needs_opengl
+def test_the_standard_views_work_anywhere_in_the_window(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], stopped: Path
+) -> None:
+    window = make_window(view_3d=True)
+    _shown(qapp, window)
+    assert _open(qapp, window, stopped)
+    assert window.plotter is not None
+    assert window.player is not None
+    up = np.array([0.0, 0.0, 1.0])
+    for widget in (window.plotter, window.player.slider, window.warnings_text):
+        for number, view in enumerate(StandardView, start=1):
+            _press(qapp, widget, f"Ctrl+{number}")
+            pose = _camera(window)
+            direction, view_up = standard_view(view, up)
+            offset_m = pose.position_m - pose.focal_point_m
+            np.testing.assert_allclose(
+                offset_m / np.linalg.norm(offset_m),
+                direction / np.linalg.norm(direction),
+                atol=1e-9,
+            )
+            np.testing.assert_allclose(pose.up, view_up, atol=1e-9)
+            _press(qapp, window.plotter, "+")
+            _press(qapp, window.plotter, "Ctrl+Left")
+            assert not _same_pose(_camera(window), pose)
+            _press(qapp, widget, "Ctrl+0")  # the whole model again, from the same side
+            assert _same_pose(_camera(window), pose)
+
+
+@_needs_opengl
+def test_f_zooms_to_the_point_under_the_cursor(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QCursor
+
+    window = make_window(view_3d=True)
+    _shown(qapp, window)
+    assert _open(qapp, window, results)
+    plotter = window.plotter
+    assert plotter is not None
+    _press(qapp, plotter, "Ctrl+5")  # from above
+    before = _camera(window)
+    cursor = [plotter.mapToGlobal(QPoint(1, 1))]
+    monkeypatch.setattr(QCursor, "pos", staticmethod(lambda: cursor[0]))
+    _press(qapp, plotter, "F")
+    assert _same_pose(_camera(window), before)  # the cursor is beside the casting
+
+    cursor[0] = plotter.mapToGlobal(plotter.rect().center() + QPoint(plotter.height() // 8, 0))
+    _press(qapp, plotter, "F")
+    after = _camera(window)
+    # Right of the center, on the top of the block beside the riser.
+    assert after.focal_point_m[0] > before.focal_point_m[0] + 0.002
+    assert after.focal_point_m[2] == pytest.approx(0.020, abs=1e-6)
+    distance_m = np.linalg.norm(before.position_m - before.focal_point_m)
+    distance_m += 0.0175 - 0.020  # from the center of the casting to its top
+    assert np.linalg.norm(after.position_m - after.focal_point_m) < distance_m
+
+    # Held, F zooms only once; the other keys repeat.
+    repeating = {
+        action.shortcut().toString(): action.autoRepeat()
+        for action in plotter.actions()
+        if not action.shortcut().isEmpty()
+    }
+    assert not repeating.pop("F")
+    assert repeating
+    assert all(repeating.values())
+
+
+def test_another_file_does_not_move_the_focus_to_the_warnings(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    stopped: Path,
+    unfinished: Path,
+) -> None:
+    window = make_window(view_3d=False)
+    _shown(qapp, window)
+    assert _open(qapp, window, stopped)
+    for path in (unfinished, stopped):
+        assert window.player is not None
+        window.player.slider.setFocus()
+        assert _open(qapp, window, path)
+        assert window.focusWidget() is window.open_button
+    # A focus outside the player stays where it is.
+    window.quantity_combo.setFocus()
+    assert _open(qapp, window, unfinished)
+    assert window.focusWidget() is window.quantity_combo
+
+
+@_needs_opengl
+def test_the_view_keys_do_nothing_elsewhere_or_without_a_result(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window(view_3d=True)
+    _shown(qapp, window)
+    assert window.plotter is not None
+    empty = _camera(window)
+    for keys in ("Left", "Ctrl+Left", "+", "F", "Ctrl+0", "Ctrl+1"):
+        _press(qapp, window.plotter, keys)
+        assert _same_pose(_camera(window), empty), keys
+
+    assert _open(qapp, window, results)
+    assert window.player is not None
+    before = _camera(window)
+    for keys in ("Left", "+", "-", "F"):
+        _press(qapp, window.player.speed_combo, keys)
+    _press(qapp, window.player.slider, "Right")
+    assert window.player.frame_index == 1  # the slider keeps its arrow keys
+    assert _same_pose(_camera(window), before)
+    # Another quantity is another player in the same view, with the same camera and keys.
+    window.quantity_combo.setCurrentIndex(1)
+    assert _same_pose(_camera(window), before)
+    _press(qapp, window.plotter, "Left")
+    assert not _same_pose(_camera(window), before)
+
+
+@_needs_opengl
+def test_the_keys_act_in_the_active_window_only(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    first, second = make_window(view_3d=True), make_window(view_3d=True)
+    for window in (first, second):
+        _shown(qapp, window)
+        assert _open(qapp, window, results)
+    before = _camera(first)
+    assert second.plotter is not None
+    for keys in ("Ctrl+1", "Left"):
+        _press(qapp, second.plotter, keys)
+    assert _same_pose(_camera(first), before)
+    assert not _same_pose(_camera(second), before)

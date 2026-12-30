@@ -15,6 +15,7 @@ dependencies = [
     "mrf-geometry",
     "mrf-project",
     "mrf-mesh",
+    "mrf-native",
 ]
 
 [build-system]

@@ -32,6 +32,14 @@ are all smaller than the gap (by 1 %, see below) joins them directly, and none w
 smaller than the narrowest gap joins any. Every pair joined directly is a near one. A coarser grid
 may or may not join two bodies, depending on where its voxel centers lie.
 
+**Which spacing gives the right distances.** Where two bodies face each other across less than one
+voxel diagonal, the distances can be too large even on a grid that keeps the bodies apart
+(:mod:`mrfoundry.mesh.shell_gaps`, "The width"). When all voxel edges are below the narrowest gap
+already, the warning advises a voxel diagonal below it instead (:func:`only_diagonal_too_long`,
+issue #3253). It gives the voxel spacing for that, a little below the gap divided by ``sqrt(3)``:
+the diagonal of the present grid can be just below the gap as measured, but not surely below the
+true one.
+
 **What it costs.** The two sampled points lie within one voxel edge of the surfaces of both bodies.
 Only voxels in such places are looked at: blocks of voxels that are farther from one of the two
 bodies are dropped as a whole, and the others are divided. The cost follows the area over which two
@@ -53,6 +61,11 @@ distance analysis about bodies less than one voxel diagonal apart. Both are give
 this one does not cover, a gap within one body: a slot, or the notch where two shells meet.
 :func:`closed_gap_share_within_bodies` separates them for the fill check.
 
+**Bodies farther apart.** A riser can stand farther from its casting than two voxel edges, and the
+finer the grid, the sooner it does. The grid never joins such a pair, so it is no near one and
+gets no warning here. :func:`nearest_bodies` measures the narrowest gap between some bodies and
+some others at any width, for a caller that has a reason to ask (:mod:`mrfoundry.analysis.feeding`).
+
 Not covered. Voxels that touch only at an edge or a corner do not join two bodies, because the hot
 spot analysis does not take them for a contact (:mod:`mrfoundry.analysis.hot_spots`, "Bodies"). A
 body so thin that it has no voxel is never joined; it is listed as kept apart.
@@ -62,16 +75,18 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass, field, replace
 from itertools import product
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.core.units import format_significant, m_to_mm
+from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.separate_bodies import gap_between_m
+from mrfoundry.mesh.alignment import layout_voxel_grid
 from mrfoundry.mesh.fill_check import (
     FINER_NOT_POSSIBLE,
     _Boundary,
@@ -84,10 +99,13 @@ from mrfoundry.native import TriangleBvh
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
+    from mrfoundry.mesh.alignment import Alignment
     from mrfoundry.mesh.fill_check import BoundaryTest
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
+    "GAP_DIAGONAL_NOT_POSSIBLE",
+    "GAP_SPACING_NOT_POSSIBLE",
     "JOINED_BODIES_QUANTITY",
     "MAX_LISTED_PAIRS",
     "NEAR_BODIES_QUANTITY",
@@ -96,8 +114,12 @@ __all__ = [
     "NearBodies",
     "NearBodiesText",
     "closed_gap_share_within_bodies",
+    "gap_spacing_exceeds_limit",
+    "narrowest_gap_mm",
     "near_bodies",
     "near_bodies_warning",
+    "nearest_bodies",
+    "only_diagonal_too_long",
     "read_near_bodies_message",
 ]
 
@@ -134,6 +156,24 @@ next to 0 reads 0."""
 
 _GAP_DIGITS: Final = 3
 """Significant digits of a gap in the message. The gap itself can be 1 % too large."""
+
+_BELOW_GAP: Final = 0.985
+"""The spacing asked about in :func:`gap_spacing_exceeds_limit`, as a fraction of the gap. A
+numerical tolerance: the measured gap can be 1 % wider than the true one, and its three significant
+digits in the message can add 0.5 %, so a spacing this far below the number is below the true gap as
+well."""
+
+GAP_SPACING_NOT_POSSIBLE: Final = (
+    "if the gaps are meant, no voxel spacing within the cell limit is sure to keep the bodies apart"
+)
+"""Takes the place of the advice to give voxel edges smaller than the narrowest gap when such a grid
+has more cells than the limit (issue #3155)."""
+
+GAP_DIAGONAL_NOT_POSSIBLE: Final = (
+    "if the gaps are meant, no voxel spacing within the cell limit is sure to have a voxel "
+    "diagonal smaller than the narrowest one, so this error of the distances can remain"
+)
+"""The same for the advice to give a voxel diagonal smaller than the narrowest gap (issue #3253)."""
 
 _DIAGONAL_DIGITS: Final = 4
 """Significant digits of the voxel diagonal in the message."""
@@ -213,6 +253,40 @@ class NearBodies:
         return self.voxel_faces > 0 or self.joined_through_others
 
 
+@dataclass
+class _Bodies:
+    """The triangles of each body, with the box around them and a search tree made when needed."""
+
+    mesh: SurfaceMesh
+    members: list[NDArray[np.int64]]
+    low_m: NDArray[np.float64]
+    high_m: NDArray[np.float64]
+    trees: dict[int, TriangleBvh] = field(default_factory=dict)
+
+    @classmethod
+    def of(cls, mesh: SurfaceMesh, body_of_face: NDArray[np.int64]) -> _Bodies:
+        count = int(body_of_face.max(initial=0)) + 1
+        order = np.argsort(body_of_face, kind="stable")
+        starts = np.searchsorted(body_of_face[order], np.arange(count + 1))
+        members = [order[starts[body] : starts[body + 1]] for body in range(count)]
+        low_m = np.array([mesh.triangles_m[rows].min(axis=(0, 1)) for rows in members])
+        high_m = np.array([mesh.triangles_m[rows].max(axis=(0, 1)) for rows in members])
+        return cls(mesh, members, low_m, high_m)
+
+    def tree(self, body: int) -> TriangleBvh:
+        if body not in self.trees:
+            faces = self.mesh.faces[self.members[body]]
+            self.trees[body] = TriangleBvh(self.mesh.vertices_m, faces)
+        return self.trees[body]
+
+    def box_m(
+        self, a: int, b: int, near_m: float
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """The part of space in which two bodies can come closer than ``near_m``."""
+        low_m = np.maximum(self.low_m[a], self.low_m[b]) - near_m
+        return low_m, np.minimum(self.high_m[a], self.high_m[b]) + near_m
+
+
 def near_bodies(
     surface_mesh: SurfaceMesh,
     grid: VoxelGrid,
@@ -234,22 +308,11 @@ def near_bodies(
     if count < 2:
         return ()
     threads = min(parallel, _MAX_THREADS)
-    triangles_m = surface_mesh.triangles_m
-    order = np.argsort(label, kind="stable")
-    starts = np.searchsorted(label[order], np.arange(count + 1))
-    members = [order[starts[body] : starts[body + 1]] for body in range(count)]
-    low = np.array([triangles_m[rows].min(axis=(0, 1)) for rows in members])
-    high = np.array([triangles_m[rows].max(axis=(0, 1)) for rows in members])
+    bodies = _Bodies.of(surface_mesh, label)
+    members, low, high = bodies.members, bodies.low_m, bodies.high_m
     near_m = NEAR_GAP_VOXELS * grid.max_spacing_m
     reach_m = grid.max_spacing_m * (1.0 + _ROUNDING)
-    trees: dict[int, TriangleBvh] = {}
-
-    def tree(body: int) -> TriangleBvh:
-        if body not in trees:
-            trees[body] = TriangleBvh(surface_mesh.vertices_m, surface_mesh.faces[members[body]])
-        return trees[body]
-
-    shift_m = sample_shift_m(triangles_m, np.asarray(grid.spacing_m))
+    shift_m = sample_shift_m(surface_mesh.triangles_m, np.asarray(grid.spacing_m))
     first_point_m = _first_center_m(grid) + shift_m
     whole: TriangleBvh | None = None
     found = []
@@ -258,8 +321,8 @@ def near_bodies(
         meets = np.all((low[a] <= high + near_m) & (low <= high[a] + near_m), axis=1)
         for b in (a + 1 + np.flatnonzero(meets[a + 1 :])).tolist():
             pair = (a, b)
-            two = tree(a), tree(b)
-            box = np.maximum(low[a], low[b]) - near_m, np.minimum(high[a], high[b]) + near_m
+            two = bodies.tree(a), bodies.tree(b)
+            box = bodies.box_m(a, b, near_m)
             gap_m = _gap_m(surface_mesh, members[a], members[b], *two, box, threads, near_m)
             if not gap_m < near_m:
                 continue
@@ -283,6 +346,57 @@ def near_bodies(
     return tuple(
         replace(near, joined_through_others=near.bodies in through_others) for near in found
     )
+
+
+def nearest_bodies(
+    surface_mesh: SurfaceMesh,
+    grid: VoxelGrid,
+    body_of_face: NDArray[np.int64],
+    wanted: Iterable[tuple[Collection[int], Collection[int]]],
+) -> tuple[NearBodies, ...]:
+    """For each of these two sets of bodies, the pair with the narrowest gap, one body of each set.
+
+    The gap can have any width. The grid must join no body of the one set to one of the other:
+    every pair is given as kept apart.
+
+    Args:
+        surface_mesh: The watertight surface mesh the grid was generated from.
+        grid: The voxel grid.
+        body_of_face: As for :func:`near_bodies`.
+        wanted: The sets, by the labels of their bodies: none empty, and no body in both of two.
+    """
+    bodies = _Bodies.of(surface_mesh, body_of_face)
+    found = []
+    for first, second in wanted:
+        a, b = (part.ravel() for part in np.meshgrid(sorted(first), sorted(second), indexing="ij"))
+        # Two bodies are at least as far apart as their boxes.
+        between_m = np.maximum(
+            bodies.low_m[a] - bodies.high_m[b], bodies.low_m[b] - bodies.high_m[a]
+        )
+        least_m = np.linalg.norm(np.maximum(between_m, 0.0), axis=1)
+        gap_m, nearest = math.inf, (0, 0)
+        for row in np.argsort(least_m, kind="stable").tolist():
+            if least_m[row] >= gap_m:
+                break
+            one, other = int(a[row]), int(b[row])
+            measured_m = _gap_m(
+                surface_mesh,
+                bodies.members[one],
+                bodies.members[other],
+                bodies.tree(one),
+                bodies.tree(other),
+                bodies.box_m(one, other, gap_m),
+                1,
+                gap_m,
+            )
+            if measured_m < gap_m:
+                gap_m, nearest = measured_m, (min(one, other), max(one, other))
+        box_m = bodies.box_m(*nearest, gap_m)
+        two = bodies.tree(nearest[0]), bodies.tree(nearest[1])
+        places_m = _places_in_gap_m(grid, box_m, *two, gap_m, 1)
+        x, y, z = _most_central(places_m).tolist()
+        found.append(NearBodies(nearest, 0, (x, y, z), gap_m))
+    return tuple(found)
 
 
 def _joined_through_others(
@@ -587,23 +701,100 @@ def _state(pair: NearBodies) -> str:
     return _JOINED if pair.joined else _KEPT_APART
 
 
+def gap_spacing_exceeds_limit(
+    gap_mm: str,
+    bounds_m: NDArray[np.float64],
+    alignment: Alignment,
+    *,
+    padding_voxels: int = 1,
+    max_cells: int,
+    diagonal: bool = False,
+) -> bool:
+    """Whether a voxel spacing just below a gap needs more cells than the limit.
+
+    Such a spacing surely keeps the bodies apart (module docstring), but the generator refuses it
+    then, so no text may advise it.
+
+    Args:
+        gap_mm: The narrowest gap in millimeters, as the message of :func:`near_bodies_warning`
+            gives it, so that every text about the same message says the same.
+        bounds_m: The box of the model: its lowest and its highest corner.
+        alignment: The alignment of the grid.
+        padding_voxels: Empty layers of the grid around the model.
+        max_cells: The cell limit.
+        diagonal: Ask about the spacing that the warning advises to get a voxel diagonal just below
+            the gap, instead of voxel edges just below it.
+    """
+    spacing_m = _BELOW_GAP * mm_to_m(float(gap_mm))
+    if diagonal:
+        spacing_m = mm_to_m(float(_diagonal_spacing_mm(gap_mm)))
+    try:
+        layout = layout_voxel_grid(bounds_m, spacing_m, alignment, padding_voxels=padding_voxels)
+    except ValueError:
+        # A gap of 0, too many cells to count, or a reference plane that does not fit this spacing
+        # but may fit one a little smaller: the number of cells without the alignment decides.
+        if spacing_m <= 0.0:
+            return True
+        extents_m = np.asarray(bounds_m[1]) - np.asarray(bounds_m[0])
+        return math.prod(float(e) / spacing_m + 2 * padding_voxels for e in extents_m) > max_cells
+    return layout.cell_count > max_cells
+
+
+def narrowest_gap_mm(pairs: tuple[NearBodies, ...]) -> str:
+    """The narrowest gap of the pairs (at least one), as :func:`near_bodies_warning` writes it."""
+    return _gap_mm(min(pair.gap_m for pair in pairs))
+
+
+def only_diagonal_too_long(
+    pairs: tuple[NearBodies, ...], spacing_m: tuple[float, float, float]
+) -> bool:
+    """Whether the grid joins none of the pairs and its voxel edges are all below the narrowest gap,
+    but its voxel diagonal is not. Then only the distances can be wrong, and a spacing below the
+    gap, which the grid has already, does not change that."""
+    if not pairs or any(pair.joined for pair in pairs):
+        return False
+    gap_m = min(pair.gap_m for pair in pairs)
+    return max(spacing_m) < gap_m and _diagonal_too_long(gap_m, spacing_m)
+
+
+def _diagonal_too_long(gap_m: float, spacing_m: tuple[float, float, float]) -> bool:
+    # The measured gap can be too wide by this much, and the field looks at the true one.
+    return gap_m * (1.0 - _GAP_TOLERANCE) < math.hypot(*spacing_m)
+
+
+def _diagonal_spacing_mm(gap_mm: str) -> str:
+    """The voxel spacing whose voxel diagonal is just below a gap (above 0) that is written like
+    this, rounded down to the digits of the gap."""
+    spacing_mm = _BELOW_GAP * float(gap_mm) / math.sqrt(3.0)
+    step_mm = 10.0 ** (math.floor(math.log10(spacing_mm)) + 1 - _GAP_DIGITS)
+    return format_significant(math.floor(spacing_mm / step_mm) * step_mm, _GAP_DIGITS)
+
+
+def _gap_mm(gap_m: float) -> str:
+    return format_significant(m_to_mm(gap_m), _GAP_DIGITS)
+
+
 def near_bodies_warning(
     pairs: tuple[NearBodies, ...],
     spacing_m: tuple[float, float, float],
     *,
     finer_possible: bool = True,
+    gap_spacing_possible: bool = True,
 ) -> RuleWarning | None:
     """The one warning about all pairs, the narrowest gap first; ``None`` without a pair.
 
     With ``finer_possible=False`` the cell limit set the grid: the warning then says so instead of
-    the advice to give a finer spacing.
+    the advice to give a finer spacing. With ``gap_spacing_possible=False`` a finer grid is
+    possible, but not one with voxel edges smaller than the narrowest gap, or with a voxel diagonal
+    smaller than it where that is the advice (:func:`only_diagonal_too_long`). The caller finds this
+    out with :func:`gap_spacing_exceeds_limit`.
     """
     if not pairs:
         return None
 
     listed = sorted(pairs, key=lambda pair: (pair.gap_m, pair.bodies))[:MAX_LISTED_PAIRS]
     texts = [
-        f"{format_significant(m_to_mm(pair.gap_m), _GAP_DIGITS)} mm apart at "
+        f"{_gap_mm(pair.gap_m)} mm apart at "
         f"({', '.join(_coordinate_mm(x) for x in pair.place_m)}) mm, "
         f"{_state(pair)}"
         for pair in listed
@@ -623,22 +814,31 @@ def near_bodies_warning(
         "if bodies belong together, such as a riser and its casting, close the gap and merge them "
         "in CAD"
     ]
-    diagonal_m = math.hypot(*spacing_m)
-    # The measured gap can be too wide by this much, and the field looks at the true one.
-    distances_affected = listed[0].gap_m * (1.0 - _GAP_TOLERANCE) < diagonal_m
+    diagonal_mm = format_significant(m_to_mm(math.hypot(*spacing_m)), _DIAGONAL_DIGITS)
+    distances_affected = _diagonal_too_long(listed[0].gap_m, spacing_m)
+    only_diagonal = only_diagonal_too_long(pairs, spacing_m)
     if distances_affected:
         follows.append(
             "where two bodies face each other across less than one voxel diagonal "
-            f"({format_significant(m_to_mm(diagonal_m), _DIAGONAL_DIGITS)} mm), the distances in "
+            f"({diagonal_mm} mm), the distances in "
             "the whole casting can be too large by up to about that, and by more next to the gap"
         )
     if joined or distances_affected:
-        advice.append(
-            "if the gaps are meant, voxel edges smaller than the narrowest one keep the bodies "
-            f"apart (now up to {format_significant(m_to_mm(max(spacing_m)))} mm)"
-            if finer_possible
-            else FINER_NOT_POSSIBLE
-        )
+        if not finer_possible:
+            advice.append(FINER_NOT_POSSIBLE)
+        elif not gap_spacing_possible:
+            advice.append(GAP_DIAGONAL_NOT_POSSIBLE if only_diagonal else GAP_SPACING_NOT_POSSIBLE)
+        elif only_diagonal:
+            advice.append(
+                "if the gaps are meant, a voxel spacing of at most "
+                f"{_diagonal_spacing_mm(_gap_mm(listed[0].gap_m))} mm makes the voxel diagonal "
+                "smaller than the narrowest one, which removes this error of the distances"
+            )
+        else:
+            advice.append(
+                "if the gaps are meant, voxel edges smaller than the narrowest one keep the bodies "
+                f"apart (now up to {format_significant(m_to_mm(max(spacing_m)))} mm)"
+            )
     pairs_text = "1 pair" if len(pairs) == 1 else f"{len(pairs)} pairs"
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,

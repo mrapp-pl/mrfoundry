@@ -2,11 +2,12 @@
 
 :func:`zone_rows` turns the :class:`~mrfoundry.workflow.FeedingZone` entries of a
 :class:`~mrfoundry.workflow.FeedingZoneAnalysis` into rows of text, and :func:`neck_rows`
-does the same for its necks (:class:`~mrfoundry.analysis.hot_spots.ZoneConnection`). The
+does the same for its necks (:class:`~mrfoundry.analysis.hot_spots.ZoneConnection`).
+:func:`neck_comparison_rows` has the necks of a convergence check on both grids. The
 module has no Qt, no ``tr()`` and no state: the column headers and every sentence around
 the numbers are translated by the panel that shows the table. :func:`without_old_volume_check` and
 :func:`without_repeated_wall` pick the stored warnings that the panel and the ``mrf hot-spots``
-command list with a result.
+command list with a result, :func:`convergence_warnings` those of a convergence check.
 
 Units (rule 1): the result is in SI; the lengths (position, inscribed radius, prominence,
 modulus, neck radius) are shown in millimeters, the volume in cubic centimeters and the
@@ -40,7 +41,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
@@ -63,19 +64,39 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.narrow_places import (
+    NARROW_PLACE_QUANTITY,
+    PLACE_RESOLVED,
+    narrow_place_warning_on,
+)
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
+    VOXELS_ACROSS_WALL_QUANTITY,
+    hidden_section_warning_on,
+)
 from mrfoundry.project import AnalysisWarning, ModulusRecord
 from mrfoundry.workflow import FeedingZone
+
+if TYPE_CHECKING:
+    from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
+    from mrfoundry.core.validity import RuleWarning
 
 __all__ = [
     "MISSING",
     "MISSING_ASCII",
     "POSITION_SEPARATOR",
+    "NeckComparisonRow",
     "NeckRow",
     "ZoneRow",
+    "convergence_warnings",
+    "grids_joining_bodies",
     "length_mm_text",
+    "neck_comparison_rows",
     "neck_rows",
     "position_mm_texts",
+    "warning_count_at_h",
     "without_old_volume_check",
     "without_repeated_wall",
     "zone_row",
@@ -175,6 +196,46 @@ class NeckRow:
     def cells(self) -> tuple[str, ...]:
         """The cells in column order: zone A, zone B, neck radius."""
         return (self.zone_a, self.zone_b, self.neck_radius_mm)
+
+
+@dataclass(frozen=True)
+class NeckComparisonRow:
+    """One pair of zones of the convergence check with its neck on both grids, as display texts.
+
+    The numbers are those of the ``neck match:`` line of ``mrf hot-spots``.
+
+    Attributes:
+        coarse_zones: Labels of the two zones at h, ``"1-2"``.
+        fine_zones: Labels of the zones matched to them at h/2, in the same order.
+        coarse_radius_mm: Neck radius at h in millimeters, :data:`MISSING` when the zones do not
+            touch there.
+        fine_radius_mm: The same at h/2.
+        change_mm: Change of the widest way between the zones from h to h/2 in millimeters. This
+            is the change of the neck radius unless ``way_mm`` is given.
+        limit_mm: The largest change that the two grids explain, :data:`MISSING` when it is not
+            known and for a pair that only one grid joins, which differs whatever the change.
+        way_mm: Radius of the widest way between the zones at h and at h/2 when it is not that of
+            the neck on both grids, else ``None``. Not a cell of the table.
+    """
+
+    coarse_zones: str
+    fine_zones: str
+    coarse_radius_mm: str
+    fine_radius_mm: str
+    change_mm: str
+    limit_mm: str
+    way_mm: tuple[str, str] | None = None
+
+    def cells(self) -> tuple[str, ...]:
+        """The cells in column order: zones at h and h/2, radius at h and h/2, change, limit."""
+        return (
+            self.coarse_zones,
+            self.fine_zones,
+            self.coarse_radius_mm,
+            self.fine_radius_mm,
+            self.change_mm,
+            self.limit_mm,
+        )
 
 
 def _number(
@@ -304,6 +365,31 @@ def neck_rows(
     )
 
 
+def neck_comparison_rows(
+    necks: Iterable[NeckComparison], decimal_point: str = C_DECIMAL_POINT, missing: str = MISSING
+) -> tuple[NeckComparisonRow, ...]:
+    """One row per compared neck, in the order given (that of the check)."""
+
+    def text(length_m: float | None) -> str:
+        return length_mm_text(length_m, decimal_point, missing)
+
+    def row(neck: NeckComparison) -> NeckComparisonRow:
+        ways_m = (neck.coarse_way_m, neck.fine_way_m)
+        # A grid that does not join the zones has neither a neck nor a way between them.
+        through_others = ways_m != (neck.coarse_radius_m or 0.0, neck.fine_radius_m or 0.0)
+        return NeckComparisonRow(
+            coarse_zones="{}-{}".format(*neck.coarse_zones),
+            fine_zones="{}-{}".format(*neck.fine_zones),
+            coarse_radius_mm=text(neck.coarse_radius_m),
+            fine_radius_mm=text(neck.fine_radius_m),
+            change_mm=text(neck.way_change_m),
+            limit_mm=text(neck.limit_m if min(ways_m) > 0.0 else None),
+            way_mm=(text(ways_m[0]), text(ways_m[1])) if through_others else None,
+        )
+
+    return tuple(row(neck) for neck in necks)
+
+
 def _wall_count_key(warning: AnalysisWarning) -> tuple[str | None, float | None]:
     """The count of a thinnest-wall warning as it is shown, and the count it requires."""
     if warning.value is None:
@@ -349,3 +435,73 @@ def without_repeated_wall(
         for warning in stored
         if warning.quantity != VOXELS_ACROSS_WALL_QUANTITY or _wall_count_key(warning) not in walls
     ]
+
+
+def grids_joining_bodies(result: HotSpotConvergence) -> tuple[str, ...]:
+    """The grids of the check (``h``, ``h/2``) that join separate bodies of the model.
+
+    Their hot spots are those of the joined shape, and a finer grid can join bodies that a coarser
+    one keeps apart (issue #2950). The warning about near bodies of each grid says which it joins.
+    """
+    return tuple(
+        grid
+        for grid, warnings in zip(("h", "h/2"), result.grid_warnings, strict=True)
+        if any(
+            warning.quantity == NEAR_BODIES_QUANTITY
+            and (read := read_near_bodies_message(warning.message)) is not None
+            and read.joined > 0
+            for warning in warnings
+        )
+    )
+
+
+_RESOLVED_ENDINGS: Final = {
+    HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED,
+    NARROW_PLACE_QUANTITY: PLACE_RESOLVED,
+}
+"""The warnings that the thinnest-wall estimate is too large, and how each ends when the grid has
+enough voxels there. Then only the estimate is concerned and nothing has to be done."""
+
+
+def _asks_for_nothing(warning: RuleWarning) -> bool:
+    ending = _RESOLVED_ENDINGS.get(warning.quantity)
+    return ending is not None and warning.message.endswith(ending)
+
+
+def _resolved_on(warning: RuleWarning, spacing_m: float) -> bool:
+    """Whether a grid with this voxel edge has enough voxels at the section or place too."""
+    on_grid = (
+        hidden_section_warning_on
+        if warning.quantity == HIDDEN_SECTION_QUANTITY
+        else narrow_place_warning_on
+    )
+    return _asks_for_nothing(on_grid(warning, spacing_m))
+
+
+def convergence_warnings(result: HotSpotConvergence) -> tuple[RuleWarning, ...]:
+    """The warnings of the check to list: ``result.warnings`` without the repeated ones at h/2.
+
+    A warning that only the thinnest-wall estimate is concerned is left out for h/2 when the grid
+    at h has one of the same quantity that says so too, and enough voxels at the place named for
+    h/2 (issue #3248). One grid can name two narrow places, and h can resolve only one of them.
+    """
+    coarse, fine = result.grid_warnings
+    named_at_h = {warning.quantity for warning in coarse if _asks_for_nothing(warning)}
+    spacing_m = result.study.coarse.field.grid.max_spacing_m
+    repeated = {
+        id(warning)
+        for warning in fine
+        if warning.quantity in named_at_h
+        and _asks_for_nothing(warning)
+        and _resolved_on(warning, spacing_m)
+    }
+    return tuple(warning for warning in result.warnings if id(warning) not in repeated)
+
+
+def warning_count_at_h(result: HotSpotConvergence) -> int:
+    """How many warnings of the grid at h to name next to an agreement of the two grids.
+
+    One that only the thinnest-wall estimate is concerned is no doubt about that grid, so it does
+    not count (issue #3248).
+    """
+    return sum(not _asks_for_nothing(warning) for warning in result.grid_warnings[0])
