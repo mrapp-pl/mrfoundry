@@ -206,8 +206,9 @@ For the ideal solids `k` is exact: 1 for an infinite plate, 2 for an infinite cy
 for a sphere. A real zone is none of these, so read `k` as a rough hint of how compact the
 zone is, and only to compare zones with each other. Do not use it to classify a zone as a
 plate, a bar or a block: a finite cylinder has a larger `k` than an infinite one because its
-end faces add cooling area, and a cube has `k = 3` like a sphere. No threshold is applied to
-`k` anywhere in the code, and none is offered here.
+end faces add cooling area, and a cube has `k = 3` like a sphere. The program does not classify by
+`k` either. Its one comparison is a warning when a zone in contact with others has a modulus larger
+than the radius, so `k` below 1 (see [Warnings](#warnings)).
 
 `k` also carries the errors of the voxel grid. The inscribed radius `r` is the distance to the
 surface at a voxel center, so it is never above the true radius and at most half a voxel diagonal
@@ -372,7 +373,12 @@ and modulus depend on the choice too, although only the zone that got the metal 
 calculate the modulus of the thick part by hand. No warning is no proof that the zones are shared
 out evenly: equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
 
-**Many zones with the same warning.** When more than four zones have one of the last two warnings,
+**The modulus is larger than the radius of the largest sphere.** Where a zone joins other zones or
+bodies it has no cooling surface, so its modulus, and a riser sized from it, can get very large; when
+the modulus is above the radius by more than the error of the grid, the zone warns and asks you to
+compare it with the zones around it.
+
+**Many zones with the same warning.** When more than four zones have one of the last three warnings,
 or the one about surface in gaps between bodies that are no wider than the error of the facets, the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
 7, 8 and 375 more)") and the largest value in the text. Nothing is lost: every zone still counts its warning
 in the last column of the zone table, and the text for that zone appears when you point at the

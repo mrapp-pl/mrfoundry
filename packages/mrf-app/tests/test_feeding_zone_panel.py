@@ -2422,6 +2422,31 @@ def test_many_zones_with_a_thick_part_share_one_line_and_keep_their_text(
         assert "<" not in spoken
 
 
+def test_many_zones_above_their_radius_share_one_line_and_keep_their_text(
+    window: MainWindow,
+) -> None:
+    """Five crosses of issue #3186 above each other: only their middles warn."""
+    boxes: list[Any] = []
+    for low in (0.15 * n for n in range(5)):
+        for x, y, half_x, half_y in (
+            (0.0, 0.0, 0.010, 0.049),
+            (0.0, 0.0, 0.049, 0.010),
+            (0.033, 0.0, 0.016, 0.016),
+            (-0.033, 0.0, 0.016, 0.016),
+            (0.0, 0.033, 0.016, 0.016),
+            (0.0, -0.033, 0.016, 0.016),
+        ):
+            boxes.append(((x - half_x, y - half_y, low), (x + half_x, y + half_y, low + 0.12)))
+    panel = _zones_of(window, tuple(boxes), 2.0)
+    lines = [i for i in _warning_items(panel.warnings_label.text()) if "largest sphere" in i]
+    (line,) = lines
+    assert re.match(r"Several zones \((\d+, ){4}\d+\): The moduli of many feeding zones are", line)
+    last = panel.zone_table.columnCount() - 1
+    items = [panel.zone_table.item(row, last) for row in range(panel.zone_table.rowCount())]
+    tips = [item.toolTip() for item in items if item is not None]
+    assert sum("The modulus of a feeding zone, " in tip for tip in tips) == 5
+
+
 def _own_warning(quantity: str, value: float) -> Any:
     from mrfoundry.core.validity import RuleWarning, WarningCode
 
