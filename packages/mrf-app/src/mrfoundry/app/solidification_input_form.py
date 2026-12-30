@@ -645,6 +645,7 @@ class SolidificationInputForm(QWidget):
         if self.up.choice == _OTHER and all(entry.value == 0.0 for entry in self.up_vector):
             yield self.up_vector[0], self.tr("A run refuses a direction of length 0.")
         yield from self._open_top_notes()
+        yield from self._closed_top_notes()
         yield from self._body_notes()
         for row in self.bodies.rows:
             if row.name.value == CASTING_BODY_NAME:
@@ -767,6 +768,36 @@ class SolidificationInputForm(QWidget):
         for entry in (self.mold_above, self.open_metal.kind, self.sides[Side.OUTSIDE].kind):
             if not entry.is_blank:
                 yield entry, self.tr("A run refuses this value, because nothing has an open top.")
+
+    def _closed_top_notes(self) -> Iterator[tuple[_Entry, str]]:
+        """Where a run refuses a plane of symmetry, because it would close an open top."""
+        height = self.mold_above.value
+        if height is None or height < 0.0 or not self._has_open_top():
+            return
+        upper = self._upper_side()
+        for side in _BOX_SIDES if upper is None else (upper,):
+            kind = self.sides[side].kind
+            if kind.choice != SYMMETRY_PLANE:
+                continue
+            if upper is None:
+                yield (
+                    kind,
+                    self.tr(
+                        "If the open top points to this side, a run refuses a plane of symmetry "
+                        "here, because it would close the open top. Choose the condition of the "
+                        "upper surface of the mold then, for example heat transfer to the "
+                        "environment."
+                    ),
+                )
+            else:
+                yield (
+                    kind,
+                    self.tr(
+                        "A run refuses a plane of symmetry here, because the open top points to "
+                        "this side and the plane would close it. Choose the condition of the upper "
+                        "surface of the mold, for example heat transfer to the environment."
+                    ),
+                )
 
     def _body_notes(self) -> Iterator[tuple[_Entry, str]]:
         for row in self.bodies.rows:

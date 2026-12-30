@@ -7,7 +7,9 @@ many digits, and source keys that name no real source.
 from __future__ import annotations
 
 import dataclasses
+import importlib
 import os
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -38,8 +40,15 @@ from mrfoundry.app.solidification_input_file import (
 from mrfoundry.app.solidification_input_form import SolidificationInputForm, empty_content
 from mrfoundry.app.solidification_input_panel import SolidificationInputPanel
 from mrfoundry.core.constants import TODO_SOURCE
+from mrfoundry.core.profile import ProfileResolver, load_profile
+from mrfoundry.geometry import t0
 from mrfoundry.solid import Convection, Side
-from mrfoundry.workflow import BodyRole, SourcedValue
+from mrfoundry.workflow import BodyRole, SourcedValue, prepare_solidification
+
+_TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
+if _TESTS_DIRECTORY not in sys.path:
+    sys.path.append(_TESTS_DIRECTORY)
+fake = importlib.import_module("fictitious_solidification")
 
 pytestmark = pytest.mark.gui
 
@@ -1248,6 +1257,139 @@ def test_a_thickness_of_0_that_a_run_refuses_is_noted(shown: _Window, language: 
     top.edit.setText("20")
     assert top.note == ""
     assert form.problems() == {}
+
+
+_CLOSED = {
+    "en": "A run refuses a plane of symmetry here, because the open top points to this side",
+    "pl": "Symulacja nie przyjmie tu płaszczyzny symetrii, ponieważ otwarta górna powierzchnia",
+}
+_PERHAPS_CLOSED = {
+    "en": "If the open top points to this side, a run refuses a plane of symmetry here",
+    "pl": "Jeśli otwarta górna powierzchnia jest zwrócona w tę stronę, symulacja nie przyjmie tu",
+}
+_UPPER_CONDITION = {
+    "en": "Choose the condition of the upper surface of the mold",
+    "pl": "warunek górnej powierzchni formy, na przykład wymianę ciepła z otoczeniem",
+}
+
+
+@pytest.fixture(scope="module")
+def resolver(tmp_path_factory: pytest.TempPathFactory) -> ProfileResolver:
+    folder = tmp_path_factory.mktemp("profile") / "profile"
+    public = Path(__file__).resolve().parents[3] / "data" / "materials"
+    return ProfileResolver(load_profile(fake.write_profile(folder), public_materials_dir=public))
+
+
+def _run_refuses_the_plane(
+    content: SolidificationInputFile,
+    resolver: ProfileResolver,
+    project_up: tuple[float, float, float] | None = None,
+) -> bool:
+    """Whether the run refuses the plane of symmetry; it must accept everything else."""
+    inputs = dataclasses.replace(content.to_inputs(()), up=content.up or project_up)
+    try:
+        prepare_solidification(t0.cube(0.04).mesh, inputs, resolver=resolver)
+    except ValueError as error:
+        if "would close the open top" not in str(error):
+            raise
+        return True
+    return False
+
+
+def _enter_an_open_casting(panel: SolidificationInputPanel, tmp_path: Path) -> None:
+    _comment, text = fake.INPUTS.split("\n", 1)  # a save would ask about losing it
+    text = text.replace("spacing_m = 0.005", "spacing_m = 0.01")
+    panel.open_file(_write(tmp_path / "in.toml", f'{text}alloy_id = "{fake.ALLOY}"\n'))
+    panel.form.open_casting_top.box.setChecked(True)
+    panel.form.open_metal.kind.set_choice("adiabatic")
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize(
+    ("up", "plane", "height", "refused"),
+    [
+        ("+z", "z_max", "10", True),
+        ("+z", "z_max", "0", True),
+        ("-x", "x_min", "10", True),
+        ("+z", "z_max", "", False),
+        ("+z", "z_min", "10", False),
+        ("+z", "x_max", "10", False),
+        ("+z", None, "10", False),
+    ],
+)
+def test_a_plane_of_symmetry_that_closes_an_open_top_is_noted_as_a_run_refuses_it(
+    shown: _Window,
+    tmp_path: Path,
+    resolver: ProfileResolver,
+    language: str,
+    up: str,
+    plane: str | None,
+    height: str,
+    refused: bool,
+) -> None:
+    shown.set_language(language)
+    form = shown.panel.form
+    _enter_an_open_casting(shown.panel, tmp_path)
+    form.up.set_choice(up)
+    form.mold_above.edit.setText(height)
+    if plane is not None:
+        form.sides[Side(plane)].kind.set_choice("symmetry_plane")
+
+    noted = {side: entry.kind.note for side, entry in form.sides.items() if entry.kind.note}
+    assert list(noted) == ([plane] if refused else [])
+    for note in noted.values():
+        assert note.startswith(_CLOSED[language])
+        assert _UPPER_CONDITION[language] in note
+    # Only a note: the inputs can be saved, and the run gets exactly what was saved.
+    assert form.problems() == {}
+    assert shown.panel.save()
+    saved = read_solidification_input_file(tmp_path / "in.toml")
+    assert _run_refuses_the_plane(saved, resolver) is refused
+
+    if refused:
+        assert plane is not None
+        form.sides[Side(plane)].kind.set_choice("adiabatic")
+        assert form.sides[Side(plane)].kind.note == ""
+        assert not _run_refuses_the_plane(form.content(tmp_path / "in.toml"), resolver)
+        form.sides[Side(plane)].kind.set_choice("symmetry_plane")
+        assert form.sides[Side(plane)].kind.note != ""
+        form.mold_above.edit.setText("-1")  # refused itself
+        assert form.sides[Side(plane)].kind.note == ""
+
+
+def test_a_plane_of_symmetry_without_an_open_top_is_not_noted(
+    form: SolidificationInputForm,
+) -> None:
+    kind = form.sides[Side.Z_MAX].kind
+    form.up.set_choice("+z")
+    form.mold_above.edit.setText("10")
+    kind.set_choice("symmetry_plane")
+    assert kind.note == ""
+    form.bodies.add_button.click()
+    form.bodies.rows[0].open_top.box.setChecked(True)
+    assert kind.note.startswith(_CLOSED["en"])
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_note_about_a_plane_of_symmetry_is_conditional_when_the_project_says_what_is_up(
+    shown: _Window, tmp_path: Path, resolver: ProfileResolver, language: str
+) -> None:
+    shown.set_language(language)
+    form = shown.panel.form
+    _enter_an_open_casting(shown.panel, tmp_path)
+    form.sides[Side.Z_MAX].kind.set_choice("symmetry_plane")
+    assert form.sides[Side.Z_MAX].kind.note == ""
+    form.mold_above.edit.setText("10")
+
+    noted = {side: entry.kind.note for side, entry in form.sides.items() if entry.kind.note}
+    assert list(noted) == [Side.Z_MAX]
+    assert noted[Side.Z_MAX].startswith(_PERHAPS_CLOSED[language])
+    assert _UPPER_CONDITION[language] in noted[Side.Z_MAX]
+    # The same inputs are refused in one project and accepted in another.
+    content = form.content(tmp_path / "in.toml")
+    assert content.up is None
+    assert _run_refuses_the_plane(content, resolver, (0.0, 0.0, 1.0))
+    assert not _run_refuses_the_plane(content, resolver, (1.0, 0.0, 0.0))
 
 
 def test_a_hidden_thickness_and_the_name_of_the_casting_are_noted(
