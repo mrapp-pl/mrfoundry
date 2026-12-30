@@ -431,6 +431,71 @@ def test_another_file_in_the_form_ends_the_placing(
     assert row.point_m == _FILE_POINT_M
 
 
+def _plate(bench: Any) -> Path:
+    """The project of another casting, 10 mm thick."""
+    model, project = bench.folder / "plate.stl", bench.folder / "plate.mrcast"
+    trimesh.creation.box(bounds=((0, 0, 0), (40, 40, 10))).export(model)
+    assert cli.main(["import", str(model), "-o", str(project), "--unit", "mm"]) == cli.EXIT_OK
+    return Path(project)
+
+
+def test_unsaved_inputs_taken_to_another_casting_lose_their_clicked_places(
+    qapp: QApplication,
+    window: MainWindow,
+    view: View3D,
+    panel: SolidificationInputPanel,
+    bench: Any,
+) -> None:
+    (row,) = panel.form.thermocouples.rows
+    row.place_button.click()
+    _click(view, _TOP)
+    row.depth_below.edit.setText("5")
+    before = _point(row)
+    _open_project(qapp, window, _plate(bench))
+    assert not row.place_button.isEnabled()
+
+    _open_form(window, bench.inputs)  # brings the unsaved inputs to the front
+
+    assert row.place_button.isEnabled()
+    assert row.place is None
+    assert row.depth_below.is_blank
+    row.depth_below.edit.setText("15")
+    np.testing.assert_array_equal(_point(row), before)
+
+
+def test_a_file_opened_with_the_button_of_the_form_is_for_the_shown_casting(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    bench.write(helpers.INPUTS + _WITH_THERMOCOUPLE)
+    panel = _open_form(window, bench.inputs)
+    _open_project(qapp, window, _plate(bench))
+    assert not panel.form.thermocouples.rows[0].place_button.isEnabled()
+
+    assert panel.open_file(bench.inputs)
+
+    assert panel.form.thermocouples.rows[0].place_button.isEnabled()
+    assert panel.form.placing_note.isHidden()
+
+
+def test_the_depth_is_no_input_and_goes_when_the_file_opens_again(
+    view: View3D, panel: SolidificationInputPanel, bench: Any
+) -> None:
+    (row,) = panel.form.thermocouples.rows
+    row.place_button.click()
+    _click(view, _TOP)
+    row.depth_below.edit.setText("5")
+    saved = bench.folder / "saved.toml"
+    assert panel.save_file(saved)
+
+    assert panel.open_file(saved)
+
+    (row,) = panel.form.thermocouples.rows
+    assert row.place is None
+    assert row.depth_below.is_blank
+    row.depth_below.edit.setText("3")
+    assert not panel.is_modified
+
+
 def test_another_casting_in_the_main_window_has_no_markers_and_no_placing(
     qapp: QApplication, window: MainWindow, bench: Any
 ) -> None:
@@ -439,12 +504,7 @@ def test_another_casting_in_the_main_window_has_no_markers_and_no_placing(
     (row,) = panel.form.thermocouples.rows
     row.place_button.click()
     assert _is_placing(window)
-    plate = bench.folder / "plate.stl"
-    trimesh.creation.box(bounds=((0, 0, 0), (40, 40, 10))).export(plate)
-    other = bench.folder / "plate.mrcast"
-    assert cli.main(["import", str(plate), "-o", str(other), "--unit", "mm"]) == cli.EXIT_OK
-
-    _open_project(qapp, window, other)
+    _open_project(qapp, window, _plate(bench))
 
     assert window._solidification.picker is None
     assert not row.place_button.isEnabled()
@@ -529,6 +589,7 @@ def test_the_marker_of_a_point_in_the_metal_is_seen_through_the_casting(
     window: MainWindow, view: View3D, form: SolidificationInputForm
 ) -> None:
     import pyvista as pv
+    from vtkmodules.vtkCommonCore import reference
 
     (row,) = form.thermocouples.rows
     row.place_button.click()
@@ -539,8 +600,13 @@ def test_the_marker_of_a_point_in_the_metal_is_seen_through_the_casting(
     plotter = pv.Plotter(off_screen=True, window_size=[200, 200])
     try:
         plotter.add_mesh(pv.Box(bounds=(0.0, _EDGE_M) * 3), color="blue", lighting=False)
+        # With an OpenGL context the mapper belongs to the view, so its settings are copied.
         shown = plotter.add_mesh(marker.mapper.dataset.copy(), color="red", lighting=False)
-        shown.SetMapper(marker.mapper)
+        factor: Any = reference(0.0)
+        units: Any = reference(0.0)
+        marker.mapper.GetRelativeCoincidentTopologyPolygonOffsetParameters(factor, units)
+        shown.mapper.SetResolveCoincidentTopology(marker.mapper.GetResolveCoincidentTopology())
+        shown.mapper.SetRelativeCoincidentTopologyPolygonOffsetParameters(factor.get(), units.get())
         shown.SetPosition(*marker.GetPosition())
         plotter.show(auto_close=False)
         image = plotter.screenshot(None, return_img=True)

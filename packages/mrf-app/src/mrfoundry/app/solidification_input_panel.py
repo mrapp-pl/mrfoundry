@@ -118,6 +118,8 @@ class SolidificationInputPanel(QWidget):
     """The inputs were saved to the file with this :class:`~pathlib.Path`."""
     unsaved_changed = Signal()
     """:attr:`is_modified` or :attr:`path` is another one than before."""
+    opened = Signal()
+    """The inputs of a file were opened."""
     closed = Signal()
     """The panel closes, after the question about unsaved changes."""
 
@@ -337,6 +339,7 @@ class SolidificationInputPanel(QWidget):
         self._path = path
         self._file_state = file_state
         self._show(content)
+        self.opened.emit()
         return True
 
     def follow_file(self) -> None:

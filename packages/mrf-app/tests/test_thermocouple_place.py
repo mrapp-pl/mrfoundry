@@ -131,3 +131,41 @@ def test_a_tilted_place_measures_across_the_wall() -> None:
 
     assert found.thickness_m == pytest.approx(0.06, abs=1e-9)
     assert found.tolerance_m == contact_tolerance_m(mesh.vertices_m)
+
+
+def _with_inverted(box: Box) -> SurfaceMesh:
+    both = _bodies(_BLOCK, box)
+    first = len(both.faces) - len(t0.boxes_union_mesh((box,)).faces)
+    faces = np.array(both.faces)
+    faces[first:] = faces[first:, ::-1]
+    return SurfaceMesh.from_arrays(both.vertices_m, faces, merge_vertices=False)
+
+
+@pytest.mark.parametrize(
+    ("box", "thickness_m"),
+    [
+        pytest.param(((0.0, 0.0, -0.05), (0.1, 0.08, 0.01)), 0.11, id="an inverted body"),
+        pytest.param(((0.01, 0.01, 0.01), (0.09, 0.07, 0.04)), 0.02, id="a void"),
+    ],
+)
+def test_the_metal_is_where_the_analysis_has_it(box: Box, thickness_m: float) -> None:
+    found = surface_place(_with_inverted(box), (0.04, 0.03, 0.06), _UP)
+    assert found.thickness_m == pytest.approx(thickness_m, abs=1e-9)
+
+
+@pytest.mark.parametrize(("gap", "thickness_m"), [(0.5, 0.08), (2.0, 0.06)])
+def test_only_a_gap_below_the_contact_tolerance_is_closed(gap: float, thickness_m: float) -> None:
+    tolerance_m = contact_tolerance_m(_bodies(_BLOCK, ((0, 0, -0.02), (0.1, 0.08, 0))).vertices_m)
+    top_m = -gap * tolerance_m
+    mesh = _bodies(_BLOCK, ((0.0, 0.0, -0.02), (0.1, 0.08, top_m)))
+    found = surface_place(mesh, (0.04, 0.03, 0.06), _UP)
+    assert found.thickness_m == pytest.approx(thickness_m, abs=1e-9)
+
+
+def test_a_place_that_rounding_put_off_the_surface_is_still_on_it() -> None:
+    mesh = _bodies(_BLOCK)
+    off_m = 0.5 * contact_tolerance_m(mesh.vertices_m)
+    found = surface_place(mesh, (0.04, 0.03, 0.06 + off_m), _UP)
+    assert found.inward == pytest.approx((0.0, 0.0, -1.0))
+    assert found.thickness_m == pytest.approx(0.06 + off_m, abs=1e-9)
+    assert not found.holds(0.06)

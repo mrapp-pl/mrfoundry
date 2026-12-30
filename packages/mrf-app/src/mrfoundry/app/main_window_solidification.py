@@ -379,9 +379,13 @@ def _on_form_opened(window: MainWindow, form: SolidificationInputPanel) -> None:
         windows.form = form
         form.form.placing_requested.connect(lambda row: place_thermocouple(window, row))
         form.form.thermocouples_changed.connect(lambda: _update_placing(window))
+        form.opened.connect(lambda: _on_form_opened(window, form))
         form.closed.connect(lambda: _on_form_closed(window))
     windows.form_is_open = True
-    windows.form_model = _shown_model(window)
+    model = _shown_model(window)
+    if model != windows.form_model:  # inputs with unsaved changes stay in the form
+        form.form.forget_places()
+    windows.form_model = model
     _update_placing(window)
 
 

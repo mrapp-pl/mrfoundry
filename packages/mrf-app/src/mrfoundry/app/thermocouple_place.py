@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.geometry.shells import find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_tolerance_m
 
 __all__ = ["SurfacePlace", "surface_place"]
@@ -75,29 +76,35 @@ def _metal_below_m(
 ) -> float:
     """How far the metal reaches from ``point_m`` along the unit vector ``direction``.
 
-    The bodies that the ray is in are counted: each surface that it leaves through ends one, and
-    each that it enters through begins one. So the metal goes on through overlapping bodies, and
-    through a gap below ``tolerance_m`` between two that touch.
+    The metal is where the analysis has it, whichever way a body is oriented: where the material
+    count of :mod:`mrfoundry.geometry.shells` is positive. It goes on through a gap below
+    ``tolerance_m`` between two bodies that touch.
     """
-    distances_m, leaves = _crossings(mesh, point_m, direction)
+    distances_m, steps = _crossings(mesh, point_m, direction)
     beyond = distances_m > tolerance_m  # not the surface at the point itself
-    distances_m, leaves = distances_m[beyond], leaves[beyond]
+    distances_m, steps = distances_m[beyond], steps[beyond]
     order = np.argsort(distances_m, kind="stable")
-    distances_m = distances_m[order]
-    steps = np.where(leaves[order], -1, 1)
-    # Far away the ray is in no body, so it starts in as many as it leaves more than it enters.
-    bodies = -int(steps.sum()) + np.cumsum(steps)
-    if len(steps) == 0 or bodies[0] == steps[0]:
+    # Far away the count is 0, so it begins with what the crossings take away from it.
+    count = -int(steps.sum())
+    if count <= 0:
         return 0.0
-    gaps_m = np.diff(distances_m, append=np.inf)
-    ends = np.flatnonzero((bodies == 0) & (gaps_m > tolerance_m))
-    return float(distances_m[ends[0]])
+    end_m: float | None = None
+    for distance_m, step in zip(distances_m[order], steps[order], strict=True):
+        if end_m is not None and distance_m - end_m > tolerance_m:
+            break
+        count += int(step)
+        if count > 0:
+            end_m = None
+        elif end_m is None:
+            end_m = float(distance_m)
+    assert end_m is not None  # the count ends at 0
+    return end_m
 
 
 def _crossings(
     mesh: SurfaceMesh, point_m: NDArray[np.float64], direction: NDArray[np.float64]
-) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
-    """Where the line through ``point_m`` crosses ``mesh``, and whether it leaves a body there.
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """Where the line through ``point_m`` crosses ``mesh``, and the change of the material count.
 
     A line through an edge or a corner that triangles share crosses exactly as many of them as a
     line right beside it. For this it counts as moved sideways by an infinitely small step.
@@ -118,6 +125,8 @@ def _crossings(
         of_corners = coordinate[corners]
         near &= (of_corners.min(axis=1) <= 0.0) & (of_corners.max(axis=1) >= 0.0)
     corners = corners[near]
+    weights = find_shells(mesh).face_weights  # None: not consistently oriented
+    weight = np.ones(len(corners), np.int64) if weights is None else weights[near].astype(np.int64)
 
     sides, areas = [], []
     for start, end in ((1, 2), (2, 0), (0, 1)):
@@ -137,4 +146,4 @@ def _crossings(
     distances_m = np.asarray(weighted)[crossed] / total[crossed]
     # A triangle is counterclockwise from outside, so from behind, where the line leaves, it is
     # clockwise. The line sees the plane of the two axes from behind as well.
-    return distances_m, turn[crossed] > 0.0
+    return distances_m, np.where(turn[crossed] > 0.0, -weight[crossed], weight[crossed])

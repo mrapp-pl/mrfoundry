@@ -356,7 +356,7 @@ coordinates of the casting, or click the place on the casting:
 3. Click the place on the casting. The coordinates in the form show it, and a marker shows it with the name of
    the thermocouple, or with its number while it has no name. Another click moves the point. A click beside the
    casting changes nothing. You can still turn the view: drag with the mouse.
-4. Press Esc, or the button again, to end the placing. The point and its marker stay. Esc in the 3D view brings the
+4. Press Esc in the 3D view, or the button again, to end the placing. The point and its marker stay. Esc brings the
    form back, with the cursor in the field for the depth.
 5. Type how far the thermocouple is below the clicked place into "Depth below the surface (mm, optional)". The point
    moves straight into the metal, at a right angle to the clicked triangle of the surface, and the coordinates follow.

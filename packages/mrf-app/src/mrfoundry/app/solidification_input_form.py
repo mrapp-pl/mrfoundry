@@ -1025,6 +1025,11 @@ class SolidificationInputForm(QWidget):
             for number, row in enumerate(self.thermocouples.rows, start=1)
         )
 
+    def forget_places(self) -> None:
+        """Let every point stand for itself: the clicked places are on another casting."""
+        for row in self.thermocouples.rows:
+            row.forget_place()
+
     def set_place(self, row: ThermocoupleRow, place: SurfacePlace) -> None:
         """Put the point of ``row`` below ``place``, which was clicked in the 3D view."""
         if row in self.thermocouples.rows and not self._is_locked:
@@ -1046,7 +1051,7 @@ class SolidificationInputForm(QWidget):
         placed = self._placed_row
         how = self.tr(
             "Click the place on the casting in the main window. A click beside the casting changes "
-            "nothing, and another click on it moves the point. Esc ends the placing."
+            "nothing, and another click on it moves the point. Esc in the 3D view ends the placing."
         )
         note = self._placing_obstacle or (how if placed is not None else "")
         if note != self.placing_note.text():

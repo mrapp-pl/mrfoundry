@@ -6048,8 +6048,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Liczy się od miejsca, które klikniesz jako następne w widoku 3D.</translation>
     </message>
     <message>
-        <source>Click the place on the casting in the main window. A click beside the casting changes nothing, and another click on it moves the point. Esc ends the placing.</source>
-        <translation>Kliknij miejsce na odlewie w oknie głównym. Kliknięcie obok odlewu niczego nie zmienia, a kolejne kliknięcie na nim przesuwa punkt. Esc kończy wskazywanie.</translation>
+        <source>Click the place on the casting in the main window. A click beside the casting changes nothing, and another click on it moves the point. Esc in the 3D view ends the placing.</source>
+        <translation>Kliknij miejsce na odlewie w oknie głównym. Kliknięcie obok odlewu niczego nie zmienia, a kolejne kliknięcie na nim przesuwa punkt. Esc w widoku 3D kończy wskazywanie.</translation>
     </message>
     <message>
         <source>Place in the 3D view</source>
