@@ -607,6 +607,7 @@ def check_convergence_controlled(name: str, threads: int = 1) -> Check:
 
 def check_timing(name: str, threads: int = 1, import_s: float | None = None) -> Check:
     """Criterion 6: the analysis time, measured; M0 sets no limit."""
+    from mrfoundry.analysis.distance_analysis import STAGE_INSCRIBED_RADIUS
     from mrfoundry.workflow import STAGE_DISTANCE_FIELD, STAGE_GRID_GENERATION, STAGE_MODULUS
 
     result = default_analysis(name, threads)
@@ -615,6 +616,7 @@ def check_timing(name: str, threads: int = 1, import_s: float | None = None) -> 
     stages = {
         "grid_generation_s": timings.get(STAGE_GRID_GENERATION, math.nan),
         "distance_field_s": timings.get(STAGE_DISTANCE_FIELD, math.nan),
+        "inscribed_radius_s": timings.get(STAGE_INSCRIBED_RADIUS, math.nan),
         "modulus_s": timings.get(STAGE_MODULUS, math.nan),
         "total_s": result.total_time_s,
     }
@@ -713,8 +715,8 @@ def format_report(checks: Sequence[Check]) -> str:
             "### Analysis time (default path, wall-clock)",
             "",
             "| T0 solid | voxels | import STL + STEP [s] | grid generation [s] "
-            "| distance field [s] | modulus [s] | analysis total [s] |",
-            "|---|---|---|---|---|---|---|",
+            "| distance field [s] | largest sphere [s] | modulus [s] | analysis total [s] |",
+            "|---|---|---|---|---|---|---|---|",
         ]
         footnote = "The first import includes loading the readers (OCCT)."
         for check in timing:
@@ -722,7 +724,8 @@ def format_report(checks: Sequence[Check]) -> str:
             imported = "-" if d["import_s"] is None else f"{d['import_s']:.3f}"
             lines.append(
                 f"| {check.case} | {d['cells']} | {imported} | {d['grid_generation_s']:.3f} "
-                f"| {d['distance_field_s']:.3f} | {d['modulus_s']:.3f} | {d['total_s']:.3f} |"
+                f"| {d['distance_field_s']:.3f} | {d['inscribed_radius_s']:.3f} "
+                f"| {d['modulus_s']:.3f} | {d['total_s']:.3f} |"
             )
         lines += ["", footnote]
 

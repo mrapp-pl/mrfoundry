@@ -99,7 +99,13 @@ def test_m0_6_analysis_time_is_measured(name: str) -> None:
     check = tool.check_timing(name)
     assert check.passed is None
     assert check.status is tool.Status.MEASURED
-    stages = ("grid_generation_s", "distance_field_s", "modulus_s", "total_s")
+    stages = (
+        "grid_generation_s",
+        "distance_field_s",
+        "inscribed_radius_s",
+        "modulus_s",
+        "total_s",
+    )
     assert all(check.details[stage] >= 0.0 for stage in stages)
     assert check.details["total_s"] == pytest.approx(
         sum(check.details[stage] for stage in stages[:-1])
