@@ -1387,6 +1387,10 @@
         <translation>Jeśli szczeliny są zamierzone, podaj rozmiar woksela mniejszy niż najwęższa z nich: siatka rozdzieli wtedy bryły.</translation>
     </message>
     <message>
+        <source>If the gap is meant, no voxel spacing within the cell limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies.</source>
+        <translation>Jeśli szczelina jest zamierzona, żaden rozmiar woksela mieszczący się w limicie liczby komórek nie daje pewności, że siatka rozdzieli bryły: zlikwiduj szczelinę albo pogódź się z tym, że siatka połączy bryły.</translation>
+    </message>
+    <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns that the distances can be too large.</source>
         <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega, że odległości mogą być za duże.</translation>
     </message>
@@ -5101,6 +5105,14 @@ Powód, po angielsku: {reason}</translation>
         <translation>{size} mm z każdej strony</translation>
     </message>
     <message>
+        <source>not used on the upper side, where the mold height above the open top replaces it</source>
+        <translation>nieużywana po górnej stronie, gdzie zastępuje ją wysokość formy nad otwartą górną powierzchnią</translation>
+    </message>
+    <message>
+        <source>not used on {side}, where the mold height above the open top replaces it</source>
+        <translation>nieużywana po stronie {side}, gdzie zastępuje ją wysokość formy nad otwartą górną powierzchnią</translation>
+    </message>
+    <message>
         <source>Sand thickness</source>
         <translation>Grubość masy</translation>
     </message>
@@ -5506,6 +5518,38 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>The thickness entered the other way is hidden and will not be saved.</source>
         <translation>Grubość podana w drugi sposób jest ukryta i nie zostanie zapisana.</translation>
+    </message>
+    <message>
+        <source>At least one side needs sand.</source>
+        <translation>Przynajmniej po jednej stronie musi być masa.</translation>
+    </message>
+    <message>
+        <source>The open top points to this side, so it needs sand. For a mold that ends level with the open top, enter a thickness above 0 here and 0 as the height of the mold above the open top.</source>
+        <translation>Otwarta górna powierzchnia jest zwrócona w tę stronę, więc musi tu być masa. Jeśli forma kończy się równo z otwartą górną powierzchnią, podaj tu grubość większą od 0, a jako wysokość formy nad tą powierzchnią 0.</translation>
+    </message>
+    <message>
+        <source>0 is only for a side where the casting is cut at a plane of symmetry. Choose that condition for the side, or enter a thickness above 0.</source>
+        <translation>0 jest tylko dla strony, po której odlew jest przecięty płaszczyzną symetrii. Wybierz ten warunek dla tej strony albo podaj grubość większą od 0.</translation>
+    </message>
+    <message>
+        <source>If the open top points to this side, a run refuses 0 in any case: enter a thickness above 0, and for a mold that ends level with the open top 0 as the height of the mold above it.</source>
+        <translation>Jeśli otwarta górna powierzchnia jest zwrócona w tę stronę, symulacja i tak nie przyjmie 0: podaj grubość większą od 0, a jeśli forma kończy się równo z tą powierzchnią, podaj 0 jako wysokość formy nad nią.</translation>
+    </message>
+    <message>
+        <source>This height replaces the sand thickness on the upper side. The thickness entered there must still be above 0.</source>
+        <translation>Ta wysokość zastępuje grubość masy po górnej stronie. Podana tam grubość i tak musi być większa od 0.</translation>
+    </message>
+    <message>
+        <source>This height replaces the sand thickness on the side {side}. The thickness entered there must still be above 0.</source>
+        <translation>Ta wysokość zastępuje grubość masy po stronie {side}. Podana tam grubość i tak musi być większa od 0.</translation>
+    </message>
+    <message>
+        <source>Not used on the upper side: the mold height above the open top replaces it there.</source>
+        <translation>Nieużywana po górnej stronie: zastępuje ją tam wysokość formy nad otwartą górną powierzchnią.</translation>
+    </message>
+    <message>
+        <source>Not used: the mold height above the open top replaces it.</source>
+        <translation>Nieużywana: zastępuje ją wysokość formy nad otwartą górną powierzchnią.</translation>
     </message>
     <message>
         <source>Missing. A run with an open top needs this condition.</source>

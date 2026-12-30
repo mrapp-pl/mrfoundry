@@ -267,6 +267,8 @@ def _input_lines(preview: SolidificationPreview, decimal_point: str) -> list[str
             text = QCoreApplication.translate(
                 "SolidificationDialog", "{size} mm on every side"
             ).format(size=_mm(thickness, decimal_point))
+        if given.mold_above_open_top_m is not None:
+            text = f"{text}; {_replaced_thickness(None if prepared is None else prepared.up)}"
         lines.append(
             _labeled(QCoreApplication.translate("SolidificationDialog", "Sand thickness"), text)
         )
@@ -409,6 +411,19 @@ def _up_direction(up: UpDirection) -> str:
         )
     )
     return text.format(direction=direction)
+
+
+def _replaced_thickness(up: UpDirection | None) -> str:
+    """Where the sand thickness is not used; ``up`` is not known while inputs are missing."""
+    if up is None:
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "not used on the upper side, where the mold height above the open top replaces it",
+        )
+    return QCoreApplication.translate(
+        "SolidificationDialog",
+        "not used on {side}, where the mold height above the open top replaces it",
+    ).format(side=f"{'xyz'[up.axis]}_{'max' if up.upwards else 'min'}")
 
 
 def _side(side: Side) -> str:
