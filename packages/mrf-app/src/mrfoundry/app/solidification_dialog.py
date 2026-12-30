@@ -132,6 +132,7 @@ from mrfoundry.app.solidification_preview import (
 from mrfoundry.app.solidification_rows import progress_row
 from mrfoundry.app.solidification_sheet import SheetFailure, write_solidification_sheet
 from mrfoundry.app.solidification_texts import progress_text
+from mrfoundry.app.window_placement import fit_to_screen
 from mrfoundry.core.materials import material_files
 from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import STAGE_RESULTS_FILE, RunProgress
@@ -236,7 +237,7 @@ class SolidificationDialog(QWidget):
 
         self._build()
         self._progress_reported.connect(self._on_progress)
-        self.resize(*_DEFAULT_SIZE_PX)
+        fit_to_screen(self, _DEFAULT_SIZE_PX)
         self.retranslate_ui()
 
     def _build(self) -> None:
@@ -561,7 +562,7 @@ class SolidificationDialog(QWidget):
             form.saved.connect(self._on_inputs_saved)
             form.unsaved_changed.connect(self._update)
             form.installEventFilter(self)
-            form.resize(*_FORM_SIZE_PX)
+            fit_to_screen(form, _FORM_SIZE_PX)
             self._input_form = form
         return self._input_form
 
@@ -1281,7 +1282,7 @@ class SolidificationDialog(QWidget):
             edit.setPlaceholderText("" if text else self.tr("not chosen"))
             if edit.text() != text:
                 edit.setText(text)
-                edit.setCursorPosition(len(text))  # the name of the file, not the first folder
+                edit.end(False)  # show the name of the file, not the first folder
         message = self.message_text()
         if self.message_label.text() != message:
             self.message_label.setText(message)
