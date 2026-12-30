@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import edt
 import numpy as np
 import pytest
 from numpy.typing import NDArray
@@ -213,13 +214,40 @@ def test_the_error_of_a_long_distance_is_in_the_band(decided: list[int]) -> None
     assert decided
 
 
-@pytest.mark.parametrize("most_searched", [0, 10**9])
+def test_the_error_of_a_short_distance_is_in_the_band() -> None:
+    # The voxel edges for which a search over 700,000 of them found the largest error.
+    edges_m = np.array([0.0009854609962485661, 0.0009850050141425215, 0.0009854935937271966])
+    centers = np.ones((2, 2, 2), dtype=bool)
+    centers[0, 0, 0] = False
+    found_m = edt.edt(centers, anisotropy=tuple(edges_m), black_border=False)[1, 0, 1]
+    exact_m2 = float(edges_m[0] ** 2 + edges_m[2] ** 2)
+    error = abs(float(found_m) ** 2 / exact_m2 - 1.0)
+    band = zone_block._distance_doubt(float(np.sqrt(exact_m2)), edges_m)
+    assert 0.5 * band < error < 0.6 * band
+
+
+def test_a_radius_is_in_question_within_the_band() -> None:
+    # One center of each of three radii in a row, and a voxel four cells from the second.
+    largest = np.zeros((1, 1, 9), dtype=np.uint8)
+    largest[0, 0, :3] = [3, 2, 1]
+    here = np.zeros(largest.shape, dtype=bool)
+    here[0, 0, 5] = True
+    edges_m = np.full(3, 1e-3)
+
+    def asked(second_m: float) -> list[int]:
+        reaches_m = np.array([1e-3, second_m, 4.5e-3])
+        return zone_block._radii_in_question(largest, reaches_m, here, edges_m)
+
+    assert asked(4e-3) == [1]
+    assert asked(4e-3 * (1.0 - 1e-7)) == [1]
+    assert asked(4e-3 * (1.0 - 1e-5)) == []
+
+
 def test_the_transform_decides_the_same_for_many_voxels(
-    most_searched: int, decided: list[int], monkeypatch: pytest.MonkeyPatch
+    decided: list[int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # With a wide band it is asked for many voxels that are not near a sphere at all.
     monkeypatch.setattr(zone_block, "_distance_doubt", lambda *_: 0.05)
-    monkeypatch.setattr(zone_block, "_MOST_SEARCHED", most_searched)
     rng = np.random.default_rng(3066)
     several = 0
     for spacing_m in [(1e-3, 1e-3, 1e-3), (1e-3, 1.2e-3, 1.5e-3), (3e-3, 4e-3, 12e-3)] * 15:

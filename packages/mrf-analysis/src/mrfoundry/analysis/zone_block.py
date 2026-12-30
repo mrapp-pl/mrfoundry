@@ -125,10 +125,6 @@ SPHERE_LEVELS: Final = 6
 next smaller one, so its radius is low by at most ``(1 - CORE_LEVEL) r / 5``, 10 % of ``r``.
 Step 3 adds what they miss: 12 radii changed the moduli by up to 0.2 %."""
 
-_MOST_SEARCHED: Final = 100
-"""Voxels in doubt of one zone for which the radii in question are looked up; with more of them the
-distance transform is asked for every radius. A software setting: it changes the time only."""
-
 _IN_DOUBT: Final = 2
 _COVERED: Final = 3
 """Values of :func:`~mrfoundry.native.cover_with_spheres`; 0 is outside."""
@@ -208,11 +204,15 @@ def zone_blocks(analysis: HotSpotAnalysis) -> NDArray[np.int32]:
 
 
 def _distance_doubt(distance_m: float, spacing: NDArray[np.float64]) -> float:
-    """Bound on the relative rounding error of the square of a distance up to ``distance_m`` that
-    the distance transform gives: twice that of the distance."""
+    """Measured bound on the relative rounding error of the square of a distance up to
+    ``distance_m`` that the distance transform gives: twice that of the distance.
+
+    The constant part is taken twice, because the edges of the voxels are rounded too: over very
+    short distances the error reached 96 % of the bound with it taken once.
+    """
     voxels = distance_m / float(spacing.min())
     eps = float(np.finfo(np.float32).eps)  # the type in which the transform computes
-    return 2.0 * eps * (EDT_ROUNDING_EPS_OFFSET + EDT_ROUNDING_EPS_PER_VOXEL * voxels)
+    return 2.0 * eps * (2.0 * EDT_ROUNDING_EPS_OFFSET + EDT_ROUNDING_EPS_PER_VOXEL * voxels)
 
 
 def _decide(
@@ -262,14 +262,18 @@ def _radii_in_question(
     here: NDArray[np.bool_],
     spacing: NDArray[np.float64],
 ) -> list[int]:
-    """Which spheres above the smallest radius can hold a voxel of ``here``, by their number."""
+    """Which spheres above the smallest radius can hold a voxel of ``here``, by their number.
+
+    All of them when the search would look at more pairs of a voxel and a center than there are
+    cells: the distance transforms that it can save cost less then.
+    """
     cells = np.argwhere(here)
     if not len(cells):
         return []
     centers = np.argwhere(largest)
     of_center = largest[tuple(centers.T)]
     radii = range(1, int(of_center.max()))
-    if len(cells) > _MOST_SEARCHED:
+    if len(cells) * len(centers) > largest.size:
         return list(radii)
     limit_m2 = reaches_m**2 + _distance_doubt(float(reaches_m[-1]), spacing) * reaches_m[-1] ** 2
     found: set[int] = set()
