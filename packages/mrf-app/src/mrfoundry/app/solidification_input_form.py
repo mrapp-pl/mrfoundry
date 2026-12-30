@@ -1,0 +1,882 @@
+"""The fields for every key of the input file of a solidification run.
+
+:class:`SolidificationInputForm` shows a
+:class:`~mrfoundry.app.solidification_input_file.SolidificationInputFile` and gives one back. It
+opens and writes no file: :mod:`mrfoundry.app.solidification_input_panel` does. Lengths are entered
+in mm and temperatures in degrees Celsius; the conversions to SI happen here (rule 1).
+
+Every physical value starts empty, and the form knows no default and no example for one. An empty
+optional field stays out of the file.
+
+A problem and a note
+--------------------
+
+What the reader or the writer of the file would refuse is a *problem*: it stands below its field in
+bold, and there is nothing to save until it is corrected. A body from an STL file without a unit
+counts as one, because the file cannot be used without it.
+
+What the file can hold but a run would refuse or miss, such as a missing end time, is a *note*. It
+stands below its field too, and the inputs can be saved. So a file that the reader accepts can be
+opened and saved again as it is. The notes are no full check: the estimate of the run is.
+
+Fields that are not in use, such as those of a convection where none is chosen, are hidden and not
+saved.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Callable, Iterator, Sequence
+from pathlib import Path
+from typing import Final
+
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtWidgets import QFileDialog, QLabel, QVBoxLayout, QWidget
+
+from mrfoundry.app.gating_input_panel import (
+    _Allowed,
+    _ChoiceEntry,
+    _Entry,
+    _in_layout_order,
+    _NumberEntry,
+)
+from mrfoundry.app.model_readers import STEP_SUFFIXES, model_format_for
+from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.project_panel import MOLD_TOP_LABELS
+from mrfoundry.app.solidification_input_entries import (
+    ADIABATIC,
+    CONVECTION,
+    SYMMETRY_PLANE,
+    CheckEntry,
+    ConditionEntries,
+    FileEntry,
+    ItemList,
+    ItemRow,
+    KeysEntry,
+    NumberListEntry,
+    SourcedTemperature,
+    TextEntry,
+    length_entry,
+)
+from mrfoundry.app.solidification_input_file import (
+    _BODY_ROLES,
+    BodyFile,
+    SandThickness,
+    SolidificationInputFile,
+)
+from mrfoundry.core.units import LENGTH_UNITS
+from mrfoundry.geometry.model_readers import StlReader, UnsupportedFormatError
+from mrfoundry.solid import OuterConditions, Side, Thermocouple
+from mrfoundry.workflow import BodyRole
+from mrfoundry.workflow.solidification import CASTING_BODY_NAME
+
+__all__ = ["SolidificationInputForm", "empty_content"]
+
+_BOX_SIDES: Final = tuple(side for side in Side if side is not Side.OUTSIDE)
+"""The sides of the mold box, in the order of the pairs of ``sand_thickness_m``."""
+_OTHER: Final = "other"
+_UP_VECTORS: Final = {
+    "+x": (1.0, 0.0, 0.0),
+    "-x": (-1.0, 0.0, 0.0),
+    "+y": (0.0, 1.0, 0.0),
+    "-y": (0.0, -1.0, 0.0),
+    "+z": (0.0, 0.0, 1.0),
+    "-z": (0.0, 0.0, -1.0),
+}
+
+
+def empty_content(path: Path) -> SolidificationInputFile:
+    """The content of an input file without any key."""
+    return SolidificationInputFile(
+        path=path,
+        end_time_s=None,
+        stop_when_solid=True,  # what the reader takes without the key
+        output_times_s=(),
+        safety_factor=None,
+        time_step_s=None,
+        alloy_id=None,
+        sand_material=None,
+        mold_type=None,
+        pour_temperature_k=None,
+        mold_temperature_k=None,
+        sand_thickness_m=None,
+        spacing_m=None,
+        thinnest_wall_m=None,
+        open_casting_top=False,
+        up=None,
+        mold_above_open_top_m=None,
+        bodies=(),
+        outer=None,
+        thermocouples=(),
+    )
+
+
+def _given[ValueT](value: ValueT | None) -> ValueT:
+    """``value`` of a field that was checked before."""
+    if value is None:
+        raise ValueError("a value is missing: the fields were not checked before")
+    return value
+
+
+def _three(entries: Sequence[_NumberEntry]) -> tuple[float, float, float]:
+    first, second, third = (_given(entry.value) for entry in entries)
+    return first, second, third
+
+
+def _needs_unit(path: Path) -> bool | None:
+    """Whether the model file ``path`` carries no length unit; ``None`` for an unknown format."""
+    try:
+        return not model_format_for(path).declares_units
+    except UnsupportedFormatError:
+        return None
+
+
+def _can_be_a_path(path: Path) -> bool:
+    if "\0" in str(path):  # no system has such a file
+        return False
+    try:
+        str(path).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+class BodyRow(ItemRow):
+    """One body besides the casting."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.name = TextEntry(self, required=True)
+        self.role = _ChoiceEntry(self, _BODY_ROLES)
+        self.file = FileEntry(self)
+        self.unit = _ChoiceEntry(self, LENGTH_UNITS, required=False)
+        self.material = TextEntry(self)
+        self.open_top = CheckEntry(self)
+        self._set_entries(self.name, self.role, self.file, self.unit, self.material, self.open_top)
+
+
+class ThermocoupleRow(ItemRow):
+    """One thermocouple."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.name = TextEntry(self, required=True)
+        self.position = tuple(length_entry(self, _Allowed.ANY, required=True) for _ in range(3))
+        self._set_entries(self.name, *self.position)
+
+
+class SolidificationInputForm(QWidget):
+    """Every field of the input file, one below the other.
+
+    Every user-visible string is set in :meth:`retranslate_ui`, except the problems and notes,
+    which :meth:`refresh` sets.
+    """
+
+    changed = Signal()
+    """The user changed an input."""
+    rows_changed = Signal()
+    """The user added or removed a body or a thermocouple."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
+        self.input_path: Path | None = None
+        """The input file, next to which the dialog for the first body file starts."""
+        self._loading = False
+        self._has_empty_outer = False
+        """Whether the loaded file has an ``outer`` table with nothing in it."""
+        self._layout = QVBoxLayout(self)
+
+        self.run_heading = self._section()
+        self.end_time = _NumberEntry(self, required=False)
+        self.stop_when_solid = CheckEntry(self)
+        self.output_times = NumberListEntry(self)
+        self.safety_factor = _NumberEntry(self, allowed=_Allowed.ABOVE_0_TO_1, required=False)
+        self.time_step = _NumberEntry(self, required=False)
+        self._add(
+            self.end_time,
+            self.stop_when_solid,
+            self.output_times,
+            self.safety_factor,
+            self.time_step,
+        )
+
+        self.material_heading = self._section()
+        self.alloy = TextEntry(self)
+        self.sand_material = TextEntry(self)
+        self.mold_type = TextEntry(self)
+        self.pour_temperature = SourcedTemperature(self)
+        self.mold_temperature = SourcedTemperature(self)
+        self._add(
+            self.alloy,
+            self.sand_material,
+            self.mold_type,
+            *self.pour_temperature,
+            *self.mold_temperature,
+        )
+
+        self.mold_heading = self._section()
+        self.sand_by_side = CheckEntry(self)
+        self.sand_thickness = length_entry(self, _Allowed.NOT_NEGATIVE)
+        self.sand_sides = tuple(length_entry(self, _Allowed.NOT_NEGATIVE) for _ in _BOX_SIDES)
+        self.spacing = length_entry(self, _Allowed.POSITIVE)
+        self.thinnest_wall = length_entry(self, _Allowed.POSITIVE)
+        self._add(
+            self.sand_by_side,
+            self.sand_thickness,
+            *self.sand_sides,
+            self.spacing,
+            self.thinnest_wall,
+        )
+
+        self.open_top_heading = self._section()
+        self.open_casting_top = CheckEntry(self)
+        self.up = _ChoiceEntry(self, (*MOLD_TOP_LABELS, _OTHER), required=False)
+        self.up_vector = tuple(_NumberEntry(self, allowed=_Allowed.ANY) for _ in range(3))
+        self.mold_above = length_entry(self, _Allowed.NOT_NEGATIVE)
+        self._add(self.open_casting_top, self.up, *self.up_vector, self.mold_above)
+
+        self.bodies_heading = self._section()
+        self.bodies = ItemList(self, self._new_body_row)
+        self._layout.addWidget(self.bodies)
+
+        self.outer_heading = self._section()
+        self.outer_note = self._text()
+        self.open_metal = ConditionEntries(self, may_cut=False)
+        self.sides = {
+            side: ConditionEntries(self, may_cut=side is not Side.OUTSIDE) for side in Side
+        }
+        for condition in self._conditions():
+            self._add(*condition)
+
+        self.thermocouples_heading = self._section()
+        self.thermocouples = ItemList(self, ThermocoupleRow)
+        self._layout.addWidget(self.thermocouples)
+        self._layout.addStretch(1)
+
+        for entry in self._fixed_entries():
+            entry.changed.connect(self._on_changed)
+        for rows in (self.bodies, self.thermocouples):
+            rows.changed.connect(self._on_changed)
+            rows.count_changed.connect(self._on_rows_changed)
+        self.stop_when_solid.box.setChecked(empty_content(Path()).stop_when_solid)
+        self.retranslate_ui()
+
+    def _add(self, *entries: _Entry) -> None:
+        for entry in entries:
+            self._layout.addWidget(entry)
+
+    def _text(self) -> QLabel:
+        label = QLabel(self)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        self._layout.addWidget(label)
+        return label
+
+    def _section(self) -> QLabel:
+        """A heading; what is added next stands below it."""
+        self._layout.addSpacing(self._layout.spacing())
+        label = self._text()
+        font = label.font()
+        font.setBold(True)
+        font.setUnderline(True)
+        label.setFont(font)
+        return label
+
+    # -- entries -----------------------------------------------------------------------
+
+    def _conditions(self) -> tuple[ConditionEntries, ...]:
+        return self.open_metal, *self.sides.values()
+
+    def _fixed_entries(self) -> list[_Entry]:
+        """Every entry outside the lists, also a hidden one."""
+        items = (self._layout.itemAt(index) for index in range(self._layout.count()))
+        widgets = (item.widget() for item in items if item is not None)
+        return [widget for widget in widgets if isinstance(widget, _Entry)]
+
+    def _row_entries(self) -> list[_Entry]:
+        rows: tuple[ItemRow, ...] = (*self.bodies.rows, *self.thermocouples.rows)
+        return [entry for row in rows for entry in row.entries]
+
+    def entries(self) -> list[_Entry]:
+        """Every entry in use, from top to bottom."""
+        unused = self._unused_entries()
+        return [
+            widget
+            for widget in _in_layout_order(self._layout)
+            if isinstance(widget, _Entry) and widget not in unused
+        ]
+
+    def _unused_entries(self) -> set[_Entry]:
+        by_side = self.sand_by_side.box.isChecked()
+        unused: set[_Entry] = {self.sand_thickness} if by_side else set(self.sand_sides)
+        if self.up.choice != _OTHER:
+            unused.update(self.up_vector)
+        for condition in self._conditions():
+            if condition.kind.choice != CONVECTION:
+                unused.update(condition.of_convection)
+        return unused
+
+    def state(self) -> object:
+        """Everything entered that a file would hold, to tell whether it was saved."""
+        unused = self._unused_entries()
+
+        def state(entry: _Entry) -> object:
+            return None if entry in unused else entry.state()
+
+        rows: tuple[tuple[ItemRow, ...], ...] = (
+            tuple(self.bodies.rows),
+            tuple(self.thermocouples.rows),
+        )
+        return (
+            tuple(map(state, self._fixed_entries())),
+            tuple(tuple(tuple(map(state, row.entries)) for row in part) for part in rows),
+        )
+
+    def _on_changed(self) -> None:
+        if not self._loading:
+            self.refresh()
+            self.changed.emit()
+
+    def _on_rows_changed(self) -> None:
+        self._retranslate_rows()
+        self._on_changed()
+        self.rows_changed.emit()
+
+    # -- content -----------------------------------------------------------------------
+
+    def content(self, path: Path) -> SolidificationInputFile:
+        """The inputs as the content of the file ``path``; there must be no :meth:`problems`."""
+        return SolidificationInputFile(
+            path=path,
+            end_time_s=self.end_time.value,
+            stop_when_solid=self.stop_when_solid.box.isChecked(),
+            output_times_s=_given(self.output_times.values),
+            safety_factor=self.safety_factor.value,
+            time_step_s=self.time_step.value,
+            alloy_id=self.alloy.value,
+            sand_material=self.sand_material.value,
+            mold_type=self.mold_type.value,
+            pour_temperature_k=self.pour_temperature.read(),
+            mold_temperature_k=self.mold_temperature.read(),
+            sand_thickness_m=self._sand_thickness_m(),
+            spacing_m=self.spacing.value,
+            thinnest_wall_m=self.thinnest_wall.value,
+            open_casting_top=self.open_casting_top.box.isChecked(),
+            up=self._up(),
+            mold_above_open_top_m=self.mold_above.value,
+            bodies=tuple(
+                BodyFile(
+                    name=_given(row.name.value),
+                    role=BodyRole(_given(row.role.choice)),
+                    path=_given(row.file.path),
+                    unit=row.unit.choice,
+                    material=row.material.value,
+                    open_top=row.open_top.box.isChecked(),
+                )
+                for row in self.bodies.rows
+            ),
+            outer=self._outer(),
+            thermocouples=tuple(
+                Thermocouple(_given(row.name.value), _three(row.position))
+                for row in self.thermocouples.rows
+            ),
+        )
+
+    def _sand_thickness_m(self) -> SandThickness | None:
+        if not self.sand_by_side.box.isChecked():
+            return self.sand_thickness.value
+        if all(entry.is_blank for entry in self.sand_sides):
+            return None
+        return tuple(
+            (_given(low.value), _given(high.value))
+            for low, high in itertools.batched(self.sand_sides, 2, strict=True)
+        )
+
+    def _up(self) -> tuple[float, float, float] | None:
+        choice = self.up.choice
+        if choice is None:
+            return None
+        return _three(self.up_vector) if choice == _OTHER else _UP_VECTORS[choice]
+
+    def _outer(self) -> OuterConditions | None:
+        sides = {
+            side: condition
+            for side, fields in self.sides.items()
+            if (condition := fields.read()) is not None
+        }
+        open_metal = self.open_metal.read()
+        if not sides and open_metal is None and not self._has_empty_outer:
+            return None
+        return OuterConditions(sides, open_metal)
+
+    def show_content(self, content: SolidificationInputFile) -> None:
+        """Put ``content`` into the fields and empty every field it has no value for."""
+        point = self.decimal_point()
+        self._loading = True
+        try:
+            self.end_time.set_value(content.end_time_s, point)
+            self.stop_when_solid.box.setChecked(content.stop_when_solid)
+            self.output_times.set_values(content.output_times_s, point)
+            self.safety_factor.set_value(content.safety_factor, point)
+            self.time_step.set_value(content.time_step_s, point)
+            self.alloy.set_value(content.alloy_id)
+            self.sand_material.set_value(content.sand_material)
+            self.mold_type.set_value(content.mold_type)
+            self.pour_temperature.show(content.pour_temperature_k, point)
+            self.mold_temperature.show(content.mold_temperature_k, point)
+            thickness = content.sand_thickness_m
+            pairs = thickness if isinstance(thickness, tuple) else None
+            self.sand_by_side.box.setChecked(pairs is not None)
+            self.sand_thickness.set_value(
+                None if isinstance(thickness, tuple) else thickness, point
+            )
+            by_side = itertools.chain.from_iterable(pairs or ((None, None),) * 3)
+            for entry, value in zip(self.sand_sides, by_side, strict=True):
+                entry.set_value(value, point)
+            self.spacing.set_value(content.spacing_m, point)
+            self.thinnest_wall.set_value(content.thinnest_wall_m, point)
+            self.open_casting_top.box.setChecked(content.open_casting_top)
+            self._show_up(content.up, point)
+            self.mold_above.set_value(content.mold_above_open_top_m, point)
+            self.bodies.set_count(len(content.bodies))
+            for row, body in zip(self.bodies.rows, content.bodies, strict=True):
+                row.name.set_value(body.name)
+                row.role.set_choice(body.role.value)
+                row.file.set_path(body.path)
+                row.unit.set_choice(body.unit)
+                row.material.set_value(body.material)
+                row.open_top.box.setChecked(body.open_top)
+            outer = content.outer
+            given = OuterConditions() if outer is None else outer
+            self._has_empty_outer = outer is not None and not (outer.sides or outer.open_metal)
+            self.open_metal.show(given.open_metal, point)
+            for side, fields in self.sides.items():
+                fields.show(given.sides.get(side), point)
+            self.thermocouples.set_count(len(content.thermocouples))
+            for place, thermocouple in zip(
+                self.thermocouples.rows, content.thermocouples, strict=True
+            ):
+                place.name.set_value(thermocouple.name)
+                for entry, value in zip(place.position, thermocouple.position_m, strict=True):
+                    entry.set_value(value, point)
+        finally:
+            self._loading = False
+        self._retranslate_rows()
+        self.refresh()
+
+    def _show_up(self, up: tuple[float, float, float] | None, point: str) -> None:
+        # By the text, which tells -0.0 from 0.0: the vector is saved as it was read.
+        choice = next((key for key, vector in _UP_VECTORS.items() if repr(vector) == repr(up)), "")
+        self.up.set_choice(None if up is None else choice or _OTHER)
+        vector = up if up is not None and not choice else (None, None, None)
+        for entry, value in zip(self.up_vector, vector, strict=True):
+            entry.set_value(value, point)
+
+    # -- checks ------------------------------------------------------------------------
+
+    def refresh(self) -> None:
+        """Show the fields in use, and below each one what is wrong or worth to know."""
+        unused = self._unused_entries()
+        for entry in self._fixed_entries():
+            entry.setVisible(entry not in unused)
+        side_kinds = [condition.kind for condition in self.sides.values()]
+        problems = self.problems()
+        notes: dict[_Entry, str] = {}
+        for entry, text in self._notes():
+            notes.setdefault(entry, text)
+        for entry in (*self._fixed_entries(), *self._row_entries()):
+            shown = entry not in unused and entry not in problems
+            beside = (self.outer_note.text(),) if entry in side_kinds else ()
+            entry.set_messages(
+                problems.get(entry, ""), notes.get(entry, "") if shown else "", beside
+            )
+
+    def problems(self) -> dict[_Entry, str]:
+        """The entries that keep the inputs from being saved, from top to bottom, and why."""
+        found: dict[_Entry, str] = {}
+        for entry, text in (*self._own_problems(), *self._relation_problems()):
+            found.setdefault(entry, text)
+        return {entry: found[entry] for entry in self.entries() if entry in found}
+
+    def _own_problems(self) -> Iterator[tuple[_Entry, str]]:
+        """What is wrong with an entry by itself."""
+        for entry in self.entries():
+            text = self._own_problem(entry)
+            if text:
+                yield entry, text
+
+    def _own_problem(self, entry: _Entry) -> str:
+        if isinstance(entry, KeysEntry):
+            wrong = entry.wrong_key
+            if wrong is None:
+                return ""
+            return self.tr("{key} is not a valid source key.").format(key=wrong)
+        if isinstance(entry, _ChoiceEntry):
+            return self.tr("Missing: choose one.") if entry.required and entry.is_blank else ""
+        if isinstance(entry, TextEntry):
+            return self.tr("Missing.") if entry.required and entry.is_blank else ""
+        if isinstance(entry, FileEntry):
+            if entry.path is None:
+                return self.tr("Missing: choose a file.")
+            if not _can_be_a_path(entry.path):
+                return self.tr("The path has a character that cannot be used here.")
+            return ""
+        if isinstance(entry, NumberListEntry):
+            if entry.values is None:
+                return self.tr(
+                    "Not a list of numbers. Separate the numbers with semicolons, and type digits "
+                    "with a comma or a dot as the decimal separator."
+                )
+            return ""
+        if not isinstance(entry, _NumberEntry):
+            return ""
+        if entry.is_blank:
+            return self.tr("Missing.") if entry.required else ""
+        if entry.value is None:
+            return self.tr(
+                "Not a number. Type digits with a comma or a dot as the decimal separator, and "
+                "no blanks."
+            )
+        return self._limit_text(entry) if self._reader_limits(entry) else ""
+
+    def _reader_limits(self, entry: _NumberEntry) -> bool:
+        """Whether the reader refuses a number that ``entry`` does not allow.
+
+        It checks the settings of the run only together with an end time. The other limits are
+        those of the run.
+        """
+        if entry in (self.safety_factor, self.time_step):
+            return self.end_time.value is not None
+        convections = (entry in condition.of_convection for condition in self._conditions())
+        return entry is self.end_time or any(convections)
+
+    def _is_temperature(self, entry: _NumberEntry) -> bool:
+        return entry in (
+            self.pour_temperature.number,
+            self.mold_temperature.number,
+            *(condition.environment for condition in self._conditions()),
+        )
+
+    def _limit_text(self, entry: _NumberEntry) -> str:
+        """Which limit the number of ``entry`` breaks, or an empty text."""
+        value = entry.value
+        if value is None or entry.allowed.holds(value):
+            return ""
+        if self._is_temperature(entry):
+            return self.tr("Must be above absolute zero.")
+        if entry.allowed is _Allowed.NOT_NEGATIVE:
+            return self.tr("Must not be negative.")
+        if entry.allowed is _Allowed.ABOVE_0_TO_1:
+            return self.tr("Must be greater than 0 and at most 1.")
+        return self.tr("Must be greater than 0.")
+
+    def _output_times_problem(self) -> str:
+        times, end = self.output_times.values, self.end_time.value
+        if not times:
+            return ""
+        if any(later <= earlier for earlier, later in itertools.pairwise(times)):
+            return self.tr("Every time must be greater than the one before it.")
+        if times[0] < 0.0 or (end is not None and 0.0 < end < times[-1]):
+            return self.tr("Every time must lie between 0 and the end of the run.")
+        return ""
+
+    def _relation_problems(self) -> Iterator[tuple[_Entry, str]]:
+        """What is wrong with an entry because of what another one holds."""
+        if self.end_time.value is not None:
+            if text := self._output_times_problem():
+                yield self.output_times, text
+            if not (self.safety_factor.is_blank or self.time_step.is_blank):
+                yield self.time_step, self._both_steps_text()
+        for temperature in (self.pour_temperature, self.mold_temperature):
+            if temperature.number.is_blank and not temperature.source.is_blank:
+                yield (
+                    temperature.number,
+                    self.tr("Missing: a source is given, but no value."),
+                )
+        if any(not entry.is_blank for entry in self.sand_sides):
+            for entry in self.sand_sides:
+                if entry.is_blank:
+                    yield entry, self.tr("Missing: give a value for every side or for none.")
+        for condition in self._conditions():
+            if len(condition.source.keys) > 1:
+                yield condition.source, self.tr("Only one source key can be given here.")
+        for row in self.bodies.rows:
+            path = row.file.path
+            if path is not None and row.unit.is_blank and _needs_unit(path):
+                yield (
+                    row.unit,
+                    self.tr("Missing: an STL file carries no length unit, so choose one."),
+                )
+
+    def _both_steps_text(self) -> str:
+        return self.tr("Give either the share of the largest time step or the time step, not both.")
+
+    def _notes(self) -> Iterator[tuple[_Entry, str]]:
+        """What a run would refuse or miss, and how a number was read."""
+        needed = self.tr("Missing. The file can be saved without it, but a run needs it.")
+        refused = self.tr("A run refuses this value. {limit}")
+        for entry in self.entries():
+            if isinstance(entry, _NumberEntry) and (limit := self._limit_text(entry)):
+                yield entry, refused.format(limit=limit)
+        if self.end_time.is_blank:
+            yield self.end_time, needed
+            if text := self._output_times_problem():
+                yield self.output_times, refused.format(limit=text)
+            if not (self.safety_factor.is_blank or self.time_step.is_blank):
+                yield self.time_step, refused.format(limit=self._both_steps_text())
+        if self.sand_material.is_blank:
+            yield self.sand_material, needed
+        if self.sand_thickness.is_blank:
+            yield self.sand_thickness, needed
+        if self.sand_sides[0].is_blank:  # no other side is given then, or this is a problem
+            yield self.sand_sides[0], needed
+        if self.up.choice == _OTHER and all(entry.value == 0.0 for entry in self.up_vector):
+            yield self.up_vector[0], self.tr("A run refuses a direction of length 0.")
+        yield from self._open_top_notes()
+        yield from self._body_notes()
+        for row in self.bodies.rows:
+            if row.name.value == CASTING_BODY_NAME:
+                yield row.name, self.tr("A run refuses this name, which is that of the casting.")
+        yield from self._same_name_notes([row.name for row in self.bodies.rows])
+        by_side = self.sand_by_side.box.isChecked()
+        hidden = (self.sand_thickness,) if by_side else self.sand_sides
+        if any(not entry.is_blank for entry in hidden):
+            yield (
+                self.sand_by_side,
+                self.tr("The thickness entered the other way is hidden and will not be saved."),
+            )
+        yield from self._same_name_notes([row.name for row in self.thermocouples.rows])
+        yield from self._reading_notes()
+
+    def _open_top_notes(self) -> Iterator[tuple[_Entry, str]]:
+        tops = [self.open_casting_top, *(row.open_top for row in self.bodies.rows)]
+        if any(top.box.isChecked() for top in tops):
+            if self.open_metal.kind.is_blank:
+                yield (
+                    self.open_metal.kind,
+                    self.tr("Missing. A run with an open top needs this condition."),
+                )
+            return
+        for entry in (self.mold_above, self.open_metal.kind, self.sides[Side.OUTSIDE].kind):
+            if not entry.is_blank:
+                yield entry, self.tr("A run refuses this value, because nothing has an open top.")
+
+    def _body_notes(self) -> Iterator[tuple[_Entry, str]]:
+        for row in self.bodies.rows:
+            path = row.file.path
+            if path is not None and _needs_unit(path) is None:
+                yield row.file, self.tr("A run reads only STL and STEP files.")
+            role = row.role.choice
+            if role is None or BodyRole(role).category.is_metal:
+                continue
+            if row.material.is_blank:
+                yield (
+                    row.material,
+                    self.tr("Missing. A run needs the material of a chill, a sleeve or a core."),
+                )
+            if row.open_top.box.isChecked():
+                yield row.open_top, self.tr("Only a riser or a gating system has an open top.")
+
+    def _same_name_notes(self, names: Sequence[TextEntry]) -> Iterator[tuple[_Entry, str]]:
+        seen: set[str] = set()
+        for entry in names:
+            if entry.value in seen:
+                yield entry, self.tr("Another entry has this name. A run needs different names.")
+            elif entry.value is not None:
+                seen.add(entry.value)
+
+    def _reading_notes(self) -> Iterator[tuple[_Entry, str]]:
+        """What a typed number was read as, if its separator could be meant otherwise."""
+        point = self.decimal_point()
+        for entry in self.entries():
+            if isinstance(entry, NumberListEntry) and entry.reading:
+                numbers = "; ".join(localize_number(value, point) for value in entry.reading)
+                yield (
+                    entry,
+                    self.tr("Read as {numbers}. Only a semicolon separates two numbers.").format(
+                        numbers=numbers
+                    ),
+                )
+            reading = entry.other_reading if isinstance(entry, _NumberEntry) else None
+            if reading is not None:
+                value, grouped = reading
+                yield (
+                    entry,
+                    self.tr(
+                        "Read as {value}. Type {grouped} without a separator if that is meant."
+                    ).format(value=localize_number(value, point), grouped=grouped),
+                )
+
+    # -- body files --------------------------------------------------------------------
+
+    def _new_body_row(self, parent: QWidget) -> BodyRow:
+        row = BodyRow(parent)
+        row.file.button.clicked.connect(lambda: self._choose_body_file(row))
+        return row
+
+    def _choose_body_file(self, row: BodyRow) -> None:
+        near = row.file.path or self.input_path
+        patterns = " ".join(f"*{suffix}" for suffix in sorted(StlReader.suffixes | STEP_SUFFIXES))
+        models = self.tr("Models ({patterns})").format(patterns=patterns)
+        chosen, _filter = QFileDialog.getOpenFileName(
+            self,
+            self.tr("Choose the model of the body"),
+            "" if near is None else str(near.parent),
+            ";;".join((models, self.tr("All files (*)"))),
+        )
+        if chosen and row in self.bodies.rows:
+            row.file.set_path(Path(chosen))
+
+    # -- texts -------------------------------------------------------------------------
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self._retranslate_run()
+        self._retranslate_mold()
+        self._retranslate_conditions()
+        self.bodies_heading.setText(self.tr("Bodies besides the casting"))
+        self.bodies.add_button.setText(self.tr("Add a body"))
+        self.thermocouples_heading.setText(self.tr("Thermocouples"))
+        self.thermocouples.add_button.setText(self.tr("Add a thermocouple"))
+        self._retranslate_rows()
+        # The separator follows the language; the inputs do not change with it.
+        point = self.decimal_point()
+        self._loading = True
+        try:
+            for entry in (*self._fixed_entries(), *self._row_entries()):
+                if isinstance(entry, _NumberEntry | NumberListEntry):
+                    entry.show_decimal_point(point)
+        finally:
+            self._loading = False
+        self.refresh()
+
+    def _retranslate_run(self) -> None:
+        self.run_heading.setText(self.tr("Run"))
+        self.end_time.set_label(self.tr("End of the run at the latest, simulated time (s)"))
+        self.stop_when_solid.set_label(self.tr("Stop when all metal is solid"))
+        self.output_times.set_label(
+            self.tr("Times to store the fields at (s, optional), separated by semicolons")
+        )
+        self.safety_factor.set_label(
+            self.tr(
+                "Share of the largest possible time step (a fraction, optional: set by the program)"
+            )
+        )
+        self.time_step.set_label(self.tr("Time step instead of the share (s, optional)"))
+
+        self.material_heading.setText(self.tr("Materials and temperatures"))
+        self.alloy.set_label(self.tr("Alloy ID (optional: the alloy of the project)"))
+        self.sand_material.set_label(self.tr("Sand material ID in the foundry profile"))
+        self.mold_type.set_label(
+            self.tr("Mold type (optional, for profile values that depend on it)")
+        )
+        for entries, text in (
+            (
+                self.pour_temperature,
+                self.tr("Pouring temperature (°C, optional: from the foundry profile)"),
+            ),
+            (
+                self.mold_temperature,
+                self.tr("Mold temperature at the start (°C, optional: from the foundry profile)"),
+            ),
+        ):
+            entries.number.set_label(text)
+            entries.source.set_label(self.tr("Source keys, separated by commas"), of=text)
+
+    def _retranslate_mold(self) -> None:
+        self.mold_heading.setText(self.tr("Sand and voxels"))
+        self.sand_by_side.set_label(self.tr("A thickness of its own for every side"))
+        self.sand_thickness.set_label(self.tr("Sand thickness around all metal (mm)"))
+        for side, entry in zip(_BOX_SIDES, self.sand_sides, strict=True):
+            entry.set_label(
+                self.tr("Sand thickness on the side {side} (mm)").format(side=side.value)
+            )
+        self.spacing.set_label(self.tr("Voxel size (mm, optional: chosen automatically)"))
+        self.thinnest_wall.set_label(
+            self.tr("Thickness of the thinnest wall (mm, optional: estimated)")
+        )
+
+        self.open_top_heading.setText(self.tr("Open tops"))
+        self.open_casting_top.set_label(self.tr("The top of the casting is open"))
+        self.up.set_label(self.tr("Direction that is up (optional: the mold top of the project)"))
+        directions = {
+            **{str(key): name for key, name in MOLD_TOP_LABELS.items()},
+            _OTHER: self.tr("another direction"),
+        }
+        self.up.set_texts(self._not_given(), directions.__getitem__)
+        for axis, entry in zip("XYZ", self.up_vector, strict=True):
+            entry.set_label(
+                self.tr("{axis} of the direction (no unit)").format(axis=axis),
+                of=self.up.label.text(),
+            )
+        self.mold_above.set_label(self.tr("Mold above the highest open top (mm, optional)"))
+
+    def _not_given(self) -> str:
+        return self.tr("(not given)")
+
+    def _retranslate_conditions(self) -> None:
+        self.outer_heading.setText(self.tr("Heat at the outer surfaces"))
+        self.outer_note.setText(self.tr("A side without a condition lets no heat pass."))
+        kinds = {
+            CONVECTION: self.tr("heat transfer to the environment"),
+            ADIABATIC: self.tr("no heat passes"),
+            SYMMETRY_PLANE: self.tr("plane of symmetry"),
+        }
+        names = [self.tr("Open metal surface")]
+        names += [self.tr("Side {name}").format(name=side.value) for side in _BOX_SIDES]
+        names.append(
+            self.tr("Mold beside the shaft above an open top ({name})").format(
+                name=Side.OUTSIDE.value
+            )
+        )
+        for condition, name in zip(self._conditions(), names, strict=True):
+            condition.kind.set_label(name, of=self.outer_heading.text())
+            condition.kind.set_texts(self._not_given(), kinds.__getitem__)
+            condition.coefficient.set_label(self.tr("Heat transfer coefficient (W/(m²·K))"), name)
+            condition.source.set_label(self.tr("Source key of the coefficient"), name)
+            condition.environment.set_label(self.tr("Temperature of the environment (°C)"), name)
+
+    def _retranslate_rows(self) -> None:
+        """Number the rows of the lists and set their texts."""
+        remove = self.tr("Remove")
+        headings: tuple[tuple[Sequence[ItemRow], str], ...] = (
+            (self.bodies.rows, self.tr("Body {number}")),
+            (self.thermocouples.rows, self.tr("Thermocouple {number}")),
+        )
+        for rows, heading in headings:
+            for number, row in enumerate(rows, start=1):
+                text = heading.format(number=number)
+                row.heading.setText(text)
+                row.remove_button.setText(remove)
+                row.remove_button.setAccessibleName(f"{remove}: {text}")
+        roles = {
+            BodyRole.RISER.value: self.tr("riser"),
+            BodyRole.GATING.value: self.tr("gating system"),
+            BodyRole.CHILL.value: self.tr("chill"),
+            BodyRole.SLEEVE.value: self.tr("sleeve"),
+            BodyRole.CORE.value: self.tr("core"),
+        }
+        for body in self.bodies.rows:
+            of = body.heading.text()
+            body.name.set_label(self.tr("Name"), of)
+            body.role.set_label(self.tr("Kind of body"), of)
+            body.role.set_texts(self.tr("(not chosen)"), roles.__getitem__)
+            body.file.set_label(self.tr("Model file, in the coordinates of the casting"), of)
+            body.file.set_button(self.tr("Choose a file..."))
+            body.unit.set_label(self.tr("Length unit of the file (needed for STL)"), of)
+            body.unit.set_texts(self._not_given(), str)
+            body.material.set_label(
+                self.tr("Material ID (for a chill, a sleeve or a core; not for metal)"), of
+            )
+            body.open_top.set_label(self.tr("The top is open"), of)
+        for place in self.thermocouples.rows:
+            of = place.heading.text()
+            place.name.set_label(self.tr("Name"), of)
+            for axis, entry in zip("XYZ", place.position, strict=True):
+                entry.set_label(self.tr("{axis} (mm)").format(axis=axis), of)
