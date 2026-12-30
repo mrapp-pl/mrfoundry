@@ -310,8 +310,11 @@ with `error:` (exit 1), leaves the file as it is, and the result is lost. There 
 change written between that second read and the end of the save is still lost.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
-line that names the options to use follows them, for the first of these cases that applies:
+line that names the repair in CAD or the options to use follows them, for the first of these cases
+that applies:
 
+- the triangles of the surface are not consistently oriented (repair their orientation in CAD first;
+  the hint names no option, because no voxel spacing fills the overlap of bodies without the repair),
 - a gap narrower than a voxel within one body is closed on the grid (a finer `--spacing-mm` if
   it is real; if separate bodies touch there, join them in CAD),
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
@@ -323,15 +326,19 @@ line that names the options to use follows them, for the first of these cases th
   given `--thinnest-wall-mm` or `--spacing-mm`).
 
 When the cell limit set the spacing, the hints say that a finer one is not possible instead. The hint
-about a gap too narrow for the limit stays as described above.
+about the orientation of the triangles and the one about a gap too narrow for the limit stay as
+described above.
 
-With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
-for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
-all when both options were given. The exception is an estimate that is unreliable only because a
-section next to a thicker one is not counted as a wall, or because of a narrow place that has
-enough voxels across it, with no warning about too few voxels. A finer spacing often does not remove
-that warning, so the hint says to keep `--spacing-mm` and to add the thickness of the
-section or place with `--thinnest-wall-mm`, if it matters. Without `--spacing-mm` a section or
+With `--spacing-mm` the grid comes from that value alone. For a closed gap, and for separate bodies
+that nearly touch when the estimated thinnest wall could not be determined, the hint then does not
+offer `--thinnest-wall-mm`: only a repair in CAD helps, or a finer `--spacing-mm` where the cell
+limit allows it. When part of the solid is missing or the estimated thinnest wall is unreliable, the
+hint asks for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it
+(for a missing part, not at all when both options were given). The exception is an estimate that is
+unreliable only because a section next to a thicker one is not counted as a wall, or because of a
+narrow place that has enough voxels across it, with no warning about too few voxels. A finer spacing
+often does not remove that warning, so the hint says to keep `--spacing-mm` and to add the thickness
+of the section or place with `--thinnest-wall-mm`, if it matters. Without `--spacing-mm` a section or
 place with enough voxels across it brings no hint: the warning then says that the grid resolves the
 section, or is fine enough at the place.
 
@@ -494,7 +501,7 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 Prints the project: name, schema version (the one stored in the file, also when it is older than
 the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `separate bodies:`, `flat walls along the grid axes:`, `timings:`
+every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `separate bodies:`, `flat walls along the grid axes:`, `flat walls missing on the grid:`, `timings:`
 and `total time:`), and last the state of the eleven workflow steps (see below).
 A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
@@ -552,7 +559,7 @@ declares no length unit, without `--unit`, and when the desktop app made the pro
 STEP file. A project of an STL file created before the program recorded this shows the unit alone.
 If the model is not in millimeters, import it again with `--unit`.
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last ones, `separate bodies:`, `flat walls along the grid axes:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last ones, `separate bodies:`, `flat walls along the grid axes:`, `flat walls missing on the grid:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
