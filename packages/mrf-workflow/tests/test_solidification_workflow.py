@@ -2608,7 +2608,7 @@ def test_the_warnings_about_a_given_spacing_do_not_ask_for_the_thinnest_wall() -
 
 
 def test_the_warnings_about_an_automatic_spacing_still_ask_for_the_thinnest_wall() -> None:
-    ledge = _boxes(((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.0, 0.0), (0.097, 0.006, 0.003)))
+    ledge = _boxes(((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.0, 0.0), (0.097, 0.002, 0.002)))
     prepared = prepare_solidification(ledge, inputs(spacing_m=None))
     assert any(EXPLICIT_INPUT_ADVICE in w.message for w in prepared.warnings)
 

@@ -1358,7 +1358,7 @@ _AT_H = " (the grid at h has "
 
 @pytest.mark.parametrize(
     ("spacing_mm", "at_h", "at_half", "counted"),
-    [("2", True, None, None), ("4", False, True, "2 warnings)"), ("6", False, False, None)],
+    [("2", True, None, None), ("4", False, True, "1 warning)"), ("6", False, False, None)],
     ids=["both grids", "only h/2", "neither grid"],
 )
 def test_a_warning_about_the_estimate_alone_is_not_repeated_for_the_finer_grid(
@@ -1369,15 +1369,14 @@ def test_a_warning_about_the_estimate_alone_is_not_repeated_for_the_finer_grid(
     at_half: bool | None,
     counted: str | None,
 ) -> None:
-    # Issue #3248: a block with a slot, so that 10 mm of metal are left below it. The flags say
+    # Issue #3248: a block and a pin of 10 x 10 mm, too low to count as its wall. The flags say
     # whether the warning about that place ends with "only the estimate is concerned" (None: it is
     # not listed), and the last value how the result counts the warnings at h.
-    slotted = [
-        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.01)),
-        ((0.0, 0.0, 0.01), (0.047, 0.06, 0.04)),
-        ((0.053, 0.0, 0.01), (0.1, 0.06, 0.04)),
+    pinned = [
+        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.04)),
+        ((0.03, 0.02, 0.04), (0.04, 0.03, 0.0454)),
     ]
-    project = _project(tmp_path, slotted, "slotted", spacing_mm=spacing_mm)
+    project = _project(tmp_path, pinned, "pinned", spacing_mm=spacing_mm)
     capsys.readouterr()
     assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
     printed = capsys.readouterr()
@@ -1399,12 +1398,15 @@ def test_a_warning_about_the_estimate_alone_is_not_repeated_for_the_finer_grid(
 def test_a_pin_that_only_the_finer_grid_resolves_is_listed_next_to_a_repeated_place(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # The block with a slot and a pin of 6 x 6 mm on top: 3 voxels across the pin at h, 6 at h/2.
+    # A block with a slot from below and one across it from above, so that 10 mm of metal are left
+    # where they cross, and a low pin of 6 x 6 mm on top: 3 voxels across the pin at h, 6 at h/2.
     pinned = [
-        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.01)),
-        ((0.0, 0.0, 0.01), (0.047, 0.06, 0.04)),
-        ((0.053, 0.0, 0.01), (0.1, 0.06, 0.04)),
-        ((0.017, 0.027, 0.04), (0.023, 0.033, 0.044)),
+        ((0.0, 0.0, 0.0), (0.1, 0.049, 0.02)),
+        ((0.0, 0.051, 0.0), (0.1, 0.1, 0.02)),
+        ((0.0, 0.0, 0.02), (0.1, 0.1, 0.03)),
+        ((0.0, 0.0, 0.03), (0.049, 0.1, 0.06)),
+        ((0.051, 0.0, 0.03), (0.1, 0.1, 0.06)),
+        ((0.017, 0.027, 0.06), (0.023, 0.033, 0.0633)),
     ]
     project = _project(tmp_path, pinned, "pinned", spacing_mm="2")
     capsys.readouterr()

@@ -3,6 +3,7 @@
 STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
+import functools
 import json
 import math
 import os
@@ -691,16 +692,17 @@ def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) 
 
 
 @pytest.mark.parametrize(
-    ("gap_mm", "proposal"),
+    ("gap_mm", "given_mm", "proposal"),
     [
-        # Issue #3197: a grid of 5 mm fits the walls better, but joins the bodies.
-        (2.0, None),
+        # Issue #3197: a grid of 5 mm fits the walls better, but joins the bodies. The given
+        # spacings are those that the wall of 33 mm asks for.
+        (2.0, "6.408", None),
         # Bodies that nearly touch on the grid, and a proposal of less than half the gap.
-        (6.0, "; --spacing-mm 2.962 would leave at most "),
+        (6.0, "5.714", "; --spacing-mm 2.962 would leave at most "),
     ],
 )
 def test_analyze_proposes_no_spacing_that_could_join_bodies(
-    project_of: ProjectOf, gap_mm: float, proposal: str | None
+    project_of: ProjectOf, gap_mm: float, given_mm: str, proposal: str | None
 ) -> None:
     def write_two_bodies(path: Path) -> None:
         casting = trimesh.creation.box(bounds=[(0, 0, 0), (60, 60, 33)])
@@ -710,7 +712,7 @@ def test_analyze_proposes_no_spacing_that_could_join_bodies(
         joined.export(path)
 
     project = project_of(f"two_bodies_{gap_mm:g}.stl", write_two_bodies, "--unit", "mm")
-    done = _mrf("analyze", project, "--no-field")
+    done = _mrf("analyze", project, "--spacing-mm", given_mm, "--no-field")
     assert done.returncode == 0, done.stderr
     assert "warning: separate bodies of the casting model nearly touch, 1 pair (0 " in done.stderr
     line = _line(done.stdout, "flat walls along the grid axes: ")
@@ -881,11 +883,11 @@ def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Pat
     assert "unresolved_surface_fraction" in {w.quantity for w in record.warnings}
 
 
-def _write_c_section_mm(path: Path) -> None:
-    """Two 80 x 80 x 30 mm arms 4 mm apart, joined by a 20 mm back wall."""
+def _write_c_section_mm(path: Path, slot: float = 0.004) -> None:
+    """Two 80 x 80 x 30 mm arms 4 mm apart, joined by a 20 mm back wall (``slot`` in meters)."""
     from mrfoundry.geometry import t0
 
-    arm, size, slot, back = 0.03, 0.08, 0.004, 0.02
+    arm, size, back = 0.03, 0.08, 0.02
     top = arm + slot
     section = t0.boxes_union_mesh(
         [
@@ -922,8 +924,8 @@ def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(
 def test_the_hint_about_a_closed_gap_rules_the_thinnest_wall_out_only_next_to_a_spacing(
     project_of: ProjectOf,
 ) -> None:
-    """Issue #3236: without ``--spacing-mm`` the thinnest wall sets the spacing of the grid."""
-    project = project_of("c_section.stl", _write_c_section_mm)
+    """Issue #3236: without ``--spacing-mm`` a thin enough wall makes the grid finer."""
+    project = project_of("narrow_slot.stl", functools.partial(_write_c_section_mm, slot=0.0007))
 
     def analyzed(*options: str) -> str:
         done = _mrf("analyze", project, *options, "--no-field")
@@ -935,9 +937,10 @@ def test_the_hint_about_a_closed_gap_rules_the_thinnest_wall_out_only_next_to_a_
         "finer voxel spacing with --spacing-mm"
     )
     bodies = "; if separate bodies touch there, join them in the CAD program"
-    # 32 mm give voxels of 8 mm, which close the slot. 30 mm give smaller ones, which show it.
-    assert _hint(analyzed("--thinnest-wall-mm", "32")) == finer + bodies
-    assert "hint:" not in analyzed("--thinnest-wall-mm", "30")
+    # 30 mm leave the grid of about 1 million cells, whose voxels of 0.75 mm close the slot. 1.6 mm
+    # give voxels of 0.4 mm, which show it.
+    assert _hint(analyzed("--thinnest-wall-mm", "30")) == finer + bodies
+    assert "hint:" not in analyzed("--thinnest-wall-mm", "1.6")
     # Next to a given spacing the thinnest wall leaves the grid as it is.
     no_help = " (the thinnest wall does not change this)"
     assert _hint(analyzed("--spacing-mm", "8")) == finer + no_help + bodies
