@@ -33,13 +33,11 @@ from typing import Final
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import QFileDialog, QLabel, QVBoxLayout, QWidget
 
-from mrfoundry.app.gating_input_panel import (
-    _Allowed,
-    _ChoiceEntry,
-    _Entry,
-    _in_layout_order,
-    _NumberEntry,
-)
+from mrfoundry.app.input_entries import Allowed as _Allowed
+from mrfoundry.app.input_entries import ChoiceEntry as _ChoiceEntry
+from mrfoundry.app.input_entries import Entry as _Entry
+from mrfoundry.app.input_entries import NumberEntry as _NumberEntry
+from mrfoundry.app.input_entries import in_layout_order as _in_layout_order
 from mrfoundry.app.model_readers import STEP_SUFFIXES, model_format_for
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.project_panel import MOLD_TOP_LABELS
@@ -485,6 +483,9 @@ class SolidificationInputForm(QWidget):
         notes: dict[_Entry, str] = {}
         for entry, text in self._notes():
             notes.setdefault(entry, text)
+        for entry, text in self._replaced_thickness_notes():
+            # Only how the number was read can stand there too, and both are worth to know.
+            notes[entry] = f"{text} {notes[entry]}" if entry in notes else text
         for entry in (*self._fixed_entries(), *self._row_entries()):
             shown = entry not in unused and entry not in problems
             beside = (self.outer_note.text(),) if entry in side_kinds else ()
@@ -631,6 +632,7 @@ class SolidificationInputForm(QWidget):
             yield self.sand_thickness, needed
         if self.sand_sides[0].is_blank:  # no other side is given then, or this is a problem
             yield self.sand_sides[0], needed
+        yield from self._no_sand_notes(refused)
         if self.up.choice == _OTHER and all(entry.value == 0.0 for entry in self.up_vector):
             yield self.up_vector[0], self.tr("A run refuses a direction of length 0.")
         yield from self._open_top_notes()
@@ -649,9 +651,104 @@ class SolidificationInputForm(QWidget):
         yield from self._same_name_notes([row.name for row in self.thermocouples.rows])
         yield from self._reading_notes()
 
-    def _open_top_notes(self) -> Iterator[tuple[_Entry, str]]:
+    def _has_open_top(self) -> bool:
         tops = [self.open_casting_top, *(row.open_top for row in self.bodies.rows)]
-        if any(top.box.isChecked() for top in tops):
+        return any(top.box.isChecked() for top in tops)
+
+    def _upper_side(self) -> Side | None:
+        """The side that is up; ``None`` when the project gives it or it is along no axis."""
+        choice = self.up.choice
+        if choice is None:
+            return None
+        vector = (
+            [entry.value for entry in self.up_vector] if choice == _OTHER else _UP_VECTORS[choice]
+        )
+        along = [(axis, value) for axis, value in enumerate(vector) if value != 0.0]
+        if len(along) != 1:
+            return None
+        ((axis, value),) = along
+        return None if value is None else _BOX_SIDES[2 * axis + (value > 0.0)]
+
+    def _no_sand_notes(self, refused: str) -> Iterator[tuple[_Entry, str]]:
+        """Where a run refuses a sand thickness of 0."""
+        by_side = self.sand_by_side.box.isChecked()
+        used = self.sand_sides if by_side else (self.sand_thickness,)
+        if all(entry.value == 0.0 for entry in used):
+            yield used[0], refused.format(limit=self.tr("At least one side needs sand."))
+        if not by_side:
+            return
+        has_open_top = self._has_open_top()
+        upper = self._upper_side() if has_open_top else None
+        for side, entry in zip(_BOX_SIDES, self.sand_sides, strict=True):
+            if entry.value != 0.0:
+                continue
+            if side is upper:
+                limit = self.tr(
+                    "The open top points to this side, so it needs sand. For a mold that ends "
+                    "level with the open top, enter a thickness above 0 here and 0 as the height "
+                    "of the mold above the open top."
+                )
+                yield entry, refused.format(limit=limit)
+                continue
+            texts = []
+            if self.sides[side].kind.choice != SYMMETRY_PLANE:
+                limit = self.tr(
+                    "0 is only for a side where the casting is cut at a plane of symmetry. Choose "
+                    "that condition for the side, or enter a thickness above 0."
+                )
+                texts.append(refused.format(limit=limit))
+            if has_open_top and upper is None:
+                texts.append(
+                    self.tr(
+                        "If the open top points to this side, a run refuses 0 in any case: enter a "
+                        "thickness above 0, and for a mold that ends level with the open top 0 as "
+                        "the height of the mold above it."
+                    )
+                )
+            if texts:
+                yield entry, " ".join(texts)
+
+    def _replaced_thickness_notes(self) -> Iterator[tuple[_Entry, str]]:
+        """That the mold height above an open top takes the place of a sand thickness."""
+        height = self.mold_above.value
+        if height is None or height < 0.0 or not self._has_open_top():
+            return
+        side = self._upper_side()
+        if side is None:
+            yield (
+                self.mold_above,
+                self.tr(
+                    "This height replaces the sand thickness on the upper side. The thickness "
+                    "entered there must still be above 0."
+                ),
+            )
+        else:
+            yield (
+                self.mold_above,
+                self.tr(
+                    "This height replaces the sand thickness on the side {side}. The thickness "
+                    "entered there must still be above 0."
+                ).format(side=side.value),
+            )
+        if not self.sand_by_side.box.isChecked():
+            if (self.sand_thickness.value or 0.0) > 0.0:
+                yield (
+                    self.sand_thickness,
+                    self.tr(
+                        "Not used on the upper side: the mold height above the open top replaces "
+                        "it there."
+                    ),
+                )
+        elif side is not None:
+            entry = self.sand_sides[_BOX_SIDES.index(side)]
+            if (entry.value or 0.0) > 0.0:
+                yield (
+                    entry,
+                    self.tr("Not used: the mold height above the open top replaces it."),
+                )
+
+    def _open_top_notes(self) -> Iterator[tuple[_Entry, str]]:
+        if self._has_open_top():
             if self.open_metal.kind.is_blank:
                 yield (
                     self.open_metal.kind,

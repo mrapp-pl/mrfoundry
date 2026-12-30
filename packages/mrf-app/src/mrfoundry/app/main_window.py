@@ -1144,7 +1144,18 @@ class MainWindow(QMainWindow):
         return False
 
     def _ask_save_changes(self, path: Path) -> QMessageBox.StandardButton:
-        """Ask whether to save the unsaved changes of the project ``path``."""
+        """Ask whether to save what the file of the project ``path`` does not, or may not, hold.
+
+        That is the unsaved changes, earlier analyses that the file may lack, or both.
+        """
+        if not main_window_report.only_analyses_in_doubt(self):
+            text = self.tr("The project {name} has unsaved changes. Save them?")
+        else:
+            text = self.tr(
+                "The project file {name} may no longer hold all earlier analyses listed in this "
+                "window. Save the project to keep them?"
+            )
+        text = main_window_report.with_earlier_analyses_note(self, text.format(name=path.name))
         buttons = (
             QMessageBox.StandardButton.Save
             | QMessageBox.StandardButton.Discard
@@ -1153,9 +1164,7 @@ class MainWindow(QMainWindow):
         return QMessageBox.question(
             self,
             self.tr("Unsaved changes"),
-            plain_box_text(
-                self.tr("The project {name} has unsaved changes. Save them?").format(name=path.name)
-            ),
+            plain_box_text(text),
             buttons,
             QMessageBox.StandardButton.Save,
         )
@@ -1816,8 +1825,9 @@ class MainWindow(QMainWindow):
 
         Without a job, unsaved changes of the project (or earlier analyses that its file may
         lack) are offered for saving first. When the user saves, the window closes once the save
-        has succeeded; when it fails, the window stays open. Unsaved gating inputs are asked
-        about last, so that closing again after the save does not ask twice.
+        has succeeded; when it fails, the window stays open. Unsaved gating inputs and those of
+        the solidification simulation are asked about last, so that closing again after the save
+        does not ask twice.
 
         The windows of the solidification simulation are children of this one. Qt does not ask
         them when their parent closes, so a job of theirs is asked about here.
@@ -1842,6 +1852,9 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         if not self.gating_input_panel.maybe_save_changes():
+            event.ignore()
+            return
+        if not main_window_solidification.close_input_form(self):
             event.ignore()
             return
         main_window_gating.close_gating(self)

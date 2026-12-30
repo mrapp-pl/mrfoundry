@@ -412,8 +412,9 @@ project freezes, as `mrf solidify` does. It needs a project and can stay open be
 It says: "Simulation of the heat flow, not compared with measured castings. Nothing is stored in the
 project: the result is only in the results file." [Solidification simulation](user/solidification.md) explains the input file and the result.
 
-- **Files.** "Choose input file..." takes the TOML file with the inputs. The window has no fields and
-  no default values for them. The foundry profile is that of **File > Foundry profile**, until you press
+- **Files.** "Choose input file..." takes the TOML file with the inputs. "New file..." and "Edit
+  file..." open the [form](#the-form-of-the-input-file) that makes and changes such a file. No physical
+  value has a default. The foundry profile is that of **File > Foundry profile**, until you press
   "Choose profile..."; that choice holds for this window only. "Choose results file..." takes the file
   to write; the app adds `.h5` to a name without a suffix.
   When another project is opened, both files have to be chosen again, so that no project is calculated
@@ -462,6 +463,28 @@ materials. Choose another one. The reason is below." When a material of the prof
 that the folder does not have, or contradicts it, the window says that the two do not fit together. A
 change in the folder after the estimate is not noticed: press **Estimate** again. The alloy of the project has to be set with
 [`mrf set-alloy`](user/solidification.md#step-1-make-the-project) there, because **Material > Alloy** has no alloys to offer.
+
+#### The form of the input file
+
+"New file..." opens the form with empty fields, and "Edit file..." opens the chosen input file in it. The
+form is a window of its own, "Inputs of the solidification simulation", and can stay open beside the
+others. If the chosen file cannot be read, the form does not show it, and a message gives the reason: "\<name>
+cannot be read, so the form does not show it. Correct the file in a text editor, or choose another one."
+
+- **Saving.** A file that you save in the form becomes the input file of the simulation window.
+  There are two exceptions. After another project was opened, a file from the form that was open before is
+  saved but not chosen. And when "New file..." or "Edit file..." asks about unsaved changes, saving them
+  does not replace the file that is chosen. The estimate is dropped, also when the file has the same name as before: "The input file
+  was saved after the estimate. Estimate again before you start." A result stays. If the content is another one, the window says
+  "The input file was changed after this simulation. The result is for the inputs as they were before." A
+  file with another name drops the result and the results file, too. The form never replaces the file of the
+  open project.
+- **Unsaved changes** are not in the file, so an estimate and a run do not use them.
+- **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
+  but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
+  this window does not close with unsaved changes."
+- **Closing** the form, the window of the simulation or the main window asks about unsaved changes: "The
+  inputs have unsaved changes. Save them?" Cancel keeps all of them open.
 
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
@@ -1124,4 +1147,5 @@ Without a job, closing the window (or Quit) with unsaved changes in the project 
 changes": Save writes the project and closes the window once the save has succeeded (if it
 fails or is cancelled, the window stays open), Discard closes without saving, Cancel keeps the
 window open. Unsaved inputs of the Gating inputs panel, which are saved to a file of their own, are
-asked about in the same way, after the project if both have unsaved changes.
+asked about in the same way, after the project if both have unsaved changes. The last question is about
+unsaved inputs in the [form of the solidification simulation](#the-form-of-the-input-file).

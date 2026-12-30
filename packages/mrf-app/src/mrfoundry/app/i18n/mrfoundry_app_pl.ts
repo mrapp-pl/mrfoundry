@@ -3528,6 +3528,10 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Projekt {name} ma niezapisane zmiany. Czy je zapisać?</translation>
     </message>
     <message>
+        <source>The project file {name} may no longer hold all earlier analyses listed in this window. Save the project to keep them?</source>
+        <translation>W pliku projektu {name} może już nie być wszystkich wcześniejszych analiz wymienionych w tym oknie. Czy zapisać projekt, aby je zachować?</translation>
+    </message>
+    <message>
         <source>The parting plane was removed: place it again for the new mold top.</source>
         <translation>Płaszczyzna podziału została usunięta: ustaw ją ponownie dla nowej góry formy.</translation>
     </message>
@@ -3546,6 +3550,14 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>The project {name} has unsaved changes that the report would not show. Save them before exporting?</source>
         <translation>Projekt {name} ma niezapisane zmiany, których raport nie pokaże. Czy zapisać je przed eksportem?</translation>
+    </message>
+    <message>
+        <source>Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
+    </message>
+    <message>
+        <source>The project file {name} may no longer hold all earlier analyses listed in this window. The report would not show the missing ones. Save the project before exporting?</source>
+        <translation>W pliku projektu {name} może już nie być wszystkich wcześniejszych analiz wymienionych w tym oknie. Raport nie pokaże brakujących. Czy zapisać projekt przed eksportem?</translation>
     </message>
     <message>
         <source>Save and export</source>
@@ -4839,8 +4851,28 @@ wall [mm]</source>
         <translation>Projekt został zmieniony po tej symulacji. Wynik dotyczy projektu sprzed zmiany.</translation>
     </message>
     <message>
+        <source>Cannot edit the input file</source>
+        <translation>Nie można edytować pliku danych</translation>
+    </message>
+    <message>
+        <source>{name} cannot be read, so the form does not show it. Correct the file in a text editor, or choose another one.
+
+The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc formularz go nie pokazuje. Popraw plik w edytorze tekstu albo wybierz inny.
+
+Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>The input file was changed after this simulation. The result is for the inputs as they were before.</source>
+        <translation>Plik danych został zmieniony po tej symulacji. Wynik dotyczy danych sprzed zmiany.</translation>
+    </message>
+    <message>
         <source>The project was changed after the estimate. Estimate again before you start.</source>
         <translation>Projekt został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The input file was saved after the estimate. Estimate again before you start.</source>
+        <translation>Plik danych został zapisany po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>The number of threads was changed after the estimate. Estimate again before you start.</source>
@@ -4917,6 +4949,14 @@ wall [mm]</source>
     <message>
         <source>Results file:</source>
         <translation>Plik wyników:</translation>
+    </message>
+    <message>
+        <source>&amp;New file...</source>
+        <translation>&amp;Utwórz plik...</translation>
+    </message>
+    <message>
+        <source>E&amp;dit file...</source>
+        <translation>&amp;Edytuj plik...</translation>
     </message>
     <message>
         <source>not chosen</source>
@@ -5029,6 +5069,14 @@ wall [mm]</source>
     <message>
         <source>{size} mm on every side</source>
         <translation>{size} mm z każdej strony</translation>
+    </message>
+    <message>
+        <source>not used on the upper side, where the mold height above the open top replaces it</source>
+        <translation>nieużywana po górnej stronie, gdzie zastępuje ją wysokość formy nad otwartą górną powierzchnią</translation>
+    </message>
+    <message>
+        <source>not used on {side}, where the mold height above the open top replaces it</source>
+        <translation>nieużywana po stronie {side}, gdzie zastępuje ją wysokość formy nad otwartą górną powierzchnią</translation>
     </message>
     <message>
         <source>Sand thickness</source>
@@ -5404,6 +5452,38 @@ wall [mm]</source>
     <message>
         <source>The thickness entered the other way is hidden and will not be saved.</source>
         <translation>Grubość podana w drugi sposób jest ukryta i nie zostanie zapisana.</translation>
+    </message>
+    <message>
+        <source>At least one side needs sand.</source>
+        <translation>Przynajmniej po jednej stronie musi być masa.</translation>
+    </message>
+    <message>
+        <source>The open top points to this side, so it needs sand. For a mold that ends level with the open top, enter a thickness above 0 here and 0 as the height of the mold above the open top.</source>
+        <translation>Otwarta górna powierzchnia jest zwrócona w tę stronę, więc musi tu być masa. Jeśli forma kończy się równo z otwartą górną powierzchnią, podaj tu grubość większą od 0, a jako wysokość formy nad tą powierzchnią 0.</translation>
+    </message>
+    <message>
+        <source>0 is only for a side where the casting is cut at a plane of symmetry. Choose that condition for the side, or enter a thickness above 0.</source>
+        <translation>0 jest tylko dla strony, po której odlew jest przecięty płaszczyzną symetrii. Wybierz ten warunek dla tej strony albo podaj grubość większą od 0.</translation>
+    </message>
+    <message>
+        <source>If the open top points to this side, a run refuses 0 in any case: enter a thickness above 0, and for a mold that ends level with the open top 0 as the height of the mold above it.</source>
+        <translation>Jeśli otwarta górna powierzchnia jest zwrócona w tę stronę, symulacja i tak nie przyjmie 0: podaj grubość większą od 0, a jeśli forma kończy się równo z tą powierzchnią, podaj 0 jako wysokość formy nad nią.</translation>
+    </message>
+    <message>
+        <source>This height replaces the sand thickness on the upper side. The thickness entered there must still be above 0.</source>
+        <translation>Ta wysokość zastępuje grubość masy po górnej stronie. Podana tam grubość i tak musi być większa od 0.</translation>
+    </message>
+    <message>
+        <source>This height replaces the sand thickness on the side {side}. The thickness entered there must still be above 0.</source>
+        <translation>Ta wysokość zastępuje grubość masy po stronie {side}. Podana tam grubość i tak musi być większa od 0.</translation>
+    </message>
+    <message>
+        <source>Not used on the upper side: the mold height above the open top replaces it there.</source>
+        <translation>Nieużywana po górnej stronie: zastępuje ją tam wysokość formy nad otwartą górną powierzchnią.</translation>
+    </message>
+    <message>
+        <source>Not used: the mold height above the open top replaces it.</source>
+        <translation>Nieużywana: zastępuje ją wysokość formy nad otwartą górną powierzchnią.</translation>
     </message>
     <message>
         <source>Missing. A run with an open top needs this condition.</source>
@@ -5807,6 +5887,10 @@ wall [mm]</source>
     <message>
         <source>File: {name}</source>
         <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>The simulation is calculating. Until it has finished, the inputs cannot be changed, and this window does not close with unsaved changes.</source>
+        <translation>Trwają obliczenia symulacji. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi zmianami nie można zamknąć.</translation>
     </message>
     <message>
         <source>The inputs can be saved.</source>

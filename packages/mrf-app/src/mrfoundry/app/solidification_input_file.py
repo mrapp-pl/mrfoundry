@@ -259,12 +259,12 @@ class SolidificationInputFile:
                 ) from error
             except (OSError, ModelImportError) as error:
                 raise SolidificationInputFileError(self.path, f"{key}.file: {error}") from error
-            # With the form that a results file can hold: a quantity, and no name of a model file.
+            # A results file can hold these: they have a quantity, and no import warning names the
+            # model file.
             warnings += [
                 AnalysisWarning(
                     code=warning.code.value,
-                    message=f"{body.name}: "
-                    + warning.message.replace(body.path.name, "the model file"),
+                    message=f"{body.name}: {warning.message}",
                     quantity="import",
                 )
                 for warning in imported.warnings

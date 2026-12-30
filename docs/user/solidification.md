@@ -41,7 +41,16 @@ The mold top is needed only when a riser, the gating system or the casting has a
 
 ## Step 2: write the input file
 
-Copy this into `solidify.toml` and replace every `...`. The file cannot be read before that, so no
+There are two ways to the same file: fill in the form of the app, or write the file by hand.
+
+**With the form**, open the project in the app, choose **Analysis > Solidification simulation** and press
+**New file...** next to "Input file:". The fields have the units of the foundry, such as °C and mm; the app
+writes the file in SI units. No physical value is filled in for you, and what is missing or wrong is named
+below its field. **Save** asks where to put the file, and `mrf solidify` can read it too. The notes below
+on the values hold for the form as well. It has a field for each of them, with its unit beside it, so skip
+the table of units and what is said about blocks.
+
+**By hand**, copy this into `solidify.toml` and replace every `...`. The file cannot be read before that, so no
 value is used by accident.
 
 ```toml
@@ -125,7 +134,7 @@ the run needs about 7.5 GB there. A very short run can need as much for its esti
 window the command says how much memory these steps can take before it starts them. On a computer with
 less memory add a limit in MB, for example `--max-memory-mb 4000`. If the run needs more, the command
 stops with a message. It stops as early as it can, so the message can name a part of the memory only:
-"at least". The limit is not exact: while the grid of a casting with thin walls is made, the memory can
+`at least`. The limit is not exact: while the grid of a casting with thin walls is made, the memory can
 reach nearly twice the limit, and the program itself needs up to about 0.4 GB on top, most of it when
 the model is a STEP file. The line `estimate memory` leaves out the program itself, too.
 
@@ -250,14 +259,18 @@ How to read a pocket:
 
 ## In the app
 
-**Analysis > Solidification simulation** opens a window for the run. It has no fields for temperatures
-or materials: they stay in the input file of [step 2](#step-2-write-the-input-file). Make the project
-([step 1](#step-1-make-the-project)) and the input file first, then:
+**Analysis > Solidification simulation** opens a window for the run. Temperatures and materials stay in
+the input file of [step 2](#step-2-write-the-input-file), which has a form of its own. Make the project
+([step 1](#step-1-make-the-project)) first, then:
 
 1. Open the project. Set the alloy with **Material > Alloy** and, for an open top, the mold top with
    **Orientation > Mold top**, if the project does not have them yet. Save the project.
-2. Choose the input file. The foundry profile is the one of the app; you can choose another one for this
-   window.
+2. Choose the input file with **Choose input file...**, or make one with **New file...**. **Edit file...**
+   opens the chosen file in the form. A file that you save in the form becomes the input file of the window,
+   unless you have opened another project since then.
+   The estimate and the run read the saved file, so save your changes first. When you
+   save a file that you wrote by hand, the app asks before its comments are lost.
+   The foundry profile is the one of the app; you can choose another one for this window.
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
    [step 3](#step-3-look-at-the-estimate). With an open top, check the line "Direction that is up" too: it
