@@ -488,11 +488,12 @@ def _sigint_held_back_for_start() -> Iterator[None]:
 
 
 def _may_have_lacked_memory(exit_code: int | None, *, platform: str = sys.platform) -> bool:
-    """Whether a lack of memory can have ended a process with ``exit_code``, and not a crash.
+    """Whether ``exit_code`` points to a lack of memory rather than to a crash.
 
     On POSIX that is ``SIGKILL``, which the out-of-memory killer of Linux sends; it does not tell
     who sent it. OCCT cannot cause it: a crash ends with another signal, such as ``SIGSEGV`` or
-    ``SIGABRT``. ``platform`` is for tests.
+    ``SIGABRT``. A lack of memory can cause a crash too, which the exit code does not show.
+    ``platform`` is for tests.
     """
     if exit_code is None:
         return False

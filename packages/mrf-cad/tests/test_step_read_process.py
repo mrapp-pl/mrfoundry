@@ -297,7 +297,7 @@ def test_a_read_does_not_take_the_folder_of_a_start_for_the_current_one() -> Non
 
 @pytest.mark.parametrize(
     ("ready", "message"),
-    [(True, r"stopped unexpectedly|was ended"), (False, r"could not start")],
+    [(True, r"stopped unexpectedly"), (False, r"could not start")],
     ids=["while-reading", "at-start"],
 )
 def test_a_crash_report_prints_nothing_later(
@@ -309,8 +309,7 @@ def test_a_crash_report_prints_nothing_later(
     try:
         if ready:
             assert reader._connection.poll(_READER_START_WAIT_S)
-        reader._process.kill()
-        reader._process.join()
+        _crash(reader)
         with pytest.raises(StepReadCrashError, match=message) as caught:
             reader.read(path, None, STEP_READ_TIMEOUT_S)
         assert caught.value.__context__ is None
@@ -382,13 +381,18 @@ def test_a_crash_after_an_earlier_read_is_reported_as_a_crash(tmp_path: Path) ->
         reader.close()
 
 
-def _assert_a_crash_blames_the_file(reader: _StepReader, path: Path) -> None:
+def _crash(reader: _StepReader) -> None:
+    """End the process of ``reader`` as a crash of OCCT does."""
     if sys.platform == "win32":
         reader._process.kill()  # the exit code is not that of a lack of memory
     else:
         assert reader._process.pid is not None
-        os.kill(reader._process.pid, signal.SIGSEGV)  # as when OCCT crashes
+        os.kill(reader._process.pid, signal.SIGSEGV)
     reader._process.join()
+
+
+def _assert_a_crash_blames_the_file(reader: _StepReader, path: Path) -> None:
+    _crash(reader)
     with pytest.raises(StepReadCrashError) as caught:
         reader.read(path, None, STEP_READ_TIMEOUT_S)
     assert str(caught.value) == (
