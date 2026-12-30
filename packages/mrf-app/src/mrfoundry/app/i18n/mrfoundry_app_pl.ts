@@ -1632,7 +1632,7 @@
     </message>
     <message>
         <source>The casting is flat as it lies in the mold: its height is {ratio} of its width. Metal can shoot over the floor, which the preview of the filling does not show. The limit comes from our own study, without a source.</source>
-        <translation>Odlew leży w formie płasko: jego wysokość to {ratio} szerokości. Metal może rozlać się szybko po dnie, czego podgląd wypełniania nie pokazuje. Granica pochodzi z naszego własnego badania i nie ma źródła.</translation>
+        <translation>Odlew leży w formie płasko: jego wysokość to {ratio} szerokości. Metal może wystrzelić strugą po dnie, czego podgląd wypełniania nie pokazuje. Granica pochodzi z naszego własnego badania i nie ma źródła.</translation>
     </message>
     <message>
         <source>The ingates are fast for the height of the casting (S = {ratio}). The metal jets and splashes, and the real order of filling can be quite different from the preview. The limit comes from our own study, without a source.</source>

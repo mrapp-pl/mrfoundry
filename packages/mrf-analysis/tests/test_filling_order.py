@@ -231,6 +231,64 @@ def test_metal_without_room_is_said() -> None:
     assert np.isfinite(order.fill_time_s[cells.mask]).all()
 
 
+def test_a_coarse_grid_says_how_much_its_last_places_hold() -> None:
+    cells = grid(np.ones((4, 4, 4), dtype=bool))
+    order = fill_order(cells, UP, FLOW, [at(cells, (0, 0, 0))])
+    # The middle of the top layer is at 87.5 %: the layer is taken whole, a quarter of the metal.
+    assert order.last_places_share == pytest.approx(0.25)
+    fine = grid(np.ones((4, 4, 20), dtype=bool))
+    order = fill_order(fine, UP, FLOW, [at(fine, (0, 0, 0))])
+    assert order.last_places_share == pytest.approx(0.1)
+
+
+def test_the_later_place_comes_first_wherever_it_is() -> None:
+    mask = np.ones((7, 2, 40), dtype=bool)
+    mask[2:5] = False
+    mask[2:5, :, :20] = True
+    mask[:2, :, 39] = False  # the first tower is one layer lower
+    spacing_m = (0.01, 0.02, 0.005)
+    cells = grid(mask, spacing_m)
+    order = fill_order(cells, UP, FLOW, [at(cells, (0, 0, 0))])
+    first, second = order.last_places
+    assert first.poured_share > second.poured_share
+    # The tops of the towers, in the real size of the voxels and with the empty layer around.
+    assert abs(first.point_m[0] - (1.0 + 7 * 0.01)) <= 0.0051
+    assert abs(first.point_m[1] - (-2.0 + 2 * 0.02)) <= 0.0101
+    assert first.point_m[2] == pytest.approx(3.0 + 40.5 * 0.005)
+    assert second.point_m[2] == pytest.approx(3.0 + 39.5 * 0.005)
+
+
+def test_metal_without_room_counts_in_the_last_share() -> None:
+    mask = np.ones((3, 1, 40), dtype=bool)
+    mask[1] = False
+    mask[2, 0, 20:] = False  # a tower of 40 beside one of 20, half of the metal to each
+    cells = grid(mask)
+    order = fill_order(cells, UP, FLOW, [at(cells, (0, 0, 0)), at(cells, (2, 0, 0))])
+    # 80 voxels poured, 60 in the casting. The last 8 of the pour fill the last 4 of the tall one.
+    (place,) = order.last_places
+    assert place.volume_m3 == pytest.approx(4e-6)
+    assert order.last_places_share == pytest.approx(4 / 80)
+
+
+@pytest.mark.parametrize(
+    ("up", "height_m"), [((1.0, 0.0, 0.0), 0.12), ((0.0, 1.0, 0.0), 0.10), (UP, 0.09)]
+)
+def test_the_jet_is_measured_against_the_height_along_the_mold_top(
+    up: tuple[float, float, float], height_m: float
+) -> None:
+    cells = grid(np.ones((12, 5, 18), dtype=bool), (0.01, 0.02, 0.005))
+    # u and g are chosen so that S is the limit for a height of 0.095 m.
+    velocity = math.sqrt(MAX_JET_HEIGHT_RATIO * 2 * 10.0 * 0.095)
+    order = fill_order(
+        cells, up, FLOW, [at(cells, (0, 0, 0), FLOW / velocity)], gravity_m_per_s2=10.0
+    )
+    assert (FILL_JET_QUANTITY in quantities(order)) is (height_m < 0.095)
+    # Widest is always 0.12 m but for x up, where it is 0.10 m.
+    widest_m = 0.10 if up[0] else 0.12
+    flat = height_m / widest_m < MIN_HEIGHT_TO_WIDTH
+    assert (FILL_FLAT_QUANTITY in quantities(order)) is flat
+
+
 def test_one_voxel_is_its_own_last_place() -> None:
     cells = grid(np.ones((1, 1, 1), dtype=bool))
     order = fill_order(cells, UP, FLOW, [at(cells, (0, 0, 0))])
@@ -268,6 +326,10 @@ def test_wrong_arguments_are_refused() -> None:
         fill_order(cells, UP, FLOW, [ingate, at(cells, (4, 0, 0), 1e-4)])
     with pytest.raises(ValueError, match="point_m must be finite"):
         fill_order(cells, UP, FLOW, [FillIngate((math.nan, 0.0, 0.0))])
+    with pytest.raises(ValueError, match="too small for this casting"):
+        fill_order(cells, UP, 1e-320, [ingate])
+    with pytest.raises(ValueError, match="too large"):
+        fill_order(cells, UP, FLOW, [replace(ingate, area_m2=1e308)] * 2)
     with pytest.raises(ValueError, match="too far"):
         fill_order(cells, UP, FLOW, [FillIngate((1e200, 0.0, 0.0))])
     with pytest.raises(ValueError, match="no voxel lies inside"):

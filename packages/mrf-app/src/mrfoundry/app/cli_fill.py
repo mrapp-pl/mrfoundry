@@ -77,7 +77,10 @@ def add_fill_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
         nargs=3,
         type=finite_length,
         metavar=("X", "Y", "Z"),
-        help="where an ingate meets the casting, in mm in model coordinates; once per ingate",
+        help=(
+            "lowest point where an ingate meets the casting, in mm in model coordinates; once per "
+            "ingate"
+        ),
     )
     parser.add_argument(
         "--ingate-area-cm2",
@@ -195,7 +198,7 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 def fill_lines(preview: FillPreview) -> list[str]:
     """The printed lines of a preview, without its warnings (only counted)."""
-    from mrfoundry.analysis.fill_order import FILL_ORDER_METHOD, FILL_ORDER_VERSION, LAST_SHARE
+    from mrfoundry.analysis.fill_order import FILL_ORDER_METHOD, FILL_ORDER_VERSION
 
     order, grid = preview.order, preview.order.grid
 
@@ -218,8 +221,8 @@ def fill_lines(preview: FillPreview) -> list[str]:
             f"{ingate.flow_share * 100.0:.1f} % of the flow"
         )
     lines.append(
-        f"last to fill, the places of the last {LAST_SHARE * 100.0:.0f} % of the metal: "
-        f"{len(order.last_places)}"
+        f"last to fill: {len(order.last_places)} place(s) with the last "
+        f"{order.last_places_share * 100.0:.1f} % of the metal"
     )
     for number, place in enumerate(order.last_places[:MAX_PLACES], start=1):
         lines.append(

@@ -32,9 +32,14 @@ literature: TODO(source). Outside them, with several ingates and where metal fal
 warning.
 
 - ``S = u^2 / (2 g H)`` compares the height to which a jet of the ingate velocity ``u`` could rise
-  with the height ``H`` of the casting. For upright castings with one ingate the mean difference of
-  the fill times from the flow solvers was 2 to 7 % of the pour up to ``S = 0.2``, 7 to 15 % up to
-  0.4, and up to 48 % above. ``u`` is the flow of an ingate over its area; it is not shown.
+  with the height ``H`` of the casting. For upright castings with one ingate whose metal forms one
+  pool, the mean difference of the fill times from the main flow solver was 2 to 7 % of the pour up
+  to ``S = 0.2``, 7 to 15 % up to 0.4, and up to 48 % above. ``u`` is the flow of an ingate over its
+  area; it is not shown.
+- Two chambers joined above a rim, at ``S`` up to 0.13: 6 to 9 % from the main solver and 8 to 13 %
+  from the second one. The order of height alone was 14 to 17 % from the main one.
+- Metal that comes down by one voxel cannot be told from the rounding of the grid and is not warned
+  about: a coarse grid hides small falls.
 - Flat castings: metal shoots over the floor as a thin layer that the model does not have. A lying
   ring (height to width 0.125) was wrong at ``S = 0.09``. The flattest casting that came out well
   was 72 mm high and 108 mm wide; the study has nothing in between, so everything flatter warns.
@@ -52,7 +57,6 @@ from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy import ndimage
 
 from mrfoundry.analysis._checks import real_number_as_float
 from mrfoundry.analysis._provenance import warning_provenance
@@ -130,7 +134,8 @@ class FillIngate:
     """An ingate as given.
 
     Attributes:
-        point_m: a point where it meets the casting, in the coordinates of the grid.
+        point_m: the lowest point where it meets the casting, in the coordinates of the grid. From a
+            higher point the metal falls to the floor first, which the result reports.
         area_m2: its area, or ``None``. Either every ingate has one or none has.
     """
 
@@ -164,6 +169,9 @@ class PlacedIngate:
 class LastPlace:
     """Connected voxels that fill with the last :data:`LAST_SHARE` of the metal.
 
+    A voxel counts when its middle does. On a grid so coarse that no middle does, the last places
+    are the whole last level, which is more metal than that.
+
     Attributes:
         point_m: center of a voxel of the place that fills last in it, near their middle.
         volume_m3: volume of the place.
@@ -193,7 +201,7 @@ class FillOrder:
             metal that found no room.
         largest_fall_m: largest height that metal comes down between an ingate or a rim and the
             surface it reaches, in whole voxels.
-        last_places: where the last metal goes, the latest first.
+        last_places: where the last metal goes, the latest first; see :attr:`last_places_share`.
         warnings: what limits the result.
     """
 
@@ -207,6 +215,12 @@ class FillOrder:
     largest_fall_m: float
     last_places: tuple[LastPlace, ...]
     warnings: tuple[RuleWarning, ...]
+
+    @property
+    def last_places_share(self) -> float:
+        """The part of the metal in all last places: about :data:`LAST_SHARE`, more or less by up to
+        half a voxel layer, and more on a very coarse grid."""
+        return math.fsum(place.volume_m3 for place in self.last_places) / self.poured_volume_m3
 
     @property
     def end_time_s(self) -> float:
@@ -259,7 +273,8 @@ def fill_order(
     Raises:
         TypeError: A number is not a real number.
         ValueError: The grid has no metal, a number is not positive and finite, ``up`` is not
-            along an axis, there is no ingate, or only some ingates have an area.
+            along an axis, there is no ingate, only some ingates have an area, or a number is so
+            extreme that the times or areas are not finite.
     """
     axis, upward = _up_axis(up)
     flow = _positive(flow_m3_per_s, "flow_m3_per_s")
@@ -290,6 +305,8 @@ def fill_order(
     del reached, metal
     wet = np.isfinite(poured)
     total = float(np.count_nonzero(wet)) + refused
+    if not math.isfinite(total * (grid.voxel_volume_m3 / flow)):
+        raise ValueError(f"flow_m3_per_s is too small for this casting, got {flow!r}")
     places = _last_places(grid, poured, wet, total)
     poured *= grid.voxel_volume_m3 / flow
     poured.flags.writeable = False
@@ -353,7 +370,9 @@ def _checked_ingates(ingates: Sequence[FillIngate]) -> list[FillIngate]:
 
 def _placed(grid: VoxelGrid, ingates: Sequence[FillIngate]) -> tuple[PlacedIngate, ...]:
     areas = [1.0 if ingate.area_m2 is None else ingate.area_m2 for ingate in ingates]
-    total = math.fsum(areas)
+    total = sum(areas)
+    if not math.isfinite(total):
+        raise ValueError("the areas of the ingates are too large")
     centers = [grid.centers_m(axis) for axis in range(3)]
     placed = []
     for ingate, area in zip(ingates, areas, strict=True):
@@ -389,9 +408,11 @@ def _last_places(
     grid: VoxelGrid, poured: NDArray[np.float64], wet: NDArray[np.bool_], total: float
 ) -> tuple[LastPlace, ...]:
     """The connected voxels above the last share of the metal, the latest first."""
+    from scipy import ndimage  # heavy: keep it off the import path of the app and the CLI
+
     late = np.zeros(grid.shape, dtype=bool)
     np.greater(poured, (1.0 - LAST_SHARE) * total, out=late, where=wet)
-    if not late.any():  # a few voxels that fill together: they are first and last
+    if not late.any():  # a coarse grid: the last level alone holds more, take it whole
         late = poured == np.nanmax(poured)
     labels, count = ndimage.label(late)
     places = []
@@ -483,8 +504,8 @@ def _warnings(
                 value=fall_m,
                 valid_range=ValidityRange(min=0.0, max=layer_m, unit="m"),
                 message=(
-                    f"metal falls or runs down by up to {fall_m * 1e3:.3g} mm; the preview lets it "
-                    "arrive at once and without splashing"
+                    f"metal falls or runs down by up to {fall_m * 1e3:.3g} mm from the point of an "
+                    "ingate or from a rim; the preview lets it arrive at once and without splashing"
                 ),
             )
         )

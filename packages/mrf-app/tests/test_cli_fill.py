@@ -15,7 +15,7 @@ import trimesh
 from mrfoundry.app import cli
 from mrfoundry.geometry import t0
 
-INGATE = ("--ingate-mm", "0", "6", "6")
+INGATE = ("--ingate-mm", "0", "6", "0")
 GIVEN = ("--flow-cm3-per-s", "72", *INGATE, "--spacing-mm", "3")
 
 
@@ -59,14 +59,14 @@ def test_the_lines_and_the_warnings(project: Path) -> None:
         "stored: nothing is stored in the project",
         "grid: 38 x 6 x 34 voxels",
         "spacing: 3 x 3 x 3 mm",
-        "ingate 1: (1.5, 4.5, 4.5) mm, 2.598 mm from the given point, 100.0 % of the flow",
-        "last to fill, the places of the last 10 % of the metal: 1",
+        "ingate 1: (1.5, 4.5, 1.5) mm, 2.598 mm from the given point, 100.0 % of the flow",
+        "last to fill: 1 place(s) with the last 10.1 % of the metal",
         "  1: (52.5, 4.5, 94.5) mm, 11.7 cm3, reached after 98.3 % of the metal",
         "warnings: 1",
     ]
     assert err.splitlines() == [
-        "warning: metal falls or runs down by up to 60 mm; the preview lets it arrive at once and "
-        "without splashing"
+        "warning: metal falls or runs down by up to 60 mm from the point of an ingate or from a "
+        "rim; the preview lets it arrive at once and without splashing"
     ]
     # Neither a velocity nor a filling time: both only repeat the given flow.
     assert "m/s" not in out + err

@@ -1781,8 +1781,8 @@ options:
   -h, --help            show this help message and exit
   --flow-cm3-per-s Q    volume flow of all ingates together, in cm3/s; the
                         largest one if it changes
-  --ingate-mm X Y Z     where an ingate meets the casting, in mm in model
-                        coordinates; once per ingate
+  --ingate-mm X Y Z     lowest point where an ingate meets the casting, in mm
+                        in model coordinates; once per ingate
   --ingate-area-cm2 A   area of an ingate in cm2; once for every --ingate-mm,
                         in the same order. The areas divide the flow, which is
                         equal without them, and are needed for the check of
