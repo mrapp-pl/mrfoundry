@@ -628,6 +628,26 @@ that cannot be read gives
 a message in that window. The 3D view of such a window has keys that move the camera, see
 [The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
 
+**A file of an older solver.** The solver is the part of the program that calculates the temperatures, and
+it has a version number of its own. When it changes, the same inputs can give other times. The window then
+says below the player: "An older version of the solver calculated this run. Its times and temperatures can
+differ from those of today. Run the simulation again." Do not compare runs of different solver versions:
+run the older one again with the same inputs. The note appears for
+
+- every file of solver version 1, 2 or 3, and every file that does not say its version;
+- a file of version 4 with round or inclined walls. Version 5 corrects the contact between metal and mold
+  there. Three castings with such walls were solid 2.1 to 3.4 % later with version 5; one with all walls along
+  the grid was solid at the same time. The program cannot see the shape of the walls in the file. It compares
+  the area of the voxel faces with that of the metal surface, so the note can also appear where the
+  times hardly change: when a step of the casting does not lie on the edge of a voxel, or when the voxels
+  close a narrow gap. A file of version 4 that does not give these areas has the note, too.
+
+It does not appear for a file of version 5: version 6 changed the times by less than 0.4 % in all cases that
+were measured. Runs of these two versions are the exception: they can be compared.
+
+An old warning in the list below, that the voxel faces have a larger area than the surface, was true for
+that run. It stays there. The sheet of a run names the version of the solver method.
+
 The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
 plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
 table. The player moves the marker in both. They work on a computer that cannot show the 3D view, too. A
