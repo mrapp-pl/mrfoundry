@@ -12,7 +12,9 @@ The solver now takes one long time step in the sand away from the metal in place
 
 Page: `docs/measurements/long-mold-steps.md`.
 
-This branch builds on #2408 (PR TODO), which must be merged first.
+It builds on #3312 (merged).
+
+Partner A agreed on 2026-12-30, passed on by the main agent.
 
 **For partner B:** nothing changes in the app. The estimate of the time and memory of a run counts the long steps.
 
@@ -22,7 +24,7 @@ This branch builds on #2408 (PR TODO), which must be merged first.
 - NumPy step and native step give the same bits, with any number of threads.
 - Heat balance, output times within a long step, a stop by the caller, thermocouples in the sand and open sides.
 - **One study now turns the long steps off.** `test_both_programs_agree_on_the_same_cells` compares two programs that take the same equal steps on the same cells. Long steps would measure something else there, so `tools/solid_convergence_study.py` switches them off. The test and its tolerance are unchanged, and `test_long_steps.py` holds the bound of the long steps themselves.
-- All checks and all tests that are not marked slow, mrf-cad included: 24,956 passed, 0 failed, on 77a9fff3. TODO: run again on the head of the PR.
+- All checks and all tests that are not marked slow, mrf-cad included: 26,485 passed, 0 failed, on the head of this PR (d89735a7, with main at fbc4e65b).
 
 ## Source of formulas and constants
 
@@ -30,7 +32,7 @@ None from literature. The balance of a long step follows from the heat that pass
 
 ## Checklist
 
-- [x] Numeric path touched: solidification times get shorter, by less than 0.06 % in most cases and 0.34 % in the worst one found; decision of partner A
+- [x] Numeric path touched: solidification times get shorter, by less than 0.06 % in most cases and 0.34 % in the worst one found; partner A agreed
 - [x] Results carry units and a validity range; out of range gives a warning
 - [ ] Tool contract changed: no
 - [x] Architectural decision: ADR 0014, amendment
