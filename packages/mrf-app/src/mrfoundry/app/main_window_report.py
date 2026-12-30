@@ -36,7 +36,12 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
-from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.error_texts import (
+    describe_error,
+    describe_write_error,
+    log_error,
+    show_error_dialog,
+)
 from mrfoundry.app.file_suffix import file_stem, file_suffix
 from mrfoundry.app.main_window_analysis import named_analyses
 from mrfoundry.app.main_window_settings import changed_settings, conflict_text
@@ -510,7 +515,9 @@ def _show_export_error(
             "MainWindow", "The report {name} could not be written:\n{reason}"
         ).format(
             name=output.name,
-            reason=describe_error(error, window_holds_analyses=holds_earlier_analyses(window)),
+            reason=describe_write_error(
+                error, output, window_holds_analyses=holds_earlier_analyses(window)
+            ),
         )
     show_error_dialog(
         window, QCoreApplication.translate("MainWindow", "Cannot export report"), text, error
