@@ -179,7 +179,7 @@ the app is working, like the other entries that open a dialog. The submenu sits 
 because the profile is opened from a directory, like a project or a model, and the app has no
 separate settings menu.
 
-The profile is loaded at start, after every change and when **Material > Alloy...** opens, and the
+The profile is loaded at start, after every change and at the moments listed below the table, and the
 right corner of the status bar shows the result. It stays there while other messages come and go,
 and needs no dialog. Only a chosen directory whose path is not valid UTF-8 (possible on Linux)
 opens a message: it is not stored, and the directory chosen before stays set. The status bar shows:
@@ -195,10 +195,23 @@ opens a message: it is not stored, and the directory chosen before stays set. Th
 | "No foundry profile" | No directory is chosen. |
 
 A long text is cut in the middle so the other status bar messages keep their room; the tool tip
-of the label shows the whole text and the chosen directory. The profile is read when the app
-starts, when a directory is chosen, and each time **Material > Alloy...** opens, so a directory
-moved, deleted or brought back while the app runs shows up there and in the status bar; a slow
-network share delays the window for that time.
+of the label shows the whole text and the chosen directory.
+
+The app reads the profile:
+
+- when it starts and when a directory is chosen or forgotten;
+- each time **Material > Alloy...** opens;
+- each time the panel "Gating inputs" is opened from the **Analysis** or the **View** menu; the
+  entry of the **Analysis** menu also reads it when the panel is open already;
+- after an estimate or a run of the [solidification simulation](user/solidification.md) that used the
+  same directory, when the simulation failed or the profile is not the one that the app had. The simulation
+  itself reads the profile at every estimate and run.
+
+So a profile changed, moved, deleted or brought back while the app runs shows up in the status bar
+and in the offered values then, and not before. A slow network share delays the window for that time,
+so the app does not read the profile whenever its window becomes active. A profile chosen only for
+the simulation window changes nothing here.
+
 **Material > Alloy...** lists the profile's alloys (see [Alloy](#alloy)), and the panel "Gating
 inputs" offers its values (see
 [Values of the foundry profile](user/gating.md#values-of-the-foundry-profile)). The analyses and the report do not use the profile yet.
@@ -495,6 +508,10 @@ project: the result is only in the results file." [Solidification simulation](us
   If another program made a file with the chosen name during the run, that file is kept and the result gets a number in its name, unless you had agreed to replace a file of that name; the
   window says so. If the results file cannot be written,
   the summary and the warnings are still shown.
+  If the results file has another size or modification time than the run gave it, "View results" asks first:
+  "The results file \<file> was changed after this simulation. It may hold another simulation than the one that
+  this window shows. Open it anyway?" The summary stays. The app does not check who changed the file or what it
+  holds now.
 - **Save sheet...** writes the inputs and the result of the run to a page of its own, an HTML page or a draft
   PDF, in English ([what it shows](report.md#sheet-of-one-solidification-run)). The suggested name is that of the
   results file with `-sheet.html`, in the same folder. The file types and names work as in
@@ -563,7 +580,8 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   unsaved changes of the chosen input file, neither can start, and the window of the simulation says "The
   inputs in the form have unsaved changes. The simulation reads the file, so save or discard them first."
   This also holds when the same file was chosen through another path or a link. To discard the changes,
-  close the form and answer Discard, or type the old values back. An estimate that is already shown
+  close the form and answer Discard, or type the old values back. (Typing does not help when the
+  [file itself was changed or is gone](#replacing-files).) An estimate that is already shown
   stays and can be started again after that; saving drops it. Unsaved changes of another file, or of
   a new one that has no name yet, stop nothing.
 - **A file changed by another program** while the form is open: when an estimate or a run starts and when it
@@ -587,7 +605,11 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
 
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
-several of these windows can be open to compare runs. It needs no project. A file that cannot be read gives
+several of these windows can be open to compare runs. Each shows beside the name of its file when that file
+was written, in local time, for example "File: out.h5, written 2026-12-30 14:28:59". This tells apart two
+files of one name, or two runs that were written to one file, if they were not written in the same
+second. A window does not follow its file: it keeps the run that it has read. It needs no project. A file
+that cannot be read gives
 a message in that window. The 3D view of such a window has keys that move the camera, see
 [The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
 
@@ -1258,6 +1280,13 @@ when nothing else would be lost. It then has the same three buttons, not Yes and
 After Cancel, the form shows "Unsaved changes" if another program changed the file, even if you changed
 nothing in the form. To take over the changes of the other program, close the form, answer Discard and
 open the file again.
+
+When a save of the gating inputs or of the simulation inputs fails, or when the app asks one of the
+questions above about the file that is shown, the panel or the form also looks at that file. If it is
+gone, for example because its folder was renamed, or if it has another content or cannot be read, the
+inputs count as unsaved, even if you changed nothing: "Unsaved changes" appears, and the app asks before
+the inputs are dropped. This ends when a save works, to the same or to another file, or when a later
+save fails but the file has the inputs again.
 
 ## Closing while the app works
 

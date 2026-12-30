@@ -912,6 +912,260 @@ def test_tab_reaches_the_mold_types_before_the_values(
     assert reached == [box.list, box.text_label, panel.loss_offer.list]
 
 
+# -- the keyboard focus when an offer goes ----------------------------------------------
+
+
+_KEYS = (
+    Qt.Key.Key_7,
+    Qt.Key.Key_M,
+    Qt.Key.Key_Space,
+    Qt.Key.Key_Up,
+    Qt.Key.Key_Down,
+    Qt.Key.Key_End,
+    Qt.Key.Key_Delete,
+    Qt.Key.Key_Return,
+)
+"""Keys that change a number, a list or a check box, or press a button."""
+
+
+@pytest.fixture
+def all_offered(shown: _Shown, tmp_path: Path) -> GatingInputPanel:
+    """The panel with a profile that offers a value for every input, in the active window."""
+    directory = tmp_path / "with_speed"
+    shutil.copytree(FIXTURES / "fictitious_foundry_a", directory)
+    (directory / "process" / "speed.toml").write_text(_SPEED, encoding="utf-8")
+    manifest = directory / "profile.toml"
+    text = manifest.read_text(encoding="utf-8")
+    assert 'status = "released"' in text  # its hash would refuse the added file
+    manifest.write_text(text.replace('"released"', '"draft"'), encoding="utf-8")
+    panel = shown.panel
+    panel.filters_check.setChecked(True)
+    panel.set_profile(_load(directory), "fictitious_steel_a", _VOLUME_M3)
+    for box in _boxes(panel):
+        box.choose(box.offer.candidates[0].id)
+        box.button.click()
+    # Qt passes the focus on only in the active window, and another one may have become active.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(shown.window)
+    shown.settle()
+    return panel
+
+
+def _focus(shown: _Shown, widget: QWidget) -> None:
+    widget.setFocus()
+    assert shown.window.focusWidget() is widget
+
+
+def _assert_keys_change_nothing(shown: _Shown) -> None:
+    before = shown.panel._state()
+    for key in _KEYS:
+        focused = shown.window.focusWidget()
+        assert focused is not None
+        QTest.keyClick(focused, key)
+        shown.settle()
+        assert shown.panel._state() == before, key
+
+
+def _press_tab(shown: _Shown, key: Qt.Key = Qt.Key.Key_Tab) -> QWidget | None:
+    focused = shown.window.focusWidget()
+    assert focused is not None
+    QTest.keyClick(focused, key)
+    shown.settle()
+    return shown.window.focusWidget()
+
+
+def _first_field(panel: GatingInputPanel, name: str) -> QWidget:
+    """What Tab reaches first below the box ``name`` when no value is offered."""
+    return {
+        "mold_type_box": panel.loss.number.edit,
+        "loss_offer": panel.loss.number.edit,
+        "pour_time_offer": panel.pour_time_method.editor,
+        "ratio_offer": panel.ratio[0].edit,
+        "velocity_offer": panel.velocity_limit.number.edit,
+        "filter_offer": panel.filters_check,
+    }[name]
+
+
+@pytest.mark.parametrize(
+    ("name", "part"),
+    [
+        ("mold_type_box", "list"),
+        ("mold_type_box", "text_label"),
+        *(
+            (name, part)
+            for name in (
+                "loss_offer",
+                "pour_time_offer",
+                "ratio_offer",
+                "velocity_offer",
+                "filter_offer",
+            )
+            for part in ("list", "button", "text_label")
+        ),
+    ],
+)
+def test_no_key_changes_an_input_after_the_profile_went(
+    shown: _Shown, all_offered: GatingInputPanel, name: str, part: str
+) -> None:
+    panel = all_offered
+    _focus(shown, getattr(getattr(panel, name), part))
+    panel.set_profile(None, "fictitious_steel_a", _VOLUME_M3)
+    shown.settle()
+    _assert_keys_change_nothing(shown)
+    # Tab goes on from the same place, not from the start of the panel or of the window.
+    assert _press_tab(shown) is _first_field(panel, name)
+
+
+@pytest.mark.parametrize("part", ["list", "button"])
+def test_no_key_changes_an_input_after_only_one_value_went(
+    shown: _Shown, all_offered: GatingInputPanel, foundry_a: Profile, part: str
+) -> None:
+    panel = all_offered
+    box = panel.velocity_offer
+    _focus(shown, getattr(box, part))
+    panel.set_profile(foundry_a, "fictitious_steel_a", _VOLUME_M3)
+    shown.settle()
+    assert box.list.isHidden()
+    assert not box.isHidden()
+    _assert_keys_change_nothing(shown)
+    assert _press_tab(shown) is box.text_label
+
+
+def test_no_key_changes_an_input_after_the_mold_types_went(
+    shown: _Shown, all_offered: GatingInputPanel
+) -> None:
+    panel = all_offered
+    _focus(shown, panel.mold_type_box.list)
+    panel.mold_class.set_choice("permanent")
+    shown.settle()
+    assert panel.mold_type_box.list.isHidden()
+    _assert_keys_change_nothing(shown)
+    assert _press_tab(shown) is panel.loss_offer.list
+
+
+def test_no_key_changes_an_input_after_the_chosen_mold_type_was_cleared(
+    shown: _Shown, all_offered: GatingInputPanel
+) -> None:
+    panel = all_offered
+    box = panel.mold_type_box
+    box.choose("a_green_sand")
+    _focus(shown, box.list)
+    panel.mold_class.set_choice("permanent")
+    shown.settle()
+    assert box.list.isHidden()
+    assert not box.isHidden()  # it says that the choice was cleared
+    _assert_keys_change_nothing(shown)
+    assert _press_tab(shown) is box.text_label
+
+
+def test_no_key_changes_an_input_after_the_profile_went_behind_another_window(
+    shown: _Shown, all_offered: GatingInputPanel
+) -> None:
+    panel = all_offered
+    _focus(shown, panel.loss_offer.list)
+    other = QWidget()
+    try:
+        other.show()
+        with pytest.deprecated_call():
+            QApplication.setActiveWindow(other)
+        assert not shown.window.isActiveWindow()
+        panel.set_profile(None, "fictitious_steel_a", _VOLUME_M3)
+        with pytest.deprecated_call():
+            QApplication.setActiveWindow(shown.window)
+        shown.settle()
+        _assert_keys_change_nothing(shown)
+    finally:
+        other.close()
+        other.deleteLater()
+
+
+def test_no_key_changes_an_input_after_the_button_was_disabled(
+    shown: _Shown, all_offered: GatingInputPanel
+) -> None:
+    box = all_offered.loss_offer
+    _focus(shown, box.button)
+    box.choose(None)
+    shown.settle()
+    assert not box.button.isEnabled()
+    _assert_keys_change_nothing(shown)
+    assert _press_tab(shown) is box.list
+
+
+def test_no_key_changes_an_input_after_the_text_went(
+    shown: _Shown, all_offered: GatingInputPanel
+) -> None:
+    panel = all_offered
+    box = panel.filter_offer
+    panel.clear()
+    panel.filters_check.setChecked(True)
+    assert box.text_label.isHidden()  # nothing to say before a value is chosen
+    box.choose(box.offer.candidates[0].id)
+    _focus(shown, box.text_label)
+    box.choose(None)
+    shown.settle()
+    assert box.text_label.isHidden()
+    _assert_keys_change_nothing(shown)
+    assert _press_tab(shown) is box.list
+
+
+@pytest.mark.parametrize("name", ["mold_type_box", "loss_offer", "velocity_offer", "filter_offer"])
+def test_tab_goes_on_from_there_after_rows_came_and_went(
+    shown: _Shown, all_offered: GatingInputPanel, name: str
+) -> None:
+    panel = all_offered
+    _focus(shown, getattr(panel, name).list)
+    panel.set_profile(None, "fictitious_steel_a", _VOLUME_M3)
+    at = shown.window.focusWidget()
+    assert at is not None
+    for rows in (panel.chart_points, panel.ingates, panel.risers):
+        rows.add_button.click()
+        rows.add_button.click()
+        rows.rows[0].remove_button.click()
+    _focus(shown, at)
+    assert _press_tab(shown) is _first_field(panel, name)
+    if name == "velocity_offer":
+        for rows in (panel.chart_points, panel.ingates, panel.risers):
+            rows.add_button.click()
+        _focus(shown, at)
+        assert _press_tab(shown, Qt.Key.Key_Backtab) is panel.system_type.editor
+
+
+def test_tab_goes_back_from_where_the_offer_was(
+    shown: _Shown, all_offered: GatingInputPanel
+) -> None:
+    panel = all_offered
+    _focus(shown, panel.pour_time_offer.button)
+    panel.set_profile(None, "fictitious_steel_a", _VOLUME_M3)
+    shown.settle()
+    assert _press_tab(shown, Qt.Key.Key_Backtab) is panel.head_method.editor
+
+
+@pytest.mark.parametrize("part", ["list", "button", "text_label"])
+def test_the_focus_stays_while_a_value_is_offered(
+    shown: _Shown, all_offered: GatingInputPanel, foundry_a: Profile, part: str
+) -> None:
+    panel = all_offered
+    for name in ("loss_offer", "pour_time_offer", "filter_offer"):
+        widget = getattr(getattr(panel, name), part)
+        _focus(shown, widget)
+        panel.set_profile(foundry_a, "fictitious_steel_a", _VOLUME_M3)
+        shown.settle()
+        assert shown.window.focusWidget() is widget
+        panel.set_profile(foundry_a, "fictitious_steel_a", 2 * _VOLUME_M3)
+        shown.settle()
+        assert shown.window.focusWidget() is widget
+
+
+def test_the_focus_stays_somewhere_else_when_the_profile_goes(
+    shown: _Shown, all_offered: GatingInputPanel
+) -> None:
+    edit = all_offered.loss.number.edit
+    _focus(shown, edit)
+    all_offered.set_profile(None, "fictitious_steel_a", _VOLUME_M3)
+    shown.settle()
+    assert shown.window.focusWidget() is edit
+
+
 # -- language and layout ---------------------------------------------------------------
 
 

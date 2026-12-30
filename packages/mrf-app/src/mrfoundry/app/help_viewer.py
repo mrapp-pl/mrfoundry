@@ -8,6 +8,7 @@ instead. The guide folder is ``docs/user`` in the repository; the Windows bundle
 at the same relative path under its resource root (``installer/mrfoundry.spec``, ``datas``).
 """
 
+import logging
 import re
 import sys
 from collections.abc import Callable
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.window_placement import fit_to_screen
 
 __all__ = [
@@ -41,6 +43,8 @@ __all__ = [
     "user_guide_dir",
     "user_guide_index",
 ]
+
+_log = logging.getLogger(__name__)
 
 USER_GUIDE_RELATIVE_PATH: Final = Path("docs/user")
 """Location of the guide below the repository root or the bundle's resource root."""
@@ -85,27 +89,46 @@ class LinkKind(Enum):
     """A local file outside the guide folder: not available offline."""
     MISSING = "missing"
     """A page of the guide folder that does not exist."""
+    UNREADABLE = "unreadable"
+    """A page of the guide folder that cannot be read (no access, not UTF-8 ...)."""
     EXTERNAL = "external"
     """An address on the network (``https:``, ``mailto:`` ...): never opened."""
 
 
 def classify_link(current: QUrl, link: QUrl, guide_dir: Path) -> tuple[LinkKind, QUrl]:
-    """Classify ``link`` of the page ``current``; return the kind and the resolved URL."""
+    """Classify ``link`` of the page ``current``; return the kind and the resolved URL.
+
+    A page of the guide is read to check that it can be shown. When it cannot be read, the
+    reason goes to the log.
+    """
     resolved = current.resolved(link)
     if resolved.scheme() not in _LOCAL_SCHEMES or not resolved.isLocalFile():
         return LinkKind.EXTERNAL, link
-    # A path the system cannot resolve or check (for example one with an embedded NUL) is a
-    # page the guide does not have: the viewer shows the usual notice instead of raising.
+    # A path that cannot be passed to the system (one with an embedded NUL) is a page the guide
+    # does not have: the viewer shows the usual notice instead of raising.
     try:
         target = Path(resolved.toLocalFile()).resolve()
         if not target.is_relative_to(guide_dir.resolve()):
             return LinkKind.OUTSIDE, resolved
-        is_page = target.suffix.lower() == _PAGE_SUFFIX and target.is_file()
     except (OSError, ValueError):
         return LinkKind.MISSING, resolved
-    if not is_page:
-        return LinkKind.MISSING, resolved
+    try:
+        if target.suffix.lower() != _PAGE_SUFFIX or not path_is_file(target):
+            return LinkKind.MISSING, resolved
+        _read_page(target)
+    except (OSError, ValueError) as error:  # the system refuses the page, or not UTF-8
+        _log_unreadable(target, error)
+        return LinkKind.UNREADABLE, resolved
     return LinkKind.PAGE, resolved
+
+
+def _read_page(path: Path) -> str:
+    """Return the Markdown text of a guide page; raise ``OSError`` or ``ValueError``."""
+    return path.read_text(encoding="utf-8")
+
+
+def _log_unreadable(path: Path, error: Exception) -> None:
+    _log.warning("the user guide page %s cannot be read: %s", path, error)
 
 
 def escape_angle_brackets(markdown: str) -> str:
@@ -183,29 +206,29 @@ def _escape_lt(text: str) -> str:
 class _GuideBrowser(QTextBrowser):
     """A ``QTextBrowser`` that loads guide pages through :func:`escape_angle_brackets`.
 
-    It also opens no page file that is gone. Only a clicked link is checked before the
-    viewer calls ``setSource``; a page file can disappear while the window is open (the
-    install folder was updated, the guide folder renamed). ``setSource`` and ``home`` pass
-    through ``doSetSource``, which ``backward`` and ``forward`` skip, so those two are
-    checked as well. A page that is gone keeps the page shown and emits
-    :attr:`page_missing` instead of showing an empty page.
+    It also opens no page file that is gone or cannot be read. Only a clicked link is checked
+    before the viewer calls ``setSource``; a page file can disappear or be damaged while the
+    window is open (the install folder was updated, the guide folder renamed). ``setSource``
+    and ``home`` pass through ``doSetSource``, which ``backward`` and ``forward`` skip, so
+    those two are checked as well. A page that is refused keeps the page shown and emits
+    :attr:`page_refused` instead of showing an empty page.
     """
 
-    page_missing = Signal(object, QUrl)
-    """A page to be shown is not a page of the guide (any more): its :class:`LinkKind`, URL."""
+    page_refused = Signal(object, QUrl)
+    """A page to be shown is gone or cannot be read: its :class:`LinkKind`, URL."""
 
     def __init__(self, guide_dir: Path) -> None:
         super().__init__()
         self.guide_dir = guide_dir
 
-    def _refuse_missing(self, url: QUrl) -> bool:
-        """Emit :attr:`page_missing` and return ``True`` when ``url`` is not a guide page."""
+    def _refuse_page(self, url: QUrl) -> bool:
+        """Emit :attr:`page_refused` and return ``True`` when ``url`` cannot be shown."""
         if not url.isLocalFile():
             return False
         kind, _resolved = classify_link(QUrl(), url, self.guide_dir)
         if kind is LinkKind.PAGE:
             return False
-        self.page_missing.emit(kind, url)
+        self.page_refused.emit(kind, url)
         return True
 
     def doSetSource(
@@ -213,19 +236,19 @@ class _GuideBrowser(QTextBrowser):
         name: QUrl | str,
         resource_type: QTextDocument.ResourceType = QTextDocument.ResourceType.UnknownResource,
     ) -> None:
-        """Show ``name`` unless it is a guide page that is gone (``setSource``, ``home``)."""
-        if not self._refuse_missing(QUrl(name)):
+        """Show ``name`` unless :meth:`_refuse_page` refuses it (``setSource``, ``home``)."""
+        if not self._refuse_page(QUrl(name)):
             super().doSetSource(name, resource_type)
 
     def backward(self) -> None:
-        """Show the previous page unless its file is gone."""
-        if self.isBackwardAvailable() and self._refuse_missing(self.historyUrl(-1)):
+        """Show the previous page unless its file is gone or cannot be read."""
+        if self.isBackwardAvailable() and self._refuse_page(self.historyUrl(-1)):
             return
         super().backward()
 
     def forward(self) -> None:
-        """Show the next page unless its file is gone."""
-        if self.isForwardAvailable() and self._refuse_missing(self.historyUrl(1)):
+        """Show the next page unless its file is gone or cannot be read."""
+        if self.isForwardAvailable() and self._refuse_page(self.historyUrl(1)):
             return
         super().forward()
 
@@ -233,9 +256,11 @@ class _GuideBrowser(QTextBrowser):
         """Return a Markdown page with its placeholders escaped; other resources as Qt does."""
         url = QUrl(name)
         if resource_type == QTextDocument.ResourceType.MarkdownResource.value and url.isLocalFile():
+            path = Path(url.toLocalFile())
             try:
-                text = Path(url.toLocalFile()).read_text(encoding="utf-8")
-            except (OSError, ValueError):  # ValueError: not UTF-8, or a NUL in the path
+                text = _read_page(path)
+            except (OSError, ValueError) as error:  # ValueError: not UTF-8, or a NUL in the path
+                _log_unreadable(path, error)
                 return None
             return escape_angle_brackets(text)
         return super().loadResource(resource_type, name)
@@ -326,7 +351,7 @@ class HelpViewer(QWidget):
         self.browser.forwardAvailable.connect(self.forward_button.setEnabled)
         self.browser.anchorClicked.connect(self.open_link)
         self.browser.sourceChanged.connect(self._page_shown)
-        self.browser.page_missing.connect(self._page_missing)
+        self.browser.page_refused.connect(self._page_refused)
         # Window-wide keys: they work whichever widget of the window has the focus (a button,
         # the notice), not only the text browser. Backspace is deliberately not bound.
         self.close_shortcut = self._window_shortcut(QKeySequence(Qt.Key.Key_Escape), self.close)
@@ -395,7 +420,7 @@ class HelpViewer(QWidget):
         self._notice = (kind, link)
         self._show_notice()
 
-    def _page_missing(self, kind: LinkKind, url: QUrl) -> None:
+    def _page_refused(self, kind: LinkKind, url: QUrl) -> None:
         """Say why the page ``url`` (Contents, Back or Forward) is not shown; keep the page."""
         self._notice = (kind, url)
         self._show_notice()
@@ -427,6 +452,8 @@ class HelpViewer(QWidget):
                 "This link leads to {address}, a page outside the user guide. It is not "
                 "available offline."
             )
+        elif kind is LinkKind.UNREADABLE:
+            text = self.tr("This page of the user guide cannot be read: {address}")
         else:
             text = self.tr("This page of the user guide is missing: {address}")
         self.link_notice.setText(text.format(address=link.toString()))

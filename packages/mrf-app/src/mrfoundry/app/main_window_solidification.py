@@ -25,6 +25,9 @@ need both sides:
 - **No analysis is lost** when the dialog finds that the project file is gone or holds another
   casting model: the main window notes it as after its own jobs
   (:mod:`mrfoundry.app.main_window_unsaved`), and asks before it drops analyses that only it holds.
+- **The status bar shows the profile that the dialog used**, when both have the same folder: the
+  main window reads it again after a job that found another content or failed
+  (:func:`~mrfoundry.app.main_window_profile.check_profile_used`).
 
 The dialog calculates with the number of threads of Analysis > Computation settings
 (:func:`threads_of_run`), which it asks for when a job starts.
@@ -187,6 +190,7 @@ def show_dialog(window: MainWindow) -> None:
 
     windows = window._solidification
     if windows.dialog is None:
+        from mrfoundry.app.main_window_profile import check_profile_used  # it imports this module
         from mrfoundry.app.solidification_dialog import SolidificationDialog
 
         dialog = SolidificationDialog(
@@ -199,6 +203,9 @@ def show_dialog(window: MainWindow) -> None:
         dialog.results_requested.connect(lambda path: open_results(window, path))
         dialog.project_read.connect(lambda on_disk: note_file_read(window, on_disk))
         dialog.project_refused.connect(lambda error: note_file_error(window, error))
+        dialog.profile_used.connect(
+            lambda folder, content: check_profile_used(window, folder, content)
+        )
         windows.dialog = dialog
     window.parting_plane_panel.commit_pending_input()  # it can change the project
     update_state(window)

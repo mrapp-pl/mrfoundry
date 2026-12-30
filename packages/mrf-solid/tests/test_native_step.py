@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from mrfoundry.mesh.contact_area import ContactAreaFactors
 from mrfoundry.solid import (
     ConductionProblem,
     EnthalpyTable,
@@ -83,6 +84,17 @@ def random_problem(
                 )
             )
     dx, dy, dz = (float(width) for width in rng.uniform(0.002, 0.02, 3))
+    lower = []
+    for axis in AXES:
+        inside = np.take(flat, range(shape[axis] - 1), axis)[
+            (np.take(ids, range(shape[axis] - 1), axis) != 0)
+            & (np.take(ids, range(1, shape[axis]), axis) != 0)
+        ]
+        # Along y no face has a factor of its own when the last cell of the grid is a 1.
+        share = 0.0 if axis == 1 and ids.flat[-1] == 1 else 0.3
+        lower.append(np.sort(inside[rng.random(inside.size) < share]))
+    x, y, z = lower
+    fx, fy, fz = (rng.uniform(1e-3, 1.0, cells.size) for cells in lower)
     return ConductionProblem(
         material_ids=ids,
         spacing_m=(dx, dy, dz),
@@ -98,6 +110,7 @@ def random_problem(
         contact_resistance_m2_k_per_w=contact,
         outer_faces=tuple(faces),
         temperature_range_k=(LOW_K, HIGH_K),
+        contact_area=ContactAreaFactors(shape, (x, y, z), (fx, fy, fz)),
     )
 
 

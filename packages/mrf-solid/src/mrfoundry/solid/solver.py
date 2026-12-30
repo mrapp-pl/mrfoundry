@@ -131,6 +131,7 @@ __all__ = [
     "ASSUMPTIONS",
     "BOX_HEATING_QUANTITY",
     "BOX_HEATING_TOLERANCE",
+    "CONTACT_AREA_ASSUMPTIONS",
     "DOMAIN_CHECKS_QUANTITY",
     "SIDE_HEAT_QUANTITY",
     "SIDE_HEAT_TOLERANCE",
@@ -140,12 +141,13 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "4"
+SOLVER_VERSION: Final = "5"
 """Version of the method. Bump it whenever the same input would give other results. Since version 2
 every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
 liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
 latent heat (:data:`FREEZING_BEGUN_SHARE`). Version 4 reads a thermocouple on the contact of two
-materials in the metal, then in the chill or sleeve, then in the sand."""
+materials in the metal, then in the chill or sleeve, then in the sand. Version 5 corrects the
+contact conductance of the voxel faces of curved and oblique walls for their larger area."""
 
 FREEZING_BEGUN_SHARE: Final = 1e-6
 """Share of the latent heat that a cell must have given off to count as freezing, for an alloy
@@ -219,10 +221,21 @@ ASSUMPTIONS: Final = (
     "The gap that opens between casting and mold counts only through the heat transfer "
     "coefficient of the interface.",
     "Mold materials that touch each other are in perfect contact.",
-    "The voxel faces between metal and mold are used as they are; their area is larger than "
-    "that of an oblique or curved surface.",
 )
-"""What the model leaves out, one sentence each. Every report of a run states them."""
+"""What the model leaves out, one sentence each. Every report of a run states them, and one of
+:data:`CONTACT_AREA_ASSUMPTIONS`."""
+
+CONTACT_AREA_ASSUMPTIONS: Final = {
+    True: (
+        "Curved and oblique walls are staircases of voxel faces with more area than the wall; the "
+        "heat transfer coefficient is reduced there to make up for it."
+    ),
+    False: (
+        "Curved and oblique walls are staircases of voxel faces with more area than the wall; "
+        "this run does not make up for it, so too much heat passes there."
+    ),
+}
+"""The assumption about the voxel faces of a run with and without contact area factors."""
 
 type FloatArray = NDArray[np.float64]
 type IndexArray = NDArray[np.intp]
@@ -276,7 +289,8 @@ def simulate_solidification(
     observers = tuple(observers)
     observer_names = [observer.name for observer in observers]
     _require_own_names("observer", observer_names)
-    setup = set_up_run(grid, materials, initial, outer, _mold_end(domain, outer))
+    contact_area = domain.contact_area if isinstance(domain, GeneratedMaterialDomain) else None
+    setup = set_up_run(grid, materials, initial, outer, _mold_end(domain, outer), contact_area)
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
@@ -325,6 +339,8 @@ def simulate_solidification(
         step_count=run.step_count,
     )
     unique = tuple(dict.fromkeys(warnings))
+    corrected = isinstance(domain, GeneratedMaterialDomain) and domain.contact_area is not None
+    assumptions = (*ASSUMPTIONS, CONTACT_AREA_ASSUMPTIONS[corrected])
     return SolidificationResult(
         domain=grid,
         outputs=tuple(run.outputs),
@@ -334,7 +350,7 @@ def simulate_solidification(
         thermocouples=run.records(),
         time_step=record,
         end_time_s=run.time_s,
-        assumptions=ASSUMPTIONS,
+        assumptions=assumptions,
         warnings=unique,
         source_keys=setup.source_keys,
         provenance={
@@ -373,7 +389,7 @@ def simulate_solidification(
             "end_time_s": run.time_s,
             "stopped_by_caller": run.stopped,
             "observers": {name: dict(report.provenance) for name, report in reports.items()},
-            "assumptions": list(ASSUMPTIONS),
+            "assumptions": list(assumptions),
             "warnings": [_as_json(warning) for warning in unique],
         },
     )
@@ -767,7 +783,8 @@ def _domain_warnings(domain: GeneratedMaterialDomain | MaterialDomain) -> tuple[
             quantity=DOMAIN_CHECKS_QUANTITY,
             message=(
                 "the grid was given without the checks of its generation, so it is not known "
-                "whether it resolves the walls or how much its voxel faces overstate the surface"
+                "whether it resolves the walls, and the contact area of curved and oblique walls "
+                "is not corrected: their times can be too short"
             ),
         ),
     )

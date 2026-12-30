@@ -10,7 +10,7 @@ fictitious, so the page says nothing about a real alloy, and nothing about poros
 uv run python tools/measure_niyama.py
 ```
 
-It takes about a minute. The run below is from 2026-12-24.
+It takes about a minute. The run below is from 2026-12-24, the cylinder from 2026-12-29.
 
 ## A flat casting
 
@@ -154,17 +154,24 @@ have one value. The table gives how far cells are from the mean of their ring, o
 in the inner third of the radius are left out, because the value falls to zero at the axis. Part of the scatter, also in
 the deeper cells, is the real change of the value across the width of a ring.
 
+Since version 5 the solver [corrects the contact area](contact-area.md) of curved walls. The numbers are without ->
+with this correction, at h = 1000 W/(m2 K):
+
 | cells in the radius | surface layer | cells | lowest | highest | std. deviation |
 |---|---|---|---|---|---|
-| 8 | 1 | 44 | -13% | +22% | 13.3% |
-| 8 | 2 | 52 | -11% | +16% | 8.6% |
-| 8 | 3 | 44 | -7% | +10% | 5.1% |
-| 8 | 4 | 36 | -5% | +4% | 3.5% |
-| 8 | deeper | 8 | +0% | +0% | 0.0% |
-| 16 | 1 | 88 | -19% | +24% | 13.1% |
-| 16 | 2 | 116 | -10% | +14% | 6.1% |
-| 16 | 3 | 108 | -5% | +6% | 3.0% |
-| 16 | 4 | 100 | -6% | +5% | 3.0% |
-| 16 | deeper | 312 | -7% | +6% | 3.2% |
+| 8 | 1 | 44 | -13% -> -13% | +22% -> +22% | 13.3% -> 13.2% |
+| 8 | 2 | 52 | -11% -> -11% | +16% -> +16% | 8.6% -> 8.6% |
+| 8 | 3 | 44 | -7% -> -7% | +10% -> +10% | 5.1% -> 5.0% |
+| 8 | 4 | 36 | -5% -> -6% | +4% -> +4% | 3.5% -> 3.5% |
+| 8 | deeper | 8 | +0% -> -0% | +0% -> +0% | 0.0% -> 0.0% |
+| 16 | 1 | 88 | -19% -> -19% | +24% -> +26% | 13.1% -> 13.0% |
+| 16 | 2 | 116 | -10% -> -10% | +14% -> +14% | 6.1% -> 6.2% |
+| 16 | 3 | 108 | -5% -> -5% | +6% -> +5% | 3.0% -> 2.9% |
+| 16 | 4 | 100 | -6% -> -6% | +5% -> +5% | 3.0% -> 2.9% |
+| 16 | deeper | 312 | -7% -> -7% | +6% -> +6% | 3.2% -> 3.1% |
+
+**The correction does not change the scatter as a whole.** The highest cells of the outer layers can get higher. With 16
+cells in the radius the highest cell of the outermost layer went from +23 to +26 % at h = 300 and from +20 to +25 % at
+h = 100, with the same standard deviation. Too high a value is the unsafe direction.
 
 The scatter falls over the first three layers and no further. Twice as many cells make a layer thinner, not better.
