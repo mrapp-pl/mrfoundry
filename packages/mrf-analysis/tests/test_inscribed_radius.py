@@ -17,6 +17,7 @@ from mrfoundry.analysis.edt_field import DistanceReference, distance_field_m
 from mrfoundry.analysis.inscribed_radius import (
     INSCRIBED_RADIUS_ERROR_QUANTITY,
     INSCRIBED_RADIUS_TOLERANCE_VOXELS,
+    INSCRIBED_RADIUS_WARNING_VOXELS,
     InscribedRadius,
     _Solid,
     closest_points,
@@ -195,6 +196,30 @@ def test_the_work_limit_ends_the_search_with_a_warning() -> None:
     # The same input gives the same result.
     again = inscribed_radius(field, mesh, max_program_cubes=300)
     assert again == results[1]
+
+
+def test_a_small_possible_error_is_told_without_a_warning() -> None:
+    sleeve: Any = trimesh.creation.annulus(r_min=0.04, r_max=0.05, height=0.04, sections=64)
+    mesh = SurfaceMesh.from_arrays(sleeve.vertices, sleeve.faces)
+    field = distance_field_m(generate_voxel_grid(mesh, 0.004))
+    voxel_m = field.grid.max_spacing_m
+    warned = {}
+    for limit in (300, 2000):
+        result = inscribed_radius(field, mesh, max_program_cubes=limit)
+        assert result.max_error_m is not None
+        # Both searches ended early; only the bound says so when the error is small.
+        assert result.max_error_m > INSCRIBED_RADIUS_TOLERANCE_VOXELS * voxel_m
+        assert not result.within_tolerance
+        warned[limit] = bool(result.warnings)
+        assert warned[limit] == (result.max_error_m > INSCRIBED_RADIUS_WARNING_VOXELS * voxel_m)
+        for warning in result.warnings:
+            assert warning.valid_range is not None
+            assert warning.valid_range.max == INSCRIBED_RADIUS_WARNING_VOXELS
+    assert warned == {300: True, 2000: False}
+    # A caller that asks for less gets a warning only above what was asked for.
+    rough = inscribed_radius(field, mesh, tolerance_voxels=0.2)
+    assert rough.within_tolerance
+    assert rough.warnings == ()
 
 
 def test_an_empty_grid_and_wrong_arguments() -> None:

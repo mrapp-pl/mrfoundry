@@ -352,14 +352,15 @@ def test_even_voxel_counts_do_not_make_the_radius_too_small(case: tuple[t0.T0Sol
     assert largest.error_decreased is True
 
 
+@pytest.mark.parametrize(("programs", "warned"), [(0, True), (2000, False)])
 def test_a_radius_with_a_wide_bound_is_not_counted_as_exact(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, programs: int, warned: bool
 ) -> None:
-    """The bound of a search that ended early must not hide an error."""
+    """The bound of a search that ended early must not hide an error, also without a warning."""
     monkeypatch.setattr(
         distance_analysis,
         "inscribed_radius",
-        functools.partial(inscribed_radius, max_program_cubes=0),
+        functools.partial(inscribed_radius, max_program_cubes=programs),
     )
     tube = trimesh.creation.annulus(r_min=0.04, r_max=0.05, height=0.04, sections=64)
     study = convergence_study(SurfaceMesh.from_arrays(tube.vertices, tube.faces), 0.004)
@@ -368,8 +369,10 @@ def test_a_radius_with_a_wide_bound_is_not_counted_as_exact(
         (study.fine, study.max_distance.fine_zero_rtol),
     ):
         assert analysis.inscribed is not None
-        assert analysis.inscribed.warnings
+        assert not analysis.inscribed.within_tolerance
         assert rtol <= 1e-6
+    assert study.coarse.inscribed is not None
+    assert bool(study.coarse.inscribed.warnings) == warned
 
 
 @pytest.mark.parametrize("offset_m", [10.0, 30.0, 100.0])

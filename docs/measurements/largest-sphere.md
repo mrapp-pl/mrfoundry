@@ -45,8 +45,10 @@ possible error, in voxels, on grids of about 1 million cells:
 | channel | 0.008 | 0.003 | 0.001 | | 1.1 s |
 
 An error of 0.001 voxel is where the search ends. Of 105 castings, each on its automatic grid and on
-about 1 million cells, two reach the limit and get a warning: the pipe elbow, whose radius of 10 mm
+about 1 million cells, two reach the limit: the pipe elbow, whose radius of 10 mm
 can be too small by up to 0.007 mm, and the channel on 16.5 million cells (3.51 mm, up to 0.006 mm).
+Neither gets a warning, which starts at 0.05 voxel (`INSCRIBED_RADIUS_WARNING_VOXELS`). The possible
+error is stored with every analysis (`max_distance_error_m`).
 
 Sleeves, and flat plates whose faces are split into small triangles, reach it more often. The last
 two columns are without the limit:

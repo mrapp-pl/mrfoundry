@@ -342,8 +342,8 @@ def _radius_zero_rtol(analysis: DistanceAnalysis) -> float:
     radius_m = analysis.max_distance_m
     rounding = max(ZERO_ERROR_RTOL, analysis.field.rounding_rtol(radius_m))
     found = analysis.inscribed
-    if found is None or found.warnings:
-        return rounding  # a wide bound has a warning and must not hide an error
+    if found is None or not found.within_tolerance:
+        return rounding  # a wide bound must not hide an error, with a warning or without one
     # Relative to the reference, which is not below the radius found.
     return max(rounding, found.tolerance_m / radius_m)
 
