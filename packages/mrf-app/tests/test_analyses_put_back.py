@@ -7,6 +7,7 @@ new one, or names them when that fails.
 
 import dataclasses
 import errno
+import re
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -75,6 +76,22 @@ _SAVE_AND_REOPEN = {
 
 _SAVE_FAILED = "Cannot save project"
 _UNSAVED = "Unsaved changes"
+_CHANGES = "The project {name} has unsaved changes. Save them?"
+_IN_DOUBT = (
+    "The project file {name} may no longer hold all earlier analyses listed in this window. "
+    "Save the project to keep them?"
+)
+_EXPORT_CHANGES = (
+    "The project {name} has unsaved changes that the report would not show. "
+    "Save them before exporting?"
+)
+_EXPORT_IN_DOUBT = (
+    "The project file {name} may no longer hold all earlier analyses listed in this window. "
+    "The report would not show the missing ones. Save the project before exporting?"
+)
+_NOTE = _SAVE_KEEPS.strip()
+_SAVE_AND_EXPORT = "Save and export"
+_EXPORT_SAVED = "Export saved version"
 
 _NOT_RUN = "Analysis not run"
 _NO_REPORT = "Cannot export report"
@@ -875,3 +892,199 @@ def test_without_analyses_the_replaced_file_is_only_to_be_opened_again(
     _start_refused(window, title, report)
 
     assert dialogs == [(tr(title), _replaced_text(tr, title, report, analyses=False))]
+
+
+def _lose_one_of_two_analyses(
+    window: "MainWindow", project: Path, monkeypatch: pytest.MonkeyPatch, title: str
+) -> None:
+    """The file loses the second analysis, then a third one runs that is not read back.
+
+    The file still holds the first one, which the window shows, so no other dialog of the export
+    has anything to say.
+    """
+    _analyze(window, _COARSE)
+    old = load_project(project)
+    _analyze(window, AnalysisResolution(spacing_mm=3.0))
+    assert window.show_stored_analysis(0)
+    _finish_job(window)
+    _write(old, project)
+    _analyze_without_reading_back(window, monkeypatch, title)
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+    assert _rows(window) == 2
+    assert not window.is_modified
+
+
+def _export_with_answer(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, answer: str | None
+) -> tuple[bool, list[tuple[str, str, list[str]]], Path]:
+    """Use File > Export report and click ``answer`` (``None``: Esc) in every message box.
+
+    Return whether a job started, the title, text and buttons of each box, and the report file.
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    assert window.project_path is not None
+    report = window.project_path.with_name("report.html")
+    boxes: list[tuple[str, str, list[str]]] = []
+
+    def click(box: QMessageBox) -> int:
+        assert box.textFormat() == Qt.TextFormat.PlainText  # a file name may look like markup
+        buttons = {button.text().replace("&", ""): button for button in box.buttons()}
+        boxes.append((box.windowTitle(), box.text(), list(buttons)))
+        button = box.escapeButton() if answer is None else buttons.get(answer)
+        if button is not None:
+            button.click()
+        return 0
+
+    with monkeypatch.context() as patch:
+        patch.setattr(QMessageBox, "exec", click)
+        patch.setattr(QFileDialog, "getSaveFileName", lambda *_args: (str(report), ""))
+        started = window.export_report_dialog()
+        _finish_job(window)  # the save, or the export
+        _finish_job(window)  # the export after the save
+    return started, boxes, report
+
+
+def _spacings_in_report_mm(report: Path) -> list[float]:
+    """The voxel spacing of every analysis in the HTML ``report``."""
+    html = report.read_text(encoding="utf-8")
+    rows = re.findall(r"Voxel spacing \(x, y, z\)</th><td><span[^>]*>([\d.]+) mm", html)
+    return [float(spacing) for spacing in rows]
+
+
+@pytest.mark.usefixtures("dialogs")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+@pytest.mark.parametrize("changed", [False, True])
+def test_the_export_asks_one_question_when_the_file_may_lack_analyses(
+    window: "MainWindow",
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    title: str,
+    changed: bool,
+) -> None:
+    """Issue #3134: the report is made from the file, so it could lack an analysis silently."""
+    _lose_one_of_two_analyses(window, project, monkeypatch, title)
+    if changed:
+        assert window.set_mold_top("+z")
+
+    started, boxes, report = _export_with_answer(window, monkeypatch, None)
+
+    assert not started
+    assert not report.exists()
+    assert window.is_modified is changed
+    text = f"{tr(_EXPORT_CHANGES)}\n\n{tr(_NOTE)}" if changed else tr(_EXPORT_IN_DOUBT)
+    [(box_title, box_text, buttons)] = boxes
+    assert (box_title, box_text) == (tr(_UNSAVED), text.format(name=project.name))
+    assert len(buttons) == 3
+    assert {tr(_SAVE_AND_EXPORT), tr(_EXPORT_SAVED)} < set(buttons)
+
+
+@pytest.mark.usefixtures("dialogs")
+@pytest.mark.parametrize("changed", [False, True])
+def test_after_a_failed_save_the_questions_still_say_what_is_in_doubt(
+    window: "MainWindow", project: Path, monkeypatch: pytest.MonkeyPatch, changed: bool
+) -> None:
+    """A failed save marks the project as modified, also when the user changed nothing."""
+    from PySide6.QtWidgets import QMessageBox
+
+    _lose_one_of_two_analyses(window, project, monkeypatch, _NOT_SHOWN)
+    if changed:
+        assert window.set_mold_top("+z")
+    _save_fails(window, monkeypatch)
+    assert window.is_modified
+
+    _started, boxes, _report = _export_with_answer(window, monkeypatch, None)
+    asked: list[str] = []
+
+    def cancel(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", cancel)
+    assert not window.maybe_save_changes(lambda: None)
+
+    texts = [f"{_EXPORT_CHANGES}\n\n{_NOTE}", f"{_CHANGES}\n\n{_NOTE}"]
+    if not changed:
+        texts = [_EXPORT_IN_DOUBT, _IN_DOUBT]
+    assert [text for _title, text, _buttons in boxes] + asked == [
+        text.format(name=project.name) for text in texts
+    ]
+
+
+@pytest.mark.usefixtures("dialogs")
+@pytest.mark.parametrize("changed", [False, True])
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_saving_before_the_export_gives_a_report_with_all_analyses(
+    window: "MainWindow",
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    title: str,
+    changed: bool,
+) -> None:
+    _lose_one_of_two_analyses(window, project, monkeypatch, title)
+    if changed:
+        assert window.set_mold_top("+z")
+
+    started, boxes, report = _export_with_answer(window, monkeypatch, tr(_SAVE_AND_EXPORT))
+
+    assert started
+    assert [box_title for box_title, _text, _buttons in boxes] == [tr(_UNSAVED)]
+    assert sorted(_spacings_in_report_mm(report)) == [3.0, 4.0, 5.0]
+    assert sorted(_spacings_mm(load_project(project))) == [3.0, 4.0, 5.0]
+    assert _rows(window) == 3
+
+    # The save has settled it: the next export does not ask.
+    started, boxes, _report = _export_with_answer(window, monkeypatch, None)
+    assert started
+    assert boxes == []
+
+
+@pytest.mark.usefixtures("dialogs")
+def test_exporting_the_saved_version_leaves_the_analyses_in_doubt(
+    window: "MainWindow", project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _lose_one_of_two_analyses(window, project, monkeypatch, _NOT_SHOWN)
+
+    for _export in range(2):  # nothing was saved, so the second export asks again
+        started, boxes, report = _export_with_answer(window, monkeypatch, _EXPORT_SAVED)
+        assert started
+        assert [text for _title, text, _buttons in boxes] == [
+            _EXPORT_IN_DOUBT.format(name=project.name)
+        ]
+        assert _spacings_in_report_mm(report) == [5.0, 4.0]
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+
+
+@pytest.mark.usefixtures("dialogs")
+@pytest.mark.parametrize(("in_doubt", "changed"), [(True, False), (False, True), (True, True)])
+def test_the_question_before_the_project_is_dropped_says_what_is_in_doubt(
+    window: "MainWindow",
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    in_doubt: bool,
+    changed: bool,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    asked: list[tuple[str, str]] = []
+
+    def cancel(_parent: object, title: str, text: str, *_args: object) -> object:
+        asked.append((title, text))
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", cancel)
+    if in_doubt:
+        _lose_one_of_two_analyses(window, project, monkeypatch, _NOT_SHOWN)
+    if changed:
+        assert window.set_mold_top("+z")
+
+    assert not window.maybe_save_changes(lambda: None)
+
+    text = tr(_CHANGES) if changed else tr(_IN_DOUBT)
+    if in_doubt and changed:
+        text += f"\n\n{tr(_NOTE)}"
+    assert asked == [(tr(_UNSAVED), text.format(name=project.name))]
