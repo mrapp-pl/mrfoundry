@@ -83,6 +83,12 @@ struct GridView {
     std::array<const double*, 3> center{};  // the coordinates of the centers on each axis
 };
 
+// The cells from `begin` up to, but not including, `end`.
+struct Cells {
+    std::array<std::size_t, 3> begin;
+    std::array<std::size_t, 3> end;
+};
+
 struct Search;  // the best triangle so far of one query point
 
 // Immutable after construction, so any number of threads can query one tree at the same time.
@@ -114,10 +120,12 @@ private:
 
     // Goes through the tree from the root for the best triangle of `search`.
     void search_tree(Search& search) const noexcept;
-    void collect(const Vec3& center, double reach, Tile& tile) const;
-    void nearest_in_tile(const GridView& grid, const std::array<std::size_t, 3>& begin,
-                         const std::array<std::size_t, 3>& end, float least_m, Tile& tile,
+    bool collect(const Vec3& center, double reach, Tile& tile) const;
+    bool nearest_in_tile(const GridView& grid, const Cells& cells, float least_m, Tile& tile,
                          float* distance, std::int32_t* triangle) const;
+    void nearest_in_rows(const GridView& grid, const Cells& cells, float least_m,
+                         std::size_t start, float* distance,
+                         std::int32_t* triangle) const noexcept;
 
     void nearest_block(const PointView& points, std::size_t begin, std::size_t end,
                        double* distance, std::int32_t* triangle) const noexcept;

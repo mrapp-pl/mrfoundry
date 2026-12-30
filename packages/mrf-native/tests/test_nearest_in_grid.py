@@ -84,6 +84,32 @@ def test_centers_on_the_faces_and_edges_of_a_cube_give_the_same_bits() -> None:
         check(corners + shift, faces, np.ones((21, 21, 21), dtype=bool), [axis_m] * 3)
 
 
+def test_ties_that_only_rounding_tells_apart_give_the_same_bits() -> None:
+    # Four triangles in one plane around a common corner, and voxels in line with it: the bound of
+    # each triangle at the center of the tile is then as large as it can be.
+    for seed in range(600):
+        rng = np.random.default_rng(seed)
+        away, step = rng.random() * rng.choice([1.0, 10.0, 100.0]), 0.1 * rng.random()
+        offset = rng.random(3) * rng.choice([0.0, 1.0, 50.0])
+        around = [[away, 0, 0], [away, 1, 0], [away, 0, 1], [away, -1, 0], [away, 0, -1]]
+        vertices = np.array(around) + offset
+        faces = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1]])[rng.permutation(4)]
+        axes = [offset[0] + np.arange(9) * step * rng.random()]
+        axes += [offset[axis] + (np.arange(3) - 1) * 0.1 * rng.random() for axis in (1, 2)]
+        turn = rng.permutation(3)
+        axes = [axes[axis] for axis in turn]
+        mask = np.ones([len(axis) for axis in axes], dtype=bool)
+        check(vertices[:, turn], faces, mask, axes)
+
+
+def test_centers_that_rounding_makes_equal_give_the_same_bits() -> None:
+    corners = np.array([[0, 0, 0], [40, 0, 0], [0, 40, 0], [0, 0, 40]], dtype=float) + 1e17
+    faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+    axis_m = 1e17 + np.arange(40.0)
+    assert np.any(np.diff(axis_m) == 0.0)
+    check(corners, faces, np.ones((40, 40, 40), dtype=bool), [axis_m] * 3)
+
+
 def test_the_least_distance_holds_inside_the_mask_only() -> None:
     bvh = TriangleBvh(np.eye(3), np.array([[0, 1, 2]]))
     mask = np.array([[[True, False]]])
@@ -99,12 +125,12 @@ def test_the_least_distance_holds_inside_the_mask_only() -> None:
         ({"mask": np.ones((2, 2, 3), dtype=bool)}, ValueError, "mask"),
         ({"mask": np.ones((2, 2, 2))}, TypeError, "mask"),
         ({"mask": np.ones((2, 2, 4), dtype=bool)[:, :, ::2]}, ValueError, "mask"),
-        ({"x_m": np.array([0.0, 0.0])}, ValueError, "increase"),
-        ({"y_m": np.array([1.0, 0.0])}, ValueError, "increase"),
+        ({"y_m": np.array([1.0, 0.0])}, ValueError, "decrease"),
         ({"z_m": np.array([0.0, math.nan])}, ValueError, "finite"),
         ({"z_m": np.array([0.0, 1e80])}, ValueError, "2\\^240"),
         ({"z_m": np.array([0.0, 1.0], dtype=np.float32)}, TypeError, "z_m"),
         ({"least_m": -1.0}, ValueError, "least_m"),
+        ({"least_m": 1e39}, ValueError, "least_m"),
         ({"least_m": math.nan}, ValueError, "least_m"),
         ({"threads": 0}, ValueError, "threads"),
     ],

@@ -487,7 +487,7 @@ nb::tuple nearest_in_grid(const TriangleBvh& bvh, nb::handle mask, nb::handle x_
     grid.mask = static_cast<const bool*>(
         plain_array<bool>(mask, "mask", "bool", {grid.shape.begin(), grid.shape.end()}).data());
     if (!(least_m >= 0.0 && least_m <= std::numeric_limits<float>::max())) {
-        throw std::invalid_argument("least_m must be a float32 number of at least 0");
+        throw std::invalid_argument("least_m must be from 0 to the largest float32");
     }
     std::unique_ptr<float[]> distance(new float[cells]);
     std::unique_ptr<std::int32_t[]> triangle(new std::int32_t[cells]);
@@ -501,7 +501,6 @@ nb::tuple nearest_in_grid(const TriangleBvh& bvh, nb::handle mask, nb::handle x_
     return nb::make_tuple(to_numpy(std::move(distance), cells),
                           to_numpy(std::move(triangle), cells));
 }
-
 
 ResultArray<std::uint8_t> steepest_ascent(nb::handle values_m, nb::handle mask, nb::handle bodies,
                                           nb::handle distances_m, std::int64_t threads) {

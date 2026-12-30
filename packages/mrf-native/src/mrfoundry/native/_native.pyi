@@ -88,7 +88,7 @@ class TriangleBvh:
 
         Args:
             mask: The voxels to work on, shape ``(nx, ny, nz)``.
-            x_m: The coordinates of the voxel centers on the first axis, increasing.
+            x_m: The coordinates of the voxel centers on the first axis, not decreasing.
             y_m: The same on the second axis.
             z_m: The same on the third axis.
             least_m: The smallest distance to return.
@@ -96,12 +96,13 @@ class TriangleBvh:
 
         Returns:
             ``(distance_m, triangle)``, both of shape ``(nx * ny * nz,)`` in C order: the distances
-            rounded to float32, 0 outside ``mask``, and the rows of ``faces``, -1 outside.
+            rounded to float32 (infinite above its range), 0 outside ``mask``, and the rows of
+            ``faces``, -1 outside.
 
         Raises:
             TypeError: An argument is not an array, or has another dtype.
-            ValueError: Wrong shape, an array that is not C-contiguous, centers that do not
-                increase, are not finite or are above 2**240 m, or ``least_m`` or ``threads`` out
+            ValueError: Wrong shape, an array that is not C-contiguous, centers that
+                decrease, are not finite or are above 2**240 m, or ``least_m`` or ``threads`` out
                 of range.
         """
 

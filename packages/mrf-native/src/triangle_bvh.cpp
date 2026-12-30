@@ -62,8 +62,10 @@ constexpr double kMinLengthSq = 0x1p-1000;
 // Settings of the tree and of the work split. They change the speed, never the result.
 constexpr std::size_t kMaxLeafTriangles = 4;
 constexpr std::size_t kBlockPoints = 1024;
-constexpr std::size_t kTileCells = 8;           // along each axis
-constexpr std::size_t kMostNearTriangles = 64;  // with more, the tree is faster than the list
+constexpr std::size_t kTileCells = 8;    // of a tile, along each axis
+constexpr std::size_t kRowCells = 64;   // along z, of the tiles that one thread takes at once
+constexpr std::size_t kFewestVoxels = 32;       // in a tile with a list
+constexpr std::size_t kMostNearTriangles = 64;  // in a list
 
 // Every split halves the triangle count (rounded up), and there are fewer than 2^31 triangles,
 // so no path in the tree has more than 31 inner nodes. A traversal puts at most one node per
@@ -545,7 +547,8 @@ void TriangleBvh::nearest(const PointView& points, std::int64_t threads, double*
 // a tile of voxels are looked up once, and every voxel of the tile goes through that short list.
 //
 // The list is sorted by a lower bound of the distance from the center c of the tile to each
-// triangle, and `beyond` is a lower bound for all triangles that are not in it.
+// triangle, and `beyond` is a lower bound for all triangles that are not in it: the reach of
+// the search for them.
 //
 // Claim: if the lower bound of T at c is above best + r + margin, where r is the distance from the
 // voxel center p to c and the margin is slab_margin for the farther of the two, then d(p, T) > best.
@@ -570,18 +573,17 @@ struct TriangleBvh::Tile {
     std::size_t start = 0;  // the best triangle of the last voxel
 };
 
-void TriangleBvh::collect(const Vec3& center, double reach, Tile& tile) const {
+// Returns false, without a list, when too many triangles are near.
+bool TriangleBvh::collect(const Vec3& center, double reach, Tile& tile) const {
     tile.near.clear();
-    tile.beyond = kInfinity;
+    tile.beyond = reach;  // what is left out has a larger bound
     tile.open.assign(1, 0);
     while (!tile.open.empty()) {
         const Node& node = nodes_[tile.open.back()];
         tile.open.pop_back();
         const double along = dot(node.normal, center);
         const double slab = std::max(along - node.high, node.low - along);
-        const double bound = std::max(slab, std::sqrt(box_distance_sq(center, node.box)));
-        if (bound > reach) {
-            tile.beyond = std::min(tile.beyond, bound);
+        if (std::max(slab, std::sqrt(box_distance_sq(center, node.box))) > reach) {
             continue;
         }
         const auto first = static_cast<std::size_t>(node.first);
@@ -592,54 +594,61 @@ void TriangleBvh::collect(const Vec3& center, double reach, Tile& tile) const {
         }
         for (std::size_t i = first; i < first + static_cast<std::size_t>(node.count); ++i) {
             const double box = std::sqrt(box_distance_sq(center, triangle_box(triangles_[i])));
-            const double nearest = std::max(slab, box);
-            if (nearest > reach) {
-                tile.beyond = std::min(tile.beyond, nearest);
-            } else {
-                tile.near.push_back({nearest, i});
+            const double bound = std::max(slab, box);
+            if (bound <= reach) {
+                tile.near.push_back({bound, i});
             }
         }
         if (tile.near.size() > kMostNearTriangles) {
-            tile.near.clear();
-            tile.beyond = 0.0;  // every voxel goes through the tree
-            return;
+            return false;
         }
     }
     std::sort(tile.near.begin(), tile.near.end(), [](const auto& a, const auto& b) {
         return a.bound < b.bound || (a.bound == b.bound && a.position < b.position);
     });
+    return true;
 }
 
-void TriangleBvh::nearest_in_tile(const GridView& grid, const std::array<std::size_t, 3>& begin,
-                                  const std::array<std::size_t, 3>& end, float least_m, Tile& tile,
-                                  float* distance, std::int32_t* triangle) const {
+// Works on the voxels of one tile through a list of near triangles. Returns false, with nothing
+// written, when the tree is the better way.
+bool TriangleBvh::nearest_in_tile(const GridView& grid, const Cells& cells, float least_m,
+                                  Tile& tile, float* distance, std::int32_t* triangle) const {
+    std::size_t inside = 0;
+    for (std::size_t i = cells.begin[0]; i < cells.end[0]; ++i) {
+        for (std::size_t j = cells.begin[1]; j < cells.end[1]; ++j) {
+            const bool* row = grid.mask + (i * grid.shape[1] + j) * grid.shape[2];
+            for (std::size_t k = cells.begin[2]; k < cells.end[2]; ++k) {
+                inside += row[k] ? 1 : 0;
+            }
+        }
+    }
+    if (inside < kFewestVoxels) {
+        return inside == 0;
+    }
     Vec3 center{};
     Vec3 half{};
     Vec3 largest{};
     for (std::size_t axis = 0; axis < 3; ++axis) {
-        const double low = grid.center[axis][begin[axis]];
-        const double high = grid.center[axis][end[axis] - 1];
+        const double low = grid.center[axis][cells.begin[axis]];
+        const double high = grid.center[axis][cells.end[axis] - 1];
         center[axis] = 0.5 * low + 0.5 * high;
         half[axis] = 0.5 * high - 0.5 * low;
         largest[axis] = std::max(std::abs(low), std::abs(high));
     }
     const double margin = slab_margin(largest, scale_);
-    bool collected = false;
-    for (std::size_t i = begin[0]; i < end[0]; ++i) {
-        for (std::size_t j = begin[1]; j < end[1]; ++j) {
+    Search middle{center, slab_margin(center, scale_)};
+    middle.visit(triangles_[tile.start], tile.start);
+    search_tree(middle);
+    tile.start = middle.position;
+    if (!collect(center, middle.best + 2.0 * std::sqrt(dot(half, half)) + 2.0 * margin, tile)) {
+        return false;
+    }
+    for (std::size_t i = cells.begin[0]; i < cells.end[0]; ++i) {
+        for (std::size_t j = cells.begin[1]; j < cells.end[1]; ++j) {
             const std::size_t row = (i * grid.shape[1] + j) * grid.shape[2];
-            for (std::size_t k = begin[2]; k < end[2]; ++k) {
+            for (std::size_t k = cells.begin[2]; k < cells.end[2]; ++k) {
                 if (!grid.mask[row + k]) {
                     continue;
-                }
-                if (!collected) {
-                    Search middle{center, slab_margin(center, scale_)};
-                    middle.visit(triangles_[tile.start], tile.start);
-                    search_tree(middle);
-                    tile.start = middle.position;
-                    collect(center, middle.best + 2.0 * std::sqrt(dot(half, half)) + 2.0 * margin,
-                            tile);
-                    collected = true;
                 }
                 const Vec3 point{grid.center[0][i], grid.center[1][j], grid.center[2][k]};
                 const Vec3 off = difference(point, center);
@@ -652,10 +661,34 @@ void TriangleBvh::nearest_in_tile(const GridView& grid, const std::array<std::si
                     }
                     search.visit(triangles_[near.position], near.position);
                 }
-                if (!(tile.beyond > search.best + slack)) {
-                    search_tree(search);
+                if (search.best + slack > tile.beyond) {
+                    search_tree(search);  // rounding at most: the reach has room for every voxel
                 }
                 tile.start = search.position;
+                distance[row + k] = std::max(static_cast<float>(search.best), least_m);
+                triangle[row + k] = search.id;
+            }
+        }
+    }
+    return true;
+}
+
+// Works on the voxels of a block one by one, along z, like nearest_block.
+void TriangleBvh::nearest_in_rows(const GridView& grid, const Cells& cells, float least_m,
+                                  std::size_t start, float* distance,
+                                  std::int32_t* triangle) const noexcept {
+    for (std::size_t i = cells.begin[0]; i < cells.end[0]; ++i) {
+        for (std::size_t j = cells.begin[1]; j < cells.end[1]; ++j) {
+            const std::size_t row = (i * grid.shape[1] + j) * grid.shape[2];
+            for (std::size_t k = cells.begin[2]; k < cells.end[2]; ++k) {
+                if (!grid.mask[row + k]) {
+                    continue;
+                }
+                const Vec3 point{grid.center[0][i], grid.center[1][j], grid.center[2][k]};
+                Search search{point, slab_margin(point, scale_)};
+                search.visit(triangles_[start], start);
+                search_tree(search);
+                start = search.position;
                 distance[row + k] = std::max(static_cast<float>(search.best), least_m);
                 triangle[row + k] = search.id;
             }
@@ -672,26 +705,38 @@ void TriangleBvh::nearest_in_grid(const GridView& grid, std::int64_t threads, fl
             if (!(std::abs(x) <= kMaxCoordinate)) {
                 throw std::invalid_argument("a voxel center is not finite or above 2^240 m");
             }
-            if (i > 0 && !(x > grid.center[axis][i - 1])) {
-                throw std::invalid_argument("the voxel centers must increase along every axis");
+            // Equal ones are the rounding of voxels that are small next to their coordinates.
+            if (i > 0 && x < grid.center[axis][i - 1]) {
+                throw std::invalid_argument("the voxel centers must not decrease along an axis");
             }
         }
     }
-    const auto tiles = [](std::size_t cells) { return (cells + kTileCells - 1) / kTileCells; };
-    const std::size_t across = tiles(grid.shape[1]);
-    for_each_block(tiles(grid.shape[0]) * across, most_workers,
-                   [&](std::size_t, std::size_t block) {
-                       Tile tile;
-                       std::array<std::size_t, 3> begin{block / across * kTileCells,
-                                                        block % across * kTileCells, 0};
-                       for (; begin[2] < grid.shape[2]; begin[2] += kTileCells) {
-                           std::array<std::size_t, 3> end{};
-                           for (std::size_t axis = 0; axis < 3; ++axis) {
-                               end[axis] = std::min(begin[axis] + kTileCells, grid.shape[axis]);
-                           }
-                           nearest_in_tile(grid, begin, end, least_m, tile, distance, triangle);
-                       }
-                   });
+    const std::array<std::size_t, 3> size{kTileCells, kTileCells, kRowCells};
+    std::array<std::size_t, 3> count{};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        count[axis] = (grid.shape[axis] + size[axis] - 1) / size[axis];
+    }
+    for_each_block(
+        count[0] * count[1] * count[2], most_workers, [&](std::size_t, std::size_t block) {
+            const std::array<std::size_t, 3> at{block / count[2] / count[1],
+                                                block / count[2] % count[1], block % count[2]};
+            Cells cells{};
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                cells.begin[axis] = at[axis] * size[axis];
+                cells.end[axis] = std::min(cells.begin[axis] + size[axis], grid.shape[axis]);
+            }
+            const std::size_t stop = cells.end[2];
+            Tile tile;
+            while (cells.begin[2] < stop) {
+                cells.end[2] = std::min(cells.begin[2] + kTileCells, stop);
+                if (!nearest_in_tile(grid, cells, least_m, tile, distance, triangle)) {
+                    // Most likely the other tiles of the block are like this one.
+                    cells.end[2] = stop;
+                    nearest_in_rows(grid, cells, least_m, tile.start, distance, triangle);
+                }
+                cells.begin[2] = cells.end[2];
+            }
+        });
 }
 
 }  // namespace mrfoundry::native

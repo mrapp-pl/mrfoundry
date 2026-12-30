@@ -407,9 +407,9 @@ def _is_metal(
     cells, start = columns.reshape(-1), column[asked] * columns.shape[1]
     # Each range and what lies between it and the next one; only the first of the two is used.
     ends = np.stack([start + first[asked], start + stop[asked]], axis=1).reshape(-1)
-    if ends.max() == len(cells):  # the end has to be the index of a cell
-        cells = np.append(cells, True)
-    metal[asked] = np.logical_and.reduceat(cells, ends)[0::2]
+    past = ends == len(cells)  # an end has to be the index of a cell, so the last one is apart
+    ends[past] -= 1
+    metal[asked] = np.logical_and.reduceat(cells, ends)[0::2] & (cells[-1] | ~past[1::2])
     return metal
 
 
