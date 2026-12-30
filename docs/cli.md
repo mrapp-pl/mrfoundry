@@ -939,7 +939,9 @@ as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when 
 determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
 that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
 its riser. A zone of a STEP model that warns about surface in narrow gaps between bodies has
-`M with the gaps = ... mm`: its modulus if the gaps are real. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the
+`M with the gaps = ... mm` right after `M`: the modulus of the whole zone if the gaps are real.
+`M thick part` leaves that surface out too, so it is then also too large. A zone that warns about
+undecided metal has `V undecided = ... % (could be in: ...)`: the
 share of its volume that could as well belong to those zones
 ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
 give the same for the zones at h/2 when one warning stands for more than four of them. The

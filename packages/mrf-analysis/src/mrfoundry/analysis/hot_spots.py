@@ -1297,29 +1297,38 @@ def contact_gap_zones_warning(moduli: Iterable[RegionModulus], gap_m: float) -> 
             (:func:`~mrfoundry.analysis.modulus.surface_contact_gap_m`).
     """
     shares: dict[int, float] = {}
+    closed: list[int] = []  # no surface outside the gaps, so no modulus that could be too large
     for modulus in moduli:
         for warning in modulus.warnings:
             if warning.quantity == MODULUS_CONTACT_GAPS_QUANTITY and warning.value is not None:
-                given_m = modulus.modulus_m
-                shares[modulus.region] = 1.0 if given_m is None else 1.0 - warning.value / given_m
-    worst = max(shares, key=lambda zone: shares[zone])
-    closed = [zone for zone, share in shares.items() if share == 1.0]
-    word = "zone" if len(closed) == 1 else "zones"
-    without = f" (no modulus in {word} {zone_list_text(closed)})" if closed else ""
+                if modulus.modulus_m is None:
+                    closed.append(modulus.region)
+                else:
+                    shares[modulus.region] = 1.0 - warning.value / modulus.modulus_m
+    zones = sorted((*shares, *closed))
+    effects = []
+    if shares:
+        worst = max(shares, key=lambda zone: shares[zone])
+        share_text = percent_above_limit_text(shares[worst], UNRESOLVED_SURFACE_TOLERANCE)
+        effects.append(
+            "if the gaps are real, the given moduli are too large: with that surface each is lower "
+            f"by its share, up to {share_text} in zone {worst}"
+        )
+    if closed:
+        # Not a second list of zones: the assistant cuts a stored text after 500 characters.
+        have = f"zone {closed[0]} has" if len(closed) == 1 else f"{len(closed)} of them have"
+        effects.append(f"{have} no other surface, so no modulus")
     return RuleWarning(
         code=WarningCode.LOW_CONFIDENCE,
         quantity=MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
-        value=shares[worst],
+        value=max(shares.values(), default=1.0),
         valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
         message=(
-            f"in {len(shares)} zones ({zone_list_text(list(shares))}) surface lies in gaps at most "
+            f"in {len(zones)} zones ({zone_list_text(zones)}) surface lies in gaps at most "
             f"{format_significant(m_to_mm(gap_m), 2)} mm wide between bodies, no wider than the "
-            f"error of the facets of this model, up to "
-            f"{percent_above_limit_text(shares[worst], UNRESOLVED_SURFACE_TOLERANCE)} of the "
-            f"surface in zone {worst}; they count as contact, so this surface is not in the "
-            f"cooling area{without}; if the gaps are real, these moduli are too large: with "
-            f"that surface each is lower by its share; bodies that touch are better joined into "
-            f"one in the CAD program"
+            "error of the facets of this model; they count as contact, so this surface is not in "
+            f"the cooling area; {'; '.join(effects)}; bodies that touch are better joined into one "
+            "in the CAD program"
         ),
     )
 

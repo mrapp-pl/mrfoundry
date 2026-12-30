@@ -868,7 +868,7 @@ def _zone_line(row: ZoneRow) -> str:
     return (
         f"zone {row.zone}: position ({position}) mm, r = {row.inscribed_radius_mm} mm, "
         f"prominence {_with_unit(row.prominence_mm, 'mm')}, V = {row.volume_cm3} cm3, "
-        f"M = {_with_unit(row.modulus_mm, 'mm')}, {thick_part}{with_gaps}{undecided}"
+        f"M = {_with_unit(row.modulus_mm, 'mm')}, {with_gaps}{thick_part}{undecided}"
         f"A cooling = {row.cooling_area_cm2} cm2, "
         f"A contact = {row.contact_area_cm2} cm2, k = {row.shape_factor}, "
         f"warnings: {row.warning_count}"

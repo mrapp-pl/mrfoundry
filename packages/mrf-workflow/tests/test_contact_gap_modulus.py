@@ -248,9 +248,19 @@ def test_the_warning_for_many_zones_names_a_zone_without_other_surface() -> None
     moduli = [region_modulus(grid, labels, region, mesh) for region in (1, 2)]
     assert moduli[1].modulus_m is None
     warning = contact_gap_zones_warning(moduli, 2e-4)
-    assert warning.value == 1.0
+    # The share is that of zone 1: zone 2 has no modulus that could be too large.
+    (own,) = [w for w in moduli[0].warnings if w.quantity == MODULUS_CONTACT_GAPS_QUANTITY]
+    assert own.value is not None
+    assert moduli[0].modulus_m is not None
+    assert warning.value == pytest.approx(1.0 - own.value / moduli[0].modulus_m)
+    assert warning.value is not None
+    assert 0.0 < warning.value < 1.0
     assert "in 2 zones (1, 2)" in warning.message
-    assert "(no modulus in zone 2)" in warning.message
+    assert "% in zone 1; zone 2 has no other surface, so no modulus; " in warning.message
+
+    alone = contact_gap_zones_warning(moduli[1:], 2e-4)
+    assert alone.value == 1.0
+    assert "too large" not in alone.message
 
 
 def test_a_region_with_all_its_surface_in_contact_gaps_gives_a_warning() -> None:

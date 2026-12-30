@@ -2201,18 +2201,23 @@ def _own_warning(quantity: str, value: float) -> Any:
     return RuleWarning(code=WarningCode.OUT_OF_RANGE, message="raw", quantity=quantity, value=value)
 
 
-def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(window: MainWindow) -> None:
+@pytest.mark.parametrize(
+    ("each", "together"),
+    [
+        ("hot_spot_undecided_volume", "hot_spot_undecided_zones"),
+        ("zone_block_modulus", "zone_block_zones"),
+        ("modulus_with_contact_gaps", "modulus_with_contact_gaps_zones"),
+    ],
+)
+def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(
+    window: MainWindow, each: str, together: str
+) -> None:
     """Hundreds of zones do not fit into one line; h and h/2 number them differently."""
     from types import SimpleNamespace
 
-    from mrfoundry.analysis.hot_spots import (
-        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
-        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
-    )
-
     panel = _panel(window)
-    own = _own_warning(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, 0.3)
-    one = _own_warning(HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.3)
+    own = _own_warning(each, 0.3)
+    one = _own_warning(together, 0.3)
     for warned, english, polish in (
         ([2, 3, 5, 7, 9], "2, 3, 5, 7, 9", "2, 3, 5, 7, 9"),
         (
@@ -2342,13 +2347,13 @@ def test_the_convergence_part_names_the_hot_spots_of_each_grid(window: MainWindo
             "en",
             "a modulus up to 57 % higher",
             "Up to 24.3 % of the volume of many feeding zones",
-            "up to 45.1 % of the surface of one zone",
+            "each is lower by its share, by up to 45.1 %.",
         ),
         (
             "pl",
             "moduł większy nawet o 57 %",
             "24,3 % objętości wielu stref",
-            "nawet 45,1 % jej powierzchni",
+            "każdy jest mniejszy o jej udział, nawet o 45,1 %.",
         ),
     ],
 )

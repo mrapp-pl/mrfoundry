@@ -1368,14 +1368,22 @@ class FieldPanel(QDockWidget):
                 with_gaps=self.mm(warning.value),
             )
         if warning.quantity == MODULUS_CONTACT_GAPS_ZONES_QUANTITY and warning.value is not None:
+            if warning.value >= 1.0:
+                return self.tr(
+                    "All of the surface of many feeding zones lies in gaps between bodies that "
+                    "are no wider than the error of the facets of this model. They count as "
+                    "contact, so these zones have no cooling area and no modulus. Join bodies "
+                    "that touch into one in the CAD program. The last column of the zone table "
+                    "shows the text for each zone when you point at it."
+                )
             return self.tr(
-                "Surface of many feeding zones, up to {share} % of the surface of one zone, "
-                "lies in gaps between bodies that are no wider than the error of the facets of "
-                "this model. They count as contact, so this surface is not in the cooling area. "
-                "If the gaps are real, the moduli of these zones are too large: with that "
-                "surface each is lower by its share. Join bodies that touch into one in the CAD "
-                "program. The last column of the zone table shows the text for each zone when "
-                "you point at it."
+                "Surface of many feeding zones lies in gaps between bodies that are no wider "
+                "than the error of the facets of this model. They count as contact, so this "
+                "surface is not in the cooling area. If the gaps are real, the moduli of "
+                "these zones are too large: with that surface each is lower by its share, by "
+                "up to {share} %. A zone without other surface has no modulus. Join bodies "
+                "that touch into one in the CAD program. The last column of the zone table "
+                "shows the text for each zone when you point at it."
             ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
         counted = volume_count_reason((warning,))
         if counted is not None:

@@ -380,7 +380,8 @@ range where that is undefined, because the region has no other surface)."""
 MODULUS_CONTACT_GAPS_ZONES_QUANTITY: Final = "modulus_with_contact_gaps_zones"
 """Quantity of the one warning about surface in such gaps for many feeding zones
 (:func:`mrfoundry.analysis.hot_spots.contact_gap_zones_warning`). Its value is the largest share of
-that surface in the surface of a zone without its necks."""
+that surface in the surface of a zone without its necks, among the zones that have a modulus; 1 when
+none has one."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
