@@ -4655,6 +4655,10 @@ wall [mm]</source>
         <translation>Projekt ma niezapisane zmiany. Symulacja czyta plik, więc najpierw zapisz projekt.</translation>
     </message>
     <message>
+        <source>The inputs in the form have unsaved changes. The simulation reads the file, so save or discard them first.</source>
+        <translation>Dane w formularzu mają niezapisane zmiany. Symulacja czyta plik, więc najpierw je zapisz lub odrzuć.</translation>
+    </message>
+    <message>
         <source>Please wait until the current operation has finished.</source>
         <translation>Poczekaj, aż zakończy się bieżąca operacja.</translation>
     </message>

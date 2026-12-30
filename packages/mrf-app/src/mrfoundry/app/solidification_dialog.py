@@ -14,11 +14,12 @@ guessed.
 
 **The form of the input file** is a window of its own that stays open beside this one. A file saved
 there becomes the input file here and drops the estimate, unless another project was opened since
-the form was: no project is calculated with the inputs of another one by accident. While a job runs,
-the form is blocked: it shows its inputs, but nothing can be changed or saved. It closes with this
-window, after a question about unsaved inputs. The owner calls
-:meth:`SolidificationDialog.close_input_form` before it closes itself, because Qt asks no child
-window then.
+the form was: no project is calculated with the inputs of another one by accident. While the form
+has unsaved changes of the input file, also when a link leads to it, nothing starts: a job reads the
+file and would miss them. An estimate that is already shown stays. While a job runs, the form is
+blocked: it shows its inputs, but nothing can be changed or saved. It closes with this window, after
+a question about unsaved inputs. The owner calls :meth:`SolidificationDialog.close_input_form`
+before it closes itself, because Qt asks no child window then.
 
 **The jobs** are those of :mod:`mrfoundry.app.solidification_preview` and
 :mod:`mrfoundry.app.solidification_job`, each in a child process that a
@@ -80,6 +81,7 @@ from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.compute_settings import ThreadChoice
 from mrfoundry.app.error_texts import log_error, plain_box_text
 from mrfoundry.app.file_suffix import file_suffix
+from mrfoundry.app.input_file_replacement import is_same_file
 from mrfoundry.app.number_text import C_DECIMAL_POINT
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.side_panel import SelectableLabel
@@ -487,6 +489,7 @@ class SolidificationDialog(QWidget):
             form.project_path = lambda: self._project
             form.decimal_point = self._decimal_point
             form.saved.connect(self._on_inputs_saved)
+            form.unsaved_changed.connect(self._update)
             form.installEventFilter(self)
             form.resize(*_FORM_SIZE_PX)
             self._input_form = form
@@ -833,7 +836,23 @@ class SolidificationDialog(QWidget):
                 "The project has unsaved changes. The simulation reads the file, so save the "
                 "project first."
             )
+        if self._form_has_newer_inputs():
+            return self.tr(
+                "The inputs in the form have unsaved changes. The simulation reads the file, so "
+                "save or discard them first."
+            )
         return ""
+
+    def _form_has_newer_inputs(self) -> bool:
+        """Whether the form has unsaved changes of the input file, which a job would miss."""
+        form = self._input_form
+        return (
+            form is not None
+            and form.is_modified
+            and form.path is not None
+            and self._inputs is not None
+            and is_same_file(form.path, self._inputs)
+        )
 
     def message_text(self) -> str:
         """What the window does, or what came out of the last job and what comes next."""

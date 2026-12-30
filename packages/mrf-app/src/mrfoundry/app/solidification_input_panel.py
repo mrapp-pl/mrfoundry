@@ -80,6 +80,8 @@ class SolidificationInputPanel(QWidget):
 
     saved = Signal(object)
     """The inputs were saved to the file with this :class:`~pathlib.Path`."""
+    unsaved_changed = Signal()
+    """:attr:`is_modified` or :attr:`path` is another one than before."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -138,6 +140,8 @@ class SolidificationInputPanel(QWidget):
         self._saved_content: SolidificationInputFile = empty_content(Path())
         """What the form goes back to when its changes are discarded."""
         self._saved_state = self.form.state()
+        self._announced: tuple[Path | None, bool] = (self._path, self.is_modified)
+        """What :attr:`unsaved_changed` has told last."""
         self._set_tab_order()
         self.retranslate_ui()
 
@@ -196,6 +200,10 @@ class SolidificationInputPanel(QWidget):
         self.file_label.set_full_text(self.file_text())
         self.status_label.setText(self.status_text())
         self._width_timer.start()
+        now = (self._path, self.is_modified)
+        if now != self._announced:
+            self._announced = now
+            self.unsaved_changed.emit()
 
     def _set_tab_order(self) -> None:
         """Let Tab follow the form down: Qt puts a new row after everything else."""

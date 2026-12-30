@@ -479,7 +479,13 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   "The input file was changed after this simulation. The result is for the inputs as they were before." A
   file with another name drops the result and the results file, too. The form never replaces the file of the
   open project.
-- **Unsaved changes** are not in the file, so an estimate and a run do not use them.
+- **Unsaved changes** are not in the file, so an estimate and a run would miss them. While the form has
+  unsaved changes of the chosen input file, neither can start, and the window of the simulation says "The
+  inputs in the form have unsaved changes. The simulation reads the file, so save or discard them first."
+  This also holds when the same file was chosen through another path or a link. To discard the changes,
+  close the form and answer "Discard", or type the old values back. An estimate that is already shown
+  stays and can be started again after that; saving drops it. Unsaved changes of another file, or of
+  a new one that has no name yet, stop nothing.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
   but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
   this window does not close with unsaved changes."
