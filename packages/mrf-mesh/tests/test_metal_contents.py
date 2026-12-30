@@ -183,6 +183,19 @@ def test_a_part_without_a_cell_far_away_stops_no_domain() -> None:
     assert METAL_CONTENTS_UNKNOWN_QUANTITY in {warning.quantity for warning in made.warnings}
 
 
+@pytest.mark.parametrize(("layer", "known"), [(18, True), (19, False)])
+def test_the_box_of_the_model_may_hold_the_limit_and_the_box_of_the_metal(
+    layer: int, known: bool
+) -> None:
+    """The box of the metal and one layer has 10 x 10 x 10 cells, and the limit is 1000."""
+    block = box((0, 0, 0), (0.02, 0.02, 0.02))
+    # A sheet without a cell in this layer: the box of the model has 10 x 10 x (layer + 2) cells.
+    sheet = box((0, 0, (layer + 0.1) * VOXEL_M), (0.02, 0.02, (layer + 0.3) * VOXEL_M))
+    sand_m = ((0.0, 0.0), (0.0, 0.0), (VOXEL_M, 0.0))
+    made = domain(casting(block), casting(sheet, "riser"), sand_thickness_m=sand_m, max_cells=1000)
+    assert (made.metal_contents is not None) == known
+
+
 def test_a_mirrored_body_has_the_mirrored_contents() -> None:
     mesh = turned(box((0, 0, 0), (0.0185, 0.0312, 0.0237)), 20, 30, 10)
     points = np.asarray(mesh.vertices_m)

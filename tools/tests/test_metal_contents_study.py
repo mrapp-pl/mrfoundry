@@ -13,6 +13,7 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
+from mrfoundry.core.units import cm3_text
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import (
     Alignment,
@@ -34,6 +35,13 @@ from mrfoundry.solid import (
     simulate_solidification,
 )
 from mrfoundry.solid.liquid_regions import label_regions
+from mrfoundry.solid.local_time_check import LocalTimeCheck
+from mrfoundry.solid.niyama import (
+    NIYAMA_COARSE_GRID_QUANTITY,
+    NIYAMA_NOT_REACHED_QUANTITY,
+    EvaluationSolidFraction,
+    Niyama,
+)
 from mrfoundry.solid.run_setup import set_up_run
 from mrfoundry.solid.solver import _heat_per_cooling_area_j_per_m2
 from mrfoundry.workflow.solidification import _body_times, _region_times
@@ -261,3 +269,51 @@ def test_the_volumes_of_all_parts_are_the_sums_over_their_cells(end_time_s: floa
             partly_filled |= abs(own_m3 / whole_m3 - 1.0) > 0.01
     assert later >= 2
     assert partly_filled
+
+
+def _oblique_run(*observers: Any) -> tuple[Any, Any, Any]:
+    """A turned casting with contents, still partly liquid after 60 s, and its volume per cell."""
+    domain = tool.domain_of(tool.contact.turned(tool.contact.mixed_mesh(), 20, 30, 10), 0.005)
+    result = simulate_solidification(
+        domain,
+        tool.study.solver_materials(tool.study.METAL, tool.study.SAND, 300.0),
+        initial=InstantFill(tool.study.POUR_K, tool.study.MOLD_K),
+        settings=RunSettings(60.0),
+        observers=list(observers),
+    )
+    volume_m3 = np.full(domain.domain.shape, domain.domain.cell_volume_m3)
+    volume_m3.reshape(-1)[domain.metal_contents.cells] *= domain.metal_contents.contents
+    return domain, result, volume_m3
+
+
+def test_the_volumes_in_the_niyama_warnings_count_the_contents() -> None:
+    niyama = Niyama(EvaluationSolidFraction(0.9, "TODO(source)"))
+    domain, result, volume_m3 = _oblique_run(niyama)
+    found = niyama.result
+    metal = np.isin(domain.domain.material_ids, domain.domain.table.metal_ids)
+    not_reached = metal & np.isnan(found.cooling_rate_k_per_s)
+    values = {warning.quantity: warning.value for warning in result.warnings}
+    for quantity, mask in (
+        (NIYAMA_NOT_REACHED_QUANTITY, not_reached),
+        (NIYAMA_COARSE_GRID_QUANTITY, found.unusable),
+    ):
+        whole_m3 = np.count_nonzero(mask) * domain.domain.cell_volume_m3
+        assert abs(volume_m3[mask].sum() / whole_m3 - 1.0) > 1e-3
+        assert values[quantity] == pytest.approx(volume_m3[mask].sum(), rel=1e-9)
+
+
+def test_the_volume_in_the_freezing_zone_warning_counts_the_contents() -> None:
+    domain = tool.domain_of(tool.contact.turned(tool.contact.mixed_mesh(), 20, 30, 10), 0.005)
+    materials = tool.study.solver_materials(tool.study.METAL, tool.study.SAND, 300.0)
+    fill = InstantFill(tool.study.POUR_K, tool.study.MOLD_K)
+    outer = OuterConditions(open_metal=Adiabatic())
+    setup = set_up_run(domain.domain, materials, fill, outer, metal_contents=domain.metal_contents)
+    contents = domain.metal_contents
+    cells = np.flatnonzero(np.isin(domain.domain.material_ids, domain.domain.table.metal_ids))
+    check = LocalTimeCheck(setup.problem, setup.metal_table, cells)
+    light = contents.cells[contents.contents < 0.9]
+    check.voxels[:] = 100.0
+    check.voxels[np.isin(cells, light)] = 0.5
+    (warning,) = check.warnings(np.ones(cells.size, dtype=np.bool_))
+    own_m3 = contents.contents[contents.contents < 0.9].sum() * domain.domain.cell_volume_m3
+    assert warning.message.startswith(f"{cm3_text(own_m3)} cm3 of the solid metal")

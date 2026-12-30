@@ -46,7 +46,7 @@ Last solidification time in s at h = 300 and 30 mm of sand, `full cells -> conte
 | **Highest minus lowest, % of the mean** | **15.6 -> 4.1** | **8.6 -> 1.4** | **7.1 -> 3.9** |
 
 The volume of the metal was off by up to 7.8 % at 5 mm and 1.7 % at 2.5 mm. With the contents it is that of the model
-up to rounding in all 18 runs.
+up to rounding in all 18 runs. These castings are single bodies; for overlapping ones see [Limits](#limits).
 
 **What is left in the housing** has another cause: in the oblique poses the metal was right before, and the time hardly
 changes.
