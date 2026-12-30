@@ -271,7 +271,7 @@ class FileEntry(_Entry):
         # A name that is no valid text is shown with a replacement character.
         shown = "" if path is None else str(path).encode("utf-8", "replace").decode("utf-8")
         self.edit.setText(shown)
-        self.edit.setCursorPosition(len(self.edit.text()))  # the name, not the first folder
+        self.edit.end(False)  # show the name of the file, not the first folder
         self.changed.emit()
 
     def set_button(self, text: str) -> None:

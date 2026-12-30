@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.input_entries import Entry
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
+from mrfoundry.app.side_panel import plain_tool_tip
 from mrfoundry.app.solidification_input_file import (
     SolidificationInputFile,
     read_solidification_input_file,
@@ -930,14 +931,18 @@ def _visible(edit: QLineEdit) -> str:
     first, last = (
         edit.cursorPositionAt(QPoint(x, middle)) for x in (contents.left(), contents.right())
     )
-    return edit.text()[first:last]
+    units = edit.text().encode("utf-16-le")  # Qt counts UTF-16 units, 2 bytes each
+    return units[2 * first : 2 * last].decode("utf-16-le", "replace")
 
 
 @pytest.mark.parametrize("width", [680, 400])
+@pytest.mark.parametrize(
+    "deep", ["deep folder with a long name", "deep folder \U0001f600\U0001f600"]
+)
 def test_the_name_of_a_model_file_is_visible_in_a_deep_folder(
-    shown: _Window, tmp_path: Path, width: int
+    shown: _Window, tmp_path: Path, deep: str, width: int
 ) -> None:
-    folder = "/".join(["deep folder with a long name"] * 5)  # the form does not need the files
+    folder = "/".join([deep] * 8)  # the form does not need the files
     names = ["riser on the flange.stl", "riser on the hub.stl"]
     bodies = [
         f'[[bodies]]\nname = "{name}"\nrole = "riser"\nfile = "{folder}/{name}"' for name in names
@@ -954,7 +959,7 @@ def test_the_name_of_a_model_file_is_visible_in_a_deep_folder(
             assert edit.text() == str(tmp_path / folder / name)
             assert _visible(edit).endswith(name)
             assert _visible(edit) != edit.text()
-            assert name in edit.toolTip()
+            assert edit.toolTip() == plain_tool_tip(edit.text())
 
     assert panel.open_file(path)
     check()
