@@ -682,15 +682,19 @@ def test_a_cancel_before_the_start_starts_no_process(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = bench.run_job()
+    started: list[object] = []
 
-    def fail(*args: object) -> None:
+    def start(*args: object) -> None:
+        # Noted, because a canceled job turns every error into ``JobCancelledError``.
+        started.append(args)
         raise AssertionError("a process was started")
 
-    monkeypatch.setattr("mrfoundry.app.child_jobs.SolverProcess", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.SolverProcess", start)
     assert job.cancel()
     assert not job.end_early()
     with pytest.raises(JobCancelledError):
         job(_no_stage)
+    assert started == []
     assert not bench.results.exists()
 
 
