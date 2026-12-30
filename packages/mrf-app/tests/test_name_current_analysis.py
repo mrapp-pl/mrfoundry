@@ -655,7 +655,7 @@ CHECKS = (
 )
 CHECKS_LINE = f"S{CHECKS[1:]}."
 CHECKS_LINE_PL = (
-    "Zapisano, zanim dodano jedno ze sprawdzeń siatki wokseli, więc może brakować ostrzeżenia; "
+    "Zapisano, zanim dodano jedno ze sprawdzeń siatki wokselowej, więc może brakować ostrzeżenia; "
     "brak tego sprawdzenia nie zmienia wartości."
 )
 
