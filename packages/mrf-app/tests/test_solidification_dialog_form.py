@@ -909,6 +909,95 @@ def test_other_inputs_in_a_repaired_file_do_not_replace_those_of_the_form(
     _estimate(qapp, dialog)
 
 
+@pytest.mark.parametrize("first_read", [None, "FICTITIOUS reason"])
+def test_a_look_that_could_not_read_the_file_does_not_hide_a_second_loss(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    monkeypatch: pytest.MonkeyPatch,
+    first_read: str | None,
+) -> None:
+    """The file comes back between the two reads of one look, and goes again."""
+    from mrfoundry.app import solidification_input_panel
+    from mrfoundry.app.input_file_replacement import Unreadable
+
+    content = bench.inputs.read_text("utf-8")
+    form = _find_damaged(qapp, dialog, bench, "gone", "estimate")
+    bench.write(content)
+    present = None if first_read is None else Unreadable(first_read)
+    with monkeypatch.context() as patch:
+        patch.setattr(solidification_input_panel, "_present_bytes", lambda _path: present)
+        form.follow_file()
+    assert form.is_modified
+    bench.inputs.unlink()
+
+    form.follow_file()
+
+    assert not form.close()
+    assert len(answers.questions) == 1
+
+
+@pytest.mark.parametrize("look", ["follow_file", "show_used", "failed save"])
+def test_every_look_at_the_file_finds_the_inputs_again(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    language: str,
+    look: str,
+) -> None:
+    content = bench.inputs.read_text("utf-8")
+    form = _find_damaged(qapp, dialog, bench, "gone", "estimate")
+    bench.write(content)
+
+    if look == "follow_file":
+        form.follow_file()
+    elif look == "show_used":
+        sha256 = solidification_job._file_hash(bench.inputs)
+        assert sha256 is not None
+        form.show_used(read_solidification_input_file(bench.inputs), sha256)
+    else:
+        assert not form.save_file(bench.folder / "missing" / "other.toml")
+
+    assert not form.is_modified
+    assert _CHANGED_AND_UNREADABLE[language] not in form.status_label.text()
+    assert not _refuses(dialog, language)
+
+
+def test_a_canceled_save_over_a_new_comment_leaves_the_inputs_unsaved(
+    dialog: SolidificationDialog, bench: Any, answers: _Answers, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    bench.write("# FICTITIOUS\n" + bench.inputs.read_text("utf-8"))
+    assert not form.save()  # the default answer is Cancel
+    assert len(answers.messages) == 1
+
+    _come_back(form, dialog)
+
+    assert form.is_modified
+    assert _refuses(dialog, language)
+
+
+@pytest.mark.parametrize("inputs", ["same", "other"])
+def test_the_window_follows_when_the_target_of_a_chosen_link_comes_back(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str, inputs: str
+) -> None:
+    content = bench.inputs.read_text("utf-8")
+    form = _edit(dialog, bench)
+    dialog.set_inputs(_link(bench, "symbolic link"))
+    bench.inputs.unlink()
+    dialog.estimate_button.click()
+    _end(qapp, dialog)
+    assert form.is_modified
+    bench.write(content if inputs == "same" else content.replace("0.0125", "0.011"))
+
+    _come_back(form, dialog)
+
+    assert _refuses(dialog, language) == (inputs == "other")
+    if inputs == "same":
+        _estimate(qapp, dialog)
+
+
 def test_a_file_that_is_gone_after_the_job_has_read_it_makes_the_inputs_unsaved(
     qapp: QApplication,
     dialog: SolidificationDialog,

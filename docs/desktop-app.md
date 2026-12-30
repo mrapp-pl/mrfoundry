@@ -1262,9 +1262,9 @@ save fails but the file has the inputs again.
 The form of the simulation inputs does the same when an estimate or a run finds that the file is gone or
 cannot be read. While its inputs count as unsaved for one of these reasons, it looks at the file again when you
 come back to the app from another program, when you go to another window of the app, and before it asks
-about unsaved changes. If the file has the inputs again, also with other comments or another layout, they
-no longer count as unsaved, and an estimate can start. If the file has other inputs, the form keeps its own
-until you save or discard them.
+about unsaved changes. If the file has the inputs again, they no longer count as unsaved, and an estimate
+can start. Other comments or another layout do not matter then, except after a save that failed or that you
+canceled. If the file has other inputs, the form keeps its own until you save or discard them.
 
 ## Closing while the app works
 

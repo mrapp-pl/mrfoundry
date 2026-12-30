@@ -119,7 +119,10 @@ class SolidificationInputPanel(QWidget):
     saved = Signal(object)
     """The inputs were saved to the file with this :class:`~pathlib.Path`."""
     unsaved_changed = Signal()
-    """:attr:`is_modified` or :attr:`path` is another one than before."""
+    """:attr:`is_modified`, :attr:`path` or what is known of a newer file is not as before.
+
+    The last one tells an owner that compares paths: a link leads to no file while that is gone.
+    """
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -186,7 +189,8 @@ class SolidificationInputPanel(QWidget):
         self._saved_content: SolidificationInputFile = empty_content(Path())
         """What the form goes back to when its changes are discarded."""
         self._saved_state = self.form.state()
-        self._announced: tuple[Path | None, bool] = (self._path, self.is_modified)
+        self._announced: tuple[Path | None, bool, _NewerFile | None]
+        self._announced = (self._path, self.is_modified, self._newer_file)
         """What :attr:`unsaved_changed` has told last."""
         self._set_tab_order()
         self.retranslate_ui()
@@ -247,7 +251,7 @@ class SolidificationInputPanel(QWidget):
         self.file_label.set_full_text(self.file_text())
         self.status_label.setText(self.status_text())
         self._width_timer.start()
-        now = (self._path, self.is_modified)
+        now = (self._path, self.is_modified, self._newer_file)
         if now != self._announced:
             self._announced = now
             self.unsaved_changed.emit()
@@ -367,32 +371,36 @@ class SolidificationInputPanel(QWidget):
         self._take(content, file_state)
 
     def _on_focus_window_changed(self, window: QWindow | None) -> None:
-        if window is not None and not self._is_blocked:
+        if window is not None:
             self._look_again()
 
     def _look_again(self) -> None:
         """End the state in which the file has not got the inputs, if it has them again.
 
-        Another content does not end it, and is not shown: the inputs may be in no other place.
+        Other inputs do not end it, and are not shown: those of the form may be in no other place.
+        After a save that wrote nothing, only the content from before ends it.
         """
         if self._path is None or not self._changed_outside:
             return
-        file_state = _state_of(_present_bytes(self._path))
+        present = _present_bytes(self._path)
+        file_state = _state_of(present)
         newer_file = None
         if file_state != self._file_state:
+            if self._newer_file is None:
+                return  # found by a save, which has told the user
             try:
                 content = read_solidification_input_file(self._path)
             except SolidificationInputFileError as error:
                 newer_file = _NewerFile(error.message)
             else:
+                if not isinstance(present, bytes):
+                    return  # it came back just now: the next look knows its content
                 if content == self._saved_content:  # with another comment or layout
                     self._file_state = file_state
                 else:
                     newer_file = _NewerFile(None)
         if newer_file is None:
             self._changed_outside = False
-        elif self._newer_file is None:
-            return  # found by a save, which has told the user
         self._newer_file = newer_file
         self._refresh()
 
