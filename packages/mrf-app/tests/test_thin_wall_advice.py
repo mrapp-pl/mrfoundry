@@ -128,6 +128,25 @@ def test_a_section_that_the_grid_resolves_needs_nothing(language: str) -> None:
     assert _voxels(_analysis(mesh, wall_m=0.04)) < _voxels(shown) / 100
 
 
+@pytest.mark.parametrize(("section_m", "resolved"), [(0.04, True), (0.005, False)])
+def test_a_message_of_an_earlier_version_is_judged_by_the_shown_grid(
+    language: str, section_m: float, resolved: bool
+) -> None:
+    # Before #3050 the message asked for the thickness on every grid. 5 mm have 3 voxels here.
+    shown = _analysis(_block_with_a_sunk_riser())
+    (warning,) = shown.warnings
+    finding, _, _ = warning.message.rpartition("; ")
+    old = warning.model_copy(
+        update={
+            "value": section_m,
+            "message": f"{finding}; if that section is relevant, give the thinnest wall "
+            "thickness or the voxel spacing explicitly",
+        }
+    )
+    end = _NOTHING_TO_DO if resolved else _GIVE_THE_WALL
+    assert _message(old, shown).endswith(end[language])
+
+
 @pytest.mark.parametrize(("spacing_m", "resolved"), [(0.0025, True), (0.0026, False)])
 def test_the_advice_stays_where_the_grid_does_not_resolve_the_section(
     language: str, spacing_m: float, resolved: bool

@@ -777,7 +777,7 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 
 - "Only N voxels across the thinnest wall (at least M are needed); the distance field may be
   inaccurate. Give a finer voxel spacing." This helps with an estimated wall and with one that you
-  gave.
+  gave. It is not possible at the cell limit, see the next point.
 - "The cell limit forces a coarser voxel spacing of X mm." The model is too large for the
   requested resolution (limit: 100 million cells). A noticeably finer spacing is then not possible,
   also not by hand, so the other warnings say "The cell limit does not allow a finer voxel spacing." instead of

@@ -155,6 +155,7 @@ from mrfoundry.mesh.near_bodies import (
     read_near_bodies_message,
 )
 from mrfoundry.mesh.resolution import (
+    DISTANCE_FIELD_RTOL,
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
     SECTION_RESOLVED,
@@ -1149,6 +1150,20 @@ class FieldPanel(QDockWidget):
             )
         return parts
 
+    def _section_resolved(self, warning: AnalysisWarning) -> bool:
+        """Whether the grid has enough voxels across the section of a hidden-section warning.
+
+        Messages stored by earlier versions do not say it, so the shown analysis is asked too. That
+        is right for a warning about the grid at h/2 as well: a section with too few voxels there
+        has too few at h.
+        """
+        if warning.message.endswith(SECTION_RESOLVED):
+            return True
+        if self._result is None or warning.value is None:
+            return False
+        needed_m = self._result.min_voxels_across_wall * self._result.field.grid.max_spacing_m
+        return warning.value >= needed_m * (1.0 - DISTANCE_FIELD_RTOL)
+
     def _section_share_text(self, message: str) -> str:
         """How much of the surface a thinner section concerns, with a leading space.
 
@@ -1423,7 +1438,7 @@ class FieldPanel(QDockWidget):
                 "wall, so the thinnest-wall estimate may be too large. If that section "
                 "matters, give the thinnest wall thickness explicitly."
             )
-            text = resolved if warning.message.endswith(SECTION_RESOLVED) else unresolved
+            text = resolved if self._section_resolved(warning) else unresolved
             text = text.format(thickness=self.mm(warning.value))
             return text + self._section_share_text(warning.message)
         if warning.quantity == NARROW_PLACE_QUANTITY and warning.value is not None:
