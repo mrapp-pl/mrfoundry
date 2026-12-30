@@ -438,7 +438,8 @@ project: the result is only in the results file." [Solidification simulation](us
   to write; the app adds `.h5` to a name without a suffix.
   When another project is opened, both files have to be chosen again, so that no project is calculated
   with the inputs of another one or replaces its result. This holds after **File > Save as** too, because
-  the new file is a project of its own; the shown result goes too, and stays in its results file. Another input file drops the results file. The profile stays.
+  the new file is a project of its own; the shown result stays then. The result of the project before goes
+  when another one is opened. Another input file drops the results file. The profile stays.
 - **Estimate** reads the files and calculates nothing yet. The window then shows the voxels, the memory and
   the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. More warnings can come with the result. The memory is that of the simulation
@@ -473,7 +474,8 @@ project: the result is only in the results file." [Solidification simulation](us
   another project or a model, makes a new project, or changes the profile with **File > Foundry profile**. The
   question comes after you have chosen the file or folder and before the one about unsaved changes. After No,
   the project and the profile stay as they were, and the window of the simulation is in front, so that you can
-  save the sheet. There is no question about a profile that the window does not use, because you chose another
+  save the sheet. The app also asks when you open the same project again, because the file can
+  have been replaced; if it was not, the result stays. There is no question about a profile that the window does not use, because you chose another
   one there.
   The button is disabled without a result, while the app calculates, and when no sheet could be made; the
   window then gives the reason. The sheet never replaces a project, a file that the run read, its results file

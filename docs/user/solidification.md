@@ -299,7 +299,8 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    English. **Do this before you go on:** the sheet cannot be made later, because the results file does not
    hold all that the page shows. A new estimate or run, another input file, profile or project, and the end
    of the app drop it; **File > Save as** keeps it. You can also save it after a run that you ended early, and
-   after one whose results file could not be written. The app then asks before it drops the sheet. If the project or the input file was changed after the run, the sheet is still that
+   after one whose results file could not be written. When the results file
+   could not be written, the app asks before it drops the sheet. If the project or the input file was changed after the run, the sheet is still that
    of the run.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open

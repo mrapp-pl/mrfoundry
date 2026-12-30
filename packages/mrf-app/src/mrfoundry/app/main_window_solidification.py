@@ -18,8 +18,8 @@ need both sides:
   while the dialog calculates or a results file is read (:func:`close_refused_text`).
 - **No unsaved input is lost.** The form of the input file is a child of the dialog, which Qt does
   not ask either, so the main window closes it first (:func:`close_input_form`).
-- **No sheet is lost without a question** when it is all that is left of a run, because the results
-  file was not written. The main window asks before it closes (:func:`close_input_form`), before it
+- **The user is asked about a sheet** that is all that is left of a run, because the results file
+  was not written. The main window asks before it closes (:func:`close_input_form`), before it
   takes another project (:func:`may_drop_result`) or foundry profile (:func:`may_take_profile`).
   File > Save as keeps the result (:func:`project_saved_as`).
 

@@ -235,6 +235,38 @@ def test_another_project_asks_once_and_no_changes_nothing(
     assert unsaved.isHidden() == closed
 
 
+def test_a_minimized_window_is_minimized_again_after_yes(
+    window: MainWindow, unsaved: SolidificationDialog, bench: Any, answers: Answers
+) -> None:
+    unsaved.showMinimized()
+    answers.replies = ["No", "Yes"]
+
+    _open_project(window, bench, answers)
+    assert not unsaved.isMinimized()
+
+    unsaved.showMinimized()
+    _open_project(window, bench, answers)
+    assert unsaved.isMinimized()
+
+
+def test_the_same_project_opened_again_keeps_the_result_after_yes(
+    qapp: QApplication,
+    window: MainWindow,
+    unsaved: SolidificationDialog,
+    bench: Any,
+    answers: Answers,
+) -> None:
+    outcome = unsaved._outcome
+    answers.chosen = bench.project
+    answers.replies = ["Yes"]
+
+    window.open_project_dialog()
+    _wait(qapp, window)
+
+    assert len(answers.questions) == 1  # the file could have been replaced
+    assert unsaved._outcome is outcome
+
+
 def test_cancel_at_the_changes_keeps_the_sheet_after_yes(
     window: MainWindow, unsaved: SolidificationDialog, bench: Any, answers: Answers
 ) -> None:

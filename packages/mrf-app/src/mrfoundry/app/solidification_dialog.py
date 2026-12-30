@@ -364,8 +364,9 @@ class SolidificationDialog(QWidget):
         owner has called :meth:`project_saved_as` before. A new project that was written over the
         file of the one before is another project as well.
 
-        The result of another project or profile goes without a question: the owner has asked
-        (:meth:`may_drop_result`, :meth:`may_take_profile`).
+        A result that belongs to another project or profile goes without a question. The owner asks
+        before what the user does there (:meth:`may_drop_result`, :meth:`may_take_profile`), but not
+        when another program has made the project file anew or stored another profile.
 
         Args:
             project: the file of the open project.
@@ -1001,16 +1002,18 @@ class SolidificationDialog(QWidget):
 
         Asks when the sheet is all that is left of the run, with this window in front, so that the
         user sees what the question is about and can save the sheet after No. After Yes a window
-        that was closed is closed again. The result itself stays until :meth:`set_state`.
+        that was closed or minimized is so again. The result itself stays until :meth:`set_state`.
         """
         if not self._sheet_is_all_that_is_left():
             return True
-        was_closed = self.isHidden()
+        was_closed, was_minimized = self.isHidden(), self.isMinimized()
         _bring_to_front(self)
         if not self._may_drop_sheet():
             return False
         if was_closed:
             self.hide()
+        elif was_minimized:
+            self.showMinimized()
         return True
 
     def may_take_profile(self, profile: Path | None) -> bool:
