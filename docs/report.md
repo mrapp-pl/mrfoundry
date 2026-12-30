@@ -378,6 +378,11 @@ HTML report; the look is plainer. Known limitations:
   honors, so labels do not touch their values.
 - The text and the tables start 15 mm from every edge of the page. The page number is in the
   bottom margin, at the right.
+- A heading stays on the page of the text after it, and a table row that fits on one page is not cut
+  by a page break: the program moves the heading or the row to the next page and leaves the rest of
+  the page empty. Two things can still be cut: a row that is longer than a page (or that does not fit
+  on one together with the heading above its table), and the red frame of the warnings, which is a
+  box and not a row.
 - `max-width` and `word-break` are ignored. The font is the one that the system gives for the
   font families of the report (`system-ui`, `sans-serif`), or else the default system font.
   Very long hashes and file names wrap at fixed points, not at a chosen one.
