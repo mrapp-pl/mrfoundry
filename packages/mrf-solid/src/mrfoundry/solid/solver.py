@@ -240,6 +240,12 @@ CONTACT_AREA_ASSUMPTIONS: Final = {
 }
 """The assumption about the voxel faces of a run with and without contact area factors."""
 
+METAL_CONTENTS_ASSUMPTION: Final = (
+    "Every metal cell holds the metal that the model has there, so all metal and its heat count; "
+    "the heat paths are those of whole voxels."
+)
+"""The assumption of a run with metal contents (:mod:`mrfoundry.mesh.metal_contents`)."""
+
 type FloatArray = NDArray[np.float64]
 type IndexArray = NDArray[np.intp]
 
@@ -293,7 +299,10 @@ def simulate_solidification(
     observer_names = [observer.name for observer in observers]
     _require_own_names("observer", observer_names)
     contact_area = domain.contact_area if isinstance(domain, GeneratedMaterialDomain) else None
-    setup = set_up_run(grid, materials, initial, outer, _mold_end(domain, outer), contact_area)
+    contents = domain.metal_contents if isinstance(domain, GeneratedMaterialDomain) else None
+    setup = set_up_run(
+        grid, materials, initial, outer, _mold_end(domain, outer), contact_area, contents
+    )
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
@@ -338,7 +347,11 @@ def simulate_solidification(
     )
     unique = tuple(dict.fromkeys(warnings))
     corrected = isinstance(domain, GeneratedMaterialDomain) and domain.contact_area is not None
-    assumptions = (*ASSUMPTIONS, CONTACT_AREA_ASSUMPTIONS[corrected])
+    assumptions = (
+        *ASSUMPTIONS,
+        CONTACT_AREA_ASSUMPTIONS[corrected],
+        *([] if contents is None else [METAL_CONTENTS_ASSUMPTION]),
+    )
     return SolidificationResult(
         domain=grid,
         outputs=tuple(run.outputs),
@@ -652,7 +665,11 @@ class _Run:
     @property
     def unfinished_volume_m3(self) -> float:
         """Volume of the metal cells that are not fully solid now."""
-        return float(np.count_nonzero(~self.solidus.reached)) * self._problem.cell_volume_m3
+        left = ~self.solidus.reached
+        contents = self._problem.metal_contents
+        if contents is None:
+            return float(np.count_nonzero(left)) * self._problem.cell_volume_m3
+        return float(np.sum(contents.at(self.metal_cells[left]))) * self._problem.cell_volume_m3
 
     def execute(self, stop_requested: Callable[[], bool] | None) -> None:
         """Take the steps up to the end time, or until all metal is solid or the caller stops."""
@@ -837,9 +854,14 @@ class _Run:
         flat = state.enthalpy_j_per_m3.reshape(-1)
         initial = self._setup.initial_enthalpy_j_per_m3
         changes: list[float] = []
+        contents = self._problem.metal_contents
         for number, cells in self._problem.cells_of.items():
             change = flat[cells]
             change -= initial[number]  # in place: this is the peak of the memory of a run
+            if contents is not None:
+                # A sum of the difference: the full cells keep every bit.
+                own = contents.at(cells) - 1.0
+                changes.append(float(np.sum(change * own)))
             changes.append(float(np.sum(change)))
             del change  # before the next material takes its own
         return math.fsum(changes) * self._problem.cell_volume_m3

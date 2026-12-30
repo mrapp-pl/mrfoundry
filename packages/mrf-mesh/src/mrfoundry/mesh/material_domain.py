@@ -235,6 +235,7 @@ from mrfoundry.mesh.generate import (
     _coordinate_band_warning,
     _FillSource,
 )
+from mrfoundry.mesh.metal_contents import MetalContents, metal_contents
 from mrfoundry.mesh.resolution import MIN_VOXELS_ACROSS_WALL
 from mrfoundry.mesh.surface_attribution import (
     SurfaceAttribution,
@@ -416,6 +417,16 @@ INTERFACE_RATIO_UNCERTAINTY_QUANTITY: Final = "voxel_interface_area_ratio_uncert
 of a metal region cannot be compared."""
 
 CONTACT_AREA_RATIO_QUANTITY: Final = "contact_area_ratio"
+
+METAL_WITHOUT_CELL_QUANTITY: Final = "metal_without_cell_volume_m3"
+"""Quantity of the warning that metal lies where no cell can hold it."""
+
+MAX_METAL_WITHOUT_CELL: Final = 1e-6
+"""Share of the metal that may have no cell without a warning. It only covers rounding."""
+
+METAL_CONTENTS_UNKNOWN_QUANTITY: Final = "metal_contents"
+"""Quantity of the warning that the contents of the metal cells are not known."""
+
 """Quantity of the warning that the voxel faces differ from the metal surface also with the factors
 of the contact area."""
 
@@ -1022,6 +1033,9 @@ class GeneratedMaterialDomain:
         body_ids_low: Cell of the domain where ``body_ids`` starts; (0, 0, 0) without it.
         contact_area: The factors of the contact conductance on curved and oblique walls. ``None``
             when the surface of the metal towards the mold is not known.
+        metal_contents: How much metal the cells at the surface hold
+            (:mod:`mrfoundry.mesh.metal_contents`). ``None`` unless it was asked for, and where it
+            is not known.
     """
 
     domain: MaterialDomain
@@ -1041,6 +1055,7 @@ class GeneratedMaterialDomain:
     body_ids: NDArray[np.unsignedinteger[Any]] | None = field(default=None, compare=False)
     body_ids_low: tuple[int, int, int] = (0, 0, 0)
     contact_area: ContactAreaFactors | None = field(default=None, compare=False)
+    metal_contents: MetalContents | None = field(default=None, compare=False)
 
     @property
     def has_warnings(self) -> bool:
@@ -1074,6 +1089,8 @@ class GeneratedMaterialDomain:
                 for w in self.warnings
             ],
         }
+        if self.metal_contents is not None:
+            provenance["generation"]["metal_contents"] = self.metal_contents.to_provenance()
         return provenance
 
 
@@ -1348,6 +1365,7 @@ def generate_material_domain(
     finer_possible: bool = True,
     check_cell_count: Callable[[int], None] | None = None,
     check_body_cells: Callable[[str, int], None] | None = None,
+    with_metal_contents: bool = False,
 ) -> GeneratedMaterialDomain:
     """Build the casting and mold domain of a solidification run (see the module docstring).
 
@@ -1375,6 +1393,8 @@ def generate_material_domain(
         check_body_cells: called with the name of a body and the cells of its whole box, also of the
             part outside the domain, before the box is filled
             (:data:`~mrfoundry.mesh.generate.FILL_BYTES_PER_CELL`); raises to stop.
+        with_metal_contents: also find out how much metal the cells at the surface hold
+            (:mod:`mrfoundry.mesh.metal_contents`), a prototype.
 
     Returns:
         The domain with its bodies, interface areas and warnings.
@@ -1615,8 +1635,32 @@ def generate_material_domain(
             mirrored=cut_sides,
             deflection_m=deflection_m,
         )
+    contents: MetalContents | None = None
+    if with_metal_contents and surface_known:
+        # The box of the metal cells and one layer, or more where a thin part of the model reaches
+        # farther without a cell.
+        ends = (surface.bounds_m - np.array(grid.origin_m)) / np.array(grid.spacing_m)
+        begin = np.minimum(np.floor(ends[0]).astype(np.int64), metal_low - 1)
+        end = np.maximum(np.ceil(ends[1]).astype(np.int64), metal_high + 1)
+        around = [
+            (int(a), int(b))
+            for a, b in zip(metal_low - 1 - begin, end - metal_high - 1, strict=True)
+        ]
+        below = begin - corner
+        box_shape = [int(n) for n in end - begin]
+        _check_cell_limit(box_shape, max_cells, "the box of the model", "a coarser grid")
+        contents = metal_contents(
+            np.pad(around_metal, around) if any(map(any, around)) else around_metal,
+            table.metal_ids,
+            grid.layout([int(a) for a in begin], box_shape),
+            surface,
+            box_low=(int(below[0]), int(below[1]), int(below[2])),
+            shape=layout.shape,
+        )
     interfaces = _metal_interfaces(domain, attribution, border, contact_area)
     domain_warnings = _contact_area_warnings(interfaces, finer_possible)
+    if with_metal_contents:
+        domain_warnings += _metal_contents_warnings(contents, domain, finer_possible)
     domain_warnings += [
         _open_top_warning(top, finer_possible)
         for top in open_faces
@@ -1651,6 +1695,7 @@ def generate_material_domain(
         body_ids=body_ids,
         body_ids_low=(0, 0, 0) if body_ids is None else (xa, ya, za),
         contact_area=contact_area,
+        metal_contents=contents,
     )
 
 
@@ -2736,6 +2781,42 @@ def _contact_area_warnings(
             )
         )
     return warnings
+
+
+def _metal_contents_warnings(
+    contents: MetalContents | None, domain: MaterialDomain, finer_possible: bool
+) -> list[RuleWarning]:
+    """Metal that no cell holds, or contents that are not known."""
+    if contents is None:
+        return [
+            RuleWarning(
+                code=WarningCode.LOW_CONFIDENCE,
+                quantity=METAL_CONTENTS_UNKNOWN_QUANTITY,
+                message=(
+                    "how much metal the cells at the surface hold is not known, because the "
+                    "triangles of a body are not consistently oriented. Every metal cell counts as "
+                    "full: a wall that does not fit the grid freezes too early or too late"
+                ),
+            )
+        ]
+    metal_m3 = domain.cell_volume_m3 * sum(map(domain.cells_of, domain.table.metal_ids))
+    lost_m3 = contents.without_cell_m3
+    if lost_m3 <= MAX_METAL_WITHOUT_CELL * metal_m3:
+        return []
+    message = (
+        f"{1e6 * lost_m3:.3g} cm3 of the metal lie in parts so thin that no cell there is metal. "
+        "The run leaves this metal and its heat out"
+    )
+    if finer_possible:
+        message += ". Use a finer grid"
+    return [
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=METAL_WITHOUT_CELL_QUANTITY,
+            value=lost_m3,
+            message=message,
+        )
+    ]
 
 
 def _open_top_warning(top: OpenTop, finer_possible: bool) -> RuleWarning:

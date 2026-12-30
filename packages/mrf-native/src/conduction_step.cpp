@@ -200,7 +200,8 @@ ConductionStep::ConductionStep(const std::array<std::size_t, 3>& grid_shape,
                                const std::vector<MaterialCurves>& materials,
                                std::vector<double> contact_resistance, std::size_t contact_size,
                                const std::vector<OuterFaceGroup>& outer_faces,
-                               const std::array<OwnContacts, 3>& own_contacts)
+                               const std::array<OwnContacts, 3>& own_contacts,
+                               const CellContents& contents)
     : shape_(grid_shape),
       plane_cells_(grid_shape[1] * grid_shape[2]),
       cells_(grid_shape[0] * plane_cells_),
@@ -237,6 +238,7 @@ ConductionStep::ConductionStep(const std::array<std::size_t, 3>& grid_shape,
     for (std::size_t axis = 0; axis < 3; ++axis) {
         add_own_contacts(axis, own_contacts[axis]);
     }
+    add_contents(contents);
 }
 
 void ConductionStep::add_rows(const std::uint8_t* material_ids) {
@@ -392,6 +394,31 @@ void ConductionStep::add_own_contacts(std::size_t axis, const OwnContacts& conta
         faces.push_back({cell % nz, contacts.resistance[i]});
     }
     row_first.resize(cells_ / nz + 1, count);
+}
+
+void ConductionStep::add_contents(const CellContents& contents) {
+    const std::size_t count = contents.cells.size();
+    require(contents.contents.size() == count, "every cell with a content needs one content");
+    if (count == 0) {
+        return;
+    }
+    const std::size_t nz = shape_[2];
+    own_contents_.reserve(count);
+    row_first_content_.reserve(cells_ / nz + 1);
+    for (std::size_t i = 0; i < count; ++i) {
+        // A negative index becomes a very large one.
+        const auto cell = static_cast<std::size_t>(contents.cells[i]);
+        require(cell < cells_ && (i == 0 || contents.cells[i] > contents.cells[i - 1]) &&
+                    material_id_at(cell) != 0,
+                "the cells of the contents must be ascending and in the domain");
+        require(contents.contents[i] > 0.0 && std::isfinite(contents.contents[i]),
+                "the content of a cell must be above 0 and finite");
+        while (row_first_content_.size() <= cell / nz) {
+            row_first_content_.push_back(i);
+        }
+        own_contents_.push_back({cell % nz, contents.contents[i]});
+    }
+    row_first_content_.resize(cells_ / nz + 1, count);
 }
 
 ConductionStep::Workspace ConductionStep::make_workspace() const {
@@ -797,6 +824,14 @@ std::size_t ConductionStep::advance_planes(std::size_t begin, std::size_t end,
                 outer_heat.add(through);
             }
 
+            // The rate per full cell: a cell with half the metal changes twice as fast.
+            if (!row_first_content_.empty()) {
+                for (std::size_t i = row_first_content_[row]; i < row_first_content_[row + 1];
+                     ++i) {
+                    rate[own_contents_[i].z] /= own_contents_[i].content;
+                }
+            }
+
             const double* __restrict old_enthalpy = before.enthalpy + first;
             double* __restrict new_enthalpy = after.enthalpy + first;
             for (const Span& cells : row_cells) {
@@ -819,16 +854,30 @@ std::size_t ConductionStep::advance_planes(std::size_t begin, std::size_t end,
 }
 
 // Adds the heat that left the box to the cells of the row at (x, y) beyond its sides.
+double ConductionStep::content_at(std::size_t row, std::size_t z) const {
+    if (row_first_content_.empty()) {
+        return 1.0;
+    }
+    const auto begin = own_contents_.begin();
+    const auto end = begin + static_cast<std::ptrdiff_t>(row_first_content_[row + 1]);
+    const auto found =
+        std::lower_bound(begin + static_cast<std::ptrdiff_t>(row_first_content_[row]), end, z,
+                         [](const OwnContent& own, std::size_t at) { return own.z < at; });
+    return found != end && found->z == z ? found->content : 1.0;
+}
+
 void ConductionStep::add_box_heat(const Part& part, std::size_t x, std::size_t y,
                                   double* enthalpy) const {
     const CellBox& box = part.box;
     const std::size_t box_nz = box.end[2] - box.begin[2];
     const bool in_x = x >= box.begin[0] && x < box.end[0];
     const bool in_y = y >= box.begin[1] && y < box.end[1];
+    const std::size_t row = x * shape_[1] + y;
     const auto add = [&](std::size_t side, std::size_t index) {
         const double* heat = part.heat[side] + index * box_nz;
         for (std::size_t i = 0; i < box_nz; ++i) {
-            enthalpy[box.begin[2] + i] += heat[i] / volume_;
+            const std::size_t z = box.begin[2] + i;
+            enthalpy[z] += heat[i] / volume_ / content_at(row, z);
         }
     };
     if (in_y && x + 1 == box.begin[0]) {
@@ -843,10 +892,12 @@ void ConductionStep::add_box_heat(const Part& part, std::size_t x, std::size_t y
         const std::size_t in_plane =
             (x - box.begin[0]) * (box.end[1] - box.begin[1]) + y - box.begin[1];
         if (box.begin[2] > 0) {
-            enthalpy[box.begin[2] - 1] += part.heat[4][in_plane] / volume_;
+            const std::size_t z = box.begin[2] - 1;
+            enthalpy[z] += part.heat[4][in_plane] / volume_ / content_at(row, z);
         }
         if (box.end[2] < shape_[2]) {
-            enthalpy[box.end[2]] += part.heat[5][in_plane] / volume_;
+            const std::size_t z = box.end[2];
+            enthalpy[z] += part.heat[5][in_plane] / volume_ / content_at(row, z);
         }
     }
 }

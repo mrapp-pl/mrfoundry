@@ -1,0 +1,77 @@
+"""Metal cells with their true content in the solver (prototype, #3131)."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from dataclasses import replace
+from pathlib import Path
+from types import ModuleType
+
+import numpy as np
+import pytest
+
+from mrfoundry.solid import NumpyUpdateStep
+
+TOOLS = Path(__file__).resolve().parents[1]
+
+
+def _load_tool() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "metal_contents_study", TOOLS / "metal_contents_study.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(spec.name, module)
+    spec.loader.exec_module(module)
+    return sys.modules[spec.name]
+
+
+tool = _load_tool()
+
+
+def test_a_wall_that_fits_keeps_every_bit() -> None:
+    domain = tool.domain_of(tool.contact.mixed_mesh(), 0.005)
+    assert len(domain.metal_contents.cells) == 0
+    ours = tool.run(domain, 300.0)
+    plain = tool.run(replace(domain, metal_contents=None), 300.0)
+    np.testing.assert_array_equal(ours.solidification_time_s, plain.solidification_time_s)
+    np.testing.assert_array_equal(ours.outputs[-1].temperature_k, plain.outputs[-1].temperature_k)
+    assert ours.outputs[-1].stored_heat_change_j == plain.outputs[-1].stored_heat_change_j
+
+
+@pytest.mark.parametrize("voxels", [6.6, 7.4, 7.5, 7.8])
+def test_a_wall_that_does_not_fit_takes_as_long_as_the_one_dimensional_program(
+    voxels: float,
+) -> None:
+    today, corrected = tool.wall_errors(voxels, 300.0)
+    assert abs(corrected) < 0.02
+    assert abs(today) > 2.0 * abs(corrected)
+
+
+@pytest.mark.parametrize("long_mold_steps", [False, True])
+def test_the_heat_balance_closes(long_mold_steps: bool) -> None:
+    domain = tool.domain_of(tool.contact.turned(tool.contact.mixed_mesh(), 20, 30, 10), 0.0025)
+    result = tool.run(domain, 300.0, end_time_s=60.0, long_mold_steps=long_mold_steps)
+    assert (result.provenance["time_step"]["long_mold_steps"] is not None) == long_mold_steps
+    last = result.outputs[-1]
+    metal_j = tool.metal_volume_m3(domain) * 7000.0 * 3e5
+    # The mold warms by what the metal gives off; nothing else passes the sides.
+    assert last.stored_heat_change_j == pytest.approx(last.outer_heat_j, abs=1e-10 * metal_j)
+
+
+def test_long_mold_steps_keep_the_times() -> None:
+    domain = tool.domain_of(tool.contact.turned(tool.contact.mixed_mesh(), 20, 30, 10), 0.0025)
+    equal, apart = (tool.run(domain, 300.0, long_mold_steps=on) for on in (False, True))
+    assert apart.provenance["time_step"]["long_mold_steps"]["step_count"] > 0
+    assert np.nanmax(apart.solidification_time_s) == pytest.approx(
+        np.nanmax(equal.solidification_time_s), rel=1e-3
+    )
+
+
+def test_the_native_run_has_the_bits_of_the_numpy_run() -> None:
+    domain = tool.domain_of(tool.contact.turned(tool.contact.mixed_mesh(), 20, 30, 10), 0.005)
+    ours = tool.run(domain, 300.0, end_time_s=60.0)
+    theirs = tool.run(domain, 300.0, end_time_s=60.0, update_step=NumpyUpdateStep)
+    np.testing.assert_array_equal(ours.outputs[-1].temperature_k, theirs.outputs[-1].temperature_k)
