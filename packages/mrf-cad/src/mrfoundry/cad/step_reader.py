@@ -299,7 +299,11 @@ class StepReader:
         checked = check_surface_mesh(
             mesh, source_unit=unit.message_name, deflection_m=linear_deflection_m
         )
-        joint = None if mesh.is_watertight else widest_open_joint(shape, linear_deflection_m)
+        joint = (
+            None
+            if mesh.is_watertight
+            else widest_open_joint(shape, linear_deflection_m, self.angular_deflection_rad)
+        )
         if joint is not None:
             text = joint.message(unit.message_name, unit.scale_to_m)
             checked = [

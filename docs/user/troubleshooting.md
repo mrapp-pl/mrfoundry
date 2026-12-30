@@ -265,10 +265,10 @@ line prints the reason itself after `error:`. The reason is one of:
   Rebuild this joint in CAD." The file describes the body as closed, but two of its faces miss each
   other there, for example where the bend of a pipe meets the straight part. A check of the body in
   a CAD program can still call it closed. Look at the place in CAD and build the joint there again.
-  Only the widest gap is given, so import the repaired model again: there can be more. A gap that is
-  narrower than the distance the triangles may have from the exact surface (0.1 % of the diagonal of
-  the model) is not named. The command line and the tooltip give the place in the length unit of the
-  file
+  Only the widest gap is given, so import the repaired model again: there can be more. A gap up to
+  about twice the distance that the triangles may have from the exact surface (0.1 % of the diagonal
+  of the model) can go without this text, and so can a gap in a body that also lacks a face. The
+  command line and the tooltip give the place in the length unit of the file
   (`mrf-cad/src/mrfoundry/cad/step_open_joints.py`, `widest_open_joint`).
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)

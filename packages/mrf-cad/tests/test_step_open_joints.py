@@ -16,13 +16,15 @@ from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakeSolid,
     BRepBuilderAPI_MakeWire,
+    BRepBuilderAPI_Sewing,
+    BRepBuilderAPI_Transform,
 )
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeRevol
-from OCP.gp import gp_Ax1, gp_Ax2, gp_Circ, gp_Dir, gp_Pnt
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder, BRepPrimAPI_MakeRevol
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
-from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_SHELL
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS_Shape, TopoDS_Shell
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape, TopoDS_Shell
 
 from mrfoundry.cad import StepReader
 from mrfoundry.cad.solids import is_closed_solid, is_valid
@@ -45,6 +47,10 @@ ENDS = (
     ((BEND_RADIUS_MM, 0.0, 0.0), (0.0, -1.0, 0.0)),
     ((0.0, BEND_RADIUS_MM, 0.0), (-1.0, 0.0, 0.0)),
 )
+LID_GAP_MM = 2.0
+LID_FACE = 5  # the top, in the order in which OCCT lists the faces of a box
+ANGLE_RAD = 0.5
+_to_shell = getattr(TopoDS, "Shell", None) or TopoDS.Shell_s
 JOINT_TEXT = "faces of the model do not meet"
 
 
@@ -88,6 +94,28 @@ def _cylinder_without_a_face() -> TopoDS_Shape:
         builder.Add(shell, faces.Current())
         faces.Next()
     return BRepBuilderAPI_MakeSolid(shell).Solid()
+
+
+def _box_with_a_loose_lid(*, leave_out_a_side: bool = False) -> TopoDS_Shape:
+    """A box sewn from its faces, with the lid ``LID_GAP_MM`` above the sides."""
+    lift = gp_Trsf()
+    lift.SetTranslation(gp_Vec(0.0, 0.0, LID_GAP_MM))
+    sewing = BRepBuilderAPI_Sewing(2.0 * LID_GAP_MM)
+    faces = TopExp_Explorer(
+        BRepPrimAPI_MakeBox(gp_Pnt(200.0, 0.0, 0.0), 100.0, 100.0, 100.0).Shape(), TopAbs_FACE
+    )
+    index = 0
+    while faces.More():
+        face = faces.Current()
+        if index == LID_FACE:
+            face = BRepBuilderAPI_Transform(face, lift, True).Shape()
+        if not (leave_out_a_side and index == 0):
+            sewing.Add(face)
+        index += 1
+        faces.Next()
+    sewing.Perform()
+    shells = TopExp_Explorer(sewing.SewedShape(), TopAbs_SHELL)
+    return BRepBuilderAPI_MakeSolid(_to_shell(shells.Current())).Solid()
 
 
 def _loosen_every_edge(shape: TopoDS_Shape, tolerance: float) -> None:
@@ -152,11 +180,29 @@ def test_the_same_elbow_with_faces_that_meet_gives_no_warning(tmp_path: Path) ->
     assert not [name for name in result.parameters if name.startswith("open_joint")]
 
 
-def test_a_missing_face_is_not_called_a_joint_that_does_not_meet(tmp_path: Path) -> None:
-    result = _read(_cylinder_without_a_face(), tmp_path)
+def test_a_missing_face_is_not_called_a_joint_that_does_not_meet() -> None:
+    # In memory: OCCT reads an open solid from a file as a shell, which has no edges to measure.
+    cylinder = _cylinder_without_a_face()
+    _loosen_every_edge(cylinder, 5.0)
+    assert widest_open_joint(cylinder, 0.1, ANGLE_RAD) is None
 
-    assert JOINT_TEXT not in _not_watertight_message(result)
-    assert not [name for name in result.parameters if name.startswith("open_joint")]
+
+def test_the_gap_is_measured_between_the_faces_not_from_the_edge() -> None:
+    joint = widest_open_joint(_box_with_a_loose_lid(leave_out_a_side=True), 0.1, ANGLE_RAD)
+    assert joint is not None
+    assert joint.gap_m == pytest.approx(LID_GAP_MM, rel=1e-6)
+
+
+def test_a_solid_with_a_closed_mesh_is_not_blamed_for_another_open_part(tmp_path: Path) -> None:
+    box = _box_with_a_loose_lid()
+    assert _read(box, tmp_path).mesh.is_watertight
+    both = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(both)
+    builder.Add(both, box)
+    builder.Add(both, _cylinder_without_a_face())
+
+    assert JOINT_TEXT not in _not_watertight_message(_read(both, tmp_path))
 
 
 def test_a_watertight_surface_is_not_searched(
@@ -174,14 +220,14 @@ def test_a_loose_tolerance_alone_is_no_gap() -> None:
     cylinder = BRepPrimAPI_MakeCylinder(30.0, 80.0).Shape()
     _loosen_every_edge(cylinder, 5.0)
     assert _largest_tolerance(cylinder) == 5.0
-    assert widest_open_joint(cylinder, 0.1) is None
+    assert widest_open_joint(cylinder, 0.1, ANGLE_RAD) is None
 
 
 def test_a_gap_within_the_deflection_is_not_reported() -> None:
     elbow = _elbow(SEAM_ON_CROWN)  # in millimeters
-    joint = widest_open_joint(elbow, 1.0)
+    joint = widest_open_joint(elbow, 1.0, ANGLE_RAD)
     assert joint is not None
-    assert widest_open_joint(elbow, 2.0 * joint.gap_m) is None
+    assert widest_open_joint(elbow, 2.0 * joint.gap_m, ANGLE_RAD) is None
 
 
 def test_the_place_is_in_the_unit_of_the_file_and_the_gap_in_millimeters() -> None:
