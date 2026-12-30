@@ -1615,6 +1615,14 @@
         <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
+        <source>The modulus of a feeding zone, {modulus} mm, is larger than the radius of its largest sphere, at most {radius} mm. Where the zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, and that of its thick part if one is given, with those of the zones around it before you size a riser from it.</source>
+        <translation>Moduł strefy zasilania, {modulus} mm, jest większy niż promień jej największej kuli wpisanej, najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj ten moduł, a także moduł grubej części, jeśli jest podany, z modułami sąsiednich stref.</translation>
+    </message>
+    <message>
+        <source>The moduli of many feeding zones are larger than the radius of their largest sphere. The largest of these moduli is {modulus} mm, with a radius of at most {radius} mm. Where a zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, and that of its thick part if one is given, with those of the zones around it before you size a riser from it. The last column of the zone table shows the text for each zone when you point at it.</source>
+        <translation>Moduły wielu stref zasilania są większe niż promienie ich największych kul wpisanych. Największy z tych modułów to {modulus} mm, przy promieniu najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj taki moduł, a także moduł grubej części, jeśli jest podany, z modułami sąsiednich stref. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
+    </message>
+    <message>
         <source>Surface of many feeding zones lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so this surface is not in the cooling area. If the gaps are real, the moduli of these zones are too large: with that surface each is lower by its share, by up to {share} %. A zone without other surface has no modulus. Join bodies that touch into one in the CAD program. The last column of the zone table shows the text for each zone when you point at it.</source>
         <translation>Powierzchnia wielu stref zasilania leży w szczelinach między bryłami, nie szerszych niż błąd siatki trójkątów tego modelu. Liczą się one jako styk, więc ta powierzchnia nie wchodzi do powierzchni oddawania ciepła. Jeśli szczeliny są prawdziwe, moduły tych stref są za duże: z tą powierzchnią każdy jest mniejszy o jej udział, nawet o {share} %. Strefa bez innej powierzchni nie ma modułu. Bryły, które się stykają, połącz w jedną w programie CAD. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
@@ -4291,11 +4299,15 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
     <message>
         <source>The solidification simulation is calculating in its own window.</source>
-        <translation>Symulacja krzepnięcia trwa w osobnym oknie.</translation>
+        <translation>Trwają obliczenia w oknie symulacji krzepnięcia.</translation>
     </message>
     <message>
         <source>A solidification simulation is running. Stop or cancel it in its window, then close.</source>
         <translation>Trwa symulacja krzepnięcia. Zatrzymaj ją lub anuluj w jej oknie, a potem zamknij program.</translation>
+    </message>
+    <message>
+        <source>An estimate of the solidification simulation is running. Cancel it in its window, then close.</source>
+        <translation>Trwa szacowanie symulacji krzepnięcia. Anuluj je w oknie symulacji, a potem zamknij program.</translation>
     </message>
     <message>
         <source>&amp;Open solidification results...</source>
@@ -4973,6 +4985,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Pliku wyników ostatniej symulacji nie zapisano, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
     </message>
     <message>
+        <source>The results file {name} was changed, moved or deleted after the last simulation, and its sheet is not saved. The sheet cannot be made later. Go on without it?</source>
+        <translation>Plik wyników {name} został zmieniony, przeniesiony lub usunięty po ostatniej symulacji, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
+    </message>
+    <message>
         <source>Results file changed</source>
         <translation>Plik wyników zmieniony</translation>
     </message>
@@ -5037,6 +5053,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Zatrzymaj lub anuluj obliczenia, zanim zamkniesz to okno.</translation>
     </message>
     <message>
+        <source>Cancel the estimate before you close this window.</source>
+        <translation>Anuluj szacowanie, zanim zamkniesz to okno.</translation>
+    </message>
+    <message>
         <source>No sheet of this simulation could be made. The reason is below.</source>
         <translation>Nie udało się utworzyć karty tej symulacji. Powód jest poniżej.</translation>
     </message>
@@ -5065,8 +5085,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Symulacja krzepnięcia</translation>
     </message>
     <message>
-        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: the result is only in the results file.</source>
-        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: wynik jest tylko w pliku wyników.</translation>
+        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: save the results file or the sheet to keep the result.</source>
+        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: aby zachować wynik, zapisz plik wyników lub kartę.</translation>
     </message>
     <message>
         <source>Project:</source>
@@ -5349,8 +5369,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>{value}, z profilu odlewni</translation>
     </message>
     <message>
-        <source>{coefficient} W/(m2*K), environment {temperature}, {source}</source>
-        <translation>{coefficient} W/(m2*K), otoczenie {temperature}, {source}</translation>
+        <source>{coefficient} W/(m²·K), environment {temperature}, {source}</source>
+        <translation>{coefficient} W/(m²·K), otoczenie {temperature}, {source}</translation>
     </message>
     <message>
         <source>plane of symmetry</source>
@@ -6381,8 +6401,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Czas obliczeń na tym komputerze: około {duration}</translation>
     </message>
     <message>
-        <source>Simulated: {time}. Solid metal: {percent} %. Time left: at most {remaining}.</source>
-        <translation>Czas symulowany: {time}. Zakrzepły metal: {percent} %. Pozostały czas: najwyżej {remaining}.</translation>
+        <source>Simulated: {time}. Solid metal: {percent} %. Time left: at most about {remaining}.</source>
+        <translation>Czas symulowany: {time}. Zakrzepły metal: {percent} %. Pozostały czas: najwyżej około {remaining}.</translation>
     </message>
     <message>
         <source>Stopped by the user at {time}.</source>

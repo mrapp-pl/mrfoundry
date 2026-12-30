@@ -468,7 +468,7 @@ prints the same zones (see [cli.md](cli.md)).
 **Analysis > Solidification simulation** opens a window that simulates how the casting of the open
 project freezes, as `mrf solidify` does. It needs a project and can stay open beside the main window.
 It says: "Simulation of the heat flow, not compared with measured castings. Nothing is stored in the
-project: the result is only in the results file." [Solidification simulation](user/solidification.md) explains the input file and the result.
+project: save the results file or the sheet to keep the result." [Solidification simulation](user/solidification.md) explains the input file and the result.
 
 - **Files.** "Choose input file..." takes the TOML file with the inputs. "New file..." and "Edit
   file..." open the [form](#the-form-of-the-input-file) that makes and changes such a file. No physical
@@ -526,9 +526,15 @@ project: the result is only in the results file." [Solidification simulation](us
   window shows the result: "Save the sheet now if you need it: it cannot be made later from the results
   file." Closing this window and **File > Save as** keep the result; a new estimate or run, another input file,
   profile or project and the end of the app do not.
-  The app asks about an unsaved sheet only when the results file of the run was not written, because the
-  sheet is then all that is left: "The results file of the last simulation was not written, and its sheet is
-  not saved. The sheet cannot be made later. Go on without it?" After No, the window keeps the result and the
+  The app asks about an unsaved sheet only when the results file of the run was not written, or is no longer
+  there as the run wrote it, because the sheet is then all that is left: "The results file of the last
+  simulation was not written, and its sheet is not saved. The sheet cannot be made later. Go on without it?"
+  or "The results file \<file> was changed, moved or deleted after the last simulation, and its sheet is not
+  saved. The sheet cannot be made later. Go on without it?" The app looks at the file only when the sheet
+  would be dropped. Another size or modification time counts as a change, so the question can also come after
+  another program has only given the file a new time. It does not come when the system reports that the file
+  cannot be reached, for example without access to its folder or on a network drive that does not answer. A
+  disk that is no longer mounted can look like a deleted file, and then the app asks. After No, the window keeps the result and the
   input file that it had, also when the form has just saved another one. The app asks the same before it opens
   another project or a model, makes a new project, or changes the profile with **File > Foundry profile**. The
   question comes after you have chosen the file or folder and before the one about unsaved changes. After No,
@@ -1342,6 +1348,8 @@ If you close the window with its close button during a job, the app does not clo
 bar says "Please wait until the current operation has finished, then close." This holds for
 every job, a save included: close the window again after it has finished. During a solidification
 simulation it says "A solidification simulation is running. Stop or cancel it in its window, then close."
+During an estimate, which can only be canceled, it says "An estimate of the solidification simulation is
+running. Cancel it in its window, then close."
 The window of the simulation does not close during its job either.
 
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
@@ -1356,5 +1364,5 @@ the Gating inputs panel, which are saved to a file of their own, are asked about
 after the project if both have unsaved changes. If one of these inputs is missing or wrong, only
 Discard and Cancel are offered.
 The last questions are about the sheet of a
-[solidification simulation](#solidification-simulation) whose results file was not written, and
-about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).
+[solidification simulation](#solidification-simulation) whose results file was not written, or was
+changed, moved or deleted since, and about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).
