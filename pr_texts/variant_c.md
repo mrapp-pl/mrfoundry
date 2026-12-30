@@ -1,6 +1,6 @@
 ## What changes
 
-The automatic voxel grid of `mrf analyze`, `mrf run` and the app. A given `--spacing-mm` is not affected. Solidification runs do not take the finer grids for the hot spots, but with an automatic spacing they use the new wall estimate, so they can get another grid: a finer one where main missed a thin wall. An invented cube of 80 mm with a spur of 17 x 6 x 3 mm gets 7.8 million cells instead of 0.5 million, as any casting with a 3 mm wall does. A plate with a fin, a cube with a rib and a stepped block keep their grids.
+The automatic voxel grid of `mrf analyze`, `mrf run` and the app. A given `--spacing-mm` keeps its grid. Solidification runs do not take the finer grids for the hot spots, but with an automatic spacing they use the new wall estimate, so they can get another grid: a finer one where main missed a thin wall. An invented cube of 80 mm with a spur of 17 x 6 x 3 mm gets 7.8 million cells instead of 0.5 million, as any casting with a 3 mm wall does. A plate with a fin, a cube with a rib and a stepped block keep their grids.
 
 1. **The estimate of the thinnest wall settles before the grid is refined further.** It is right on 426 of 432 invented walls, main on 340. Two are wrong without a warning (main: none): ribs of 4 mm with 9 and 10 degrees of draft, both given as 6.1 mm. That is against the width of the tip; the program defines thickness as the largest ball, which is 4.6 to 4.8 mm there. Main names a hidden section or a narrow place in many of its wrong runs; here nearly all these places are the estimate itself.
 2. **The first grid has at least 1 million cells** (`ANALYSIS_GRID_CELLS`), more where the wall needs them.
@@ -25,6 +25,8 @@ A wheel with 12 hot spots by design, in 4 orientations: 12, 1, 1, 1 on main, 12 
 - `mrf hot-spots` takes longer: 23 s instead of 1.4 s for an invented bracket. A profile shows no single cause.
 - `--convergence` exceeds the limit of 100 million cells and says so (28 of the 480 runs, 70 on main).
 - If Python runs out of memory in the second pass, the first result stays, with a new warning. If the operating system ends the process, there is no result, as before.
+
+**Surface samples:** the limit on the samples of the surface is 40 million instead of 4 million. With the old one, 5 of 32 public castings got the warning "the surface of the casting is large for this voxel spacing" only because the program chose the finer grid itself. The moduli of the zones change by at most 0.05 % on the two castings measured, and the search takes up to 3 s longer. This also holds for a very fine given spacing.
 
 **Stored projects** keep their results. A new analysis of the same model can give another grid, another number of hot spots and slightly other distances. The generator version is 26.
 

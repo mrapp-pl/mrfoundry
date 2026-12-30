@@ -28,7 +28,7 @@ Some castings with a gap get the warning about a thinner section that does not e
 
 **Stored projects** keep their results. A new analysis of a model with such a gap can give another grid, wall and number of hot spots. The generator version is 27.
 
-**For partner B.** Needs #3176 first: the app and `mrf analyze` work out the advice about the spacing themselves, and without #3176 they advise a refused spacing more often than today, because the warning about the cell limit is gone. The text of the app about joined bodies does not say yet that the wall can be given too thick and that the modulus counts both sides of the gap.
+**For partner B.** The advice about the spacing no longer names one that the cell limit refuses (#3176 and #3210). The text of the app about joined bodies does not say yet that the wall can be given too thick and that the modulus counts both sides of the gap.
 
 ## How it was tested
 
@@ -51,6 +51,8 @@ Claude (helper session A16, for partner A).
 ## Review
 
 By an agent that did not write the change. It found a wrong wall for triangles that are not consistently oriented, two checks with different shares of closed gaps, a test that proved nothing and three inexact texts; all fixed. 655 random models with consistent triangles had no wrong wall without a warning; 340 of them were compared with the old version, and none got worse.
+
+A second agent checked these fixes. It found one more fault: with voids that overlap, a slot in a single body was taken for a gap between bodies, and its warning was missing. Fixed in 1de8f051, with tests for this and for three mutations that no test had caught. 130 more random models: no share above the tolerance without a warning. Left as it is: `mrf mesh` prints the share of closed gaps without saying that the gap between the bodies is accepted; the warning below it says that the bodies are joined.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

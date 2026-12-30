@@ -1,7 +1,7 @@
 # Before the PR of variant C is opened
 
-1. Take the branch that also has the M0 commits (criterion 4 "at least 4", ADR 0015). Without them 25 M0 tests fail.
-2. After the merge of main, 6 tests of `packages/mrf-app/tests/test_thin_wall_advice.py` (#3152, partner B) fail. The wall search now finds the block of 40 mm below the riser itself, so the warning about a hidden section is rightly gone. Edits by A20, tried on a trial merge (all 16 tests pass):
+1. Open it from `feat/variant-c-with-m0`: variant C with branches 1 and 2 and the M0 commits (criterion 4 "at least 4", ADR 0015). From `feat/monotone-voxels-across-the-wall` alone 25 M0 tests fail.
+2. Merge main, then cherry-pick fe14b155 from `wip/coarser-thin-wall-example`, which has the edits below. After the merge of main, 6 tests of `packages/mrf-app/tests/test_thin_wall_advice.py` (#3152, partner B) fail. The wall search now finds the block of 40 mm below the riser itself, so the warning about a hidden section is rightly gone. Edits by A20, tried on a trial merge (all 16 tests pass):
    - new after `_GIVE_THE_WALL`:
 
      ```python
@@ -28,3 +28,4 @@
      `assert _message(old, shown).endswith(end[language] + _SHARE[language])`
 
    Name this in the PR text for partner B. One assertion cannot hold any more: that the given wall makes the grid more than 100 times coarser. With at least 1 million cells both grids are the same.
+3. Raise `MODULUS_METHOD_VERSION` to the next free number, with a sentence in its docstring: the limit of the surface samples is 40 million instead of 4 million (8d701a08), so the moduli of the zones change by up to 0.05 % on grids that needed more samples. The number depends on the order of the PRs, so it is not set yet.
