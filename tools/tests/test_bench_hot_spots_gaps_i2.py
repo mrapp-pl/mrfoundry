@@ -173,7 +173,7 @@ def test_main_skips_cases_below_the_free_memory_floor(
     out = tmp_path / "result.json"
     args = ["--shape", "block", "--voxels", "2e4", "--min-free-gb", "1e9", "--out", str(out)]
     assert bench.main(args) == 0
-    assert "skip block 2e+04: free" in capsys.readouterr().out
+    assert "skip block 20000: free" in capsys.readouterr().out
     assert json.loads(out.read_text(encoding="utf-8")) == []
 
 

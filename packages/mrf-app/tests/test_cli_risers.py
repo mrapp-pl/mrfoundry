@@ -18,6 +18,7 @@ import trimesh
 from mrfoundry.app.cli import build_registry, main
 from mrfoundry.cad import (
     STEP_VERIFY_RTOL,
+    add_cad_solid,
     build_risers,
     make_t0_solid,
     riser_solids_from_specs,
@@ -28,7 +29,7 @@ from mrfoundry.cad import (
 )
 from mrfoundry.core.risers import RiserSpec
 from mrfoundry.geometry.t0 import cube
-from mrfoundry.project import load_project
+from mrfoundry.project import load_project, save_project
 from mrfoundry.workflow import create_project_from_import, import_casting_model
 
 # Test values, not engineering values: a 0.1 m cube centered at the origin and a riser on its
@@ -108,6 +109,7 @@ def test_risers_are_stored_in_the_project(
     assert "stored cad/top.step" in out
     assert "stored cad/casting_with_risers.step" in out
     assert "read-back check: passed" in out
+    assert "volume: 1082 cm3" in out
     files = load_project(project).files
     assert {"cad/cube.step", "cad/top.step", "cad/casting_with_risers.step"} <= set(files)
     extracted = tmp_path / "extracted"
@@ -258,6 +260,36 @@ def test_the_casting_solid_is_never_replaced(
 
     assert "'cad/cube.step' is the casting solid" in capsys.readouterr().err
     assert project.read_bytes() == before
+
+
+def test_a_casting_of_another_size_than_its_model_gets_no_risers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The check of ``mrf export-step`` (#2906): an old version may have stored a wrong size."""
+    project = _cube_project(tmp_path)
+    loaded = load_project(project)
+    others = {name: data for name, data in loaded.files.items() if name != "cad/cube.step"}
+    small = make_t0_solid(cube(CUBE_EDGE_M / 2))
+    save_project(
+        loaded.project,
+        project,
+        add_cad_solid(others, "cad/cube.step", small),
+        provenance=loaded.provenance,
+    )
+    before = project.read_bytes()
+    output = tmp_path / "out.step"
+    risers = _riser_file(tmp_path, [_record(base_m=(0.0, 0.0, CUBE_EDGE_M / 4))])
+
+    for arguments in ([], ["-o", str(output)]):
+        capsys.readouterr()
+        assert main(["risers", str(project), str(risers), *arguments]) == 1
+        captured = capsys.readouterr()
+        assert captured.err.startswith(
+            "error: the solid 'cad/cube.step' does not have the size of the STEP model"
+        )
+        assert captured.out == ""
+    assert project.read_bytes() == before
+    assert not output.exists()
 
 
 def test_a_project_without_a_brep_casting_says_so(

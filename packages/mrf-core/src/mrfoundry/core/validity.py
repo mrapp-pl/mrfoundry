@@ -45,6 +45,7 @@ from pydantic import (
     model_validator,
 )
 
+from mrfoundry.core.limit_text import value_text
 from mrfoundry.core.units import is_si_unit
 
 __all__ = [
@@ -154,7 +155,7 @@ class WarningCode(StrEnum):
     FILTER_REQUIRES_SPRUE_CHOKE = "filter_requires_sprue_choke"
     """A filter in a gating system whose choke is not at the sprue bottom."""
     SERIES_RUNNER_SPLIT = "series_runner_split"
-    """Several ingates on a one-side series runner: the even flow split may be optimistic."""
+    """Several ingates on a one-side series runner: the calculated flow split may be optimistic."""
 
 
 class ValidityRange(BaseModel):
@@ -247,7 +248,8 @@ class ValidityRange(BaseModel):
             value=value,
             valid_range=self,
             message=(
-                f"{quantity} = {value}{suffix} is outside the validity range {self.format_bounds()}"
+                f"{quantity} = {value_text(value, self.min, self.max)}{suffix} is outside the "
+                f"validity range {self.format_bounds()}"
             ),
         )
 
@@ -266,6 +268,10 @@ class RuleWarning(BaseModel):
 
 class Result[T](BaseModel):
     """A value with its SI unit, warnings and the source keys (BibTeX) it depends on.
+
+    For a composite value (a model with several fields), ``unit`` names the unit of its
+    primary quantity only; each field carries its own unit, in its name suffix or as
+    documented on the model.
 
     ``Result`` is immutable. Use :meth:`with_warnings` and :meth:`with_source_keys` to derive
     a new result; both validate the copy like the constructor does. A source key has no

@@ -58,9 +58,11 @@ class DecimalSpinBox(QDoubleSpinBox):
     is never a decimal separator, so this reading is unambiguous. (A pasted text with a space
     in it is refused as a whole.)
 
-    A letter is different: it is kept in the field and the text is flagged as not yet a number
-    (``Intermediate``), so ``2e1`` stays visible as typed and is never read as 21 or as
-    exponent notation. Confirming it does not change the value.
+    A letter of any script is different: it is kept in the field and the text is flagged as not
+    yet a number (``Intermediate``), so ``2e1`` stays visible as typed and is never read as 21
+    or as exponent notation. The same holds for ``1ę5`` (AltGr+E on the Polish keyboard),
+    ``1é5`` or a Cyrillic letter that looks like ``e`` (U+0435): never read as 15 or 21.
+    Confirming it does not change the value. Non-ASCII digits are not letters and stay refused.
     """
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -93,8 +95,9 @@ class DecimalSpinBox(QDoubleSpinBox):
     def _state(self, bare: str) -> QValidator.State:
         if any(character.isspace() for character in bare):
             return QValidator.State.Invalid
-        if any(character.isascii() and character.isalpha() for character in bare):
-            # Kept in the field, never dropped: dropping the key would make "1e1" read as 11.
+        if any(character.isalpha() for character in bare):
+            # A letter of any script is kept in the field, never dropped: dropping the key
+            # would make "1e1" (or "1ę1", "1é1") read as 11.
             # Not a number, so it is not committed (the box falls back to its previous value).
             return QValidator.State.Intermediate
         text = bare.replace(_MINUS_SIGN, "-")

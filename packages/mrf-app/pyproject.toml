@@ -3,6 +3,8 @@ name = "mrf-app"
 version = "0.0.0"
 description = "Desktop application (PySide6)."
 requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = [
     "PySide6>=6.8",
     "pyvista>=0.44",
@@ -10,21 +12,25 @@ dependencies = [
     # vtkmodules (VTK classes used directly); the floor that the locked pyvista requires.
     "vtk>=9.3.1",
     "numpy>=2.2",
-    "pydantic>=2.10",
     "trimesh>=4.5",
+    # pydantic.ValidationError, raised for an invalid RiserSpec.
+    "pydantic>=2.10",
     "mrf-core",
     "mrf-project",
     "mrf-geometry",
     "mrf-mesh",
     "mrf-analysis",
+    "mrf-rules",
     "mrf-cad",
+    # With h5py, for the results file of ``mrf solidify``.
+    "mrf-solid[results]",
     "mrf-workflow",
     "mrf-report",
 ]
 
 [project.scripts]
-mrf = "mrfoundry.app.cli:main"
-mrf-app = "mrfoundry.app.main:main"
+mrf = "mrfoundry.app.cli_entry:main"
+mrf-app = "mrfoundry.app.app_entry:main"
 
 [build-system]
 # PySide6-Essentials provides pyside6-lrelease for the build hook (hatch_build.py).

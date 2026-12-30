@@ -10,11 +10,11 @@ decided.
 Only fields that exist on these objects are shown; a field an object does not have (for
 example the origin of a project override or of a public constant) is shown as a dash, never
 filled in. Every text that comes from the profile or a resolved value goes through
-:func:`html.escape`. Values are printed as stored (``repr`` of the number), so nothing is
-rounded.
+:func:`~mrfoundry.report.html.escape_bidi_closed`, the escape of the rest of the report, so a
+bidi control the text leaves open cannot reorder the report text after it. Values are
+printed as stored (``repr`` of the number), so nothing is rounded.
 """
 
-import html
 from collections.abc import Sequence
 from typing import Any
 
@@ -27,6 +27,7 @@ from mrfoundry.core.profile import (
     Resolved,
     profile_source_key,
 )
+from mrfoundry.report.html import escape_bidi_closed as _e
 
 __all__ = ["render_profile_section"]
 
@@ -149,7 +150,3 @@ def _value(value: object) -> str:
 
 def _code_or_absent(text: str | None) -> str:
     return _ABSENT if text is None else f"<code>{_e(text)}</code>"
-
-
-def _e(value: object) -> str:
-    return html.escape(str(value), quote=True)

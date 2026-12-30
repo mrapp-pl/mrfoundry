@@ -33,10 +33,13 @@ from mrfoundry.cad.solids import (
     volume_m3,
 )
 from mrfoundry.cad.step_io import (
+    STEP_READ_TIMEOUT_S,
     STEP_VERIFY_RTOL,
     InvalidShapeError,
     StepError,
     StepLengthUnit,
+    StepReadCrashError,
+    StepReadTimeoutError,
     StepSchema,
     StepVerificationError,
     read_step,
@@ -44,11 +47,18 @@ from mrfoundry.cad.step_io import (
     verify_step_file,
     write_step,
 )
+from mrfoundry.cad.step_read_process import close_idle_step_readers
 from mrfoundry.cad.step_reader import StepReader, register_step_reader
 from mrfoundry.cad.t0_solids import T0_SOLID_NAMES, make_t0_solid
-from mrfoundry.cad.tessellation import Tessellation, TessellationError, tessellate
+from mrfoundry.cad.tessellation import (
+    Tessellation,
+    TessellationError,
+    UntriangulatedFaceError,
+    tessellate,
+)
 
 __all__ = [
+    "STEP_READ_TIMEOUT_S",
     "STEP_SUFFIXES",
     "STEP_VERIFY_RTOL",
     "T0_SOLID_NAMES",
@@ -57,16 +67,20 @@ __all__ = [
     "ShapeSignature",
     "StepError",
     "StepLengthUnit",
+    "StepReadCrashError",
+    "StepReadTimeoutError",
     "StepReader",
     "StepSchema",
     "StepVerificationError",
     "Tessellation",
     "TessellationError",
+    "UntriangulatedFaceError",
     "Vector3",
     "add_cad_solid",
     "area_m2",
     "build_risers",
     "casting_model_to_cad",
+    "close_idle_step_readers",
     "fuse_solids",
     "fuse_with_casting",
     "is_closed_solid",

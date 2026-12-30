@@ -7,12 +7,15 @@ Usage::
 
 The JSON file holds a list of :class:`mrfoundry.core.risers.RiserSpec` (version 1) records,
 each checked with ``RiserSpec.model_validate``. Lengths are in meters, as the spec stores
-them; this command converts nothing. The riser dimensions come from the user: the command
-builds the solids it is given and does not size or check the risers.
+them; only the volume is printed in cm3, as ``mrf export-step`` prints it. The riser dimensions
+come from the user: the command builds the solids it is given and does not size or check the
+risers.
 
 By default the risers are fused with the B-rep casting stored in the ``cad/`` folder of the
 project (:func:`mrfoundry.cad.build_risers`; the casting is chosen as ``mrf export-step
---solid`` chooses it, :func:`mrfoundry.app.step_export.select_project_solid`).
+--solid`` chooses it, :func:`mrfoundry.app.step_export.select_project_solid`, and passes the
+same checks, :func:`mrfoundry.app.step_export.read_checked_solid`: a casting that ``mrf
+export-step`` refuses gets no risers).
 ``--risers-only`` builds only the riser solids (:func:`mrfoundry.cad.riser_solids_from_specs`)
 and does not read the casting, for a project that has no B-rep casting (an STL import).
 
@@ -47,14 +50,13 @@ from typing import Any, Final, TextIO
 
 from pydantic import ValidationError
 
+from mrfoundry.app.cli_args import EXIT_OK, require_output_folder
+from mrfoundry.app.path_checks import path_is_dir, path_is_file
 from mrfoundry.core.risers import RiserSpec
-from mrfoundry.core.units import format_significant
+from mrfoundry.core.units import m3_to_cm3
 from mrfoundry.project import CAD_DIR, LoadedProject, load_project, save_project
 
 __all__ = ["FUSED_SOLID_NAME", "add_risers_parser", "load_riser_specs", "run_risers"]
-
-EXIT_OK: Final = 0
-"""Exit code of ``cli.main`` (not imported from it: ``cli`` imports this module)."""
 
 FUSED_SOLID_NAME: Final = f"{CAD_DIR}casting_with_risers.step"
 """Archive path of the casting fused with its risers in the project."""
@@ -111,7 +113,7 @@ def add_risers_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
         help="replace the output file, or riser files of the same name in the project",
     )
     # Bound here so run_risers reports a usage error as this subcommand, with its usage line.
-    parser.set_defaults(usage_error=parser.error)
+    parser.set_defaults(usage_error=parser.error, handler=run_risers)
 
 
 def _field_path(location: Sequence[int | str]) -> str:
@@ -137,9 +139,9 @@ def load_riser_specs(path: Path) -> list[RiserSpec]:
         RiserFileError: the file is not UTF-8 JSON, is not a non-empty list, or a record is
             not a valid ``RiserSpec``; the message names the record index and the field.
     """
-    if path.is_dir():
+    if path_is_dir(path):
         raise IsADirectoryError(f"riser file is a folder: {path}")
-    if not path.is_file():
+    if not path_is_file(path):
         raise FileNotFoundError(f"riser file not found: {path}")
     try:
         data: Any = json.loads(path.read_text(encoding="utf-8"))
@@ -167,12 +169,7 @@ def _require_output(project: Path, output: Path, *, overwrite: bool) -> None:
     """The path checks of ``mrf export-step`` for ``-o``."""
     from mrfoundry.app.step_export import check_step_arguments
 
-    if output == Path("."):
-        raise ValueError("no output file given")
-    if output.is_dir():
-        raise ValueError(f"output path is a folder: {output}")
-    if not output.parent.is_dir():
-        raise FileNotFoundError(f"output folder not found: {output.parent}")
+    require_output_folder(output)
     check_step_arguments(project, output, overwrite=overwrite)
 
 
@@ -200,7 +197,7 @@ def _target_names(
     return names
 
 
-def run_risers(args: argparse.Namespace, out: TextIO) -> int:
+def run_risers(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
     """Run ``mrf risers`` and return its exit code (errors are raised, see ``cli.main``)."""
     project = Path(args.project)
     if args.risers_only and args.solid is not None:
@@ -213,18 +210,18 @@ def run_risers(args: argparse.Namespace, out: TextIO) -> int:
     output = None if args.output is None else Path(args.output)
     if output is not None:
         _require_output(project, output, overwrite=args.force)
-    elif not project.is_file():
+    elif not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
 
-    # Imported here: mrf-cad loads OCP (about a second), which the other commands do not need.
-    from mrfoundry.app.step_export import select_project_solid
+    # Imported here: mrf-cad loads OCP (about a second) and mesh_numbers loads the workflow
+    # package, which the other commands do not need.
+    from mrfoundry.app.mesh_numbers import format_quantity
+    from mrfoundry.app.step_export import read_checked_solid, select_project_solid
     from mrfoundry.cad import (
         STEP_SUFFIXES,
         StepError,
         add_cad_solid,
         build_risers,
-        is_valid,
-        read_cad_solid,
         riser_solids_from_specs,
         volume_m3,
         write_step,
@@ -243,13 +240,9 @@ def run_risers(args: argparse.Namespace, out: TextIO) -> int:
                 raise
             raise ValueError(f"{exc}; --risers-only builds the risers without it") from exc
         try:
-            casting = read_cad_solid(loaded.files, casting_name)
+            casting = read_checked_solid(loaded, casting_name)
         except StepError as exc:
-            raise ValueError(f"cannot read the solid {casting_name!r}: {exc}") from exc
-        if not is_valid(casting):
-            raise ValueError(
-                f"the solid {casting_name!r} fails the OCCT validity check (BRepCheck_Analyzer)"
-            )
+            raise ValueError(str(exc)) from exc  # reported like any other error, see cli.main()
     names = (
         []
         if output is not None
@@ -283,5 +276,5 @@ def run_risers(args: argparse.Namespace, out: TextIO) -> int:
     except StepError as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see cli.main()
     print("read-back check: passed", file=out)
-    print(f"volume: {format_significant(volume_m3(shape))} m3", file=out)
+    print(f"volume: {format_quantity(m3_to_cm3(volume_m3(shape)))} cm3", file=out)
     return EXIT_OK

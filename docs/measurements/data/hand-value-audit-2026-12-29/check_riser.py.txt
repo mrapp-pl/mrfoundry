@@ -1,0 +1,63 @@
+"""Compare ``mrf size-riser`` with own formulas: check_riser.py MRF CAD_DIR
+
+The modulus of each casting is the zone modulus, with four sets of invented inputs in turn. For the
+height H = q D and k cooling end faces, the modulus of the riser is q D / (4 q + k).
+"""
+
+import itertools, json, math, re, subprocess, sys
+
+mrf, rows = sys.argv[1], json.load(open(sys.argv[2] + "/castings.json"))
+worst = 0
+n = 0
+combos = [
+    (1.2, "modulus", None, 1.0, "none"),
+    (1.2, "modulus", None, 1.5, "top"),
+    (1.44, "time", 2.0, 1.0, "both"),
+    (1.1, "modulus", None, 2.0, "bottom"),
+]
+for i, r in enumerate(rows):
+    mg, basis, ex, q, fc = combos[i % 4]
+    M = r["M"]
+    k = {"none": 0, "top": 1, "bottom": 1, "both": 2}[fc]
+    need = M * (mg if basis == "modulus" else mg ** (1 / ex))
+    D = need * (4 * q + k) / q  # M = (pi D^2/4 q D)/(pi D q D + k pi D^2/4) = q D/(4 q + k)
+    a = [
+        mrf,
+        "size-riser",
+        "--zone-modulus-mm",
+        repr(M),
+        "--margin",
+        mg,
+        "--margin-basis",
+        basis,
+        "--height-to-diameter",
+        q,
+        "--cooling-faces",
+        fc,
+        "--fed-volume-cm3",
+        repr(r["V"] / 1e3),
+        "--feed-efficiency",
+        0.14,
+        "--shrinkage",
+        0.05,
+    ]
+    if ex:
+        a += ["--chvorinov-exponent", ex]
+    t = subprocess.run(list(map(str, a)), capture_output=True, text=True).stdout
+    g = lambda p: float(re.search(p + r": ([\d.]+)", t)[1])
+    V = math.pi / 4 * D * D * D * q
+    d = [
+        g("riser diameter") / D - 1,
+        g("riser height") / (q * D) - 1,
+        g("riser volume") * 1e3 / V - 1,
+    ]
+    n += 1
+    worst = max(worst, *map(abs, d))
+    if i < 2:
+        print(t)
+    feed = 0.14 * V >= 0.05 * (r["V"] + V)
+    print(
+        f"{r['name']:28s} D={D:8.2f} {100 * max(map(abs, d)):.4f} % | hand feed {'enough' if feed else 'too little'} |",
+        " ".join(l for l in t.splitlines() if l.startswith("feed volume")),
+    )
+print(n, "worst", worst)

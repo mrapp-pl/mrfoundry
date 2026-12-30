@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import sys
+from importlib.metadata import files
 from pathlib import Path
 from types import ModuleType
 
@@ -85,6 +86,50 @@ def test_lists_the_qt_catalogs_with_their_owner(tool: ModuleType, tmp_path: Path
     assert (binary.owner, binary.match) == ("PySide6_Essentials 6.12", "path")
 
 
+def test_lists_versioned_linux_shared_libraries(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = tmp_path / "b"
+    h_core = _put(bundle, "_internal/PySide6/Qt/lib/libQt6Core.so.6", b"core")
+    _put(bundle, "_internal/scipy.libs/libgfortran-040039e1.so.5.0.0", b"gfortran")
+    _put(bundle, "_internal/PySide6/QtCore.abi3.so", b"abi3")
+    _put(bundle, "_internal/notes/foo.so.txt", b"text, not a library")
+    _put(bundle, "_internal/notes/foo.so.6a", b"not a version")
+    dists = [
+        tool.DistFiles(
+            "PySide6_Essentials",
+            "6.12",
+            {"pyside6/qt/lib/libqt6core.so.6": h_core, "pyside6/readme.so.txt": None},
+        )
+    ]
+    found = {b.path: b for b in tool.build_inventory(bundle, dists)}
+    assert set(found) == {
+        "_internal/PySide6/Qt/lib/libQt6Core.so.6",
+        "_internal/scipy.libs/libgfortran-040039e1.so.5.0.0",
+        "_internal/PySide6/QtCore.abi3.so",
+    }
+    core = found["_internal/PySide6/Qt/lib/libQt6Core.so.6"]
+    assert (core.owner, core.match) == ("PySide6_Essentials 6.12", "path")
+
+
+@pytest.mark.parametrize(
+    ("rel", "listed"),
+    [
+        ("a/libQt6Core.so.6", True),
+        ("a/libfoo.so.5.0.0", True),
+        ("a/ext.so", True),
+        ("a/x.dll", True),
+        ("a/x.pyd", True),
+        ("a/x.dylib", True),
+        ("a/foo.so.txt", False),
+        ("a/foo.so.", False),
+        ("a/foo.so.6a", False),
+        ("a/foo.so\n", False),
+        ("a/foo.sox", False),
+    ],
+)
+def test_is_listed_native_suffixes(tool: ModuleType, rel: str, listed: bool) -> None:
+    assert tool.is_listed(rel) is listed
+
+
 def test_name_fallback_when_unique(tool: ModuleType, tmp_path: Path) -> None:
     bundle = tmp_path / "b"
     _put(bundle, "_internal/flat.dll", b"x")
@@ -114,6 +159,118 @@ def test_missing_bundle_is_an_error(tool: ModuleType, tmp_path: Path) -> None:
     assert tool.main([str(tmp_path / "nope"), str(tmp_path / "out")]) == 1
 
 
+@pytest.mark.parametrize(
+    "rel",
+    [None, "readme.txt", "_internal/PySide6/translations/qt_pl.qm"],
+    ids=["empty", "no-native-file", "only-a-qt-catalog"],
+)
+def test_a_bundle_without_a_native_file_is_an_error(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], rel: str | None
+) -> None:
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    if rel is not None:
+        _put(bundle, rel, b"not a native binary")
+    out = tmp_path / "out"
+    assert tool.main([str(bundle), str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err.splitlines() == [f"error: {bundle} holds no native binary"]
+    assert captured.out == ""
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("below", [False, True], ids=["is-a-file", "below-a-file"])
+def test_an_output_folder_that_cannot_be_created_is_refused_before_the_hashing(
+    tool: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    below: bool,
+) -> None:
+    def no_hashing(path: Path) -> str:
+        pytest.fail(f"{path} was hashed before the output folder was checked")
+
+    monkeypatch.setattr(tool, "sha256_of", no_hashing)
+    bundle = tmp_path / "bundle"
+    _put(bundle, "_internal/python313.dll", b"cpython")
+    file = tmp_path / "afile"
+    file.write_bytes(b"keep me")
+    out = file / "out" if below else file
+    assert tool.main([str(bundle), str(out)]) == 1
+    captured = capsys.readouterr()
+    (line,) = captured.err.splitlines()
+    assert line.startswith(f"error: {out}: ")
+    assert captured.out == ""
+    assert file.read_bytes() == b"keep me"
+
+
+@pytest.mark.parametrize("name", ["native-binaries.json", "native-binaries.md"])
+def test_a_report_that_cannot_be_written_is_an_error(
+    tool: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    bundle = tmp_path / "bundle"
+    _put(bundle, "_internal/python313.dll", b"cpython")
+    blocked = tmp_path / "out" / name
+    blocked.mkdir(parents=True)  # a folder in the place of the report file
+    assert tool.main([str(bundle), str(tmp_path / "out")]) == 1
+    captured = capsys.readouterr()
+    (line,) = captured.err.splitlines()
+    assert line.startswith(f"error: {blocked}: ")
+    assert captured.out == ""
+
+
 def test_installed_distributions_lists_numpy(tool: ModuleType) -> None:
     names = {d.name.lower() for d in tool.installed_distributions()}
     assert "numpy" in names
+
+
+def test_a_renamed_copy_of_an_installed_file_is_matched_by_its_record_hash(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    """Uses the real RECORD files, whose hashes come as ``importlib.metadata.FileHash``."""
+    # An extension module of numpy: other wheels can ship the same DLL as numpy.libs (msvcp140).
+    listed = [f for f in files("numpy") or [] if tool.is_listed(f.as_posix())]
+    source = next(f for f in listed if f.parts[0] == "numpy")
+    data = Path(str(source.locate())).read_bytes()
+    bundle = tmp_path / "mrfoundry"
+    digest = _put(bundle, "_internal/renamed_by_the_test.dll", data)
+    dists = tool.installed_distributions()
+    (numpy,) = [d for d in dists if d.name.lower() == "numpy"]
+    assert numpy.files[source.as_posix().lower()] == digest
+    (binary,) = tool.build_inventory(bundle, dists)
+    assert (binary.owner, binary.match) == (numpy.label, "hash")
+
+
+def test_our_own_extension_module_is_marked_as_own(tool: ModuleType, tmp_path: Path) -> None:
+    bundle = tmp_path / "mrfoundry"
+    rel = "mrfoundry/native/_native.cp313-win_amd64.pyd"
+    digest = _put(bundle, f"_internal/{rel}", b"native")
+    _put(bundle, "_internal/numpy/x.pyd", b"numpy")
+    dists = [
+        tool.DistFiles("mrf-native", "0.0.0", {rel: digest}),
+        tool.DistFiles("numpy", "2", {"numpy/x.pyd": None}),
+    ]
+    binaries = tool.build_inventory(bundle, dists)
+    groups = {g["owner"]: g for g in json.loads(tool.render_json(binaries))["groups"]}
+    assert groups["mrf-native 0.0.0"]["own"] is True
+    (entry,) = groups["mrf-native 0.0.0"]["files"]
+    assert (entry["path"], entry["sha256"], entry["match"]) == (f"_internal/{rel}", digest, "path")
+    assert groups["numpy 2"]["own"] is False
+    markdown = tool.render_markdown(binaries)
+    assert "| mrf-native 0.0.0 (own) | 1 | 6 |" in markdown
+    assert "## mrf-native 0.0.0 (own)" in markdown
+    assert "numpy 2 (own)" not in markdown
+
+
+@pytest.mark.parametrize(
+    ("owner", "own"),
+    [("mrf_native 0.0.0", True), ("mrfx 1", False), ("(none)", False), ("(ambiguous)", False)],
+)
+def test_is_own(tool: ModuleType, owner: str, own: bool) -> None:
+    assert tool.is_own(owner) is own
+
+
+def test_the_installed_mrf_native_lists_its_compiled_module(tool: ModuleType) -> None:
+    """The RECORD of the editable install names the file, so the bundle's copy gets its owner."""
+    (dist,) = [d for d in tool.installed_distributions() if d.name == "mrf-native"]
+    assert [f for f in dist.files if f.startswith("mrfoundry/native/_native.")]

@@ -23,7 +23,12 @@ from mrfoundry.analysis.calibration import (
     calibrate_pour_time_coefficient,
     summarize_sample,
 )
-from mrfoundry.core.profile import INPUT_QUANTITIES, SQRT_MASS_COEFFICIENT_UNIT, MassBasis
+from mrfoundry.core.profile import (
+    INPUT_QUANTITIES,
+    SQRT_MASS_COEFFICIENT_UNIT,
+    EffectiveHeadMethod,
+    MassBasis,
+)
 from mrfoundry.core.units import is_si_unit
 from mrfoundry.core.validity import ValidityRange, WarningCode
 
@@ -78,6 +83,19 @@ def test_the_summary_needs_two_values(values: list[float]) -> None:
     assert MIN_SAMPLE_COUNT == 2
     with pytest.raises(ValueError, match="at least 2"):
         summarize_sample(values, name="mu")
+
+
+@pytest.mark.parametrize("buffer", [bytearray(b"\x05\x06\x07"), memoryview(b"\x05\x06\x07")])
+def test_byte_buffers_are_not_sequences_of_numbers(buffer: bytearray | memoryview) -> None:
+    # Issue #1610: a byte buffer was read as its bytes (a mean of 6.0 for b"\x05\x06\x07").
+    with pytest.raises(TypeError, match="x must be a sequence of numbers"):
+        summarize_sample(buffer, name="x")
+    with pytest.raises(TypeError, match="poured_masses_kg must be a sequence of numbers"):
+        calibrate_loss_coefficient(
+            [0.5, 0.6, 0.7],
+            poured_masses_kg=buffer,
+            effective_heads_m=[0.1, 0.2, 0.3],
+        )
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, 0.0, -0.5])
@@ -319,9 +337,17 @@ def test_pours_outside_the_bounds_are_excluded_and_listed_with_a_warning() -> No
     )
     assert [w.code for w in result.warnings] == [WarningCode.OUT_OF_RANGE] * 3
     assert [w.value for w in result.warnings] == [1.2, 0.0, -0.1]
-    for warning, index in zip(result.warnings, (1, 3, 5), strict=True):
+    # mu_i > 1 lies outside the closed bounds [0, 1]; mu_i <= 0 lies inside them, so its
+    # warning reports the normal range [smallest normal float, 1] it lies outside.
+    normal_range = ValidityRange(min=sys.float_info.min, max=1.0, unit="1")
+    expected_ranges = (LOSS_COEFFICIENT_BOUNDS, normal_range, normal_range)
+    for warning, index, expected_range in zip(
+        result.warnings, (1, 3, 5), expected_ranges, strict=True
+    ):
         assert warning.quantity == LOSS_COEFFICIENT_QUANTITY
-        assert warning.valid_range == LOSS_COEFFICIENT_BOUNDS
+        assert warning.valid_range == expected_range
+        assert warning.value is not None
+        assert not warning.valid_range.contains(warning.value)
         assert f"pour {index}" in warning.message
         assert "excluded" in warning.message
     # Mean, spread and input domain use only the kept pours 0, 2 and 4.
@@ -335,18 +361,136 @@ def test_pours_outside_the_bounds_are_excluded_and_listed_with_a_warning() -> No
     assert (domain.h_eff_m.min, domain.h_eff_m.max) == (0.2, 0.4)
 
 
-def test_the_warning_states_the_open_lower_bound() -> None:
-    # The closed ValidityRange [0, 1] cannot express the open lower bound of mu, so a
-    # warning for mu_i = 0 carries a range that contains its value; the message states
-    # the actual bounds (0, 1].
+@pytest.mark.parametrize("mu", [0.0, -0.0, -0.1])
+def test_the_warning_of_a_non_positive_loss_coefficient_has_a_range_without_it(
+    mu: float,
+) -> None:
+    # The closed ValidityRange [0, 1] cannot express the open lower bound of mu, so the
+    # warning for mu_i <= 0 carries the normal range [smallest normal float, 1], which
+    # does not contain its value; the message states the actual bounds (0, 1].
     result = calibrate_loss_coefficient(
-        [0.0, 0.5, 0.6], poured_masses_kg=[1.0, 2.0, 3.0], effective_heads_m=[0.1, 0.2, 0.3]
+        [mu, 0.5, 0.6], poured_masses_kg=[1.0, 2.0, 3.0], effective_heads_m=[0.1, 0.2, 0.3]
     )
     (warning,) = result.warnings
-    assert warning.value == 0.0
-    assert warning.valid_range is not None
-    assert warning.valid_range.contains(0.0)
+    assert warning.value == mu
+    assert warning.valid_range == ValidityRange(min=sys.float_info.min, max=1.0, unit="1")
+    assert not warning.valid_range.contains(warning.value)
     assert "outside (0.0, 1.0]" in warning.message
+
+
+def test_no_excluded_pour_has_a_warning_range_that_contains_its_value() -> None:
+    excluded_mus = [
+        -sys.float_info.max,
+        -1.0,
+        -sys.float_info.min,
+        -5e-324,
+        -0.0,
+        0.0,
+        5e-324,
+        sys.float_info.min / 2.0,
+        math.nextafter(1.0, math.inf),
+        2.0,
+        sys.float_info.max,
+    ]
+    mus = [0.5, 0.6, *excluded_mus]
+    count = len(mus)
+
+    result = calibrate_loss_coefficient(
+        mus, poured_masses_kg=[1.0] * count, effective_heads_m=[0.1] * count
+    )
+
+    assert len(result.value.excluded) == len(excluded_mus)
+    assert len(result.warnings) == len(excluded_mus)
+    for pour, warning in zip(result.value.excluded, result.warnings, strict=True):
+        assert warning.value == pour.loss_coefficient
+        assert warning.valid_range is not None
+        assert not warning.valid_range.contains(warning.value), warning
+
+
+@pytest.mark.parametrize("method", ["two_heights", "fill_profile"])
+def test_the_loss_coefficient_records_the_effective_head_method_of_its_pours(
+    method: EffectiveHeadMethod,
+) -> None:
+    # Issue #1696: mu belongs to the method of the effective head it was calibrated with.
+    result = calibrate_loss_coefficient(
+        [0.5, 0.6],
+        poured_masses_kg=[1.0, 2.0],
+        effective_heads_m=[0.1, 0.2],
+        effective_head_methods=[method, method],
+    )
+    assert result.value.effective_head_method == method
+    assert result.warnings == ()
+
+
+def test_the_loss_coefficient_without_effective_head_methods_records_none() -> None:
+    result = calibrate_loss_coefficient(
+        [0.5, 0.6], poured_masses_kg=[1.0, 2.0], effective_heads_m=[0.1, 0.2]
+    )
+    assert result.value.effective_head_method is None
+    assert result.warnings == ()
+
+
+def test_mixed_effective_head_methods_give_a_warning() -> None:
+    result = calibrate_loss_coefficient(
+        [0.5, 0.6, 0.7],
+        poured_masses_kg=[1.0, 2.0, 3.0],
+        effective_heads_m=[0.1, 0.2, 0.3],
+        effective_head_methods=["fill_profile", "two_heights", "fill_profile"],
+    )
+    # No pour is left out, and no single method is recorded.
+    assert result.value.spread.count == 3
+    assert result.value.effective_head_method is None
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert warning.quantity == LOSS_COEFFICIENT_QUANTITY
+    assert warning.message == (
+        "the pours of loss_coefficient mix effective-head methods (fill_profile: 2 pour(s), "
+        "two_heights: 1 pour(s)); a loss coefficient belongs to one method, so none is recorded"
+    )
+
+
+def test_pours_of_another_effective_head_method_may_mix_methods() -> None:
+    result = calibrate_loss_coefficient(
+        [0.5, 0.6],
+        poured_masses_kg=[1.0, 2.0],
+        effective_heads_m=[0.1, 0.2],
+        effective_head_methods=["other", "other"],
+    )
+    assert result.value.effective_head_method == "other"
+    (warning,) = result.warnings
+    assert warning.code is WarningCode.OUT_OF_RANGE
+    assert "'other', which does not say which method it is" in warning.message
+
+
+def test_an_excluded_pour_does_not_mix_the_effective_head_methods() -> None:
+    result = calibrate_loss_coefficient(
+        [0.5, 1.5, 0.6],
+        poured_masses_kg=[1.0, 2.0, 3.0],
+        effective_heads_m=[0.1, 0.2, 0.3],
+        effective_head_methods=["two_heights", "fill_profile", "two_heights"],
+    )
+    assert result.value.effective_head_method == "two_heights"
+    (warning,) = result.warnings
+    assert "excluded from the calibration" in warning.message
+
+
+def test_the_effective_head_methods_are_checked() -> None:
+    def calibrate(methods: object) -> None:
+        calibrate_loss_coefficient(
+            [0.5, 0.6],
+            poured_masses_kg=[1.0, 2.0],
+            effective_heads_m=[0.1, 0.2],
+            effective_head_methods=methods,  # type: ignore[arg-type]
+        )
+
+    with pytest.raises(ValueError, match="effective_head_methods has 1 values"):
+        calibrate(["two_heights"])
+    for bad in ("drawing", None, 1, ["two_heights"]):
+        with pytest.raises(ValueError, match=r"effective_head_methods\[1\] = .* is not one of"):
+            calibrate(["two_heights", bad])
+    for not_a_sequence in ("two_heights", {"two_heights"}, 5):
+        with pytest.raises(TypeError, match="effective_head_methods must be a sequence"):
+            calibrate(not_a_sequence)
 
 
 def test_a_loss_coefficient_of_exactly_one_is_kept() -> None:
