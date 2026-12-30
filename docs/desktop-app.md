@@ -357,18 +357,21 @@ analyses of the other casting model are not in the new file; the other file stay
 The app also asks "Unsaved changes" before it drops analyses listed in the window when it has found
 that the project file does not hold them:
 
-- **The file holds another casting model.** The app finds this when you analyze, save, or export a
-  report or a STEP file. The question is "The project file \<name> now holds another casting model, so
-  only this window still holds the analyses it lists. Save the project under another name to keep
-  them?" If you also changed a setting, it is "The project \<name> has unsaved changes, and its file
+- **The file holds another casting model.** The app finds this when you analyze, save, export a
+  report or a STEP file, or estimate or start a
+  [solidification simulation](#solidification-simulation). The question is "The project file \<name>
+  now holds another casting model, so only this window still holds the analyses it lists. Save the
+  project under another name to keep them?" If you also changed a setting, it is "The project \<name> has unsaved changes, and its file
   now holds another casting model. Save the project under another name to keep the changes?" and says
   that saving keeps the analyses too. **Save as...** opens the dialog of [Save as](#save-as); after
   the save, the app goes on with what you wanted to do. If you cancel that dialog or the save fails,
   nothing is closed, opened or dropped. Discard drops the analyses.
-- **The file is gone.** The app finds this when you analyze or export. The question is the same as
-  after "Cannot show analysis", and Save writes the file again.
+- **The file is gone.** The app finds this when you analyze, export, or estimate or start a
+  solidification simulation. The question is the same as after "Cannot show analysis", and Save
+  writes the file again.
 - **The file lacks a listed analysis,** for example because another program put an older state back.
-  The app finds this when you export a report, and the question is again the same.
+  The app finds this when you export a report or estimate a solidification simulation, and the question
+  is again the same.
 
 The app does not ask after a save that worked, or once it has read the file and found all analyses in
 it.
@@ -454,6 +457,15 @@ project: the result is only in the results file." [Solidification simulation](us
   and before it replaces one, with its name and its folder. If the project, the input file, a model or the profile was changed since
   the estimate, the run does not start and the window says "\<file> was changed after the estimate.
   Estimate again before you start."
+- **Another casting model in the file.** If another program has replaced the project file by a project of
+  another casting model, the estimate and the run are refused: "The project file now holds another casting
+  model than the one in the main window, so nothing was calculated. Open the project again in the main
+  window, then estimate again." If the main window lists analyses, only it still holds them, and the text is
+  "The project file now holds another casting model than the one in the main window, so nothing was
+  calculated. To keep the analyses listed in the main window, first save the project under another name
+  there (File > Save as), then estimate again. Opening the project again without that drops them." The
+  main window then asks before it drops them (see [Analysis](#analysis)). A file with the same casting
+  model and other analyses or settings is estimated as it is.
 - **During the run** the window shows the stage and, once the simulation has begun, the progress. "Stop
   and keep the result so far" ends the run after the current time step and writes the file. "Cancel
   without a result" writes nothing, and asks first once the simulation has begun.
@@ -533,7 +545,8 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   unsaved changes of the chosen input file, neither can start, and the window of the simulation says "The
   inputs in the form have unsaved changes. The simulation reads the file, so save or discard them first."
   This also holds when the same file was chosen through another path or a link. To discard the changes,
-  close the form and answer Discard, or type the old values back. An estimate that is already shown
+  close the form and answer Discard, or type the old values back. (Typing does not help when the
+  [file itself was changed or is gone](#replacing-files).) An estimate that is already shown
   stays and can be started again after that; saving drops it. Unsaved changes of another file, or of
   a new one that has no name yet, stop nothing.
 - **A file changed by another program** while the form is open: when an estimate or a run starts and when it
@@ -1228,6 +1241,13 @@ when nothing else would be lost. It then has the same three buttons, not Yes and
 After Cancel, the form shows "Unsaved changes" if another program changed the file, even if you changed
 nothing in the form. To take over the changes of the other program, close the form, answer Discard and
 open the file again.
+
+When a save of the gating inputs or of the simulation inputs fails, or when the app asks one of the
+questions above about the file that is shown, the panel or the form also looks at that file. If it is
+gone, for example because its folder was renamed, or if it has another content or cannot be read, the
+inputs count as unsaved, even if you changed nothing: "Unsaved changes" appears, and the app asks before
+the inputs are dropped. This ends when a save works, to the same or to another file, or when a later
+save fails but the file has the inputs again.
 
 ## Closing while the app works
 

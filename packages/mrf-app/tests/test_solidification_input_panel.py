@@ -867,6 +867,107 @@ def test_a_failed_write_is_named_and_keeps_the_changes(
     assert panel.path is None
 
 
+@pytest.mark.parametrize("taken", [False, True], ids=["folder renamed", "folder in its place"])
+def test_inputs_are_unsaved_when_a_save_fails_because_their_file_is_gone(
+    panel: SolidificationInputPanel, tmp_path: Path, dialogs: _Dialogs, taken: bool
+) -> None:
+    folder = tmp_path / "inputs"
+    folder.mkdir()
+    path = _write(folder / "in.toml", FULL)
+    assert panel.open_file(path)
+    if taken:
+        path.unlink()
+        path.mkdir()
+    else:
+        folder.rename(tmp_path / "renamed")
+    assert not panel.is_modified  # nothing was edited, and no save has looked at the file yet
+
+    assert not panel.save_file(path)
+    (error,) = dialogs.errors
+    assert error.startswith("in.toml was not saved.")
+    assert dialogs.losses == []
+    assert panel.is_modified
+    assert panel.file_label.full_text() == "File: in.toml\nUnsaved changes"
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions == ["The inputs have unsaved changes. Save them?"]
+
+    if taken:
+        path.rmdir()
+    else:
+        folder.mkdir()
+    assert panel.save_file(path)
+    assert not panel.is_modified
+    assert panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+
+
+def test_a_failed_save_to_another_file_looks_at_the_file_of_the_inputs(
+    panel: SolidificationInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", FULL)
+    assert panel.open_file(path)
+    elsewhere = tmp_path / "missing" / "out.toml"
+    refused = tmp_path / "out.mrcast"
+    for other in (elsewhere, refused):
+        assert not panel.save_file(other)
+        assert not panel.is_modified
+        assert panel.maybe_save_changes()
+    assert dialogs.questions == []
+
+    path.unlink()
+    assert not panel.save_file(elsewhere)
+    assert panel.path == path
+    assert panel.is_modified
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+    assert panel.save_file(tmp_path / "out.toml")
+    assert not panel.is_modified
+    assert len(dialogs.errors) == 3
+
+
+def test_a_failed_save_to_another_file_finds_that_the_file_of_the_inputs_changed(
+    panel: SolidificationInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", FULL)
+    before = path.read_bytes()
+    assert panel.open_file(path)
+    elsewhere = tmp_path / "missing" / "out.toml"
+    _write(path, FULL.replace("0.005", "0.004"))
+    assert not panel.save_file(elsewhere)
+    assert panel.is_modified
+
+    path.write_bytes(before)
+    assert not panel.save_file(elsewhere)
+    assert not panel.is_modified
+    assert panel.maybe_save_changes()
+    assert dialogs.questions == []
+
+
+@pytest.mark.parametrize("answer", ["cancel", "other file not chosen"])
+def test_inputs_are_unsaved_when_their_file_cannot_be_read_and_is_not_replaced(
+    panel: SolidificationInputPanel,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+) -> None:
+    path = _write(tmp_path / "in.toml", FULL)
+    assert panel.open_file(path)
+    if answer == "other file not chosen":
+        dialogs.loss_answers = [QMessageBox.ButtonRole.ActionRole]
+    monkeypatch.setattr(
+        "mrfoundry.app.solidification_input_panel._present_bytes",
+        lambda _path: Unreadable("fictitious reason"),
+    )
+
+    assert not panel.save_file(path)
+    assert "in.toml cannot be read" in dialogs.losses[0]
+    assert dialogs.errors == []
+    assert panel.is_modified
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+
+
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_unsaved_changes_are_asked_about(
     shown: _Window, tmp_path: Path, dialogs: _Dialogs, language: str
