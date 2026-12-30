@@ -215,8 +215,8 @@ def test_a_time_has_minutes_from_one_minute_on() -> None:
         (7200.4, "7201 s (2.001 h)"),
         (10_001.0, "10010 s (2.779 h)"),
         (1_000_000.0, "1000000 s (11.58 days)"),
-        # Exactly 4.02 h, although the quotient of the floats is a little more.
-        (14_472.0, "14480 s (4.02 h)"),
+        # Exactly 2.02 h, although the quotient of the floats is a little more.
+        (7272.0, "7272 s (2.02 h)"),
     ],
 )
 def test_a_long_duration_is_in_hours_or_days_in_the_command_and_the_window(
@@ -253,6 +253,12 @@ def test_a_long_duration_never_reads_less_than_it_is(unit_s: float) -> None:
         assert shown is not None
         assert Decimal(shown) * Decimal(unit_s) >= Decimal(duration_s)
         assert Decimal(cell.seconds) >= Decimal(duration_s)
+
+
+def test_the_end_of_a_long_run_stays_in_minutes(unfinished: SolidificationRun) -> None:
+    result = replace(unfinished.result, end_time_s=180_000.0)
+    rows = solidification_rows(replace(unfinished, result=result))
+    assert rows.end == TimeCell(180_000.0, "180000", "3000")
 
 
 def test_simulated_times_stay_in_minutes(switcher: LanguageSwitcher) -> None:
