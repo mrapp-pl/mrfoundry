@@ -665,6 +665,27 @@ def test_the_refusal_follows_the_language(
     assert "(Plik > Zapisz jako)" in text
 
 
+@pytest.mark.parametrize("lost", ["replaced", "deleted"])
+def test_the_refusal_goes_when_the_main_window_has_used_the_file_again(
+    qapp: QApplication, window: MainWindow, bench: Any, lost: str
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    content = bench.project.read_bytes()
+    if lost == "replaced":
+        _import_over(bench, "chill.stl")
+    else:
+        bench.project.unlink()
+    assert dialog.estimate()
+    text = _end_of_job(qapp, dialog)
+    assert (_REFUSED if lost == "replaced" else "was not found") in text
+
+    bench.project.write_bytes(content)
+    _analyze(qapp, window)
+
+    assert dialog.message_label.text() == "Estimate the run first. Nothing is simulated yet."
+
+
 # -- a foundry profile that was changed while the program runs ------------------------------------
 
 
