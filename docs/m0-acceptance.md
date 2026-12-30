@@ -59,7 +59,7 @@ wall of 20 mm.
 | # | Criterion | How it is checked |
 |---|---|---|
 | 1 | STL and STEP import | The T0 surface mesh is written as a binary STL file in millimeters, and the exact B-rep solid of the same T0 solid (`mrfoundry.cad.make_t0_solid`) as a STEP file. Both are read through `mrfoundry.workflow.import_casting_model` with the reader registry of the app. The imported mesh must be closed, without import warnings, in the expected unit, and match the volume and bounding box: STL within single-precision rounding, STEP within the tessellation deflection `d` (`\|V - V_exact\| <= A d`). |
-| 2 | Maximum distance = inscribed sphere radius ± ½ voxel | `mrfoundry.workflow.analyze_casting_model` on the default grid; the maximum distance (the radius of the largest sphere, searched between the voxel centers) is compared with the closed-form radius for the surface mesh, with the single-precision allowance of the distance field. The suite also asks for an error of at most 0.001 voxel, where the search ends. |
+| 2 | Maximum distance = inscribed sphere radius ± 0.001 voxel | `mrfoundry.workflow.analyze_casting_model` on the default grid; the maximum distance (the radius of the largest sphere, searched between the voxel centers) is compared with the closed-form radius for the surface mesh (ADR 0015, test 1b). |
 | 3 | Modulus after conversion matches V/A | The whole-casting modulus of the same analysis against V/A of the meshed solid, with the criterion of `packages/mrf-analysis/tests/test_modulus.py`: within 8 % and within one voxel edge, without warnings. |
 | 4 | 4 to 8 voxels across the wall | On the default grid the true thinnest wall and the generator's estimate must both span 4 to 8 voxels, the estimate must lie within its stated uncertainty of the true wall, and there must be no resolution warning. A grid with 3 voxels across the wall must give the resolution warning (rule 11). |
 | 5 | Convergence h vs h/2 | `mrfoundry.analysis.convergence.convergence_study` with the inscribed radius and the volume of the meshed solid as references; the error of both must decrease from h to h/2. An error of the radius within 0.001 voxel counts as zero. Checked on the default path (h = the automatic spacing, default alignment) and with the controlled placement of ADR 0007 (symmetry planes through voxel centers) at h = 5 mm, as in the nightly convergence report. |
@@ -79,13 +79,10 @@ never fail, and they change neither a criterion nor its tolerance:
   criterion 5 study on the default path, computed as on the default path (the volume
   enclosed by the surface mesh as reference), printed next to the modulus at h and V/A.
 
-Every criterion 2 row, measured or not, prints its **margin**: ½ voxel minus
+Every criterion 2 row, measured or not, prints its **margin**: 0.001 voxel minus
 `|max - r|`, in voxels. Every criterion 3 row prints its margin in millimeters: the
 tolerance `min(8 % of V/A, h)` minus `|M - V/A|`. A positive margin lies inside the
-tolerance, a negative one outside. The pass/fail decision of criterion 2 adds the
-single-precision allowance of the distance field to the ½ voxel, so a row can pass
-with a margin printed as `-0.000` voxel (a few 1e-8 voxel outside ½ voxel, inside the
-allowance).
+tolerance, a negative one outside.
 
 ## Statuses
 

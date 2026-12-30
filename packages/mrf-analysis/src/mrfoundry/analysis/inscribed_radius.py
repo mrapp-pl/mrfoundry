@@ -57,8 +57,6 @@ from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy import sparse
-from scipy.optimize import linprog
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -416,6 +414,10 @@ class _Solid:
         the center stays in the solid. The result needs no proof of its own: it is an exact
         distance.
         """
+        from scipy.optimize import (
+            linprog,  # imported here: the panels of the app import this module
+        )
+
         near = set(np.asarray(self.tree.nearest(start_m + _PROBES * half_m)[1]).tolist())
         point_m = start_m
         radius_m, triangle = self.nearest(point_m)
@@ -462,6 +464,9 @@ def _weights(distance_m: _Floats, used: NDArray[np.bool_]) -> _Floats | None:
         distance_m: Distance of each cube (first axis) at each corner to each triangle.
         used: Which triangles of each cube to use.
     """
+    from scipy import sparse
+    from scipy.optimize import linprog
+
     cubes, corners, triangles = distance_m.shape
     size = triangles + 1
     # For each cube its weights and the largest mean, which is not below any corner's.

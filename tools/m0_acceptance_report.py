@@ -17,8 +17,8 @@ Criteria (see ``docs/m0-acceptance.md``):
 1. STL and STEP import of the T0 solids. The STL file is written from the T0 surface mesh;
    the STEP file is generated with ``mrfoundry.cad`` from the exact B-rep solid.
 2. The maximum distance, the radius of the largest sphere found between the voxel centers,
-   equals that of the largest sphere inside the surface mesh within +-1/2 voxel (ADR 0005
-   test 1, as amended by ADR 0007 and ADR 0015) on the default grid.
+   equals that of the largest sphere inside the surface mesh within 0.001 voxel (ADR 0005
+   test 1, restated as test 1b by ADR 0015) on the default grid.
 3. The modulus after conversion matches V/A (ADR 0005 test 2), with the criterion of
    ``packages/mrf-analysis/tests/test_modulus.py``.
 4. The resolution check: 4 to 8 voxels across the thinnest wall on the default grid, and a
@@ -82,14 +82,9 @@ WALL_M = mm_to_m(20.0)
 
 T0_NAMES = ("cube", "cylinder", "sphere", "plate", "l_junction", "t_junction", "x_junction")
 
-EDT_TOLERANCE_VOXELS = 0.5
-"""M0 criterion 2: the maximum distance within +-1/2 voxel of the inscribed radius
-(ADR 0005, ADR 0007). An acceptance criterion, not a physical constant."""
-
-FLOAT32_RTOL = 1e-6
-"""Relative rounding allowance of the single-precision distance field on top of the
-+-1/2 voxel, as in ``packages/mrf-analysis/tests/test_edt_field.py``. A numerical tolerance,
-not a physical constant."""
+RADIUS_TOLERANCE_VOXELS = 1e-3
+"""M0 criterion 2: the radius of the largest sphere within 0.001 voxel of that inside the surface
+mesh (ADR 0015, test 1b). An acceptance criterion, not a physical constant."""
 
 MODULUS_RTOL_T0 = 0.08
 """M0 criterion 3: largest relative deviation of the modulus from V/A of the meshed T0
@@ -111,11 +106,11 @@ CONTROLLED_SPACING_M = mm_to_m(5.0)
 of ``tools/convergence_report.py`` that the nightly job runs (four voxels across the T0
 wall). A test parameter, not a physical constant."""
 
-FINE_EDT_SOLIDS = ("t_junction", "x_junction")
+FINE_RADIUS_SOLIDS = ("t_junction", "x_junction")
 """T0 solids whose maximum distance is also measured on other grids (criterion 2,
 measured rows). Test selection, not a physical constant."""
 
-FINE_EDT_VOXELS_ACROSS_WALL = (5, 7)
+FINE_VOXELS_ACROSS_WALL = (5, 7)
 """Voxels across the wall of the other grids of the measured criterion 2 rows. Test
 parameters, not physical constants."""
 
@@ -330,42 +325,41 @@ def check_step_import(name: str, directory: Path) -> Check:
     )
 
 
-def check_edt_max(name: str, threads: int = 1) -> Check:
-    """Criterion 2: maximum distance within +-1/2 voxel of the inscribed radius."""
+def check_radius(name: str, threads: int = 1) -> Check:
+    """Criterion 2: maximum distance within 0.001 voxel of the inscribed radius."""
     case = t0_case(name)
     analysis = default_analysis(name, threads).analysis
     radius = case.inscribed_radius_m
     voxel_m = analysis.grid.max_spacing_m
     error_voxels = (analysis.max_distance_m - radius) / voxel_m
-    allowance_voxels = FLOAT32_RTOL * radius / voxel_m
     return Check(
         criterion="2",
         case=name,
-        passed=abs(error_voxels) <= EDT_TOLERANCE_VOXELS + allowance_voxels,
-        measured=_edt_measured(analysis.max_distance_m, radius, voxel_m, error_voxels),
-        required="abs(max - r) <= 1/2 voxel",
-        details={"error_voxels": error_voxels, "margin_voxels": _edt_margin(error_voxels)},
+        passed=abs(error_voxels) <= RADIUS_TOLERANCE_VOXELS,
+        measured=_radius_measured(analysis.max_distance_m, radius, voxel_m, error_voxels),
+        required="abs(max - r) <= 0.001 voxel",
+        details={"error_voxels": error_voxels, "margin_voxels": _radius_margin(error_voxels)},
     )
 
 
-def _edt_margin(error_voxels: float) -> float:
-    """Margin of a criterion 2 measurement: 1/2 voxel minus abs(max - r), in voxels."""
-    return EDT_TOLERANCE_VOXELS - abs(error_voxels)
+def _radius_margin(error_voxels: float) -> float:
+    """Margin of a criterion 2 measurement: 0.001 voxel minus abs(max - r), in voxels."""
+    return RADIUS_TOLERANCE_VOXELS - abs(error_voxels)
 
 
-def _edt_measured(max_m: float, radius_m: float, voxel_m: float, error_voxels: float) -> str:
+def _radius_measured(max_m: float, radius_m: float, voxel_m: float, error_voxels: float) -> str:
     return (
-        f"max {_mm(max_m)} vs r {_mm(radius_m)}: {error_voxels:+.3f} voxel "
-        f"(h = {_mm(voxel_m)}), margin {_edt_margin(error_voxels):+.3f} voxel"
+        f"max {_mm(max_m)} vs r {_mm(radius_m)}: {error_voxels:+.5f} voxel "
+        f"(h = {_mm(voxel_m)}), margin {_radius_margin(error_voxels):+.5f} voxel"
     )
 
 
-def fine_edt_criterion(voxels_across_wall: int) -> str:
+def fine_radius_criterion(voxels_across_wall: int) -> str:
     """Key of the measured criterion 2 row at ``voxels_across_wall`` voxels across."""
     return f"2-wall-{voxels_across_wall}"
 
 
-def check_edt_max_fine(name: str, voxels_across_wall: int, threads: int = 1) -> Check:
+def check_radius_fine(name: str, voxels_across_wall: int, threads: int = 1) -> Check:
     """Criterion 2, measured: the maximum on another grid (default alignment), never fails.
 
     The spacing is the wall thickness over ``voxels_across_wall``; the analysis takes the
@@ -380,14 +374,14 @@ def check_edt_max_fine(name: str, voxels_across_wall: int, threads: int = 1) -> 
     voxel_m = analysis.grid.max_spacing_m
     error_voxels = (analysis.max_distance_m - radius) / voxel_m
     return Check(
-        criterion=fine_edt_criterion(voxels_across_wall),
+        criterion=fine_radius_criterion(voxels_across_wall),
         case=name,
         passed=None,
-        measured=_edt_measured(analysis.max_distance_m, radius, voxel_m, error_voxels),
-        required="measured against abs(max - r) <= 1/2 voxel (never fails)",
+        measured=_radius_measured(analysis.max_distance_m, radius, voxel_m, error_voxels),
+        required="measured against abs(max - r) <= 0.001 voxel (never fails)",
         details={
             "error_voxels": error_voxels,
-            "margin_voxels": _edt_margin(error_voxels),
+            "margin_voxels": _radius_margin(error_voxels),
             "voxels_across": case.thinnest_wall_m / voxel_m,
         },
     )
@@ -637,10 +631,10 @@ def check_timing(name: str, threads: int = 1, import_s: float | None = None) -> 
 CRITERIA: dict[str, str] = {
     "1-stl": "1 STL import",
     "1-step": "1 STEP import (mrf-cad)",
-    "2": "2 max distance = r +- 1/2 voxel",
+    "2": "2 max distance = r +- 0.001 voxel",
     **{
-        fine_edt_criterion(n): f"2 max distance at {n} voxels across the wall"
-        for n in FINE_EDT_VOXELS_ACROSS_WALL
+        fine_radius_criterion(n): f"2 max distance at {n} voxels across the wall"
+        for n in FINE_VOXELS_ACROSS_WALL
     },
     "3": "3 modulus = V/A",
     "4": "4 voxels per wall (4-8)",
@@ -665,7 +659,7 @@ def run_checks(names: Sequence[str], threads: int = 1) -> list[Check]:
                 checks.append(check)
                 import_s[name] = import_s.get(name, 0.0) + float(check.details["import_s"])
     per_case: list[Callable[[str, int], Check]] = [
-        check_edt_max,
+        check_radius,
         check_modulus,
         check_wall_resolution,
         check_resolution_warning,
@@ -676,8 +670,8 @@ def run_checks(names: Sequence[str], threads: int = 1) -> list[Check]:
     for name in names:
         print(f"analyzing {name} ...", file=sys.stderr)
         checks.extend(check(name, threads) for check in per_case)
-        if name in FINE_EDT_SOLIDS:
-            checks.extend(check_edt_max_fine(name, n, threads) for n in FINE_EDT_VOXELS_ACROSS_WALL)
+        if name in FINE_RADIUS_SOLIDS:
+            checks.extend(check_radius_fine(name, n, threads) for n in FINE_VOXELS_ACROSS_WALL)
         checks.append(check_timing(name, threads, import_s.get(name)))
     order = list(CRITERIA)
     return sorted(checks, key=lambda c: (order.index(c.criterion), names.index(c.case)))

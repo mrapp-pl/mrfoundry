@@ -65,8 +65,8 @@ def test_m0_1_step_import_of_t0_solids_from_mrf_cad(name: str, tmp_path: Path) -
 
 
 @pytest.mark.parametrize("name", _cases("2"))
-def test_m0_2_edt_max_equals_inscribed_radius_within_half_voxel(name: str) -> None:
-    _assert_passed(tool.check_edt_max(name))
+def test_m0_2_max_distance_equals_the_radius_of_the_mesh(name: str) -> None:
+    _assert_passed(tool.check_radius(name))
 
 
 @pytest.mark.parametrize("name", _cases("3"))
@@ -112,35 +112,39 @@ def test_m0_6_analysis_time_is_measured(name: str) -> None:
     )
 
 
-@pytest.mark.parametrize("voxels_across", tool.FINE_EDT_VOXELS_ACROSS_WALL)
-@pytest.mark.parametrize("name", tool.FINE_EDT_SOLIDS)
+@pytest.mark.parametrize("voxels_across", tool.FINE_VOXELS_ACROSS_WALL)
+@pytest.mark.parametrize("name", tool.FINE_RADIUS_SOLIDS)
 def test_m0_2_other_grids_of_the_t_and_x_junctions_are_measured(
     name: str, voxels_across: int
 ) -> None:
-    check = tool.check_edt_max_fine(name, voxels_across)
-    assert check.criterion == tool.fine_edt_criterion(voxels_across)
+    check = tool.check_radius_fine(name, voxels_across)
+    assert check.criterion == tool.fine_radius_criterion(voxels_across)
     assert check.criterion in tool.CRITERIA
     assert check.passed is None
     assert check.status is tool.Status.MEASURED
     assert not check.is_failure
     assert check.details["voxels_across"] == pytest.approx(voxels_across)
     error = check.details["error_voxels"]
-    assert check.details["margin_voxels"] == pytest.approx(tool.EDT_TOLERANCE_VOXELS - abs(error))
-    assert f"{error:+.3f} voxel" in check.measured
-    assert f"margin {check.details['margin_voxels']:+.3f} voxel" in check.measured
+    assert check.details["margin_voxels"] == pytest.approx(
+        tool.RADIUS_TOLERANCE_VOXELS - abs(error)
+    )
+    assert f"{error:+.5f} voxel" in check.measured
+    assert f"margin {check.details['margin_voxels']:+.5f} voxel" in check.measured
 
 
 def test_the_other_grids_are_the_t_and_x_junctions_at_5_and_7_voxels() -> None:
-    assert tool.FINE_EDT_SOLIDS == ("t_junction", "x_junction")
-    assert tool.FINE_EDT_VOXELS_ACROSS_WALL == (5, 7)
+    assert tool.FINE_RADIUS_SOLIDS == ("t_junction", "x_junction")
+    assert tool.FINE_VOXELS_ACROSS_WALL == (5, 7)
 
 
 @pytest.mark.parametrize("name", tool.T0_NAMES)
-def test_m0_2_rows_print_the_margin_to_half_a_voxel(name: str) -> None:
-    check = tool.check_edt_max(name)
+def test_m0_2_rows_print_the_margin_to_the_tolerance(name: str) -> None:
+    check = tool.check_radius(name)
     margin = check.details["margin_voxels"]
-    assert margin == pytest.approx(tool.EDT_TOLERANCE_VOXELS - abs(check.details["error_voxels"]))
-    assert f"margin {margin:+.3f} voxel" in check.measured
+    assert margin == pytest.approx(
+        tool.RADIUS_TOLERANCE_VOXELS - abs(check.details["error_voxels"])
+    )
+    assert f"margin {margin:+.5f} voxel" in check.measured
 
 
 @pytest.mark.parametrize("name", tool.T0_NAMES)
@@ -204,18 +208,16 @@ def test_every_default_path_convergence_gap_cites_issue_91() -> None:
 @pytest.mark.parametrize("name", tool.T0_NAMES)
 def test_the_radius_is_that_of_the_mesh_on_both_default_grids(name: str) -> None:
     """ADR 0015, test 1b: within the tolerance of the search, wherever the voxel centers lie."""
-    from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_TOLERANCE_VOXELS
-
     radius_m = tool.t0_case(name).inscribed_radius_m
     study = tool.default_study(name)
     for level in (study.coarse, study.fine):
         error_m = level.max_distance_m - radius_m
-        tolerance_m = INSCRIBED_RADIUS_TOLERANCE_VOXELS * level.grid.max_spacing_m
+        tolerance_m = tool.RADIUS_TOLERANCE_VOXELS * level.grid.max_spacing_m
         assert -tolerance_m <= error_m <= 1e-12
         assert level.inscribed is not None
         assert level.inscribed.warnings == ()
         # The largest value at a voxel center is not above it, up to the float32 rounding.
-        assert level.sampled_max_distance_m <= radius_m * (1.0 + tool.FLOAT32_RTOL)
+        assert level.sampled_max_distance_m <= radius_m * (1.0 + 1e-6)
 
 
 @pytest.mark.parametrize(
@@ -253,7 +255,7 @@ def test_report_lists_pending_decisions_and_exits_zero(
     assert out.read_text(encoding="utf-8").strip() in text
     assert "| criterion | T0 solid | status | measured | required |" in text
     assert "| 5 convergence h vs h/2 (default path) | x_junction | pending decision |" in text
-    assert "| 2 max distance = r +- 1/2 voxel | cube | pass |" in text
+    assert "| 2 max distance = r +- 0.001 voxel | cube | pass |" in text
     assert "### Pending decisions" in text
     assert "issue #91" in text
     assert "### Analysis time" in text
@@ -263,10 +265,10 @@ def test_report_lists_pending_decisions_and_exits_zero(
 def test_report_prints_the_measured_rows(capsys: pytest.CaptureFixture[str]) -> None:
     assert tool.main(["--solids", "x_junction"]) == 0
     text = capsys.readouterr().out
-    for n in tool.FINE_EDT_VOXELS_ACROSS_WALL:
+    for n in tool.FINE_VOXELS_ACROSS_WALL:
         assert f"| 2 max distance at {n} voxels across the wall | x_junction | measured |" in text
     assert "| 5 modulus at h/2 (default path) | x_junction | measured |" in text
-    assert "| 2 max distance = r +- 1/2 voxel | x_junction | pass | " in text
+    assert "| 2 max distance = r +- 0.001 voxel | x_junction | pass | " in text
     assert "| 3 modulus = V/A | x_junction | pass | " in text
     assert "FAIL" not in text
 
