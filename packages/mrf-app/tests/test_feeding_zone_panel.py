@@ -2375,18 +2375,23 @@ def _own_warning(quantity: str, value: float) -> Any:
     return RuleWarning(code=WarningCode.OUT_OF_RANGE, message="raw", quantity=quantity, value=value)
 
 
-def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(window: MainWindow) -> None:
+@pytest.mark.parametrize(
+    ("each", "together"),
+    [
+        ("hot_spot_undecided_volume", "hot_spot_undecided_zones"),
+        ("zone_block_modulus", "zone_block_zones"),
+        ("modulus_with_contact_gaps", "modulus_with_contact_gaps_zones"),
+    ],
+)
+def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(
+    window: MainWindow, each: str, together: str
+) -> None:
     """Hundreds of zones do not fit into one line; h and h/2 number them differently."""
     from types import SimpleNamespace
 
-    from mrfoundry.analysis.hot_spots import (
-        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
-        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
-    )
-
     panel = _panel(window)
-    own = _own_warning(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, 0.3)
-    one = _own_warning(HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.3)
+    own = _own_warning(each, 0.3)
+    one = _own_warning(together, 0.3)
     for warned, english, polish in (
         ([2, 3, 5, 7, 9], "2, 3, 5, 7, 9", "2, 3, 5, 7, 9"),
         (
@@ -2510,16 +2515,27 @@ def test_the_convergence_part_names_the_hot_spots_of_each_grid(window: MainWindo
 
 
 @pytest.mark.parametrize(
-    ("language", "thick", "undecided"),
+    ("language", "thick", "undecided", "gaps"),
     [
-        ("en", "a modulus up to 57 % higher", "Up to 24.3 % of the volume of many feeding zones"),
-        ("pl", "moduł większy nawet o 57 %", "24,3 % objętości wielu stref"),
+        (
+            "en",
+            "a modulus up to 57 % higher",
+            "Up to 24.3 % of the volume of many feeding zones",
+            "each is lower by its share, by up to 45.1 %.",
+        ),
+        (
+            "pl",
+            "moduł większy nawet o 57 %",
+            "24,3 % objętości wielu stref",
+            "każdy jest mniejszy o jej udział, nawet o 45,1 %.",
+        ),
     ],
 )
 def test_the_texts_for_many_zones_have_the_largest_value(
-    window: MainWindow, language: str, thick: str, undecided: str
+    window: MainWindow, language: str, thick: str, undecided: str, gaps: str
 ) -> None:
     from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_ZONES_QUANTITY
+    from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_ZONES_QUANTITY
     from mrfoundry.analysis.zone_block import ZONE_BLOCK_ZONES_QUANTITY
     from mrfoundry.project import AnalysisWarning
 
@@ -2527,12 +2543,39 @@ def test_the_texts_for_many_zones_have_the_largest_value(
     for quantity, value, expected in (
         (ZONE_BLOCK_ZONES_QUANTITY, 0.57, thick),
         (HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.243, undecided),
+        (MODULUS_CONTACT_GAPS_ZONES_QUANTITY, 0.451, gaps),
     ):
         warning = AnalysisWarning(
             code="out_of_range", quantity=quantity, value=value, message="raw"
         )
         text = window.field_panel.warning_message(warning)
         assert expected in text
+
+
+@pytest.mark.parametrize(
+    ("language", "expected", "too_large"),
+    [
+        ("en", "so these zones have no cooling area and no modulus.", "too large"),
+        ("pl", "więc te strefy nie mają powierzchni oddawania ciepła ani modułu.", "za duże"),
+    ],
+)
+def test_zones_with_all_their_surface_in_gaps_have_no_modulus_that_is_too_large(
+    window: MainWindow, language: str, expected: str, too_large: str
+) -> None:
+    from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_ZONES_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    window.set_language(language)
+    warning = AnalysisWarning(
+        code="low_confidence",
+        quantity=MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+        value=1.0,
+        message="raw",
+    )
+    text = window.field_panel.warning_message(warning)
+    assert expected in text
+    assert too_large not in text
+    assert "%" not in text
 
 
 def test_two_necks_with_the_same_radius_are_listed_with_their_zones(window: MainWindow) -> None:

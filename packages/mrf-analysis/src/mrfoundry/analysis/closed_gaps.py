@@ -8,14 +8,17 @@ Measured on a neck of 10, 20 and 35 mm radius in a through hole of a 50 mm plate
 turned by 7 degrees: 7, 12 and 18 % too small. A real gap of the same width gives the same surface
 mesh, and there the modulus is right. Nothing in the model tells the two apart.
 
-So the result stays as it is, and :func:`closed_gap_warning` gives both values: the modulus, which
-holds when the gaps are real, and ``V/(A - G)``, which is close to the right one when the bodies
-touch there and the slits are narrower than a voxel. ``G`` is the cooling surface in the gaps
-between two bodies that the grid closes (:func:`mrfoundry.mesh.shell_gaps.closed_gap_area_m2`, which
-says what counts; a slot in one body does not). On the necks above, turned by 3 and 7 degrees, at
-voxels of 1.25 to 5 mm, ``A - G`` is within about 0.1 % of the exact area and ``V/(A - G)`` within
-0.25 % of the exact modulus. At 7 mm voxels, which do not divide the casting, it is 0.5 % and 0.6 %.
-Part of that is the facets, whose volume is up to 0.13 % smaller than that of the CAD model.
+A STEP import records the error of its tessellation, and gaps no wider than that count as contact in
+the modulus (:func:`mrfoundry.geometry.surface_mesh.contact_gap_m`), with a warning of their own.
+This module is about the gaps that are left: all of them where no error is recorded, as for an STL
+file. There the result stays as it is, and :func:`closed_gap_warning` gives both values: the
+modulus, which holds when the gaps are real, and ``V/(A - G)``, which is close to the right one when
+the bodies touch there and the slits are narrower than a voxel. ``G`` is the cooling surface in the
+gaps between two bodies that the grid closes (:func:`mrfoundry.mesh.shell_gaps.closed_gap_area_m2`,
+which says what counts; a slot in one body does not). On the necks above, turned by 3 and 7 degrees,
+at voxels of 1.25 to 5 mm, ``A - G`` is within about 0.1 % of the exact area and ``V/(A - G)``
+within 0.25 % of the exact modulus. At 7 mm voxels, which do not divide the casting, it is 0.5 % and
+0.6 %. Part of that is the facets, whose volume is up to 0.13 % smaller than that of the CAD model.
 
 The second value is no bound. It is too large when some of the gaps are real and some are contacts,
 and too small when the slits are wider than a voxel in places, because only gaps that the grid can

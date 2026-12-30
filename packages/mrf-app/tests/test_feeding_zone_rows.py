@@ -1,5 +1,6 @@
 """Display rows of the feeding-zone table (mrfoundry.app.feeding_zone_rows)."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import cast
 
@@ -7,6 +8,8 @@ import pytest
 
 from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
 from mrfoundry.analysis.hot_spots import ZoneConnection
+from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_QUANTITY
+from mrfoundry.app.cli_hot_spots import _zone_line
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     MISSING_ASCII,
@@ -398,3 +401,19 @@ def test_warnings_about_something_else_stay_for_both_grids() -> None:
     check = _check([section, other], [section.model_copy(), other.model_copy()])
     assert convergence_warnings(check) == (section, other, other)
     assert warning_count_at_h(check) == 1
+
+
+def test_the_line_of_a_zone_has_its_modulus_with_the_surface_in_contact_gaps() -> None:
+    # The list of warnings can have one text for many zones, without the value of each.
+    warning = AnalysisWarning(
+        code="low_confidence", quantity=MODULUS_CONTACT_GAPS_QUANTITY, value=0.008163, message="raw"
+    )
+    row = _row(_zone(warnings=(warning,)))
+    assert row.modulus_with_gaps_mm == "8.163"
+    assert "M = 12.5 mm, M with the gaps = 8.163 mm, A cooling" in _zone_line(row)
+    # Beside the modulus of the same metal, not after that of the thick part.
+    both = replace(row, thick_part_modulus_mm="15.2")
+    assert "M with the gaps = 8.163 mm, M thick part = 15.2 mm, A cooling" in _zone_line(both)
+    plain = _row(_zone())
+    assert plain.modulus_with_gaps_mm is None
+    assert "with the gaps" not in _zone_line(plain)

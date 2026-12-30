@@ -50,6 +50,7 @@ from mrfoundry.analysis.hot_spots import (
     zone_list_text,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_SAMPLED_QUANTITY,
@@ -146,6 +147,8 @@ class ZoneRow:
         warning_count: Number of warnings of the zone.
         thick_part_modulus_mm: Modulus of the thick part of the zone when the zone warns about
             it, else ``None``. Not a cell of the table.
+        modulus_with_gaps_mm: Modulus with the surface in gaps between bodies that counts as
+            contact, when the zone warns about it, else ``None``. Not a cell of the table.
         undecided_percent: Share of the volume that could as well belong to other zones when the
             zone warns about it, else ``None``. Not a cell of the table.
         undecided_with: Those other zones, else empty. Not a cell of the table.
@@ -162,6 +165,7 @@ class ZoneRow:
     shape_factor: str
     warning_count: str
     thick_part_modulus_mm: str | None = None
+    modulus_with_gaps_mm: str | None = None
     undecided_percent: str | None = None
     undecided_with: str = ""
 
@@ -320,6 +324,7 @@ def zone_row(
     """
     warned = {warning.quantity: warning.value for warning in zone.warnings}
     thick_part_m = warned.get(ZONE_BLOCK_MODULUS_QUANTITY)
+    with_gaps_m = warned.get(MODULUS_CONTACT_GAPS_QUANTITY)
     undecided = warned.get(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY)
     return ZoneRow(
         zone=str(zone.zone),
@@ -335,6 +340,9 @@ def zone_row(
         thick_part_modulus_mm=None
         if thick_part_m is None
         else length_mm_text(thick_part_m, decimal_point, missing),
+        modulus_with_gaps_mm=None
+        if with_gaps_m is None
+        else length_mm_text(with_gaps_m, decimal_point, missing),
         undecided_percent=None
         if undecided is None
         else undecided_percent_text(undecided, decimal_point),

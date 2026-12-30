@@ -907,6 +907,9 @@ def _zone_line(row: ZoneRow) -> str:
     thick_part = (
         f"M thick part = {row.thick_part_modulus_mm} mm, " if row.thick_part_modulus_mm else ""
     )
+    with_gaps = (
+        f"M with the gaps = {row.modulus_with_gaps_mm} mm, " if row.modulus_with_gaps_mm else ""
+    )
     undecided = (
         f"V undecided = {row.undecided_percent} % (could be in: {row.undecided_with}), "
         if row.undecided_percent
@@ -915,7 +918,7 @@ def _zone_line(row: ZoneRow) -> str:
     return (
         f"zone {row.zone}: position ({position}) mm, r = {row.inscribed_radius_mm} mm, "
         f"prominence {_with_unit(row.prominence_mm, 'mm')}, V = {row.volume_cm3} cm3, "
-        f"M = {_with_unit(row.modulus_mm, 'mm')}, {thick_part}{undecided}"
+        f"M = {_with_unit(row.modulus_mm, 'mm')}, {with_gaps}{thick_part}{undecided}"
         f"A cooling = {row.cooling_area_cm2} cm2, "
         f"A contact = {row.contact_area_cm2} cm2, k = {row.shape_factor}, "
         f"warnings: {row.warning_count}"
