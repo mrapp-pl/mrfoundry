@@ -569,7 +569,8 @@ def unresolved_walls_zones_warning(
         valid_range=ValidityRange(min=0.0, max=0.0, unit="1"),
         message=(
             f"{named} are too small for a riser: {cause}; size each riser from the modulus for a "
-            f"riser of its zone or more{none}, up to {excess[worst]:.0%} above V/A in zone "
-            f"{worst}; beside many such walls it can be less than half of the right one; {advice}"
+            f"riser of its zone or more{none}; that modulus is up to {excess[worst]:.0%} above V/A "
+            f"(zone {worst}); beside many such walls it can be less than half of the "
+            f"right one; {advice}"
         ),
     )

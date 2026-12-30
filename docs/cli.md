@@ -968,8 +968,8 @@ another surface, the line says that the uncertainty is not known. A value that i
 as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when they cannot be
 determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
 that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
-its riser. A zone with walls that the grid does not resolve has `M for a riser >= ... mm` when that
-is larger: size the riser from that value and not from `M`. `M not for a riser (see the warning)`
+its riser. A zone with walls that the grid does not resolve has `M for a riser >= ... mm` instead:
+size the riser from that value and not from `M`. `M not for a riser (see the warning)`
 means that the grid is too coarse for any such value: use a finer voxel spacing. A zone that warns
 about undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that
 could as well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
@@ -1146,7 +1146,8 @@ source key for a value that is not given is a usage error.
   thinner parts of the zone, so for a boss on a thin wall it is too low, and the riser can freeze
   before the boss. `mrf hot-spots` warns when the thick part alone has a modulus more than 10 %
   higher, and gives it: enter that one here, but keep the volume of the whole zone in
-  `--fed-volume-cm3`. It does not warn when the wall is more than about half as thick as the thick
+  `--fed-volume-cm3`. When the grid does not resolve walls of the zone, it gives `M for a riser`
+  instead: enter that one or more. It does not warn when the wall is more than about half as thick as the thick
   part, nor where walls or ribs of similar thickness cross
   ([limits](user/hot-spots-and-feeding-zones.md#warnings)). This command does not know the casting,
   so it cannot warn. The contact with the riser takes cooling surface from the zone, so with the

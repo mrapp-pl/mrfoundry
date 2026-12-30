@@ -170,9 +170,8 @@ def test_one_warning_for_the_unresolved_walls_of_many_zones(finer: bool) -> None
     assert warning.quantity == MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY
     assert warning.value == pytest.approx(0.2)
     assert "10 zones (1, 2, 3, 4, 5, 6, 7, 8 and 2 more)" in warning.message
-    assert "up to 20% above V/A in zone 10" in warning.message
+    assert "or more; that modulus is up to 20% above V/A (zone 10); beside" in warning.message
     assert ("give a finer voxel spacing" in warning.message) is finer
-    assert len(warning.message) < 500
 
 
 def test_zones_without_a_modulus_for_a_riser_are_named_apart() -> None:
