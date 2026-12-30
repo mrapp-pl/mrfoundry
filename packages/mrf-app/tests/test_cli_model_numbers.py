@@ -131,6 +131,16 @@ def _shown(model: Path) -> dict[str, str]:
             id="touching, one inverted",
         ),
         pytest.param(
+            lambda: _turned(_two_boxes(15.0), 6),
+            ["size: 25 x 20 x 30 mm", "surface area: 44 cm2", _NO_VOLUME_NOTE],
+            id="apart, inconsistent orientation",
+        ),
+        pytest.param(
+            lambda: _turned(_two_boxes(15.0), 12),
+            ["size: 25 x 20 x 30 mm", "surface area: 44 cm2", _NO_VOLUME_NOTE],
+            id="apart, one inverted",
+        ),
+        pytest.param(
             lambda: _turned(_box(), 6),
             ["size: 10 x 20 x 30 mm", "surface area: 22 cm2", _NO_VOLUME_NOTE],
             id="one body, inconsistent orientation",
