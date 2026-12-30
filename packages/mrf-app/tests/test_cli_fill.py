@@ -89,7 +89,8 @@ def test_the_vti_file_holds_the_fill_times(project: Path, tmp_path: Path) -> Non
     )
     assert np.count_nonzero(np.isfinite(times)) * 0.027 == pytest.approx(volume_cm3)
     # The order of the axes: far in the second chamber, near its floor, is late.
-    late = image.cell_data["fill_time_s"][image.find_containing_cell((0.1065, 0.0045, 0.0015))]
+    cell = int(image.find_containing_cell((0.1065, 0.0045, 0.0015)))
+    late = np.asarray(times)[cell]
     assert late == pytest.approx(0.492)
     assert "approximate" in image.field_data["result"][0]
     assert image.field_data["method"][0] == "level_pools v1"
