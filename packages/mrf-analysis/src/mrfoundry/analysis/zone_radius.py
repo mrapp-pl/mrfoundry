@@ -80,12 +80,15 @@ def modulus_above_radius_warning(
     if modulus_m is None or contact_area_m2 <= 0.0 or modulus_m <= radius_limit_m:
         return None
     modulus_text, limit_text = _texts_mm(modulus_m, radius_limit_m)
-    return _warning(
-        ZONE_ABOVE_RADIUS_QUANTITY,
-        modulus_m,
-        radius_limit_m,
-        f"the modulus of zone {zone}, {modulus_text} mm, is larger than the radius of its largest "
-        f"sphere, at most {limit_text} mm: {_ADVICE}",
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=ZONE_ABOVE_RADIUS_QUANTITY,
+        value=modulus_m,
+        valid_range=ValidityRange(min=0.0, max=radius_limit_m, unit="m"),
+        message=(
+            f"the modulus of zone {zone}, {modulus_text} mm, is larger than the radius of its "
+            f"largest sphere, at most {limit_text} mm: {_ADVICE}"
+        ),
     )
 
 
@@ -95,27 +98,20 @@ def moduli_above_radius_warning(zones_m: Mapping[int, tuple[float, float]]) -> R
     largest = max(zones_m, key=lambda zone: zones_m[zone][0])
     modulus_m, limit_m = zones_m[largest]
     modulus_text, limit_text = _texts_mm(modulus_m, limit_m)
-    return _warning(
-        ZONES_ABOVE_RADIUS_QUANTITY,
-        modulus_m,
-        limit_m,
-        f"the moduli of {len(zones_m)} zones ({zone_list_text(list(zones_m))}) are larger than the "
-        f"radius of their largest sphere; the largest modulus is {modulus_text} mm in zone "
-        f"{largest}, with a radius of at most {limit_text} mm: {_ADVICE}",
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=ZONES_ABOVE_RADIUS_QUANTITY,
+        value=modulus_m,
+        valid_range=ValidityRange(min=0.0, max=limit_m, unit="m"),
+        message=(
+            f"the moduli of {len(zones_m)} zones ({zone_list_text(list(zones_m))}) are larger "
+            f"than the radius of their largest sphere; the largest modulus is {modulus_text} mm in zone "
+            f"{largest}, with a radius of at most {limit_text} mm: {_ADVICE}"
+        ),
     )
 
 
 def _texts_mm(modulus_m: float, limit_m: float) -> tuple[str, str]:
     return outside_limit_texts(
         modulus_m * 1e3, limit_m * 1e3, side="above", value_spec=".2f", limit_spec=".2f"
-    )
-
-
-def _warning(quantity: str, modulus_m: float, limit_m: float, message: str) -> RuleWarning:
-    return RuleWarning(
-        code=WarningCode.OUT_OF_RANGE,
-        quantity=quantity,
-        value=modulus_m,
-        valid_range=ValidityRange(min=0.0, max=limit_m, unit="m"),
-        message=message,
     )

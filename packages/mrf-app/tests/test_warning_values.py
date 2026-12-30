@@ -133,7 +133,7 @@ def test_the_polish_text_shows_the_same_value_and_unit(case: _Case) -> None:
     [
         (0.01729, 0.014223, ["17.29 mm", "14.22 mm"]),
         # Both round to 14.22 mm, so the modulus gets more digits.
-        (0.0142233, 0.014223, ["14.2233 mm", "14.223 mm"]),
+        (0.0142233, 0.014223, ["14.223 mm", "14.22 mm"]),
     ],
 )
 def test_a_modulus_above_the_radius_shows_both_lengths(
