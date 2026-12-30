@@ -461,9 +461,9 @@ project: the result is only in the results file." [Solidification simulation](us
   another casting model, the estimate and the run are refused: "The project file now holds another casting
   model than the one in the main window, so nothing was calculated. Open the project again in the main
   window, then estimate again." If the main window lists analyses, only it still holds them, and the text is
-  "... so nothing was calculated. To keep the analyses listed in the main window, first save the project
-  under another name there (File > Save as), then estimate again. Opening the project again without that
-  drops them." The main window then asks before it drops them (see [Analysis](#analysis)). A file with the
+  "The project file now holds another casting model than the one in the main window, so nothing was
+  calculated. To keep the analyses listed in the main window, first save the project under another name
+  there (File > Save as), then estimate again. Opening the project again without that drops them." The main window then asks before it drops them (see [Analysis](#analysis)). A file with the
   same casting model and other analyses or settings is estimated as it is.
 - **During the run** the window shows the stage and, once the simulation has begun, the progress. "Stop
   and keep the result so far" ends the run after the current time step and writes the file. "Cancel
