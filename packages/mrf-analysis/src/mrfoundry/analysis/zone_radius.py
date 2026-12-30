@@ -105,8 +105,8 @@ def moduli_above_radius_warning(zones_m: Mapping[int, tuple[float, float]]) -> R
         valid_range=ValidityRange(min=0.0, max=limit_m, unit="m"),
         message=(
             f"the moduli of {len(zones_m)} zones ({zone_list_text(list(zones_m))}) are larger "
-            f"than the radius of their largest sphere; the largest modulus is {modulus_text} mm in zone "
-            f"{largest}, with a radius of at most {limit_text} mm: {_ADVICE}"
+            f"than the radius of their largest sphere; the largest modulus is {modulus_text} mm in "
+            f"zone {largest}, with a radius of at most {limit_text} mm: {_ADVICE}"
         ),
     )
 
