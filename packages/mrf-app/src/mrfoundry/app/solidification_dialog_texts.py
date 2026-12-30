@@ -21,8 +21,16 @@ from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication
 
-from mrfoundry.app.cli_solidify import _INPUT_DIGITS, _KELVIN, _in_file_words, _unique
+from mrfoundry.app.cli_solidify import (
+    _INPUT_DIGITS,
+    _KELVIN,
+    _RESULT_DIGITS,
+    _in_file_words,
+    _unique,
+)
 from mrfoundry.app.error_texts import describe_error, technical_detail
+from mrfoundry.app.mesh_numbers import format_quantity
+from mrfoundry.app.modulus_text import deviation_percent
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.report_export import PdfFontsMissingError, PdfQtMissingError
 from mrfoundry.app.solidification_input_file import SolidificationInputFileError
@@ -37,6 +45,7 @@ from mrfoundry.app.solidification_preview import (
     ALLOY,
     SAND,
     MaterialValues,
+    PreparedValues,
     PropertyValues,
     SolidificationPreview,
     StartTemperature,
@@ -48,7 +57,7 @@ from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summa
 from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import UNLOADED_PATH_MESSAGE, MaterialLoadError
 from mrfoundry.core.profile import MATERIALS_DIR, ProfileLoadError, ProfileResolutionError
-from mrfoundry.core.units import format_significant, k_to_degc, m_to_mm
+from mrfoundry.core.units import format_significant, k_to_degc, m3_to_cm3, m_to_mm
 from mrfoundry.geometry.model_readers import ModelImportError
 from mrfoundry.mesh import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.project import AnalysisWarning
@@ -241,8 +250,12 @@ def _input_lines(preview: SolidificationPreview, decimal_point: str) -> list[str
                 _size(prepared.casting_size_m, decimal_point),
             ),
             _labeled(
+                QCoreApplication.translate("SolidificationDialog", "Casting volume in voxels"),
+                _casting_volume(prepared, decimal_point),
+            ),
+            _labeled(
                 QCoreApplication.translate("SolidificationDialog", "Voxel size"),
-                _size(prepared.spacing_m, decimal_point),
+                _voxel_size(prepared, decimal_point),
             ),
             _labeled(
                 QCoreApplication.translate("SolidificationDialog", "Pouring temperature"),
@@ -383,6 +396,45 @@ def _size(size_m: Sequence[float], decimal_point: str) -> str:
     """Three lengths that were calculated, with the digits of the command."""
     texts = (localize_number(format_significant(m_to_mm(x)), decimal_point) for x in size_m)
     return f"{' x '.join(texts)} mm"
+
+
+def _casting_volume(prepared: PreparedValues, decimal_point: str) -> str:
+    """The volume of the voxels of the casting beside that of its model, as the command has it."""
+    volume_m3, model_m3 = prepared.casting_volume_m3, prepared.model_volume_m3
+    volume = localize_number(
+        format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS), decimal_point
+    )
+    if model_m3 is None or model_m3 <= 0.0:
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "{volume} cm³; the volume of the model is not known (see the warnings)",
+        ).format(volume=volume)
+    difference = deviation_percent((volume_m3 - model_m3) / model_m3, limit=None)
+    return QCoreApplication.translate(
+        "SolidificationDialog",
+        "{volume} cm³, {difference} % from the model volume of {model} cm³",
+    ).format(
+        volume=volume,
+        difference=localize_number(difference, decimal_point),
+        model=format_quantity(m3_to_cm3(model_m3), decimal_point),
+    )
+
+
+def _voxel_size(prepared: PreparedValues, decimal_point: str) -> str:
+    """The voxel size, and what set it when the input file does not give it."""
+    size = _size(prepared.spacing_m, decimal_point)
+    texts = {
+        "thinnest_wall": QCoreApplication.translate(
+            "SolidificationDialog", "{size} (from the thinnest wall)"
+        ),
+        "cell_budget": QCoreApplication.translate(
+            "SolidificationDialog", "{size} (from the cell budget)"
+        ),
+        "cell_limit": QCoreApplication.translate(
+            "SolidificationDialog", "{size} (from the cell limit)"
+        ),
+    }
+    return texts.get(prepared.spacing_source, "{size}").format(size=size)
 
 
 def _condition(condition: OuterCondition, decimal_point: str) -> str:
