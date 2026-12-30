@@ -454,7 +454,7 @@ prints the same zones (see [cli.md](cli.md)).
 **Analysis > Solidification simulation** opens a window that simulates how the casting of the open
 project freezes, as `mrf solidify` does. It needs a project and can stay open beside the main window.
 It says: "Simulation of the heat flow, not compared with measured castings. Nothing is stored in the
-project: the result is only in the results file." [Solidification simulation](user/solidification.md) explains the input file and the result.
+project: save the results file or the sheet to keep the result." [Solidification simulation](user/solidification.md) explains the input file and the result.
 
 - **Files.** "Choose input file..." takes the TOML file with the inputs. "New file..." and "Edit
   file..." open the [form](#the-form-of-the-input-file) that makes and changes such a file. No physical
@@ -1320,6 +1320,8 @@ If you close the window with its close button during a job, the app does not clo
 bar says "Please wait until the current operation has finished, then close." This holds for
 every job, a save included: close the window again after it has finished. During a solidification
 simulation it says "A solidification simulation is running. Stop or cancel it in its window, then close."
+During an estimate, which can only be canceled, it says "An estimate of the solidification simulation is
+running. Cancel it in its window, then close."
 The window of the simulation does not close during its job either.
 
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved

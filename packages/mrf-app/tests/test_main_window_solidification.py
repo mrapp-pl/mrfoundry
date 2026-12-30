@@ -144,6 +144,10 @@ def test_the_simulation_and_the_other_jobs_exclude_each_other(
     assert not window.start_analysis()
     assert window.solidification_action.isEnabled()  # it brings the dialog to the front
     assert "simulation is calculating" in window.statusBar().currentMessage()
+    window.set_language("pl")
+    message = window.statusBar().currentMessage()
+    window.set_language("en")  # the language is that of the whole test process
+    assert message == "Trwają obliczenia w oknie symulacji krzepnięcia."  # no simulation runs yet
 
     dialog.cancel()
     helpers.wait_until(qapp, lambda: not dialog.is_busy)
@@ -154,15 +158,35 @@ def test_the_simulation_and_the_other_jobs_exclude_each_other(
     assert "calculating" not in window.statusBar().currentMessage()
 
 
-def test_the_main_window_does_not_close_during_a_simulation(
-    qapp: QApplication, window: MainWindow, bench: Any, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("job", ["estimate", "run"])
+def test_the_main_window_does_not_close_during_an_estimate_or_a_run(
+    qapp: QApplication, window: MainWindow, bench: Any, monkeypatch: pytest.MonkeyPatch, job: str
 ) -> None:
+    from mrfoundry.app import solidification_dialog
+
     dialog = _open(qapp, window, bench)
-    _hold(qapp, dialog, bench, monkeypatch)
+    if job == "estimate":
+        _hold(qapp, dialog, bench, monkeypatch)
+        expected = (
+            "An estimate of the solidification simulation is running. Cancel it in its window, "
+            "then close."
+        )
+    else:
+        make = bench.held(solidification_run_job, STAGE_MATERIAL_DOMAIN)
+        monkeypatch.setattr(solidification_dialog, "solidification_run_job", make)
+        dialog.set_inputs(bench.inputs)
+        assert dialog.estimate()
+        helpers.wait_until(qapp, lambda: not dialog.is_busy)
+        dialog._results = bench.results
+        assert dialog.start()
+        helpers.wait_until(qapp, lambda: dialog._stage == helpers.job_helpers.HELD)
+        expected = (
+            "A solidification simulation is running. Stop or cancel it in its window, then close."
+        )
 
     assert not window.close()
     assert window.isVisible()
-    assert "simulation is running" in window.statusBar().currentMessage()
+    assert window.statusBar().currentMessage() == expected
 
     dialog.cancel()
     helpers.wait_until(qapp, lambda: not dialog.is_busy)
