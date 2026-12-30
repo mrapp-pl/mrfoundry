@@ -1645,6 +1645,15 @@ class FieldPanel(QDockWidget):
                 joined=self.mm(warning.value),
             )
         if warning.quantity == OLDER_CLOSED_GAPS_QUANTITY:
+            instead = self.current_analysis_text()
+            if instead:
+                text = self.tr(
+                    "An older modulus method warned of cooling area in closed gaps between bodies "
+                    "of this model. Gaps no wider than the error of its facets count as contact "
+                    "now. The current analysis tells whether wider ones are left: if the bodies "
+                    "touch there, the solidification modulus is too small."
+                )
+                return f"{text} {instead}"
             return self.tr(
                 "An older modulus method warned of cooling area in closed gaps between bodies "
                 "of this model. Gaps no wider than the error of its facets count as contact "

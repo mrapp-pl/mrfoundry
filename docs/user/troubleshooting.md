@@ -969,6 +969,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "An older modulus method warned of cooling area in closed gaps between bodies of this model. ..."
   stands with the feeding zones of an analysis that an earlier version stored. The zones have the
   modulus of today, so the values of the old warning do not fit them. Run the analysis again.
+  When the project already holds a current analysis, the warning names that one instead: show it (in
+  `mrf hot-spots` use `--analysis` with its number). Its own warnings say whether wider gaps are
+  left.
 - "N % of the surface lies in gaps between bodies that are no wider than the error of
   the facets of this model. ..." Only for STEP models. Two bodies that touch along a curved face get
   facets that do not fit exactly, with gaps up to a thousandth of the diagonal of the model between

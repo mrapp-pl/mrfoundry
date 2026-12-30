@@ -246,6 +246,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         old_distance_analysis_warnings,
         other_size_warnings,
         surface_turned_since_stored,
+        with_current_closed_gaps_advice,
         with_turned_surface_reason,
         without_new_analysis_advice,
         without_other_size_results,
@@ -367,6 +368,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if (old_analysis or old_modulus or other_size is not None) and (
         index := current_field_analysis(loaded, imported)
     ) is not None:
+        stored = with_current_closed_gaps_advice(stored, index + 1)
         if old_analysis or other_size is not None:
             current_number = index + 1
             old_analysis = old_distance_analysis_warnings(record, current_number)
