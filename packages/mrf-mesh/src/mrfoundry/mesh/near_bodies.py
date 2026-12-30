@@ -94,6 +94,7 @@ if TYPE_CHECKING:
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
+    "GAP_SPACING_NOT_POSSIBLE",
     "JOINED_BODIES_QUANTITY",
     "MAX_LISTED_PAIRS",
     "NEAR_BODIES_QUANTITY",
@@ -106,6 +107,7 @@ __all__ = [
     "near_bodies_warning",
     "nearest_bodies",
     "read_near_bodies_message",
+    "spacing_below_gaps_m",
 ]
 
 NEAR_BODIES_QUANTITY: Final = "near_body_pairs"
@@ -141,6 +143,16 @@ next to 0 reads 0."""
 
 _GAP_DIGITS: Final = 3
 """Significant digits of a gap in the message. The gap itself can be 1 % too large."""
+
+_BELOW_GAP: Final = 0.985
+"""A spacing below the gap, as a fraction of it. A numerical tolerance: the measured gap can be 1 %
+wider than the true one, and its three digits in the message can add 0.5 %."""
+
+GAP_SPACING_NOT_POSSIBLE: Final = (
+    "if the gaps are meant, no voxel spacing within the cell limit is sure to keep the bodies apart"
+)
+"""Takes the place of the advice to give voxel edges smaller than the gap when the grid would have
+too many cells (issue #3155)."""
 
 _DIAGONAL_DIGITS: Final = 4
 """Significant digits of the voxel diagonal in the message."""
@@ -668,16 +680,23 @@ def _state(pair: NearBodies) -> str:
     return _JOINED if pair.joined else _KEPT_APART
 
 
+def spacing_below_gaps_m(pairs: tuple[NearBodies, ...]) -> float:
+    """A voxel spacing that surely keeps all these bodies apart: just below the narrowest gap."""
+    return _BELOW_GAP * min(pair.gap_m for pair in pairs)
+
+
 def near_bodies_warning(
     pairs: tuple[NearBodies, ...],
     spacing_m: tuple[float, float, float],
     *,
     finer_possible: bool = True,
+    gap_spacing_possible: bool = True,
 ) -> RuleWarning | None:
     """The one warning about all pairs, the narrowest gap first; ``None`` without a pair.
 
     With ``finer_possible=False`` the cell limit set the grid: the warning then says so instead of
-    the advice to give a finer spacing.
+    the advice to give a finer spacing. With ``gap_spacing_possible=False`` a finer grid is
+    possible, but not one with voxel edges smaller than the narrowest gap.
     """
     if not pairs:
         return None
@@ -696,7 +715,8 @@ def near_bodies_warning(
     if joined:
         follows.append(
             "bodies joined by the grid count as one casting, so a neck or a feeding route between "
-            "them can run through the mold, and it can be impossible to determine the thinnest wall"
+            "them can run through the mold, and the thinnest wall can be given too thick or not at "
+            "all; the modulus still counts both sides of the gap as cooling area"
         )
     if joined < len(pairs):
         follows.append("bodies kept apart do not feed each other")
@@ -714,12 +734,15 @@ def near_bodies_warning(
             "the whole casting can be too large by up to about that, and by more next to the gap"
         )
     if joined or distances_affected:
-        advice.append(
-            "if the gaps are meant, voxel edges smaller than the narrowest one keep the bodies "
-            f"apart (now up to {format_significant(m_to_mm(max(spacing_m)))} mm)"
-            if finer_possible
-            else FINER_NOT_POSSIBLE
-        )
+        if not finer_possible:
+            advice.append(FINER_NOT_POSSIBLE)
+        elif not gap_spacing_possible:
+            advice.append(GAP_SPACING_NOT_POSSIBLE)
+        else:
+            advice.append(
+                "if the gaps are meant, voxel edges smaller than the narrowest one keep the bodies "
+                f"apart (now up to {format_significant(m_to_mm(max(spacing_m)))} mm)"
+            )
     pairs_text = "1 pair" if len(pairs) == 1 else f"{len(pairs)} pairs"
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,

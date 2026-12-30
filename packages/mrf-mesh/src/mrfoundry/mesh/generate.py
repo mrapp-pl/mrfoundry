@@ -100,6 +100,16 @@ From an estimate on a grid with largest voxel edge ``h`` the next spacing is
   8 mm web 12 mm tall between two 30 mm flanges stayed at 1.4 voxels and the flange was
   reported as the thinnest wall).
 
+**Gaps between separate bodies.** A riser drawn 0.2 mm above its casting closes on every grid that
+the cell limit allows for most castings, so the search ended at the limit with a wall that had
+settled long before (issue #3156: 100 million cells instead of 3 million). From
+:data:`BODY_GAP_SEARCH_CELLS` cells on, a closed gap between two separate bodies therefore asks for
+no finer grid. The grid joins the bodies, and :mod:`mrfoundry.mesh.near_bodies` names every such
+pair. A closed slot within one body still asks. Two bodies that the grid joins can hide a wall: a
+thin plate under a thick block counts as a part of the block. When the grid joins bodies and the
+surface of the model shows a place thinner than the estimate allows, the search is therefore made
+again with these gaps, as for any other gap. A given spacing or wall is not concerned.
+
 A pass is accepted when (1) its estimate differs by at most
 :data:`ESTIMATE_STABILITY_VOXELS` voxels of the coarser grid from the reference estimate,
 the last earlier one with at least ``N`` voxels across it on a grid that resolves the whole
@@ -304,6 +314,7 @@ from mrfoundry.mesh.near_bodies import (
     closed_gap_share_within_bodies,
     near_bodies,
     near_bodies_warning,
+    spacing_below_gaps_m,
 )
 from mrfoundry.mesh.resolution import (
     DISTANCE_FIELD_RTOL,
@@ -353,6 +364,13 @@ __all__ = [
 MAX_CELLS = 100_000_000
 """Software limit on the number of cells of a generated voxel grid (see the module
 docstring). Not a physical constant."""
+
+BODY_GAP_SEARCH_CELLS = 1_000_000
+"""From this number of cells on, a closed gap between two separate bodies asks for no finer grid
+("Gaps between separate bodies" in the module docstring). A software parameter, not a physical
+constant: the size of the first grid of an analysis, so that no analysis of a casting of one body
+has more cells than one of the same casting with a small gap. Below it a gap is still searched for,
+as a coarse grid can close one of several millimeters."""
 
 PEAK_BYTES_PER_CELL = (
     np.dtype(np.float64).itemsize + np.dtype(np.bool_).itemsize + 4 * np.dtype(np.int64).itemsize
@@ -659,6 +677,21 @@ def _fit_cell_limit(
     )
 
 
+def _fits(
+    bounds: NDArray[np.float64],
+    spacing_m: float,
+    alignment: Alignment,
+    padding_voxels: int,
+    max_cells: int,
+) -> bool:
+    """Whether a grid with this given spacing has at most ``max_cells`` cells."""
+    try:
+        layout = layout_voxel_grid(bounds, spacing_m, alignment, padding_voxels=padding_voxels)
+    except ValueError:  # no gap at all, or too many cells to count
+        return False
+    return layout.cell_count <= max_cells
+
+
 def _cube_root_of_ratio(cells: int, max_cells: int) -> float:
     """``(cells / max_cells) ** (1/3)``, also for a cell count beyond the float range.
 
@@ -839,6 +872,17 @@ class _FillSource:
     has_material: BoundaryTest | None = None
     check_cell_count: Callable[[int], None] | None = None
     """Called with the number of cells before every fill."""
+    ignore_body_gaps_from_cells: int | None = None
+    """On a grid of at least so many cells, :meth:`check` leaves out the closed gaps between
+    separate bodies; ``None``: on none."""
+
+    @cached_property
+    def body_of_face(self) -> NDArray[np.int64] | None:
+        """The separate body of every triangle; ``None`` for a model of one shell or without
+        known bodies."""
+        if len(self.structure.shells) < 2:
+            return None
+        return separate_bodies(self.surface_mesh, self.structure)
 
     @cached_property
     def contacts(self) -> SurfaceContacts | None:
@@ -934,6 +978,30 @@ class _FillSource:
 
     def check(self, filled: MaterialFill, thin_section_m: float | None) -> FillCheck:
         """The fill check; ``thin_section_m`` as in :func:`check_fill`."""
+        fill = self._check(filled, thin_section_m)
+        grid, least = filled.grid, self.ignore_body_gaps_from_cells
+        if least is None or grid.cell_count < least or fill.gaps_resolved or not grid.mask.any():
+            return fill
+        if self.body_of_face is None:
+            return fill
+        within = closed_gap_share_within_bodies(
+            self.surface_mesh, grid, self.body_of_face, self.on_boundary
+        )
+        return dataclasses.replace(fill, unresolved_gap_fraction=within)
+
+    def joined_bodies_hide_a_wall(
+        self, grid: VoxelGrid, estimate: WallEstimate, parallel: int
+    ) -> bool:
+        """Whether the grid joins separate bodies and the model has a thinner place than the
+        estimate allows, such as a plate that counts as a part of the block above it."""
+        if self.body_of_face is None:
+            return False
+        near = near_bodies(self.surface_mesh, grid, self.body_of_face, parallel=parallel)
+        if not any(pair.joined for pair in near):
+            return False
+        return self.narrow_place(estimate, parallel) is not None
+
+    def _check(self, filled: MaterialFill, thin_section_m: float | None) -> FillCheck:
         if (
             self.mesh_volume_m3 is not None
             and self.mesh_volume_m3 <= 0.0
@@ -1556,10 +1624,26 @@ def generate_voxel_grid(
         mode = "auto"
         # More voxels are one step from the settled grid, below: the search does not aim at them.
         search_voxels = min(min_voxels_across_wall, MIN_VOXELS_ACROSS_WALL)
-        refinement = _auto_spacing(
-            fill_source, bounds, alignment, search_voxels, padding_voxels, max_cells, parallel
+        every_gap = fill_source
+        fill_source = dataclasses.replace(
+            every_gap, ignore_body_gaps_from_cells=BODY_GAP_SEARCH_CELLS
         )
+
+        def search(source: _FillSource) -> _Refinement:
+            return _auto_spacing(
+                source, bounds, alignment, search_voxels, padding_voxels, max_cells, parallel
+            )
+
+        refinement = search(fill_source)
         selected = refinement.selected
+        if (
+            selected.estimate is not None
+            and selected.grid.cell_count >= BODY_GAP_SEARCH_CELLS
+            and fill_source.joined_bodies_hide_a_wall(selected.grid, selected.estimate, parallel)
+        ):
+            fill_source = every_gap
+            refinement = search(fill_source)
+            selected = refinement.selected
         grid, estimate, passes = selected.grid, selected.estimate, refinement.passes
         assert estimate is not None  # _auto_spacing raises otherwise
         fill = selected.fill
@@ -1661,7 +1745,10 @@ def generate_voxel_grid(
                 )
                 uncertainty = None
     if finer is not None:
-        # From here on the grid that is returned; the wall stays that of the settled one.
+        # From here on the grid that is returned; the wall stays that of the settled one, also when
+        # this grid closes a gap between bodies that the settled one kept open.
+        if fill_source.ignore_body_gaps_from_cells is not None:
+            fill_source = dataclasses.replace(fill_source, ignore_body_gaps_from_cells=0)
         filled = fill_source.fill(finer)
         grid = filled.grid
         fill = fill_source.check(filled, needed_voxels * grid.max_spacing_m)
@@ -1720,8 +1807,7 @@ def generate_voxel_grid(
         )
     denser: float | None = None
     confirmed: bool | None = None
-    several = len(fill_source.structure.shells) > 1
-    body_of_face = separate_bodies(surface_mesh, fill_source.structure) if several else None
+    body_of_face = fill_source.body_of_face
     near: tuple[NearBodies, ...] = ()
     if grid.mask.any():
         if body_of_face is not None:
@@ -1764,7 +1850,13 @@ def generate_voxel_grid(
             )
         )
 
-    near_warning = near_bodies_warning(near, grid.spacing_m, finer_possible=finer_possible)
+    near_warning = near_bodies_warning(
+        near,
+        grid.spacing_m,
+        finer_possible=finer_possible,
+        gap_spacing_possible=not near
+        or _fits(bounds, spacing_below_gaps_m(near), alignment, padding_voxels, max_cells),
+    )
     if near_warning is not None:
         warnings.append(near_warning)
 
