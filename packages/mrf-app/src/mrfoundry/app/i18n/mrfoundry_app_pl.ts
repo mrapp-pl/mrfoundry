@@ -5133,8 +5133,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Przed symulacją model jest przygotowywany ponownie. Ten czas trzeba dodać do czasu obliczeń: około {duration}, jak przy tym oszacowaniu.</translation>
     </message>
     <message>
-        <source>The memory is that of the simulation only. The program needs several hundred MB more, and much more for a model with many triangles: about 2 GB for 1.3 million triangles in a measurement.</source>
-        <translation>To pamięć samej symulacji. Program potrzebuje kilkuset MB więcej, a dla modelu z wieloma trójkątami znacznie więcej: w pomiarze około 2 GB dla 1,3 miliona trójkątów.</translation>
+        <source>The memory is that of the simulation only. The program needs several hundred MB more, and much more for a model with many triangles: more than 3 GB for 1.3 million triangles in a measurement.</source>
+        <translation>To pamięć samej symulacji. Program potrzebuje kilkuset MB więcej, a dla modelu z wieloma trójkątami znacznie więcej: w pomiarze ponad 3 GB dla 1,3 miliona trójkątów.</translation>
     </message>
     <message>
         <source>Material values:</source>

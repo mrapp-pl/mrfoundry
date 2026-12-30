@@ -278,7 +278,7 @@ def test_the_estimate_shows_the_memory_the_warnings_the_inputs_and_the_materials
     assert preview.estimate.estimate is not None
     assert f"Voxels: {preview.estimate.estimate.cells}," in text
     assert "The program needs several hundred MB more, and much more for a model with" in text
-    assert "about 2 GB for 1.3 million triangles" in text
+    assert "more than 3 GB for 1.3 million triangles" in text
     assert "Duration on this computer: at most about" in text
     assert "Before the simulation, the model is prepared again." in text
     assert len(preview.estimate.warnings) > 1

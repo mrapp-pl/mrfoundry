@@ -471,7 +471,7 @@ project: the result is only in the results file." [Solidification simulation](us
   values of the materials. "Casting volume in voxels" compares the volume of the casting on the grid with that
   of the model, or says that the volume of the model is not known. "Voxel size" says what set the size when the
   input file does not give it. More warnings can come with the result. The memory is that of the simulation
-  only: the program needs several hundred MB more, and much more for a model with many triangles (about 2 GB
+  only: the program needs several hundred MB more, and much more for a model with many triangles (more than 3 GB
   for 1.3 million triangles in a measurement).
   With an open top, "Direction that is up" names the direction and whether it comes from the input file
   or is the mold top of the project. It decides which surface is open.

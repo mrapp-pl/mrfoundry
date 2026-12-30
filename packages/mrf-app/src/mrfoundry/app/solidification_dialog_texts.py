@@ -186,8 +186,8 @@ def preview_lines(
             + QCoreApplication.translate(
                 "SolidificationDialog",
                 "The memory is that of the simulation only. The program needs several hundred MB "
-                "more, and much more for a model with many triangles: about 2 GB for 1.3 million "
-                "triangles in a measurement.",
+                "more, and much more for a model with many triangles: more than 3 GB for 1.3 "
+                "million triangles in a measurement.",
             ),
             "",
         ]

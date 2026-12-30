@@ -283,14 +283,14 @@ def test_the_estimate_says_that_the_preparation_comes_on_top_of_the_duration(
             "• Duration on this computer: ",
             "• Before the simulation, the model is prepared again. That comes on top of the "
             f"duration: about {english}, as for this estimate.",
-            "about 2 GB for 1.3 million triangles",
+            "more than 3 GB for 1.3 million triangles",
         ),
         (
             "pl",
             "• Czas obliczeń na tym komputerze: ",
             "• Przed symulacją model jest przygotowywany ponownie. Ten czas trzeba dodać do czasu "
             f"obliczeń: około {polish}, jak przy tym oszacowaniu.",
-            "około 2 GB dla 1,3 miliona trójkątów",
+            "ponad 3 GB dla 1,3 miliona trójkątów",
         ),
     ):
         switcher.set_language(language)
