@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox
 
+from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.main_window_settings import changed_settings
 from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.app.report_export import ProjectReplacedError
@@ -128,6 +129,26 @@ def note_file_error(window: "MainWindow", error: BaseException) -> None:
     window._file_is_no_project = no_project
     if holds_earlier_analyses(window):
         window._file_may_lack_analyses = True
+
+
+def note_open_error(window: "MainWindow", path: Path, error: BaseException) -> None:
+    """Remember what ``error`` of opening the project ``path`` says about the analyses.
+
+    Only when ``path`` is the file of the open project, which the window keeps after the error.
+    """
+    if _is_open_project(window, path):
+        note_file_error(window, error)
+
+
+def _is_open_project(window: "MainWindow", path: Path) -> bool:
+    """Whether ``path`` names the file of the open project, also when that file is gone."""
+    held = window._project_path
+    if held is None:
+        return False
+    try:
+        return path == held or _same_file(path, held)
+    except OSError:  # one of them cannot be checked
+        return False
 
 
 def _found_no_project(window: "MainWindow", error: BaseException) -> bool:

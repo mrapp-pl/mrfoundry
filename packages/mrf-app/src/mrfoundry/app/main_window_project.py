@@ -25,7 +25,6 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs, main_window_analysis, main_window_mold
-from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
 from mrfoundry.app.main_window_analysis import FAILURES_ABOUT_THE_FILE
 from mrfoundry.app.main_window_settings import (
@@ -33,7 +32,11 @@ from mrfoundry.app.main_window_settings import (
     conflict_text,
     tell_settings_changed,
 )
-from mrfoundry.app.main_window_unsaved import note_file_error, save_is_refused
+from mrfoundry.app.main_window_unsaved import (
+    note_file_error,
+    note_open_error,
+    save_is_refused,
+)
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (
@@ -180,25 +183,9 @@ def open_project(window: "MainWindow", path: Path) -> bool:
 
 
 def on_open_project_failed(window: "MainWindow", path: Path, error: BaseException) -> None:
-    """Show why the project ``path`` was not opened; the window keeps the open project.
-
-    When ``path`` is the file of the open project, the error can tell that only the window still
-    holds the analyses it lists.
-    """
-    if _is_open_project(window, path):
-        note_file_error(window, error)
+    """Show why the project ``path`` was not opened; the window keeps the open project."""
+    note_open_error(window, path, error)
     window._show_project_error(path, error)
-
-
-def _is_open_project(window: "MainWindow", path: Path) -> bool:
-    """Whether ``path`` names the file of the open project, also when that file is gone."""
-    held = window._project_path
-    if held is None:
-        return False
-    try:
-        return path == held or _same_file(path, held)
-    except OSError:  # one of them cannot be checked
-        return False
 
 
 def on_project_opened(window: "MainWindow", opened: object) -> None:

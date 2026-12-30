@@ -7,8 +7,10 @@ new one, or names them when that fails.
 
 import dataclasses
 import errno
+import json
 import re
 import time
+import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,7 +22,12 @@ from mrfoundry.app import analysis_worker, background_jobs, child_jobs, cli
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.solver_process import JobCrashedError
-from mrfoundry.project import LoadedProject, load_project, save_project
+from mrfoundry.project import (
+    CURRENT_SCHEMA_VERSION,
+    LoadedProject,
+    load_project,
+    save_project,
+)
 from mrfoundry.workflow import load_distance_field, run_distance_analysis
 
 if TYPE_CHECKING:
@@ -1144,7 +1151,13 @@ def boxes(monkeypatch: pytest.MonkeyPatch) -> _Boxes:
         return QMessageBox.StandardButton[boxes.answer]
 
     monkeypatch.setattr(QMessageBox, "exec", click)
+
+    def warning(_parent: object, title: str, text: str, *_args: object) -> object:
+        boxes.shown.append((title, text))
+        return QMessageBox.StandardButton.Ok
+
     monkeypatch.setattr(QMessageBox, "question", question)
+    monkeypatch.setattr(QMessageBox, "warning", warning)
     return boxes
 
 
@@ -1596,13 +1609,22 @@ _NO_PROJECT_CHANGES = (
     "the project under another name to keep the changes?"
 )
 _REOPEN_IT = "open again"
-_DAMAGED, _FOLDER = "damaged", "folder"
+_DAMAGED, _FOLDER, _NEWER = "damaged", "folder", "newer"
 
 
 def _spoil(project: Path, how: str) -> None:
     """Another program leaves something under the name of the project that is no project."""
     if how == _DAMAGED:
         project.write_bytes(project.read_bytes()[:200])
+    elif how == _NEWER:
+        with zipfile.ZipFile(project) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+        content = json.loads(entries["project.json"])
+        content["schema_version"] = CURRENT_SCHEMA_VERSION + 1
+        entries["project.json"] = json.dumps(content).encode()
+        with zipfile.ZipFile(project, "w") as archive:
+            for name, data in entries.items():
+                archive.writestr(name, data)
     else:
         project.unlink()
         project.mkdir()
@@ -1617,7 +1639,7 @@ def _find_it(window: "MainWindow", monkeypatch: pytest.MonkeyPatch, action: str)
     _finish_job(window)
 
 
-@pytest.mark.parametrize("how", [_DAMAGED, _FOLDER])
+@pytest.mark.parametrize("how", [_DAMAGED, _FOLDER, _NEWER])
 @pytest.mark.parametrize("action", [_ANALYZE, _REPORT, _PDF, _STEP, _FILE_SAVE, _REOPEN_IT])
 def test_the_window_asks_once_it_has_found_no_readable_project(
     window: "MainWindow",
@@ -1676,12 +1698,21 @@ def test_the_questions_say_that_the_file_is_no_readable_project(
     assert tr(_EXPORT_SAVED) not in boxes.buttons  # that export would be refused
 
 
+@pytest.mark.parametrize("recent", [False, True])
 def test_the_window_asks_after_the_missing_project_was_opened_again(
-    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    recent: bool,
 ) -> None:
     _analyze(window, _COARSE)
     project.unlink()
-    _find_it(window, monkeypatch, _REOPEN_IT)
+    if recent:  # File > Open recent finds the missing file itself
+        assert not window.open_recent_project(project)
+        assert boxes.titles == ["Project not found"]
+    else:
+        _find_it(window, monkeypatch, _REOPEN_IT)
     boxes.shown.clear()
 
     assert not _leave(window, monkeypatch, "close")
@@ -1705,6 +1736,9 @@ def test_a_failed_attempt_to_open_another_project_changes_nothing(
     assert window.open_project(other)
     _finish_job(window)
     assert len(boxes.shown) == 1
+    if how == "missing":
+        assert not window.open_recent_project(other)
+        del boxes.shown[1:]
     assert not window._could_lose_changes
     assert not window._file_is_no_project
     assert window.project_path == project
