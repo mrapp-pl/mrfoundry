@@ -533,7 +533,8 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   unsaved changes of the chosen input file, neither can start, and the window of the simulation says "The
   inputs in the form have unsaved changes. The simulation reads the file, so save or discard them first."
   This also holds when the same file was chosen through another path or a link. To discard the changes,
-  close the form and answer Discard, or type the old values back. An estimate that is already shown
+  close the form and answer Discard, or type the old values back. (Typing does not help when the
+  [file itself was changed or is gone](#replacing-files).) An estimate that is already shown
   stays and can be started again after that; saving drops it. Unsaved changes of another file, or of
   a new one that has no name yet, stop nothing.
 - **A file changed by another program** while the form is open: when an estimate or a run starts and when it
@@ -1231,7 +1232,7 @@ When a save of the gating inputs or of the simulation inputs fails, the panel or
 the file that it shows. If that file is gone, for example because its folder was renamed, or if it has
 another content or cannot be read, the inputs count as unsaved, even if you changed nothing: "Unsaved
 changes" appears, and the app asks before the inputs are dropped. This ends when a save works, to the
-same or to another file.
+same or to another file, or when a later save fails but the file has the inputs again.
 
 ## Closing while the app works
 

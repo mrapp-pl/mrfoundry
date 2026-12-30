@@ -923,6 +923,24 @@ def test_a_failed_save_to_another_file_looks_at_the_file_of_the_inputs(
     assert len(dialogs.errors) == 3
 
 
+def test_a_failed_save_to_another_file_finds_that_the_file_of_the_inputs_changed(
+    panel: SolidificationInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", FULL)
+    before = path.read_bytes()
+    assert panel.open_file(path)
+    elsewhere = tmp_path / "missing" / "out.toml"
+    _write(path, FULL.replace("0.005", "0.004"))
+    assert not panel.save_file(elsewhere)
+    assert panel.is_modified
+
+    path.write_bytes(before)
+    assert not panel.save_file(elsewhere)
+    assert not panel.is_modified
+    assert panel.maybe_save_changes()
+    assert dialogs.questions == []
+
+
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_unsaved_changes_are_asked_about(
     shown: _Window, tmp_path: Path, dialogs: _Dialogs, language: str

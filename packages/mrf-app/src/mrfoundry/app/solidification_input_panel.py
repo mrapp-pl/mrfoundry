@@ -11,7 +11,7 @@ comments, and with them the layout, or what another program changed in the file 
 or saved here. The file of the open project, a name that ends in ``.mrcast`` and the model of a body
 are refused. After a save that failed or was refused, the panel looks at its own file, whichever
 file the save was for. When that file is gone or has another content, only the form holds the
-inputs, so they count as unsaved until a save works.
+inputs, so they count as unsaved until a save works or a later look finds them in the file again.
 
 **Unsaved changes** are asked about before another file is opened and before the panel closes. Qt
 does not ask a widget when its parent closes: the owner calls
@@ -489,6 +489,7 @@ class SolidificationInputPanel(QWidget):
         problems = self.form.problems()
         if not problems:
             return True
+        self._note_lost_file()
         first, reason = next(iter(problems.items()))
         self._show_error(
             self.tr("Cannot save the inputs"),
@@ -633,9 +634,9 @@ class SolidificationInputPanel(QWidget):
         return self.tr("The reason, in English: {message}").format(message=message)
 
     def _note_lost_file(self) -> None:
-        """Count the inputs as unsaved if the file of the form does not hold them (any more)."""
-        if self._path is not None and _state_of(_present_bytes(self._path)) != self._file_state:
-            self._changed_outside = True
+        """Count the inputs as unsaved if, and only if, the file of the form has not got them."""
+        if self._path is not None:
+            self._changed_outside = _state_of(_present_bytes(self._path)) != self._file_state
             self._refresh()
 
     def _show_not_saved(self, path: Path, reason: str) -> None:

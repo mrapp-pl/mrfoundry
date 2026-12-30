@@ -72,7 +72,7 @@ suffix of a project, are refused before any question, also through a link.
 
 After a save that failed or was refused, the panel looks at its own file, whichever file the save
 was for. When that file is gone or has another content, only the panel holds the inputs, so they
-count as unsaved until a save works.
+count as unsaved until a save works or a later look finds them in the file again.
 """
 
 from __future__ import annotations
@@ -1574,6 +1574,7 @@ class GatingInputPanel(QDockWidget):
         wrong = self._save_problems()
         if not wrong:
             return True
+        self._note_lost_file()
         self._show_error(
             self.tr("Cannot save gating inputs"),
             self.tr(
@@ -1712,9 +1713,9 @@ class GatingInputPanel(QDockWidget):
         return self.tr("The reason, in English: {message}").format(message=message)
 
     def _note_lost_file(self) -> None:
-        """Count the inputs as unsaved if the file of the panel does not hold them (any more)."""
-        if self._path is not None and present_bytes(self._path) != self._file_bytes:
-            self._changed_outside = True
+        """Count the inputs as unsaved if, and only if, the file of the panel has not got them."""
+        if self._path is not None:
+            self._changed_outside = present_bytes(self._path) != self._file_bytes
             self._refresh()
 
     def _show_not_saved(self, path: Path, reason: str) -> None:

@@ -1150,6 +1150,39 @@ def test_a_failed_save_to_another_file_looks_at_the_file_of_the_inputs(
     assert len(dialogs.errors) == 3
 
 
+def test_a_failed_save_to_another_file_finds_that_the_file_of_the_inputs_changed(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    before = path.read_bytes()
+    assert panel.load_file(path)
+    elsewhere = tmp_path / "missing" / "out.toml"
+    _edit_outside(path)
+    assert not panel.save_file(elsewhere)
+    assert panel.is_modified
+
+    path.write_bytes(before)
+    assert not panel.save_file(elsewhere)
+    assert not panel.is_modified
+    assert panel.maybe_save_changes()
+    assert dialogs.questions == []
+
+
+def test_inputs_with_a_wrong_value_are_unsaved_when_their_file_is_gone(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL, gating_mass_kg=-5.0)
+    assert panel.load_file(path)  # the reader takes it, the panel names the problem
+    assert not panel.save_file(path)
+    assert not panel.is_modified
+    path.unlink()
+    assert not panel.save_file(path)
+    assert len(dialogs.errors) == 2
+    assert panel.is_modified
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+
+
 def test_a_name_that_is_too_long_gives_the_error_only(
     panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
