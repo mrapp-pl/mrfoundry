@@ -1,12 +1,13 @@
-# Metal cells with their true content (prototype)
+# Metal cells with their true content
 
 A voxel is metal as a whole or not at all, so a wall that does not fit the grid is up to one layer of voxels too thick
-or too thin, and freezes too late or too early (issue #3131). In this prototype each metal cell holds the metal that the
-model has there: its own part and that of the cells next to it that are not metal. Only the heat of the cell changes,
-not the grid, the heat paths or the contact. How the metal is shared out is described in
+or too thin, and freezes too late or too early (issue #3131). Since solver version 7 each metal cell holds the metal
+that the model has there: its own part and that of the cells next to it that are not metal. Only the heat of the cell
+changes, not the grid, the heat paths or the contact. How the metal is shared out is described in
 `packages/mrf-mesh/src/mrfoundry/mesh/metal_contents.py`.
 
-It is **switched off**: `generate_material_domain(..., with_metal_contents=True)` asks for it, and no command does.
+Every solidification run does this. `metal_contents = false` in the input file switches it off, and then every metal
+voxel counts as full.
 
 > **All materials on this page are fictitious.** The page says how well the solver solves its equations, not how well it
 > predicts a real casting.
@@ -158,8 +159,8 @@ One rule: **a volume of metal counts the contents, a number of cells counts voxe
 | Volume of liquid regions, isolated metal and the last place to freeze | Percentages in the warnings about Niyama and the freezing zone |
 | Volume in the warnings about Niyama, the freezing zone and metal that is not solid | Volume of the grid, in the record of the domain and in the warning that it differs from the model |
 
-The last line on the right is a statement about the grid. Next to a run with contents it can mislead: it gives a second
-volume, which the run does not use. Its text has to say so before the contents are offered to users.
+The last line on the right is a statement about the grid, not about the run. The warning says so, and the line "casting
+volume on the voxel grid" of `mrf solidify` gives both volumes when they differ.
 
 A cell at the joint of two bodies holds metal of both and counts for the body it belongs to. The sum of the bodies is
 right.
@@ -177,14 +178,6 @@ right.
   thinner than about 0.13 voxels that do have cells get more metal than they have, also with a warning.
 - **Chills and sleeves** keep whole voxels, as before.
 - **Corner cells on coarse grids** can still need twice the steps.
-
-## What is missing
-
-- **A switch** in the workflow and the app, a new solver version, the theory page and the memory estimate.
-- **The text of the warning about the volume of the grid**, see above. The same holds for the line "casting volume on the
-  voxel grid" that `mrf solidify` prints before a run.
-- **The advice of a finer grid.** At the cell limit of the analysis the app replaces it, also in the warnings about the
-  contents. They belong to the grid of casting and mold, which has a limit of its own.
 
 The tables come from `tools/metal_contents_study.py` (`wall`, `share`, `cost`, `castings`). The bracket and the housing
 are invented castings that are not in this repository.

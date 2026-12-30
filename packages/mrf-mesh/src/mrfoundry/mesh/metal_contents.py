@@ -1,4 +1,4 @@
-"""How much metal the metal cells of a domain hold (prototype, issue #3131).
+"""How much metal the metal cells of a domain hold (issue #3131).
 
 A voxel is metal as a whole or not at all, so a wall that does not fit the grid is too thick or too
 thin there. The contents correct the heat, not the grid: a metal cell with the content ``c`` holds
@@ -61,7 +61,7 @@ __all__ = ["MIN_STEP_SHARE", "MetalContents", "metal_contents"]
 type IndexArray = NDArray[np.int64]
 type FloatArray = NDArray[np.float64]
 
-METAL_CONTENTS_VERSION: Final = "0"
+METAL_CONTENTS_VERSION: Final = "1"
 
 MIN_STEP_SHARE: Final = 0.8
 """See the module docstring, "The time step". A numerical parameter.

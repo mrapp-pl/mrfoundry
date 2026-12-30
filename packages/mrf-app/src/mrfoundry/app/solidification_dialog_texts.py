@@ -325,6 +325,10 @@ def _input_lines(preview: SolidificationPreview, decimal_point: str) -> list[str
         lines.append(
             _labeled(QCoreApplication.translate("SolidificationDialog", "End of the run"), end)
         )
+    if not given.metal_contents:
+        lines.append(
+            QCoreApplication.translate("SolidificationDialog", "Every metal voxel counts as full.")
+        )
     if given.open_casting_top:
         lines.append(
             QCoreApplication.translate("SolidificationDialog", "The top of the casting is open.")
@@ -416,7 +420,21 @@ def _size(size_m: Sequence[float], decimal_point: str) -> str:
 
 
 def _casting_volume(prepared: PreparedValues, decimal_point: str) -> str:
-    """The volume of the voxels of the casting beside that of its model, as the command has it."""
+    """What the command has on its line about the volume of the casting on the grid."""
+    text = _grid_volume(prepared, decimal_point)
+    on_grid, counted = (
+        format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS)
+        for volume_m3 in (prepared.casting_volume_m3, prepared.counted_volume_m3)
+    )
+    if counted == on_grid:
+        return text
+    return QCoreApplication.translate(
+        "SolidificationDialog", "{text}; the run counts the true metal in them, {volume} cm³"
+    ).format(text=text, volume=localize_number(counted, decimal_point))
+
+
+def _grid_volume(prepared: PreparedValues, decimal_point: str) -> str:
+    """The volume of the voxels of the casting beside that of its model."""
     volume_m3, model_m3 = prepared.casting_volume_m3, prepared.model_volume_m3
     volume = localize_number(
         format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS), decimal_point

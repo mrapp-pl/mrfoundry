@@ -97,6 +97,7 @@ The names in `domain` of `provenance_json` that say which grid and which mold th
   - `sand_cells`: the sand that was used, in whole cells, as the same pairs. Times `spacing_m` it is the thickness in the run.
   - `mold_above_open_top_m`: the height of the mold above the highest open top that was asked for, or `null`. If it is given, it replaces `sand_thickness_m` on that side, and `sand_cells` follows from it.
   - `max_cells`: the limit of the number of cells.
+  - `metal_contents`: how much metal the voxels at the surface hold, as numbers for the whole run, since solver version 7. Missing when every metal voxel counted as full.
   - `bodies`, `open_tops` and `cut_faces`: what became of each body, of each open top and of each metal face on a side without sand, all with the name of the body.
 
 The names in `workflow_provenance_json`, all of them required:

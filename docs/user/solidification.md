@@ -119,11 +119,16 @@ and how much memory and time the run needs at most. A temperature that comes fro
 only after the run. Check the temperatures, the sand and the sizes first: a body of the wrong size has the
 wrong `unit`. Read the warnings, too.
 
-The line `casting volume on the voxel grid:` compares the casting that is simulated with your drawing. The
-simulation holds whole voxels, so a wall can become up to a voxel thicker or thinner. If the difference is
-too large for you, give a smaller `spacing_m`: more metal than drawn takes longer to freeze. A small
-difference is no proof that every wall is right, because one that is too thick and one that is too thin
-cancel each other. If the line says that the volume of the model is not available, a warning says why.
+The line `casting volume on the voxel grid:` compares the voxels of the casting with your drawing. A voxel
+is metal as a whole or not at all, so on the grid a wall can be up to a voxel too thick or too thin. The
+run corrects the amount of metal for this: a voxel at the surface holds as much metal as the drawing has
+there. If that changes the volume, the end of the line gives the one that the run counts. It is nearly
+that of the model; the two can differ a little where a riser joins the casting. The shape still consists
+of whole voxels, so if the difference on the grid is large, give a smaller `spacing_m`. A small difference
+is no proof that every wall is right, because one that is too thick and one that is too thin cancel each
+other. With `metal_contents = false` in the input file every metal voxel counts as full, and more metal
+than drawn takes longer to freeze. If the line says that the volume of the model is not available, a
+warning says why.
 
 The lines `material ...:` and `contact ...:` show the values of the profile that the run calculates with:
 density, latent heat, the temperatures at which the metal freezes, specific heat, thermal conductivity
@@ -366,6 +371,7 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 #mold_type = "..."               # for values of the profile that depend on it
 #spacing_m = ...                 # voxel edge; without it: chosen by the program (see "Read the result")
 #thinnest_wall_m = ...           # a known wall, instead of the estimate of the program
+#metal_contents = ...            # false counts every metal voxel as full; without it: the metal drawn there
 #stop_when_solid = ...           # false goes on to end_time_s when all metal is solid
 #output_times_s = [..., ...]     # times at which the fields are stored as well
 #safety_factor = ...             # share of the largest possible time step
@@ -407,6 +413,7 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 | `the cell limit ... forces a voxel spacing of ...` | A warning: with the mold, the voxel size that suits the thinnest wall needs more voxels than the program allows, so it took about the finest that fits. Such a run can take hours: look at the estimate, and give a larger `spacing_m` if it is too long. |
 | `... the finest spacing that fits ... leaves only ... voxels across the thinnest wall` | The casting is large for its thin walls. Less sand helps a little. If the message calls the wall an estimate and you know the wall, give it as `thinnest_wall_m`. If it names a core or a chill, cut that body to the region around the casting. With a `spacing_m` of your own the run starts, but thin walls can then be missing on the grid. |
 | `the domain cuts off ... cells` | A chill, a sleeve or a core is thicker than the sand. `sand_thickness_m` is measured from the metal: make it larger than the thickest of them. |
+| `the metal can be off by up to ... cm3 where the surfaces of overlapping bodies pass through the same voxels` | A warning: bodies that overlap leave the amount of metal open in these voxels. Join them to one body in CAD, or give a smaller `spacing_m`. |
 | `body '...' has no cell in the domain` | The body lies outside the mold: its `unit` is wrong, or it has other coordinates than the casting. |
 | `on the grid these bodies have no contact with the casting` | The `unit` or the coordinates of the body are wrong, or the drawing leaves a gap. A riser that does not touch the casting cannot feed it. |
 | `bodies touch on the grid although the model has a gap` | The drawing leaves a gap that is narrower than a voxel, and the simulation closes it: a riser above it feeds the casting as if they were one piece. The message gives the width of the gap. If the bodies are meant to touch, close the gap in the drawing. |

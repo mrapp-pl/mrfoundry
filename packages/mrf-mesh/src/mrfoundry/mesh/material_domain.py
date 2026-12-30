@@ -1403,7 +1403,8 @@ def generate_material_domain(
             part outside the domain, before the box is filled
             (:data:`~mrfoundry.mesh.generate.FILL_BYTES_PER_CELL`); raises to stop.
         with_metal_contents: also find out how much metal the cells at the surface hold
-            (:mod:`mrfoundry.mesh.metal_contents`), a prototype.
+            (:mod:`mrfoundry.mesh.metal_contents`). A run of the workflow asks for it unless its
+            inputs say otherwise.
 
     Returns:
         The domain with its bodies, interface areas and warnings.

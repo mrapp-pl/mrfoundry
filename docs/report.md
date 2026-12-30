@@ -358,7 +358,7 @@ page = render_solidification_page(
 - It shows every warning, the result (whether all metal was solid at the end, whether the run was
   stopped, the time of the last solid of each body, the last place to freeze, each riser that was
   solid before the casting), the size and the volume of the casting on the voxel grid with the
-  volume of the model and the difference in percent, the highest temperature of each thermocouple
+  volume of the model, the difference in percent and the volume that the run counts, the highest temperature of each thermocouple
   and the one at the end of the run, the size of the models of the other bodies, the inputs and the
   values of the materials with their sources, the grid, the time step, the assumptions of the model,
   the model file with its original name, SHA-256 and length unit, and the build.

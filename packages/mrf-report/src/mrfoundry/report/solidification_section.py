@@ -199,6 +199,7 @@ def _check_same_run(inputs: SolidificationInputs, run: SolidificationRun) -> Non
         ("mold_type", inputs.mold_type, used["mold_type"]),
         ("spacing_m", inputs.spacing_m, used["spacing_m"]),
         ("thinnest_wall_m", inputs.thinnest_wall_m, used["thinnest_wall_m"]),
+        ("metal_contents", inputs.metal_contents, used["metal_contents"]),
         ("mold_above_open_top_m", inputs.mold_above_open_top_m, used["mold_above_open_top_m"]),
         ("open_top", open_tops, used["open_tops"]),
         (
@@ -374,9 +375,11 @@ def _is_cut(run: SolidificationRun) -> bool:
 
 
 def _casting_table(run: SolidificationRun, model_volume_m3: float | None) -> str:
-    """The size and the volume of the voxels of the casting, next to the volume of its model."""
+    """The size and the volume of the voxels of the casting, next to the volume of its model, and
+    the volume that the run counts when it is another one."""
     (casting,) = (body for body in run.bodies if body.name == CASTING_BODY_NAME)
-    volume_m3 = casting.volume_m3
+    (on_grid,) = (body for body in run.domain.bodies if body.name == CASTING_BODY_NAME)
+    volume_m3 = on_grid.cell_count * run.result.domain.cell_volume_m3
     if model_volume_m3 is None:
         model = difference = "<strong>not known</strong>"
     elif not model_volume_m3 > 0.0:  # such as that of a surface with its inside out
@@ -391,6 +394,11 @@ def _casting_table(run: SolidificationRun, model_volume_m3: float | None) -> str
             ("Volume of its voxels", _volume(volume_m3)),
             ("Volume of the model", model),
             ("Difference from the volume of the model", difference),
+            *(
+                []
+                if run.domain.metal_contents is None
+                else [("Volume that the run counts: the true metal", _volume(casting.volume_m3))]
+            ),
         ]
     )
     if _is_cut(run):
@@ -467,6 +475,11 @@ def _inputs_table(inputs: SolidificationInputs, run: SolidificationRun) -> str:
         _optional("Mold type", used["mold_type"], _e, _NOT_GIVEN),
         _optional("Voxel size asked for", spacing_m, _length, "not given: chosen by the program"),
         _optional("Thinnest wall given", wall_m, _length, "not given: estimated by the program"),
+        (
+            "Metal in the voxels at the surface asked for",
+            "the true amount" if used["metal_contents"] else "every metal voxel counts as full",
+            _GIVEN,
+        ),
         ("End time", _time(settings.end_time_s), _GIVEN),
         ("Stop when all metal is solid", "yes" if settings.stop_when_solid else "no", _GIVEN),
         _optional(

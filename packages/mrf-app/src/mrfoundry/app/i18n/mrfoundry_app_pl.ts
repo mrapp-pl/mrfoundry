@@ -5297,8 +5297,16 @@ Powód, po angielsku: {reason}</translation>
         <translation>Dane:</translation>
     </message>
     <message>
+        <source>Every metal voxel counts as full.</source>
+        <translation>Każdy woksel metalu liczy się jako pełny.</translation>
+    </message>
+    <message>
         <source>{value}, from the foundry profile</source>
         <translation>{value}, z profilu odlewni</translation>
+    </message>
+    <message>
+        <source>{text}; the run counts the true metal in them, {volume} cm³</source>
+        <translation>{text}; symulacja liczy rzeczywistą ilość metalu w nich, {volume} cm³</translation>
     </message>
     <message>
         <source>{coefficient} W/(m2*K), environment {temperature}, {source}</source>
@@ -5822,6 +5830,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Thickness of the thinnest wall (mm, optional: estimated)</source>
         <translation>Grubość najcieńszej ścianki (mm, opcjonalnie: szacowana)</translation>
+    </message>
+    <message>
+        <source>Count the true metal in the voxels at its surface</source>
+        <translation>Licz rzeczywistą ilość metalu w wokselach na jego powierzchni</translation>
     </message>
     <message>
         <source>Open tops</source>

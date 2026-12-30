@@ -180,15 +180,24 @@ def test_the_estimate_compares_the_volume_with_the_model_as_the_command_does(
         _command(bench, capsys, "--estimate-only"), "casting volume on the voxel grid: "
     )
     grid, text = printed.split(" cm3, ")
-    difference, model = text.removesuffix(" cm3").split(" % from the model volume of ")
+    text, counted = text.removesuffix(" cm3").split(" cm3; the run counts the true metal in them, ")
+    difference, model = text.split(" % from the model volume of ")
 
     english, polish = _both(
         bench, switcher, "Casting volume in voxels", "Objętość odlewu w wokselach"
     )
 
-    assert english == f"{grid} cm³, {difference} % from the model volume of {model} cm³"
-    grid, difference, model = (text.replace(".", ",") for text in (grid, difference, model))
-    assert polish == f"{grid} cm³, {difference} % względem objętości modelu {model} cm³"
+    assert english == (
+        f"{grid} cm³, {difference} % from the model volume of {model} cm³; the run counts the true "
+        f"metal in them, {counted} cm³"
+    )
+    grid, difference, model, counted = (
+        text.replace(".", ",") for text in (grid, difference, model, counted)
+    )
+    assert polish == (
+        f"{grid} cm³, {difference} % względem objętości modelu {model} cm³; symulacja liczy "
+        f"rzeczywistą ilość metalu w nich, {counted} cm³"
+    )
 
 
 def test_the_estimate_says_that_the_volume_of_the_model_is_not_known(

@@ -150,14 +150,16 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "6"
+SOLVER_VERSION: Final = "7"
 """Version of the method. Bump it whenever the same input would give other results. Since version 2
 every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
 liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
 latent heat (:data:`FREEZING_BEGUN_SHARE`). Version 4 reads a thermocouple on the contact of two
 materials in the metal, then in the chill or sleeve, then in the sand. Version 5 corrects the
 contact conductance of the voxel faces of curved and oblique walls for their larger area. Version 6
-takes longer steps in the mold away from the metal."""
+takes longer steps in the mold away from the metal. Version 7 gives a voxel at the surface of the
+metal the metal that the model has there (:mod:`mrfoundry.mesh.metal_contents`), unless a run asks
+for full voxels."""
 
 FREEZING_BEGUN_SHARE: Final = 1e-6
 """Share of the latent heat that a cell must have given off to count as freezing, for an alloy

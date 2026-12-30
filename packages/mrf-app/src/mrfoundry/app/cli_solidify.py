@@ -1089,6 +1089,8 @@ def input_lines(
         f"input end time: {_shown(given.end_time_s)} s"
         + (", or when all metal is solid" if given.stop_when_solid else ""),
     ]
+    if not given.metal_contents:
+        lines.append("input metal contents: off, every metal voxel counts as full")
     if given.mold_above_open_top_m is not None:  # takes the place of the sand thickness there
         height = _shown(m_to_mm(given.mold_above_open_top_m))
         lines.insert(3, f"input mold above the open top: {height} mm")
@@ -1211,22 +1213,22 @@ def estimate_lines(rows: EstimateRows, *, may_end_earlier: bool) -> list[str]:
 
 
 def _grid_volume(prepared: PreparedSolidification) -> str:
-    """The volume of the voxels of the casting, and how far it is from that of its model."""
+    """The volume of the voxels of the casting, how far it is from that of its model, and the volume
+    that the run counts when that is another one."""
     from mrfoundry.app.mesh_numbers import format_quantity
     from mrfoundry.app.modulus_text import deviation_percent
-    from mrfoundry.workflow.solidification import CASTING_BODY_NAME
 
-    # The grid ends outside all metal, and no other body takes a cell from the casting.
-    (casting,) = (body for body in prepared.domain.bodies if body.name == CASTING_BODY_NAME)
-    volume_m3 = casting.cell_count * prepared.domain.domain.cell_volume_m3
+    volume_m3 = prepared.casting_voxel_volume_m3
     # Written as in the line "casting:" of the result, the model volume as mrf info writes it.
     text = f"{format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS)} cm3"
+    in_run = f"{format_significant(m3_to_cm3(prepared.casting_volume_m3), _RESULT_DIGITS)} cm3"
+    counted = "" if in_run == text else f"; the run counts the true metal in them, {in_run}"
     model_m3 = prepared.model_volume_m3
     if model_m3 is None or model_m3 <= 0.0:  # as mrf info withholds it
-        return f"{text}; volume of the model not available (see the warnings)"
+        return f"{text}; volume of the model not available (see the warnings){counted}"
     deviation = deviation_percent((volume_m3 - model_m3) / model_m3, limit=None)
     model = f"{format_quantity(m3_to_cm3(model_m3))} cm3"
-    return f"{text}, {deviation} % from the model volume of {model}"
+    return f"{text}, {deviation} % from the model volume of {model}{counted}"
 
 
 def _outcome(rows: SolidificationRows) -> str:

@@ -718,7 +718,8 @@ def test_the_volume_on_the_grid_stands_beside_that_of_mrf_info(
     bench: Bench, radius_mm: float, height_mm: float, spacing_m: float
 ) -> None:
     # The voxels make the round bar larger or smaller than it is drawn. The larger one holds more
-    # than 10000 cm3, where mrf info writes more digits than the result does.
+    # than 10000 cm3, where mrf info writes more digits than the result does. The run counts the
+    # metal of the model, and full voxels only when the file asks for them.
     _import(bench, trimesh.creation.cylinder(radius=radius_mm, height=height_mm, sections=64))
     given = bench.inputs.read_text(encoding="utf-8")
     assert "spacing_m = 0.005" in given
@@ -729,17 +730,28 @@ def test_the_volume_on_the_grid_stands_beside_that_of_mrf_info(
     )
     lines = _lines(bench.solidify("--no-file", "--yes")[1])
     grid, text = lines["casting volume on the voxel grid"].split(" cm3, ")
+    text, counted = text.split("; the run counts the true metal in them, ")
     deviation, model = text.split(" % from the model volume of ")
     code, info, err = bench.main("info", bench.project)
     assert code == cli.EXIT_OK, err
     assert f"volume: {model}" in [line.strip() for line in info.splitlines()]
-    assert lines["casting"].endswith(f"volume {grid} cm3")
+    assert lines["casting"].endswith(f"volume {counted}")
+    assert float(counted.removesuffix(" cm3")) == pytest.approx(
+        float(model.removesuffix(" cm3")), rel=1e-3
+    )
     expected = 100.0 * (float(grid) / float(model.removesuffix(" cm3")) - 1.0)
     assert abs(expected) > 1.0
     assert float(deviation) == pytest.approx(expected, abs=0.1)
     # The estimate alone says it too, before any time is spent on the run.
     estimate = _lines(bench.solidify("--estimate-only")[1])
     assert estimate["casting volume on the voxel grid"] == lines["casting volume on the voxel grid"]
+    assert "input metal contents" not in estimate
+
+    bench.write("metal_contents = false\n" + bench.inputs.read_text(encoding="utf-8"))
+    full = _lines(bench.solidify("--no-file", "--yes")[1])
+    assert full["input metal contents"] == "off, every metal voxel counts as full"
+    assert full["casting volume on the voxel grid"] == f"{grid} cm3, {text}"
+    assert full["casting"].endswith(f"volume {grid} cm3")
 
 
 def test_a_model_without_a_known_volume_has_no_comparison(bench: Bench) -> None:
@@ -1968,7 +1980,7 @@ def test_the_template_with_all_keys_has_every_key_of_the_file(tmp_path: Path) ->
     template = page.split("## All keys\n")[1].split("```toml\n")[1].split("```")[0]
     assert not re.search(r"= *[0-9]", template)  # no made-up number to copy
     text = re.sub(r"^#", "", template, flags=re.MULTILINE)
-    booleans = ("stop_when_solid", "open_casting_top", "open_top")
+    booleans = ("stop_when_solid", "metal_contents", "open_casting_top", "open_top")
     text = re.sub(rf"^({'|'.join(booleans)}) = \.\.\.", r"\1 = true", text, flags=re.MULTILINE)
     text = text.replace('role = "..."', 'role = "riser"').replace('unit = "..."', 'unit = "mm"')
     text = text.replace("[..., ...] ", "[1, 2] ").replace('"..."', '"Fake2000"')
