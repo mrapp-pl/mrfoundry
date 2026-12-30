@@ -171,6 +171,18 @@ def test_overlapping_voids_accept_no_slot_of_their_body() -> None:
     assert UNRESOLVED_GAP_QUANTITY in _messages(generated)
 
 
+def test_the_gaps_of_a_single_body_are_all_within_it() -> None:
+    """A void that breaks through the skin: its faces outside the block have no material behind."""
+    mesh = _joined_mesh(_slotted(74), ((20, -20, 5), (60, 30, 25)), void=True)
+    source = generate_module._FillSource.of(mesh)
+    generated = generate_voxel_grid(mesh, max_cells=MAX_CELLS)
+    fill = generated.fill_check
+    assert fill is not None
+    assert fill.unresolved_gap_fraction > 0.0
+    one_body = np.zeros(len(source.surface_mesh.faces), dtype=np.int64)
+    assert source.closed_gap_share_within(one_body, generated.grid) == fill.unresolved_gap_fraction
+
+
 def test_a_slot_is_not_accepted_with_the_gap_of_a_thinner_riser() -> None:
     """The riser is thinner than the halves, so nothing but the share asks for a finer grid."""
     generated = generate_voxel_grid(
