@@ -147,9 +147,9 @@ The numbers a first session needs:
   cells, and once more, to about 50 million, when hot spots stay
   unclear (not when the grid has more than half of that already). The ± of the thinnest wall
   belongs to the coarser grid that the wall was estimated on.
-- "Maximum distance": the largest distance from a voxel center inside the casting to its surface. It
-  can be up to half a voxel diagonal below the radius of the largest inscribed sphere. The
-  colors of the slice run from 0 at the surface to this value.
+- "Maximum distance": the radius of the largest sphere inside the casting. In brackets stands the
+  largest distance from a voxel center to the surface, which can be up to half a voxel diagonal
+  smaller. The colors of the slice run from 0 at the surface to the value in brackets.
 - "Solidification modulus": the main result, M = V/A of the whole casting. V is the volume of the
   casting, and A is its cooling area: the surface of the model without the faces where its separate
   bodies touch or overlap.

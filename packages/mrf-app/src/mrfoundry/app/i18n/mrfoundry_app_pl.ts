@@ -999,6 +999,10 @@
         <translation>Największa odległość: {distance} mm</translation>
     </message>
     <message>
+        <source>Maximum distance: {distance} mm (at a voxel center: {sampled} mm)</source>
+        <translation>Największa odległość: {distance} mm (w środku woksela: {sampled} mm)</translation>
+    </message>
+    <message>
         <source>Computed in {seconds} s</source>
         <translation>Obliczono w {seconds} s</translation>
     </message>
@@ -1171,6 +1175,10 @@
         <translation>Podana najcieńsza ścianka o grubości {wall} mm jest grubsza niż model ({extent} mm w najmniejszym wymiarze), więc nie może być jego najcieńszą ścianką. Podaj najcieńszą ściankę samego modelu.</translation>
     </message>
     <message>
+        <source>The maximum distance can be too small by up to {share} of a voxel edge.</source>
+        <translation>Największa odległość może być za mała o najwyżej {share} krawędzi woksela.</translation>
+    </message>
+    <message>
         <source>The cell limit forces a coarser voxel spacing of {spacing} mm.</source>
         <translation>Limit liczby komórek wymusza większy rozmiar woksela: {spacing} mm.</translation>
     </message>
@@ -1281,6 +1289,10 @@
     <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns that the distances can be too large.</source>
         <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: osobne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega, że odległości mogą być za duże.</translation>
+    </message>
+    <message>
+        <source>The volume at h and h/2 is counted in whole voxels, so its error depends on where the faces lie between the voxels and need not decrease.</source>
+        <translation>Objętość przy h i h/2 jest liczona w całych wokselach, więc jej błąd zależy od położenia ścian między wokselami i nie musi maleć.</translation>
     </message>
     <message>
         <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable.</source>
@@ -3030,8 +3042,8 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>&amp;Ustawienia obliczeń...</translation>
     </message>
     <message>
-        <source>Choose how many processor threads the distance field of the analysis uses</source>
-        <translation>Wybierz, ilu wątków procesora używa pole odległości w analizie</translation>
+        <source>Choose how many processor threads the distance field and the solidification simulation use</source>
+        <translation>Wybierz, ilu wątków procesora używają pole odległości i symulacja krzepnięcia</translation>
     </message>
     <message>
         <source>&amp;Orientation</source>
@@ -5218,8 +5230,8 @@ wall [mm]</source>
         <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach.</translation>
     </message>
     <message>
-        <source>Only the metal is shown, without the mold.</source>
-        <translation>Pokazany jest tylko metal, bez formy.</translation>
+        <source>The 3D view shows only the metal, without the mold.</source>
+        <translation>Widok 3D pokazuje tylko metal, bez formy.</translation>
     </message>
     <message>
         <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>
@@ -5228,6 +5240,10 @@ wall [mm]</source>
     <message>
         <source>The run ended at {time}, before all metal was solid.</source>
         <translation>Symulacja zakończyła się w chwili {time}, zanim cały metal zakrzepł.</translation>
+    </message>
+    <message>
+        <source>Thermocouples marked &quot;voxel&quot; show the temperature of the voxel, not that of the point.</source>
+        <translation>Termopary oznaczone „woksel” pokazują temperaturę woksela, a nie punktu.</translation>
     </message>
     <message>
         <source>The file does not say how the run was prepared, so warnings of the run can be missing.</source>
@@ -5240,6 +5256,22 @@ wall [mm]</source>
     <message>
         <source>&amp;Quantity:</source>
         <translation>Wi&amp;elkość:</translation>
+    </message>
+    <message>
+        <source>Temperature curves</source>
+        <translation>Krzywe temperatury</translation>
+    </message>
+    <message>
+        <source>Curve values</source>
+        <translation>Wartości krzywych</translation>
+    </message>
+    <message>
+        <source>Views of the result</source>
+        <translation>Widoki wyniku</translation>
+    </message>
+    <message>
+        <source>The file has no thermocouples. To record temperature curves, add [[thermocouples]] to the input file and run the simulation again.</source>
+        <translation>Plik nie zawiera termopar. Aby zapisać krzywe temperatury, dodaj [[thermocouples]] do pliku danych i uruchom symulację ponownie.</translation>
     </message>
     <message>
         <source>The 3D view is not available: this computer does not support OpenGL {version}. Install or update the graphics card driver.</source>
@@ -5367,6 +5399,63 @@ wall [mm]</source>
     <message>
         <source>Warnings: {count}</source>
         <translation>Ostrzeżenia: {count}</translation>
+    </message>
+</context>
+<context>
+    <name>ThermocoupleCurvesPage</name>
+    <message>
+        <source>Values recorded at {time} s:</source>
+        <translation>Wartości zapisane w chwili {time} s:</translation>
+    </message>
+    <message>
+        <source>{number}: {value} °C, {name}</source>
+        <translation>{number}: {value} °C, {name}</translation>
+    </message>
+    <message>
+        <source>{number}: {value} °C (voxel), {name}</source>
+        <translation>{number}: {value} °C (woksel), {name}</translation>
+    </message>
+    <message>
+        <source>Thermocouples and their values</source>
+        <translation>Termopary i ich wartości</translation>
+    </message>
+</context>
+<context>
+    <name>ThermocouplePlot</name>
+    <message>
+        <source>Temperature [°C]</source>
+        <translation>Temperatura [°C]</translation>
+    </message>
+    <message>
+        <source>Time [s]</source>
+        <translation>Czas [s]</translation>
+    </message>
+    <message>
+        <source>Temperature curves of the thermocouples</source>
+        <translation>Krzywe temperatury termopar</translation>
+    </message>
+    <message>
+        <source>The tab &quot;Curve values&quot; lists the same values.</source>
+        <translation>Karta „Wartości krzywych” zawiera te same wartości.</translation>
+    </message>
+</context>
+<context>
+    <name>ThermocoupleTable</name>
+    <message>
+        <source>Time [s]</source>
+        <translation>Czas [s]</translation>
+    </message>
+    <message>
+        <source>{number}: {name} [°C]</source>
+        <translation>{number}: {name} [°C]</translation>
+    </message>
+    <message>
+        <source>{number} (voxel): {name} [°C]</source>
+        <translation>{number} (woksel): {name} [°C]</translation>
+    </message>
+    <message>
+        <source>Recorded values of the thermocouples</source>
+        <translation>Zapisane wartości termopar</translation>
     </message>
 </context>
 <context>

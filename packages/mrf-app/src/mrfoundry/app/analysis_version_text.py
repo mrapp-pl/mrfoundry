@@ -38,7 +38,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Final
 
-from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, OLDEST_CURRENT_FIELD_VERSION
 from mrfoundry.analysis.feeding import FEEDING_HEUVERS_DEFICIT_QUANTITY, FeedingAnalysis
 from mrfoundry.analysis.modulus import (
     MODULUS_SURFACE_QUANTITY,
@@ -265,8 +265,12 @@ def without_other_size_results(result: FeedingZoneAnalysis) -> FeedingZoneAnalys
 
 
 def outdated_analysis_version(record: AnalysisRecord | None) -> str | None:
-    """The stored version of the distance analysis when it is older than the present one."""
-    if record is None or not record.is_older_than(ANALYSIS_VERSION):
+    """The stored version of the distance analysis when the present one gives another field.
+
+    The field of version 6 is that of version 7, which only takes the maximum distance between the
+    voxel centers, so a record of version 6 is not outdated.
+    """
+    if record is None or not record.is_older_than(OLDEST_CURRENT_FIELD_VERSION):
         return None
     return record.version
 

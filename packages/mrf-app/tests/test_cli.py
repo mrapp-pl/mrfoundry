@@ -286,7 +286,7 @@ def test_import_analyze_info_on_stl(project_of: ProjectOf) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v6"
+    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v7"
     assert _line(summary, "grid: ").endswith(" voxels")
     assert _line(summary, "spacing: ").endswith(" mm")
     assert _line(summary, "thinnest wall: ").startswith("thinnest wall: ")
@@ -294,9 +294,12 @@ def test_import_analyze_info_on_stl(project_of: ProjectOf) -> None:
     assert _line(summary, "results file: ") == "results file: results/distance_field_001.npz"
     assert "distance_field" in _line(summary, "timings: ")
     max_distance_mm = float(_line(summary, "max distance: ").split()[2])
-    # Largest inscribed sphere of the 40 mm thick block: radius 20 mm, within one voxel.
+    # Largest inscribed sphere of the 40 mm thick block, on any grid.
+    assert max_distance_mm == 20.0
+    # Beside it the largest value at a voxel center, within one voxel.
     spacing_mm = max(float(v) for v in _line(summary, "spacing: ")[9:-3].split(" x "))
-    assert abs(max_distance_mm - 20.0) <= spacing_mm
+    sampled_mm = float(_line(summary, "max distance: ").rpartition(": ")[2].split()[0])
+    assert 20.0 - spacing_mm <= sampled_mm <= 20.0
     assert "analyses: 1" in info
     assert "  results file: results/distance_field_001.npz" in info
     # The block's faces lie on voxel faces, so V is exact: 120 x 80 x 40 mm gives
@@ -380,7 +383,7 @@ def test_import_analyze_info_on_step(project_of: ProjectOf) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert "analysis: mrfoundry.analysis.distance_field v6" in summary
+    assert "analysis: mrfoundry.analysis.distance_field v7" in summary
     assert "analyses: 1" in info
     loaded = load_project(project)
     record = loaded.project.analyses[0]

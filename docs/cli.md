@@ -236,25 +236,25 @@ says.
 ```text
 $ mrf analyze block.mrcast
 analyzed block.mrcast
-analysis: mrfoundry.analysis.distance_field v6
+analysis: mrfoundry.analysis.distance_field v7
 created: 2026-12-29T21:59:38.856085+00:00
 grid: 162 x 109 x 56 voxels
 spacing: 0.75 x 0.7477 x 0.7407 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes on voxels of 6.667 mm, 53.3 voxels across; at least 4 needed)
-max distance: 19.63 mm
+max distance: 20 mm (at a voxel center: 19.63 mm)
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus volume: exact, from the part of every voxel that is metal
-shape-factor comparison, r = max distance (not the modulus): r/1 = 19.63 mm (plate), r/2 = 9.815 mm (cylinder), r/3 = 6.543 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 flat walls along the grid axes: no thickness error on the grid; these walls make up about 100 % of the surface
-timings: model_import 0.314 s, grid_generation 0.124 s, distance_field 0.115 s, hot_spot_check 0.324 s, modulus 0.183 s, results_file 0.019 s
-total time: 1.079 s
+timings: model_import 0.314 s, grid_generation 0.124 s, distance_field 0.115 s, inscribed_radius 0.020 s, hot_spot_check 0.324 s, modulus 0.183 s, results_file 0.019 s
+total time: 1.099 s
 ```
 
-Spacing, wall thickness and distances are printed in millimeters. The maximum distance is taken at
-the voxel centers, so it can be up to half a voxel diagonal below the radius of the largest
-inscribed sphere: 19.63 mm here, against 20 mm for a block 40 mm high. The solidification modulus
+Spacing, wall thickness and distances are printed in millimeters. The maximum distance is
+the radius of the largest inscribed sphere: 20 mm for this block, 40 mm high. The largest distance
+at a voxel center, up to half a voxel diagonal smaller, is printed beside it. The solidification modulus
 of the whole casting is printed in millimeters with its volume and cooling area; the
 shape-factor values `r/k` are only a comparison, not the modulus. The `modulus volume:` line says
 how the volume was taken
@@ -394,15 +394,15 @@ options:
 $ mrf run block.mrcast
 pipeline: analysis
 ran block.mrcast
-analysis: mrfoundry.analysis.distance_field v6
+analysis: mrfoundry.analysis.distance_field v7
 created: 2026-12-23T22:36:20.744587+00:00
 grid: 162 x 109 x 56 voxels
 spacing: 0.75 x 0.7477 x 0.7407 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes on voxels of 6.667 mm, 53.3 voxels across; at least 4 needed)
-max distance: 19.63 mm
+max distance: 20 mm (at a voxel center: 19.63 mm)
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus volume: exact, from the part of every voxel that is metal
-shape-factor comparison, r = max distance (not the modulus): r/1 = 19.63 mm (plate), r/2 = 9.815 mm (cylinder), r/3 = 6.543 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 total time: 0.403 s
@@ -567,10 +567,13 @@ The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as 
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
-`analysis note: computed with an older distance analysis (v5, current v6); run the analysis again (mrf analyze)`.
+`analysis note: computed with an older distance analysis (v5, current v7); run the analysis again (mrf analyze)`.
 One that a later version of the program stored gets a line in the same place that advises to update:
-`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v7, this program v6); update mrFOUNDRY`.
+`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v8, this program v7); update mrFOUNDRY`.
 Do not run the analysis again for it: that would use the older method.
+An analysis of version 6 gets no such line: its distance field is that of version 7. Its `max
+distance:` line shows the largest value at a voxel center alone, which can be up to half a voxel
+diagonal below the radius that version 7 finds between the voxel centers.
 An analysis from before mrFOUNDRY turned triangles that face the wrong way at import, of a model
 that has such triangles, gets this line in the same place:
 `analysis note: stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again (mrf analyze)`.
@@ -580,7 +583,7 @@ STEP files 1000 times too small, gets this line before the others:
 The size of the voxel grid is that of the solid in it, up to one voxel larger at each end.
 When the project also holds a current analysis with a distance field, these lines and the `modulus
 note:` below name it instead of asking for a new one, for example
-`analysis note: computed with an older distance analysis (v5, current v6); analysis 1 is current`.
+`analysis note: computed with an older distance analysis (v5, current v7); analysis 1 is current`.
 Current means the same as for [`mrf hot-spots`](#mrf-hot-spots).
 An analysis from before a check of the voxel grid was added gets this line in the same place, but
 only when no other note asks for a new analysis or for an update of the program:
@@ -945,7 +948,8 @@ route result: converged: every zone is fed on both grids or on none, and no larg
 ```
 
 The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The
-command then prints everything it found at h (the zones, the necks, the warnings and, with
+command then does not start the check and prints no `note:` about its time and memory. It prints
+everything it found at h (the zones, the necks, the warnings and, with
 `--riser-zone`, the feeding routes) without the `convergence:` part, and ends with this error and
 exit code 1:
 
@@ -1600,6 +1604,7 @@ material fictitious_alloy: alloy, solid density 1000 kg/m3, melting temperature 
 material fictitious_sand: sand, solid density 1000 kg/m3, specific heat 1000 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 1 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
 contact fictitious_alloy with fictitious_sand: heat transfer coefficient 1000 W/(m2*K)
 casting size on the voxel grid: 40 x 40 x 40 mm
+casting volume on the voxel grid: 64 cm3, +0.0 % from the model volume of 64 cm3
 voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
 estimate memory: 2.3 MB
@@ -1658,6 +1663,11 @@ wrote cube.h5
   second Ctrl-C ends the command at once: during the run without a result, after it without the file.
 - **When stdout cannot be written**, the result is printed to stderr after a `note:`. This happens with
   `mrf solidify ... | tee log`, because a Ctrl-C in the terminal ends `tee` as well; `tee -i` goes on.
+- **`casting volume on the voxel grid:`** is the volume that is simulated, and how far it is from the
+  volume of the model that `mrf info` prints. The simulation holds whole voxels, so a wall can become up
+  to a voxel thicker or thinner. The line comes before the run, with `--estimate-only` too. There is no
+  comparison when the volume of the model is not known, for example with bodies that overlap; a
+  `warning:` then says why.
 - **`casting:` and `body ...:`** give the time and the volume of each metal body. Two risers in one
   model file, or a whole gating system, are one body with one time, that of the last of them: give each
   riser a table `[[bodies]]` of its own. Two castings in one model have one time too, and every riser is
@@ -1779,6 +1789,10 @@ nothing is written: an earlier version could read some STEP files 1000 times too
 that size, which `mrf analyze` does not replace. Create a new project from the STEP file. A solid with
 another name than the model is not compared.
 
+The `volume:` line is the volume of the exact solid, in cm3 with the same digits as in `mrf import`.
+For a part with round surfaces it is not quite the volume that `mrf import` prints, which is that of
+the surface mesh.
+
 ```text
 $ mrf export-step --help
 usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
@@ -1839,7 +1853,7 @@ solid: cad/casting.step
 schema: AP242
 validity check: passed
 read-back check: passed
-volume: 0.000384 m3
+volume: 384 cm3
 
 $ mrf export-step block.mrcast -o block.step     # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh

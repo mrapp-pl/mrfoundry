@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
 from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
-from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
+from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY, VOLUME_COUNTED_QUANTITY
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_ACROSS_GAP_QUANTITY,
@@ -56,6 +56,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
+from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_ERROR_QUANTITY
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
@@ -643,6 +644,13 @@ class FieldPanel(QDockWidget):
             self.tr("Maximum distance: {distance} mm").format(
                 distance=self.mm(analysis.max_distance_m)
             )
+            if analysis.sampled_max_distance_m is None
+            else self.tr(
+                "Maximum distance: {distance} mm (at a voxel center: {sampled} mm)"
+            ).format(
+                distance=self.mm(analysis.max_distance_m),
+                sampled=self.mm(analysis.sampled_max_distance_m),
+            )
         )
         unturned = predates_triangle_repair(analysis.record)
         instead = self.current_analysis_text()
@@ -1203,6 +1211,10 @@ class FieldPanel(QDockWidget):
                 "at its smallest dimension), so it cannot be its thinnest wall. Give the "
                 "thinnest wall of the model itself."
             ).format(wall=wall_text, extent=extent_text)
+        if warning.quantity == INSCRIBED_RADIUS_ERROR_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The maximum distance can be too small by up to {share} of a voxel edge."
+            ).format(share=self.number(format_significant(warning.value, 2)))
         if warning.quantity == CELL_LIMIT_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
                 spacing=self.mm(warning.value)
@@ -1302,6 +1314,11 @@ class FieldPanel(QDockWidget):
                 "the difference between the grids comes from that and not from the voxel size. "
                 "Use a voxel spacing at which neither grid warns that the distances can be too "
                 "large."
+            )
+        if warning.quantity == VOLUME_COUNTED_QUANTITY:
+            return self.tr(
+                "The volume at h and h/2 is counted in whole voxels, so its error depends on where "
+                "the faces lie between the voxels and need not decrease."
             )
         if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
             text = self.tr(

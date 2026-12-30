@@ -586,7 +586,12 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
             f"at least {format_significant(record.min_voxels_across_wall)} needed)",
             file=out,
         )
-    print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm", file=out)
+    sampled = (
+        ""
+        if record.sampled_max_distance_m is None
+        else f" (at a voxel center: {format_length_mm(record.sampled_max_distance_m)} mm)"
+    )
+    print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm{sampled}", file=out)
     print(f"{indent}modulus: {_modulus_text(record)}", file=out)
     stored_version = outdated_modulus_version(record.modulus)
     if stored_version is not None:

@@ -37,8 +37,8 @@ ADR 0005 proposes two ways to get a modulus from the voxel analysis:
 
 2. **Shape factor** (a comparison only, never the reported modulus):
    :func:`shape_factor_modulus_m` gives ``r / k`` with ``k`` = 1 for a plate, 2 for a
-   cylinder and 3 for a sphere, ``r`` being the radius of the largest inscribed sphere (the
-   maximum of the distance field approximates it). These factors are not literature
+   cylinder and 3 for a sphere, ``r`` being the radius of the largest inscribed sphere
+   (:mod:`.inscribed_radius`). These factors are not literature
    constants: they follow from ``V/A`` of the ideal solids. An infinite plate of thickness
    ``2 r`` has ``V/A = (2 r S) / (2 S) = r``; an infinite cylinder of radius ``r`` has
    ``V/A = (pi r^2 L) / (2 pi r L) = r / 2``; a sphere of radius ``r`` has

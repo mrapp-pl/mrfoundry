@@ -157,15 +157,25 @@ def test_a_solid_stored_1000_times_too_small_is_refused(
 
     captured = capsys.readouterr()
     assert captured.out == ""
-    number = r"[\d.]+"
+    number = r"([\d.]+)"
     # The volumes that version 980798d5 stored for the same two files.
-    stored = r"0\.000000103117773" if inches else r"0\.00000000000629263258"
-    assert re.fullmatch(
+    stored = r"0\.103117773" if inches else r"0\.00000629263258"
+    match = re.fullmatch(
         r"error: the solid 'cad/casting\.step' does not have the size of the STEP model it was "
-        rf"made from: volume {stored} m3 and area {number} m2, but the model as "
-        rf"read today has {number} m3 and {number} m2; an earlier version may have stored the "
+        rf"made from: volume {stored} cm3 and area {number} cm2, but the model as "
+        rf"read today has {number} cm3 and {number} cm2; an earlier version may have stored the "
         r"solid in the wrong size; nothing was written; create a new project from the STEP file\n",
         captured.err,
+    )
+    assert match, captured.err
+    x_m, y_m, z_m = BOX_M
+    model_scale = INCH_BOX_SCALE if inches else 1.0
+    stored_scale = model_scale * OLD_SCALE
+    volume_cm3 = x_m * y_m * z_m * 1e6
+    area_cm2 = 2.0 * (x_m * y_m + y_m * z_m + z_m * x_m) * 1e4
+    assert [float(text) for text in match.groups()] == pytest.approx(
+        [area_cm2 * stored_scale**2, volume_cm3 * model_scale**3, area_cm2 * model_scale**2],
+        rel=SIZE_RTOL,
     )
     assert project.read_bytes() == before
     if force:

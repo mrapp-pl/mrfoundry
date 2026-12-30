@@ -30,7 +30,7 @@ above it, except for the lines that change from run to run (dates, timings).
   validation cases and not physical constants.
 - This document states **no expected modulus**. Every number shown comes from running the
   code. The output samples were produced on `main` at commit `2511a7f`, those of the analysis
-  and the hot spots with `mrfoundry.analysis.distance_field v6` (issue #1067). The warning of zone 1
+  and the hot spots with `mrfoundry.analysis.distance_field v7` (issue #1068). The warning of zone 1
   of T1 came later, with #2572.
 - The voxel spacing is 5 mm, chosen so that the thinnest wall of the placeholder T4 (its 20 mm
   ribs) is resolved with 4 voxels across, which the analysis asks for; at 10 mm it warns.
@@ -56,8 +56,7 @@ wrote demo-placeholders/t4_placeholder.step
 
 Import the STEP file. It declares its unit, and its solid is stored in the project (`cad/`),
 which is what the STEP export needs. The `volume:` line is that of the triangle mesh; the
-export below reports the exact solid's volume, in m3, which is slightly larger for the round T1
-(0.00329867 m3 is 3298.67 cm3).
+export below reports the exact solid's volume, which is slightly larger for the round T1.
 
 ```console
 $ uv run mrf import demo-placeholders/t1_placeholder.step -o demo-placeholders/t1.mrcast
@@ -83,10 +82,10 @@ $ uv run mrf analyze demo-placeholders/t1.mrcast --spacing-mm 5
 ```
 
 ```text
-analysis: mrfoundry.analysis.distance_field v6
+analysis: mrfoundry.analysis.distance_field v7
 grid: 62 x 62 x 22 voxels
 spacing: 4.996 x 4.998 x 5 mm
-max distance: 46.33 mm
+max distance: 49.79 mm (at a voxel center: 46.33 mm)
 modulus: 16.65 mm (V = 3291 cm3, A = 1976 cm2)
 modulus volume: exact, from the part of every voxel that is metal
 warnings: 0
@@ -128,7 +127,7 @@ solid: cad/t1_placeholder.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.00329867 m3
+volume: 3299 cm3
 ```
 
 ## 2. T4 (PLACEHOLDER): the same chain
@@ -151,7 +150,7 @@ surface area: 7208 cm2
 volume: 9024 cm3
 grid: 122 x 82 x 16 voxels
 spacing: 5 mm
-max distance: 17.22 mm
+max distance: 18.33 mm (at a voxel center: 17.22 mm)
 modulus: 12.52 mm (V = 9024 cm3, A = 7208 cm2)
 warnings: 0
 ```
@@ -172,7 +171,7 @@ solid: cad/t4_placeholder.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.009024 m3
+volume: 9024 cm3
 ```
 
 Open `demo-placeholders/t1.html` and `t4.html` in a browser and the exported STEP files in a

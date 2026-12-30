@@ -7,6 +7,7 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 import trimesh
+from scipy.optimize import linprog
 
 from mrfoundry.geometry import t0
 
@@ -34,6 +35,30 @@ def test_cylinder_properties() -> None:
     assert solid.inscribed_radius_m == pytest.approx(0.05)
     # A short cylinder is limited by its height.
     assert t0.cylinder(0.05, 0.04).inscribed_radius_m == pytest.approx(0.02)
+
+
+@pytest.mark.parametrize(
+    "solid", [t0.sphere(0.05), t0.cylinder(0.05, 0.1), t0.cylinder(0.05, 0.04), t0.cube(0.1)]
+)
+def test_the_radius_for_the_mesh_against_a_linear_program(solid: t0.T0Solid) -> None:
+    """The largest sphere between the face planes of a convex solid, with a free center."""
+    corners = solid.mesh.triangles_m
+    normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+    offset = np.einsum("ij,ij->i", normal, corners[:, 0])
+    program = linprog(
+        [0.0, 0.0, 0.0, -1.0],
+        A_ub=np.column_stack([normal, np.ones(len(normal))]),
+        b_ub=offset,
+        bounds=[(None, None)] * 4,
+    )
+    assert solid.mesh_inscribed_radius_m == pytest.approx(program.x[3], rel=1e-9)
+
+
+def test_the_radius_for_the_mesh_is_that_of_the_solid_with_flat_faces() -> None:
+    solid = t0.t_junction(0.02, 0.1, 0.08, 0.1)
+    assert solid.mesh_inscribed_radius_m == solid.inscribed_radius_m
+    assert t0.l_junction(0.02, 0.021, 0.1).mesh_inscribed_radius_m is None
 
 
 @pytest.mark.parametrize("radius_m", [0.05, 1e-3, 9e-4, 5e-4, 1e-4, 1e-6])

@@ -10,6 +10,7 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
+import trimesh
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
@@ -34,6 +35,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     find_hot_spots,
 )
+from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_ERROR_QUANTITY
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -864,10 +866,25 @@ def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubt
             plate, comparison=dataclasses.replace(plate.comparison, fine=fine)
         )
 
-    for quantity in (HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, HOT_SPOT_UNDECIDED_ZONES_QUANTITY):
+    for quantity in (
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+        INSCRIBED_RADIUS_ERROR_QUANTITY,
+    ):
         assert with_fine_warning(quantity).grid_warnings[1]
         assert with_fine_warning(quantity).is_confirmed
     assert not with_fine_warning(VOXELS_ACROSS_WALL_QUANTITY).is_confirmed
+
+
+def test_the_check_does_not_search_for_the_largest_sphere() -> None:
+    # In a sleeve the search takes longer than the check, and ends with a warning (issue #1068).
+    tube = trimesh.creation.annulus(r_min=0.04, r_max=0.05, height=0.12, sections=64)
+    sleeve = SurfaceMesh.from_arrays(tube.vertices, tube.faces)
+    result = hot_spot_convergence(sleeve, 0.0025)
+    for level in (result.study.coarse, result.study.fine):
+        assert level.inscribed is None
+        assert level.max_distance_m == level.sampled_max_distance_m
+    assert result.is_confirmed
 
 
 @pytest.mark.parametrize("quantity", [HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY])

@@ -8,8 +8,9 @@ Usage::
 For every input the tool runs :func:`mrfoundry.analysis.convergence.convergence_study` at
 the voxel spacing h (``--voxel-mm``) and h/2 and prints Markdown tables:
 
-* the maximum of the distance field and the voxel volume at h and h/2, their relative
-  errors against the reference, the observed order of convergence and whether the error
+* the radius of the largest sphere inside the casting and the volume at h and h/2, summed from
+  the part of every voxel that is metal, their
+  relative errors against the reference, the observed order of convergence and whether the error
   decreased;
 * per grid: shape, voxels inside, the thinnest wall in millimeters and in voxels (the one
   value decided by the grid generator, see ``mrfoundry.mesh.generate``), the warnings
@@ -20,9 +21,10 @@ Inputs:
 
 * ``--t0`` (the default when no mesh file is given): the generated T0 solids with a
   characteristic size ``--t0-size-mm`` and a wall ``--t0-wall-mm``. The references are the
-  analytic inscribed radius and volume. The grids are placed with the flat faces on voxel
+  radius of the largest sphere inside the surface mesh, in closed form, and the volume it
+  encloses (ADR 0015). The grids are placed with the flat faces on voxel
   faces and the symmetry planes through the center of the inscribed sphere on voxel
-  centers, the controlled placement under which the error is expected to decrease.
+  centers, the controlled placement of ADR 0007.
   ``--t0-solids``, ``--t0-size-mm`` and ``--t0-wall-mm`` imply ``--t0`` only when no mesh
   file is given. Given together with a mesh file but without ``--t0`` they are a usage
   error (exit code 2), so they never go unused without notice.
@@ -31,8 +33,8 @@ Inputs:
   ``mrfoundry.workflow.import_casting_model`` with the reader registry of the app (ADR
   0008). STL files carry no length unit, so state it with ``--mesh-unit`` (default ``mm``);
   STEP files declare their own. The
-  reference of the volume is the volume enclosed by the surface mesh; the distance field
-  maximum is compared with the finer grid (no analytic value). The grids use the default
+  reference of the volume is the volume enclosed by the surface mesh; the radius is compared
+  with the finer grid (no analytic value). The grids use the default
   bounding-box alignment.
 
 The tool exits with a one-line error and prints no table when the grid at h/2 is not
@@ -41,11 +43,9 @@ generator shortens both spacings to the same value): a study on one grid says no
 convergence.
 
 ``--check`` exits with status 1 when an error against a given reference did not decrease
-from h to h/2. An error within the rounding error of its grid counts as zero, so a result
-that is exact on both grids (for example an odd number of voxels across a flat wall, where
-only the float32 rounding of the distance field remains) passes. The maximum of the T0 solids
-in :data:`PENDING_MAXIMUM` is a known gap: ``--check`` names it when its error does not
-decrease, but does not fail on it; their voxel volume is checked like that of the others.
+from h to h/2. An error within the rounding error of its grid, or for the radius within the
+tolerance at which its search ends, counts as zero, so a result that is exact on both grids
+passes.
 Lengths are shown in
 millimeters and volumes in cubic centimeters; the conversion happens only here, on output
 (rule 1). ``--out`` writes the full provenance of every study (grid parameters, warnings,
@@ -82,22 +82,6 @@ DEFAULT_T0_WALL_MM = 20.0
 
 T0_SOLIDS = ("cube", "cylinder", "sphere", "plate", "l_junction", "t_junction", "x_junction")
 
-_TESSELLATION = (
-    "issue #1068: the maximum is exact for the triangles on both grids, so only the constant "
-    "difference between the triangles and the round solid is left"
-)
-PENDING_MAXIMUM = {
-    "cylinder": _TESSELLATION,
-    "sphere": _TESSELLATION,
-    "t_junction": (
-        "issue #1068: the center of the inscribed sphere lies on no symmetry plane along y, so "
-        "the maximum is sampled at another distance from it on each grid"
-    ),
-}
-"""T0 solids whose sampled maximum of the distance field need not come closer to the analytic
-radius from h to h/2. ADR 0015 states this criterion for the refined inscribed radius against the
-radius of the surface mesh, which issue #1068 adds."""
-
 
 @dataclass(frozen=True)
 class Case:
@@ -109,7 +93,6 @@ class Case:
     reference_max_distance_m: float | None
     reference_volume_m3: float | None
     reference_label: str
-    pending_maximum: str | None = None
 
 
 def _centered(**planes: float) -> Any:
@@ -127,7 +110,7 @@ def _centered(**planes: float) -> Any:
 
 
 def t0_cases(names: Sequence[str], size_m: float, wall_m: float) -> list[Case]:
-    """T0 solids with analytic references and their symmetric grid placement."""
+    """T0 solids with the references of their surface mesh and their symmetric grid placement."""
     from mrfoundry.geometry import t0
 
     if wall_m >= size_m:
@@ -152,10 +135,9 @@ def t0_cases(names: Sequence[str], size_m: float, wall_m: float) -> list[Case]:
                 label=f"T0 {name}",
                 mesh=solid.mesh,
                 alignment=_centered(**planes),
-                reference_max_distance_m=solid.inscribed_radius_m,
-                reference_volume_m3=solid.volume_m3,
-                reference_label="analytic",
-                pending_maximum=PENDING_MAXIMUM.get(name),
+                reference_max_distance_m=solid.mesh_inscribed_radius_m,
+                reference_volume_m3=solid.mesh.volume_m3,
+                reference_label="surface mesh",
             )
         )
     return cases
@@ -262,14 +244,14 @@ def _seconds(timings: Any, key: str) -> str:
 def format_report(results: Sequence[tuple[Case, Any]]) -> str:
     """Markdown tables of the convergence studies."""
     edt_lines = [
-        "### Distance field maximum (inscribed sphere radius)",
+        "### Radius of the largest inscribed sphere",
         "",
         "| case | h [mm] | h/2 [mm] | reference | max at h [mm] | max at h/2 [mm] "
         "| reference [mm] | error at h | error at h/2 | change | order | error decreased |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     volume_lines = [
-        "### Voxel volume",
+        "### Volume",
         "",
         "| case | h [mm] | h/2 [mm] | reference | V at h [cm^3] | V at h/2 [cm^3] "
         "| reference [cm^3] | error at h | error at h/2 | change | order | error decreased |",
@@ -459,14 +441,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             for case, study in results
             for q in study.quantities
             if q.error_decreased is False
-            and not (case.pending_maximum is not None and q is study.max_distance)
         ]
-        for case, study in results:
-            if case.pending_maximum is not None and study.max_distance.error_decreased is False:
-                print(
-                    f"pending: {case.label}: {study.max_distance.name}: {case.pending_maximum}",
-                    file=sys.stderr,
-                )
         if failed:
             print(f"error did not decrease: {', '.join(failed)}", file=sys.stderr)
             return 1

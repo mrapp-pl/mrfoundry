@@ -34,10 +34,10 @@ def test_t0_report_prints_markdown_tables(
     )
     assert status == 0
     text = capsys.readouterr().out
-    assert "### Distance field maximum" in text
-    assert "### Voxel volume" in text
+    assert "### Radius of the largest inscribed sphere" in text
+    assert "### Volume" in text
     assert "### Resolution and timing" in text
-    assert "| T0 cube | 7.692 | 4 | analytic | 50 | 50 | 50 |" in text
+    assert "| T0 cube | 7.692 | 4 | surface mesh | 50 | 50 | 50 |" in text
     # The 20 mm plate at h = 8 mm has fewer than 4 voxels across: the warning is shown.
     plate_h = next(line for line in text.splitlines() if line.startswith("| T0 plate | h |"))
     assert "at least 4 are needed" in plate_h
@@ -138,35 +138,24 @@ def test_t0_options_with_a_mesh_file_and_t0_run_both(
 
 
 def test_check_passes_when_both_grids_are_exact(capsys: pytest.CaptureFixture[str]) -> None:
-    # Issue #26: with the symmetry planes on voxel centers the distance field maximum of the
+    # Issue #26: with the symmetry planes on voxel centers the maximum distance of the
     # cube and the plate is exact on both grids up to the float32 rounding of the field.
     tool = _load_tool()
     assert tool.main(["--t0-solids", "cube", "plate", "--voxel-mm", "5", "--check"]) == 0
     captured = capsys.readouterr()
     assert "error did not decrease" not in captured.err
-    assert "pending" not in captured.err
-    assert "| T0 cube | 4.762 | 2.439 | analytic | 50 | 50 | 50 |" in captured.out
-    assert "| analytic | 10 | 10 | 10 |" in captured.out
+    assert "| T0 cube | 4.762 | 2.439 | surface mesh | 50 | 50 | 50 |" in captured.out
+    assert "| surface mesh | 10 | 10 | 10 |" in captured.out
     assert "**no**" not in captured.out
 
 
-def test_check_names_the_pending_maximum_and_does_not_fail_on_it(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The nightly command: every pending entry is needed, and no other solid fails."""
+def test_check_passes_on_every_t0_solid(capsys: pytest.CaptureFixture[str]) -> None:
+    """The nightly command: the radius and the volume of no solid stop converging."""
     tool = _load_tool()
-    arguments = ["--t0", "--check"]
-    assert tool.main(arguments) == 0
-    lines = capsys.readouterr().err.splitlines()
-    pending = [line for line in lines if line.startswith("pending: ")]
-    assert [line.split(": ")[1] for line in pending] == [f"T0 {n}" for n in tool.PENDING_MAXIMUM]
-    assert all("issue #1068" in line for line in pending)
-
-    monkeypatch.setattr(tool, "PENDING_MAXIMUM", {})
-    assert tool.main(arguments) == 1
-    error = capsys.readouterr().err.splitlines()[-1]
-    assert error.startswith("error did not decrease: T0 cylinder: max_distance")
-    assert "volume" not in error
+    assert tool.main(["--t0", "--check"]) == 0
+    captured = capsys.readouterr()
+    assert "pending" not in captured.err
+    assert "**no**" not in captured.out
 
 
 def test_refuses_an_h_half_grid_that_is_not_finer(capsys: pytest.CaptureFixture[str]) -> None:

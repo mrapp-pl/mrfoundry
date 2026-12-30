@@ -146,7 +146,8 @@ Provenance of one analysis run. Records hold plain JSON values only; array resul
 | `input_model` | `AnalysisInputRef` | n/a | The casting model analyzed. |
 | `grid` | object (str to JSON value) | n/a | Provenance of the voxel grid (`mrfoundry.mesh` `to_provenance()`). Its inner structure is defined outside `mrf-project`. When the analysis replaced its first automatic grid by a finer one, `first_grid` holds `spacing_m` (3 floats, m), `cell_count`, `open_zones` (the number of hot spots that the first grid left unclear) and `refined_because_of` (the quantity of their warning). |
 | `spacing_m` | 3 floats, each > 0 | m | Voxel edge lengths along x, y and z. |
-| `max_distance_m` | float, >= 0 | m | Largest value of the distance field. |
+| `max_distance_m` | float, >= 0 | m | Radius of the largest sphere inside the casting, searched between the voxel centers. Without `sampled_max_distance_m`: the largest value of the distance field. |
+| `sampled_max_distance_m` | float, >= 0, or null | m | Largest value of the distance field (one value per voxel center), when `max_distance_m` was searched between them. Null in analyses of distance analysis version 6 and older, and where bodies nearly touch. |
 | `thinnest_wall_m` | float, > 0, or null | m | Thinnest-wall thickness used for the resolution check. |
 | `thinnest_wall_source` | `"given"`, `"estimated"` or null | n/a | Whether the thinnest wall was given or estimated. |
 | `thinnest_wall_uncertainty_m` | float >= 0 or null | m | Stated uncertainty (plus or minus) of an estimated thinnest wall; null for a given wall, for an estimate of fewer than four voxels or with a warning about a narrow place (no uncertainty is stated), and in analyses stored before it was recorded. |

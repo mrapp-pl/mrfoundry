@@ -259,8 +259,13 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     )
 
     _mm(rows["Largest distance"], record["max_distance_m"])
-    # The cylinder radius less half a voxel: the voxel centers lie half a voxel off its middle.
-    assert record["max_distance_m"] == pytest.approx(0.03 - 0.5 * SPACING_MM * 1e-3, rel=1e-6)
+    _mm(rows["Largest distance"], record["sampled_max_distance_m"], 1)
+    # The largest sphere touches the bottom and the edge where the cylinder of radius R meets the
+    # box of height H: r^2 = R^2 + (H - r)^2. The triangles of the cylinder cut into it a little.
+    radius_m = (0.02**2 + 0.05**2) / (2 * 0.05)
+    assert radius_m * 0.998 < record["max_distance_m"] < radius_m
+    assert record["max_distance_m"] - SPACING_MM * 1e-3 < record["sampled_max_distance_m"]
+    assert record["sampled_max_distance_m"] < record["max_distance_m"]
 
     # --- Modulus: V, A and the reference volume
     _mm(rows["Solidification modulus"], modulus["modulus_m"])
