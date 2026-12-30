@@ -942,16 +942,18 @@ def test_the_area_in_contact_gaps_is_unknown_with_the_surface() -> None:
     assert interface.contact_gap_area_m2 is None
 
 
-def test_a_narrow_gap_that_the_grid_opens_keeps_its_surface() -> None:
-    # Two boxes with a gap of 0.4 cells around a layer of voxel centers: the grid has a layer of
-    # sand there, so the faces on both sides count, and so does the surface.
-    low = _imported(_box((0, 0, 0), (20, 20, 10.3)), 0.5 * H)
-    high = _imported(_box((0, 0, 10.7), (20, 20, 21)), 0.5 * H)
+@pytest.mark.parametrize(("bottom", "top"), [(10.3, 10.7), (10.4, 11.1)])
+def test_a_narrow_gap_that_the_grid_opens_keeps_its_surface(bottom: float, top: float) -> None:
+    # Two boxes with a gap around the layer of voxel centers at 10.5 cells: the grid has a layer of
+    # sand there, so the faces on both sides count, and so does the surface. The second gap reaches
+    # into the next layer, which is metal: only the middle of the gap tells for both sides.
+    low = _imported(_box((0, 0, 0), (20, 20, bottom)), 0.9 * H)
+    high = _imported(_box((0, 0, top), (20, 20, 21)), 0.9 * H)
     result = _domain(_body("casting", CASTING, low), _body("riser", RISER, high))
-    for interface in result.interfaces:
+    for interface, height in zip(result.interfaces, (bottom, 21 - top), strict=True):
         assert interface.voxel_area_m2 == pytest.approx((2 * 400 + 80 * 10) * H**2)
         assert interface.contact_gap_area_m2 == 0.0
-        assert interface.surface_area_m2 == pytest.approx((2 * 400 + 80 * 10.3) * H**2)
+        assert interface.surface_area_m2 == pytest.approx((2 * 400 + 80 * height) * H**2)
 
 
 def test_a_gap_wider_than_the_deflection_keeps_its_surface() -> None:
