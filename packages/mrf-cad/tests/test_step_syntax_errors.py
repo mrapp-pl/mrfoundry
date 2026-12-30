@@ -99,6 +99,29 @@ def test_a_vertex_whose_point_is_not_3d_is_rejected(tmp_path: Path, coordinates:
         read_step(path)
 
 
+def test_a_vertex_whose_point_lies_on_a_curve_is_rejected(tmp_path: Path) -> None:
+    source = tmp_path / "source.step"
+    write_step(BRepPrimAPI_MakeBox(*BOX_M).Shape(), source)
+    text = source.read_text(encoding="latin-1")
+    line = re.search(r"(#\d+) = LINE\(", text)
+    assert line is not None
+    text, count = re.subn(r"(VERTEX_POINT\('',)#\d+", r"\g<1>#9000", text, count=1)
+    assert count == 1
+    path = tmp_path / "point.step"
+    point = f"#9000 = POINT_ON_CURVE('',{line[1]},0.);"
+    path.write_text(
+        text.replace("ENDSEC;\nEND-ISO", f"{point}\nENDSEC;\nEND-ISO"), encoding="latin-1"
+    )
+
+    with pytest.raises(
+        StepError,
+        match=r"^STEP file has invalid geometry \(1 found, first: StepShape_VertexPoint \(entity "
+        r"\d+ in the file\): the point is a StepGeom_PointOnCurve, not a 3D CARTESIAN_POINT\); "
+        r"OCCT cannot read it: ",
+    ):
+        read_step(path)
+
+
 @pytest.mark.parametrize("end", ["start", "end"])
 def test_an_edge_that_ends_in_a_vertex_without_a_point_is_rejected(
     tmp_path: Path, end: str
