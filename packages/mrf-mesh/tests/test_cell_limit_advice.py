@@ -247,10 +247,14 @@ def test_the_warnings_about_the_estimate_name_the_spacing_only_when_it_can_be_fi
         assert (EXPLICIT_WALL_ADVICE in warning.message) == (not possible)
 
 
-# Two low bosses on a block and a short web between two flanges. A boss counts as the wall where the
-# grid shows its ridge well enough, so these are no taller than half their width.
+# Low bosses on a block and a short web between two flanges. A boss counts as the wall where the
+# grid shows its ridge well enough, so the first two are no taller than half their width.
 LOW_BOSS = _mesh(
     (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.062))),
+)
+# Taller than half its width and lower than its width: narrow only near its foot.
+SQUAT_BOSS = _mesh(
+    (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.068))),
 )
 _BLUNT_BOSS = _mesh(
     (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.07, 0.06, 0.07))),
@@ -277,6 +281,7 @@ SHORT_WEB = _mesh(
     [
         (TAPERED_BOSS, 5_000, HIDDEN_SECTION_QUANTITY),
         (LOW_BOSS, 5_000, HIDDEN_SECTION_QUANTITY),
+        (SQUAT_BOSS, 5_000, NARROW_PLACE_QUANTITY),
         (SHORT_WEB, 10_000, NARROW_PLACE_QUANTITY),
     ],
 )

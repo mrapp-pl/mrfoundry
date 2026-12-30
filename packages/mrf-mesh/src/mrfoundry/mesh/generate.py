@@ -166,7 +166,8 @@ a wall that an earlier pass found with ``N`` voxels across it.
 
 A place that is narrow only at a point or along a line, or between small faces, is searched on the
 mesh (:mod:`mrfoundry.mesh.narrow_places`). Where one is thinner than ``t - 2 h``, a warning names
-it and the estimate states no uncertainty.
+it and the estimate states no uncertainty. A pin or rib too low for the grid is left out. The
+grid that counts there is the returned one, which can be much finer than that of the estimate.
 
 Measured accuracy with the default parameters, each number checked by the tests of
 ``mrf-mesh``: the T0 plate and L, T and X junctions with a 20 mm wall, axis-aligned and in
@@ -1658,7 +1659,9 @@ def generate_voxel_grid(
                 w.quantity == HIDDEN_SECTION_QUANTITY for w in warnings[named_before:]
             ):
                 uncertainty = None
-            place, low = fill_source.narrow_places(estimate, grid.spacing_m, parallel)
+            # A low pin is left out where the grid does not contain it: the grid that is returned.
+            returned_m = grid.spacing_m if finer is None else finer.spacing_m
+            place, low = fill_source.narrow_places(estimate, returned_m, parallel)
             for narrow in (place, low):
                 if narrow is None:
                     continue
