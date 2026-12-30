@@ -209,6 +209,31 @@ def test_risers_typed_while_the_project_is_saved_are_asked_about(session: _Sessi
     assert session.questions[-1] == "The risers have unsaved changes. Save them?"
 
 
+def test_gating_inputs_typed_while_the_project_is_saved_are_asked_about(
+    session: _Session,
+) -> None:
+    window = session.start()
+    second = session.new_project("second")
+    first = session.new_project("first")
+    assert window.set_mold_top("-z")
+    session.answers = [_BUTTONS.Save, _BUTTONS.Cancel]
+    assert window.open_recent_project(second)
+    assert window.is_busy
+    window.gating_input_panel.gate_level.edit.setText("12")
+    session.finish_job()
+    assert window.project_path == first
+    assert window.gating_input_panel.gate_level.edit.text() == "12"
+    assert session.questions[-1].startswith("The gating inputs have unsaved changes.")
+    # Discard lets the other project open: no second question about what was not typed since.
+    assert window.set_mold_top("+z")
+    session.answers = [_BUTTONS.Discard, _BUTTONS.Save]
+    asked = len(session.questions)
+    assert window.open_recent_project(second)
+    session.finish_job()
+    assert window.project_path == second
+    assert len(session.questions) == asked + 2  # one about the inputs, one about the project
+
+
 @pytest.mark.parametrize("panel_name", ["riser_panel", "gating_input_panel"])
 def test_the_view_menu_shows_the_panel_in_front_with_room_for_the_view(
     session: _Session, panel_name: str

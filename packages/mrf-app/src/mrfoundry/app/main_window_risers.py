@@ -8,7 +8,7 @@ width of all these tabs, and makes room for the 3D view when one of them is show
 The risers belong to a casting: when the window shows another one, the list is emptied. The user
 was asked about unsaved risers before (``MainWindow.maybe_save_changes``). They cannot enter new
 ones while the other casting is loaded, and are asked again about those entered while the project
-was saved before that (:func:`unless_risers_changed`).
+was saved before that (:func:`unless_inputs_changed`, which does the same for the gating inputs).
 
 The other parts of the window take the risers from
 :meth:`~mrfoundry.app.riser_panel.RiserPanel.riser_specs` of ``window.riser_panel`` and follow its
@@ -35,7 +35,7 @@ __all__ = [
     "model_replaced",
     "retranslate_riser_action",
     "show_risers",
-    "unless_risers_changed",
+    "unless_inputs_changed",
     "update_risers",
 ]
 
@@ -80,16 +80,21 @@ def update_risers(window: MainWindow) -> None:
     window.risers_action.setEnabled(window._import_result is not None)
 
 
-def unless_risers_changed(window: MainWindow, then: Callable[[], object]) -> Callable[[], object]:
-    """Return ``then`` for after a save: it first asks about risers that were changed meanwhile.
+def unless_inputs_changed(window: MainWindow, then: Callable[[], object]) -> Callable[[], object]:
+    """Return ``then`` for after a save: it first asks about inputs that were changed meanwhile.
 
-    The panel stays editable during the save, after the question about unsaved risers.
+    They are the gating inputs and the risers, which are in no project. Their panels stay editable
+    during the save, after the questions about them.
     """
-    asked_about = window.riser_panel.entered()
+    asked_about = tuple(
+        (panel, panel.entered()) for panel in (window.gating_input_panel, window.riser_panel)
+    )
 
     def go_on() -> None:
-        panel = window.riser_panel
-        if panel.entered() == asked_about or panel.maybe_save_changes():
+        if all(
+            panel.entered() == entered or panel.maybe_save_changes()
+            for panel, entered in asked_about
+        ):
             then()
 
     return go_on

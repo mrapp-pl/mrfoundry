@@ -1184,7 +1184,7 @@ class MainWindow(QMainWindow):
             return True
         answer = self._ask_save_changes(self._project_path)
         if answer == QMessageBox.StandardButton.Save:
-            return self._save_to_go_on(main_window_risers.unless_risers_changed(self, then))
+            return self._save_to_go_on(main_window_risers.unless_inputs_changed(self, then))
         if answer == QMessageBox.StandardButton.Discard:
             then()
             return True
