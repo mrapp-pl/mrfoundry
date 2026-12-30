@@ -1,0 +1,121 @@
+# Merge fix/gap-advice-of-a-fine-grid into the rehearsal (#3253)
+
+
+diff --git a/packages/mrf-mesh/src/mrfoundry/mesh/near_bodies.py b/packages/mrf-mesh/src/mrfoundry/mesh/near_bodies.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-mesh/src/mrfoundry/mesh/near_bodies.py
+index f56ff4faf..02631e105 100644
+--- a/packages/mrf-mesh/src/mrfoundry/mesh/near_bodies.py
++++ b/packages/mrf-mesh/src/mrfoundry/mesh/near_bodies.py
+@@ -831,15 +831,10 @@ def near_bodies_warning(
+ 
+     With ``finer_possible=False`` the cell limit set the grid: the warning then says so instead of
+     the advice to give a finer spacing. With ``gap_spacing_possible=False`` a finer grid is
+-<<<<<<< 49ad8c7cf (feat(analysis): feeding method version 7 (#3204))
+-    possible, but not one with voxel edges smaller than the narrowest gap
+-    (:func:`gap_spacing_exceeds_limit`). ``contact_gap_m`` is the width up to which the modulus
+-    takes a gap for contact, 0 when it takes none (:func:`counts_as_contact`).
+-=======
+     possible, but not one with voxel edges smaller than the narrowest gap, or with a voxel diagonal
+     smaller than it where that is the advice (:func:`only_diagonal_too_long`). The caller finds this
+-    out with :func:`gap_spacing_exceeds_limit`.
+->>>>>>> fb28a93d9 (fix(mesh): give the voxel spacing that makes the diagonal short enough (#3253))
++    out with :func:`gap_spacing_exceeds_limit`. ``contact_gap_m`` is the width up to which the
++    modulus takes a gap for contact, 0 when it takes none (:func:`counts_as_contact`).
+     """
+     if not pairs:
+         return None
+diff --git a/packages/mrf-mesh/tests/test_near_bodies.py b/packages/mrf-mesh/tests/test_near_bodies.py
+remerge CONFLICT (content): Merge conflict in packages/mrf-mesh/tests/test_near_bodies.py
+index efcad2db7..54d1b49f1 100644
+--- a/packages/mrf-mesh/tests/test_near_bodies.py
++++ b/packages/mrf-mesh/tests/test_near_bodies.py
+@@ -2,12 +2,9 @@
+ 
+ from __future__ import annotations
+ 
+-<<<<<<< 49ad8c7cf (feat(analysis): feeding method version 7 (#3204))
+-from datetime import UTC, datetime
+-=======
+ import math
+ import re
+->>>>>>> fb28a93d9 (fix(mesh): give the voxel spacing that makes the diagonal short enough (#3253))
++from datetime import UTC, datetime
+ from types import SimpleNamespace
+ from typing import Any, cast
+ 
+# Merge fix/gap-advice-of-a-fine-grid into the rehearsal, with main (#3253)
+
+
+diff --git a/docs/desktop-app.md b/docs/desktop-app.md
+remerge CONFLICT (content): Merge conflict in docs/desktop-app.md
+index bc6c605ce..e89d20b7d 100644
+--- a/docs/desktop-app.md
++++ b/docs/desktop-app.md
+@@ -978,19 +978,13 @@ status bar and in the project list.
+   limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
+   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
+   model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
+-<<<<<<< 2b4a6c5e0 (Merge remote-tracking branch 'origin/fix/interface-area-with-contact-gaps' into wip/merge-rehearsal-2)
+   solid; the thinnest-wall estimate is unreliable; the memory did not suffice for the finer grid that
+   unclear hot spots may need; the search for the largest sphere ended early, so the maximum distance
+   can be slightly too small; part of the solid is not resolved by the voxel
+-  grid (the volume or surface check); a gap narrower than a voxel within one body is closed (the
+-  gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
+-=======
+-  solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
+   grid (the volume or surface check); the voxel volume was not checked against the model, because the
+   triangles of the surface mesh are not consistently oriented, and without a given
+   thinnest wall the thin sections were not checked either (repair the orientation in CAD); a gap
+   narrower than a voxel within one body is closed (the gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
+->>>>>>> 4ef60ae31 (Merge remote-tracking branch 'origin/main' into fix/gap-advice-of-a-fine-grid)
+   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
+   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
+   them (the thin-section check); a section next to a thicker one is not counted as a wall
+@@ -998,17 +992,12 @@ status bar and in the project list.
+   thinnest-wall estimate misses, given with its thickness and coordinates; the model
+   lies far from the origin compared with the voxel spacing, so the same model stored with other
+   precision may give a different voxel mask (move the model nearer the origin); the modulus is
+-<<<<<<< 2b4a6c5e0 (Merge remote-tracking branch 'origin/fix/interface-area-with-contact-gaps' into wip/merge-rehearsal-2)
+-  unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole
+-  voxels, for example because voids overlap; bodies of the model overlap, so the volume is estimated in
+-  part (the warning says how accurate it is); the surface is so large for the voxel spacing that
+-=======
+   unreliable, may be too large, or is undefined; part of the cooling area lies in gaps narrower than a
+   voxel between bodies that the voxel grid joins, so the modulus is too small if the bodies touch there
+   (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the
+   modulus is counted in whole
+-  voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
+->>>>>>> 4ef60ae31 (Merge remote-tracking branch 'origin/main' into fix/gap-advice-of-a-fine-grid)
++  voxels, for example because voids overlap; bodies of the model overlap, so the volume is estimated in
++  part (the warning says how accurate it is); the surface is so large for the voxel spacing that
+   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
+   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
+   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
+diff --git a/docs/user/troubleshooting.md b/docs/user/troubleshooting.md
+remerge CONFLICT (content): Merge conflict in docs/user/troubleshooting.md
+index 328bae079..3bf33c36e 100644
+--- a/docs/user/troubleshooting.md
++++ b/docs/user/troubleshooting.md
+@@ -903,9 +903,8 @@ reliable. Each text names the remedy, except the one about the maximum distance
+   the limit of 100 million. The text then says "If the gap is meant, no voxel spacing within the cell
+   limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies."
+   A coarser grid can keep them apart by chance. The distances are right again when the voxel diagonal
+-<<<<<<< 2b4a6c5e0 (Merge remote-tracking branch 'origin/fix/interface-area-with-contact-gaps' into wip/merge-rehearsal-2)
+-  is smaller than the gap, that is with a voxel spacing of about half the gap. Bodies that touch or overlap are one casting already
+-  and do not give this warning.
++  is smaller than the gap, that is with a voxel spacing of about half the gap. Bodies that touch or
++  overlap are one casting already and do not give this warning.
+ 
+   Without a given spacing, the program does not refine a grid of 1 million cells or more only to
+   open such a gap. So it usually joins a riser that stands 0.2 mm above its casting, and this
+@@ -914,10 +913,6 @@ reliable. Each text names the remedy, except the one about the maximum distance
+   place thinner than the estimated wall, anywhere, the program refines the grid as for a slot, up to
+   the cell limit if needed. A pin or rib lower than it is wide does not count for this; it has a
+   warning of its own. The program also refines when the triangles are not consistently oriented.
+-=======
+-  is smaller than the gap, that is with a voxel spacing of about half the gap. Bodies that touch or
+-  overlap are one casting already and do not give this warning.
+->>>>>>> 4ef60ae31 (Merge remote-tracking branch 'origin/main' into fix/gap-advice-of-a-fine-grid)
+ - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
+   consistently oriented ..." The import could not repair the orientation, see
+   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill

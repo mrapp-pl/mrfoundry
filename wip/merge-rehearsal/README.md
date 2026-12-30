@@ -34,6 +34,22 @@ when the modulus takes that gap for contact. It was merged onto the end state; t
 - With step 4 (#2528): the imports of `test_feeding_zone_panel.py`.
 - #3204 has to raise `FEEDING_METHOD_VERSION` to 7. Both branches write 6, so git merges them silently.
 
+**#3269 (issue #3253), head 4ef60ae3, and `main` at its base.** It is meant to go into `main` before step 1. It was
+merged onto the end state; the solutions are in `pr-3269.diff`. The conflicts that a branch gets from it:
+
+- #3046: `near_bodies.py` (docstring of `near_bodies_warning`: both additions stay) and the imports of
+  `test_near_bodies.py`. The two conflicts with #3210 (above) come as well. In `generate.py` the call gets
+  `gap_spacing_possible` with the new `diagonal=...` and `contact_gap_m`.
+- Gap rule (step 7): `docs/user/troubleshooting.md`. The new line wrap and the paragraph of the gap rule both stay.
+- Every branch that touches the list of warnings in `docs/desktop-app.md` (#1070, #2528, #3204, variant C, gap rule)
+  has a conflict there with #3244, which is in `main` already, with or without #3269. The three warnings of #3244 stay.
+  From #1070 on, "for example because the model is drawn as several bodies" is replaced by the text of #1070.
+- `feat/true-metal-in-surface-cells` at 1a0ff78e has a conflict with `main` in `workflow/solidification.py`, not
+  caused by #3269 and not solved here.
+
+On the end state with #3269: ruff and mypy pass, and 336 tests (near bodies, cell limit, docs tests of the app). The
+full suite was not repeated.
+
 **Step 3 (#1070).** `closed_gaps.py`, module docstring: the paragraph about the recorded error of a STEP import
 (#2673) and the new accuracy figures (#1070) both stay. `feeding_zone_rows.py`: one import with all four names.
 
