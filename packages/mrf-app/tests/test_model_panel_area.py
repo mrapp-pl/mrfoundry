@@ -399,8 +399,8 @@ _RISER_ON_TOP = _box((60, 60, 80), (60, 40, 80))
 _RISER_FROM_THE_BOTTOM = _box((60, 60, 120), (60, 40, 60))
 _VOID_IN_THE_BLOCK = _void((40, 20, 20), (60, 40, 20))
 # Two equal triangles back to back: a closed shell that encloses nothing.
-_SHEET_ON_THE_BLOCK = trimesh.Trimesh(
-    [(20, 20, 40), (40, 20, 40), (20, 40, 40)], [(0, 1, 2), (0, 2, 1)], process=False
+_SHEET_BESIDE_THE_BLOCK = trimesh.Trimesh(
+    [(200, 20, 40), (220, 20, 40), (200, 40, 40)], [(0, 1, 2), (0, 2, 1)], process=False
 )
 
 
@@ -448,12 +448,6 @@ def _with_wrong_normals(
             ImportWarningCode.INCONSISTENT_WINDING,
             id="hollow, half of the block turned",
         ),
-        pytest.param(
-            (_BLOCK, _SHEET_ON_THE_BLOCK),
-            slice(0),
-            ImportWarningCode.INVERTED,
-            id="flat sheet on the block",
-        ),
     ],
 )
 def test_several_bodies_with_wrong_normals_withhold_the_area(
@@ -483,6 +477,14 @@ def test_several_bodies_with_wrong_normals_withhold_the_area(
             ImportWarningCode.INVERTED,
             "392",
             id="hollow, inside out",
+        ),
+        # A flat sheet is no second body. Both its sides count: 4 cm2.
+        pytest.param(
+            (_BLOCK, _SHEET_BESIDE_THE_BLOCK),
+            slice(0),
+            ImportWarningCode.INVERTED,
+            "356",
+            id="flat sheet beside it",
         ),
     ],
 )

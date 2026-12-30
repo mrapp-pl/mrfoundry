@@ -405,15 +405,28 @@ def contacts_cannot_be_checked(result: ImportResult) -> bool:
     looked for overlaps either. So the area may count faces inside the metal. The area of a
     single body does not depend on the orientation of its triangles. A body with voids is a
     single body too, but only consistently oriented shells tell a void from a body: in any other
-    surface every closed shell counts as a body. A flat shell without volume counts too: it may
-    lie on or in the metal, and its area would then be counted wrongly.
+    surface every closed shell counts as a body. A flat shell of a consistently oriented surface
+    is no body: it encloses nothing (as in :func:`mrfoundry.geometry.separate_bodies.metal_bodies`),
+    and the import names it as overlapping when its faces lie on or in the metal.
     """
     codes = {w.code for w in result.warnings}
     if codes.isdisjoint({ImportWarningCode.INCONSISTENT_WINDING, ImportWarningCode.INVERTED}):
         return False
     from mrfoundry.geometry.shells import ShellRole, find_shells
 
-    return sum(shell.role is ShellRole.BODY for shell in find_shells(result.mesh).shells) > 1
+    mesh = result.mesh
+    structure = find_shells(mesh)
+    bodies = [shell for shell in structure.shells if shell.role is ShellRole.BODY]
+    if len(bodies) > 1 and structure.oriented:
+        a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
+        triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
+        bodies = [
+            shell
+            for shell in bodies
+            if abs(shell.volume_m3)
+            > mesh.contact_tolerance_m * float(triangle_m2[shell.face_indices].sum())
+        ]
+    return len(bodies) > 1
 
 
 def kept_touching_faces(mesh: SurfaceMesh) -> TouchingFaces:

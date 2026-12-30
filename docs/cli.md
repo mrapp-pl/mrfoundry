@@ -145,8 +145,9 @@ metal, or may do so, and the line then gives the reason, as the panel does:
 `surface area: not available (separate bodies touch or overlap)`, `... (the surface runs through
 itself)` or `... (could not check whether separate bodies touch)`. The last one is also printed when
 a model of more than one closed surface has an inconsistent orientation or inverted normals and no
-overlap was found; only a single hollow body that is completely inside out keeps its area. Bodies that overlap or touch are
-not looked for when the surface is not watertight, so its area may count such triangles.
+overlap was found. A single hollow body that is completely inside out keeps its area, and so does a
+single body with a flat sheet beside it that has consistent orientation. Bodies that overlap or touch
+are not looked for when the surface is not watertight, so its area may count such triangles.
 There is no volume line when the surface is not watertight, and the line reads
 `volume: not available (see the warnings)` when an import warning says that the volume
 enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
