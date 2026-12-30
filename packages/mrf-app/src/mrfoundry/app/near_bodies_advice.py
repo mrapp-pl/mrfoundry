@@ -36,8 +36,7 @@ def gap_spacing_exceeds_cell_limit(message: str, grid: VoxelGrid) -> bool:
 
     Args:
         message: The message of the warning about near bodies, which lists the narrowest gaps.
-        grid: The grid of the analysis. Without its padding it is the box of the model, or a
-            little more, so the count is never too small.
+        grid: The grid of the analysis. Without its padding it is the box of the model.
 
     Returns:
         ``False`` also for a message that lists no gaps: then nothing is known about the spacing.

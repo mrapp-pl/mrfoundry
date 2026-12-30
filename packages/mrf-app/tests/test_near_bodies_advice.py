@@ -115,9 +115,10 @@ def test_the_panel_advises_only_a_spacing_within_the_cell_limit(
 
 @pytest.mark.parametrize("command", ["analyze", "run"])
 @_SIDES
-def test_the_command_advises_only_a_spacing_within_the_cell_limit(
+def test_the_hint_advises_only_a_spacing_within_the_cell_limit(
     command: str, gap_mm: float, fits: bool, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """The hint only: the ``warning:`` line above it is the message of ``mrf-mesh``."""
     stl, project = tmp_path / "plate.stl", tmp_path / "plate.mrcast"
     _plate_with_risers_mm(gap_mm).export(stl, file_type="stl")
     assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(project)]) == cli.EXIT_OK
