@@ -6,7 +6,7 @@ Reference for the file that `mrf fill --results` writes, **format version 1**, a
 from mrfoundry.workflow import load_fill_results
 
 results = load_fill_results("fill.h5")
-filled = results.fill_time_s <= t   # the metal at time t, from 0 to results.summary.end_time_s
+filled = results.fill_time_s <= t  # the metal at time t, from 0 to results.summary.end_time_s
 ```
 
 The file is separate from the project, like the results of a solidification. It names neither the project nor the model.
