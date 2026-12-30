@@ -993,6 +993,19 @@ def _with_narrow_places(
     return dataclasses.replace(result, study=study)
 
 
+def test_a_place_that_h_did_not_search_is_a_doubt_only_below_4_voxels_at_half_h() -> None:
+    result = hot_spot_convergence(_boxes(((0.0, 0.0, 0.0), (0.1, 0.1, 0.05))), 0.01)
+    estimate = result.study.coarse.wall_estimate
+    assert estimate is not None
+    # As with a wall of 2 voxels at h: nothing is thinner than its estimate by more than the error.
+    too_coarse = dataclasses.replace(estimate, thickness_m=2.0 * estimate.spacing_m)
+    coarse = dataclasses.replace(result.study.coarse, wall_estimate=too_coarse)
+    result = dataclasses.replace(result, study=dataclasses.replace(result.study, coarse=coarse))
+    enough_m = MIN_VOXELS_ACROSS_WALL * max(result.study.fine.grid.spacing_m)
+    assert _with_narrow_places(result, (), (enough_m,)).is_confirmed
+    assert not _with_narrow_places(result, (), (0.99 * enough_m,)).is_confirmed
+
+
 def test_a_low_pin_hides_no_doubt_about_another_place() -> None:
     block = _boxes(((0.0, 0.0, 0.0), (0.1, 0.1, 0.05)))
     result = hot_spot_convergence(block, 0.01)  # 20 mm have 4 voxels across at h/2
