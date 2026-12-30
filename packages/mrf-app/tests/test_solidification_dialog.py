@@ -24,6 +24,7 @@ import pytest
 
 from mrfoundry.app import cli, solidification_job
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
+from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.project import MoldOrientation, MoldUpAxis, load_project, save_project
 from mrfoundry.solid import load_solidification_result
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE
@@ -135,6 +136,18 @@ def _hold_run(monkeypatch: pytest.MonkeyPatch, bench: Any, point: str) -> None:
 
     make = bench.held(solidification_job.solidification_run_job, point)
     monkeypatch.setattr(solidification_dialog, "solidification_run_job", make)
+
+
+def _hold_estimate(monkeypatch: pytest.MonkeyPatch, bench: Any) -> None:
+    """Hold every estimate in the middle until ``bench.let_go()``.
+
+    A test that cancels one also needs ``real_child_process``: in the worker thread, a job that has
+    started refuses the cancel.
+    """
+    from mrfoundry.app import solidification_dialog
+
+    make = bench.held(solidification_preview_job, STAGE_MATERIAL_DOMAIN)
+    monkeypatch.setattr(solidification_dialog, "solidification_preview_job", make)
 
 
 def _is_held(dialog: SolidificationDialog) -> bool:
@@ -323,6 +336,23 @@ def test_every_missing_input_is_shown_and_no_run_can_start(
     assert "because inputs are missing" in dialog.message_label.text()
     assert not dialog.start_button.isEnabled()
     assert dialog.start() is False
+
+
+def test_a_missing_contact_that_only_the_grid_shows_is_named(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    fake = helpers.fake
+    (bench.profile / "materials" / f"contact_{fake.CHILL}.toml").unlink()
+
+    _estimate(qapp, dialog, bench)
+
+    assert dialog.message_text() == "The run cannot start, because inputs are missing."
+    lines = dialog.details_text.toPlainText().splitlines()
+    head = lines.index("Missing inputs, in English (1):")
+    assert lines[head + 1].endswith(
+        f"interface of {fake.ALLOY} and {fake.CHILL}: heat_transfer_coefficient_w_per_m2_k"
+    )
+    assert not dialog.start_button.isEnabled()
 
 
 @pytest.mark.parametrize(
@@ -1169,10 +1199,12 @@ def test_a_missing_project_is_named(
 
 @pytest.mark.real_child_process
 def test_a_canceled_estimate_says_nothing_about_a_results_file(
-    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _hold_estimate(monkeypatch, bench)
     dialog.set_inputs(bench.inputs)
     dialog.estimate()
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
     dialog.cancel()
     _end(qapp, dialog)
 
@@ -1441,14 +1473,17 @@ def test_after_stop_the_focus_is_on_the_message(
     assert dialog.message_label.text() == RUN_IS_SAVED
 
 
+@pytest.mark.real_child_process
 def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
-    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _hold_estimate(monkeypatch, bench)
     dialog.set_inputs(bench.inputs)
     _activate(dialog)
     dialog.notes_label.setFocus()
 
     _press_button(dialog.estimate_button)
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
     assert dialog.focusWidget() is dialog.message_label
     _press_button(dialog.cancel_button)
     assert dialog.focusWidget() is dialog.message_label
@@ -1456,6 +1491,7 @@ def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
     assert dialog.focusWidget() is dialog.message_label
     assert "The estimate was canceled." in dialog.message_label.text()
 
+    bench.let_go()
     _press_button(dialog.estimate_button)
     _end(qapp, dialog)
     assert dialog.focusWidget() is dialog.message_label

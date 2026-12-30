@@ -179,7 +179,7 @@ the app is working, like the other entries that open a dialog. The submenu sits 
 because the profile is opened from a directory, like a project or a model, and the app has no
 separate settings menu.
 
-The profile is loaded at start, after every change and when **Material > Alloy...** opens, and the
+The profile is loaded at start, after every change and at the moments listed below the table, and the
 right corner of the status bar shows the result. It stays there while other messages come and go,
 and needs no dialog. Only a chosen directory whose path is not valid UTF-8 (possible on Linux)
 opens a message: it is not stored, and the directory chosen before stays set. The status bar shows:
@@ -195,10 +195,23 @@ opens a message: it is not stored, and the directory chosen before stays set. Th
 | "No foundry profile" | No directory is chosen. |
 
 A long text is cut in the middle so the other status bar messages keep their room; the tool tip
-of the label shows the whole text and the chosen directory. The profile is read when the app
-starts, when a directory is chosen, and each time **Material > Alloy...** opens, so a directory
-moved, deleted or brought back while the app runs shows up there and in the status bar; a slow
-network share delays the window for that time.
+of the label shows the whole text and the chosen directory.
+
+The app reads the profile:
+
+- when it starts and when a directory is chosen or forgotten;
+- each time **Material > Alloy...** opens;
+- each time the panel "Gating inputs" is opened from the **Analysis** or the **View** menu; the
+  entry of the **Analysis** menu also reads it when the panel is open already;
+- after an estimate or a run of the [solidification simulation](user/solidification.md) that used the
+  same directory, when the simulation failed or the profile is not the one that the app had. The simulation
+  itself reads the profile at every estimate and run.
+
+So a profile changed, moved, deleted or brought back while the app runs shows up in the status bar
+and in the offered values then, and not before. A slow network share delays the window for that time,
+so the app does not read the profile whenever its window becomes active. A profile chosen only for
+the simulation window changes nothing here.
+
 **Material > Alloy...** lists the profile's alloys (see [Alloy](#alloy)), and the panel "Gating
 inputs" offers its values (see
 [Values of the foundry profile](user/gating.md#values-of-the-foundry-profile)). The analyses and the report do not use the profile yet.
@@ -366,12 +379,21 @@ that the project file does not hold them:
   that saving keeps the analyses too. **Save as...** opens the dialog of [Save as](#save-as); after
   the save, the app goes on with what you wanted to do. If you cancel that dialog or the save fails,
   nothing is closed, opened or dropped. Discard drops the analyses.
-- **The file is gone.** The app finds this when you analyze, export, or estimate or start a
-  solidification simulation. The question is the same as after "Cannot show analysis", and Save
-  writes the file again.
+- **The file cannot be read as a project,** because it is damaged, was written by a newer version of
+  mrFOUNDRY, or a folder now has its name. The app finds this when you analyze, save, export a report
+  or a STEP file, or open the same project again. The question is "The project file \<name> can no
+  longer be read as a project, so perhaps only this window still holds the analyses it lists. Save the
+  project under another name to keep them?" If you also changed a setting, it is "The project \<name>
+  has unsaved changes, and its file can no longer be read as a project. Save the project under another
+  name to keep the changes?" **Save as...** and Discard work as above. A file that the app only cannot
+  reach (no permission, or the network does not answer) says nothing about its content, so it does not
+  lead to this question. Neither does a damaged file that only the window of the simulation reports.
+- **The file is gone.** The app finds this when you analyze, export, open the same project again, or
+  estimate or start a solidification simulation. The question is the same as after
+  "Cannot show analysis", and Save writes the file again.
 - **The file lacks a listed analysis,** for example because another program put an older state back.
-  The app finds this when you export a report or estimate a solidification simulation, and the question
-  is again the same.
+  The app finds this when you export a report or a STEP file or estimate a solidification simulation,
+  and the question is again the same.
 
 The app does not ask after a save that worked, or once it has read the file and found all analyses in
 it.
@@ -1140,12 +1162,12 @@ the dialog "Unsaved changes":
 The buttons are "Save and export" (the default; the report shows the edits and all analyses listed
 in the window), "Export saved version" (the report shows the file as it is, without the edits and
 without the analyses that the file lacks) and Cancel. The file dialog comes after this question;
-cancelling either one saves nothing. If the app has found that the file holds another casting model,
-the buttons are only **Save as...** and Cancel, because **File > Save** and the export would be
-refused (see [Analysis](#analysis)); after that save the export goes on with the new file. With
-"Save and export" the project is saved only after you have chosen the report file, and the report is
-written once the save has succeeded; if the save fails, its error dialog shows and nothing is
-exported.
+cancelling either one saves nothing. If the app has found that the file holds another casting model
+or cannot be read as a project, the buttons are only **Save as...** and Cancel, because
+**File > Save** and the export would be refused (see [Analysis](#analysis)); after that save the
+export goes on with the new file. With "Save and export" the project is saved only after you have
+chosen the report file, and the report is written once the save has succeeded; if the save fails,
+its error dialog shows and nothing is exported.
 
 The report is rendered from the project file as it is on disk when the export runs, not from the
 copy the window holds. Analyses that another program added to the same casting model since the
@@ -1304,10 +1326,11 @@ is cancelled, the window stays open), Discard closes without saving, Cancel keep
 When the project file may lack earlier analyses that the window lists (see [Analysis](#analysis)),
 the same dialog comes without unsaved changes too and asks "The project file \<name> may no longer
 hold all earlier analyses listed in this window. Save the project to keep them?": Save keeps them,
-Discard drops the ones that the file lacks. If the file holds another casting model, the dialog says
-so and offers **Save as...** instead of Save. Unsaved inputs of the Gating inputs panel, which are
-saved to a file of their own, are asked about in the same way, after the project if both have
-unsaved changes. If one of these inputs is missing or wrong, only Discard and Cancel are offered.
+Discard drops the ones that the file lacks. If the file holds another casting model or cannot be
+read as a project, the dialog says so and offers **Save as...** instead of Save. Unsaved inputs of
+the Gating inputs panel, which are saved to a file of their own, are asked about in the same way,
+after the project if both have unsaved changes. If one of these inputs is missing or wrong, only
+Discard and Cancel are offered.
 The last questions are about the sheet of a
 [solidification simulation](#solidification-simulation) whose results file was not written, and
 about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).

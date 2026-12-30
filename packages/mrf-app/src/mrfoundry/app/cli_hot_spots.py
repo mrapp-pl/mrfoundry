@@ -238,7 +238,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
-    from mrfoundry.analysis.stored_analysis import with_casting_named
+    from mrfoundry.analysis.stored_analysis import (
+        with_casting_named,
+        with_closed_gaps_of_today,
+    )
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
         PADDING_NOTE,
@@ -352,6 +355,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     if other_size is not None:
         stored = without_past_import_warnings(stored, imported.warnings)
+    stored = with_closed_gaps_of_today(
+        stored, record, (w for zone in result.zones for w in zone.warnings)
+    )
     turned = surface_turned_since_stored(record, imported)
     old_analysis = old_distance_analysis_warnings(record)
     # The distances of such a field can be measured to another surface.
@@ -914,6 +920,9 @@ def _zone_line(row: ZoneRow) -> str:
     thick_part = (
         f"M thick part = {row.thick_part_modulus_mm} mm, " if row.thick_part_modulus_mm else ""
     )
+    with_gaps = (
+        f"M with the gaps = {row.modulus_with_gaps_mm} mm, " if row.modulus_with_gaps_mm else ""
+    )
     undecided = (
         f"V undecided = {row.undecided_percent} % (could be in: {row.undecided_with}), "
         if row.undecided_percent
@@ -922,7 +931,7 @@ def _zone_line(row: ZoneRow) -> str:
     return (
         f"zone {row.zone}: position ({position}) mm, r = {row.inscribed_radius_mm} mm, "
         f"prominence {_with_unit(row.prominence_mm, 'mm')}, V = {row.volume_cm3} cm3, "
-        f"M = {_with_unit(row.modulus_mm, 'mm')}, {thick_part}{undecided}"
+        f"M = {_with_unit(row.modulus_mm, 'mm')}, {with_gaps}{thick_part}{undecided}"
         f"A cooling = {row.cooling_area_cm2} cm2, "
         f"A contact = {row.contact_area_cm2} cm2, k = {row.shape_factor}, "
         f"warnings: {row.warning_count}"
