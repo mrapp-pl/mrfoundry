@@ -70,6 +70,7 @@ ENGLISH: Final = Wording(
         "casting_volume": "volume of the casting for the gating calculation",
         "head": "metal head",
         "hidden_section_thickness": "thickness of the hidden section",
+        "narrow_place_thickness": "thickness of the narrow place",
         "hot_spot_voxels_across": "voxels across the hot spot",
         "ingate_velocity": "mean velocity in the ingates",
         "loss_coefficient": "loss coefficient",

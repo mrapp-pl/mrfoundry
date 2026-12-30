@@ -45,6 +45,7 @@ from mrfoundry.mesh.fill_check import (
     thin_section_warnings,
 )
 from mrfoundry.mesh.generate import DEFAULT_ALIGNMENT, WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
@@ -115,7 +116,7 @@ def _back_wall_warning_only(generated: GeneratedVoxelGrid) -> None:
     ``test_a_section_without_a_ridge_is_warned_about``).
     """
     (warning,) = generated.warnings
-    assert warning.quantity == HIDDEN_SECTION_QUANTITY
+    assert warning.quantity == NARROW_PLACE_QUANTITY
     assert warning.value == pytest.approx(BACK_WALL_M, rel=1e-6)
     assert generated.thinnest_wall_m is not None
     assert generated.thinnest_wall_m == pytest.approx(2.0 * SLOT_INSCRIBED_RADIUS_M, abs=0.002)
@@ -189,9 +190,9 @@ def test_an_explicit_spacing_too_coarse_for_a_web_warns() -> None:
     quantities = [w.quantity for w in generated.warnings]
     assert VOXELS_ACROSS_WALL_QUANTITY not in quantities
     # The web is thinner than the flange the estimate gives, and has too few voxels.
-    assert quantities == [HIDDEN_SECTION_QUANTITY, THIN_SECTION_QUANTITY]
-    hidden, warning = generated.warnings
-    assert hidden.value == pytest.approx(0.008, rel=1e-6)
+    assert quantities == [NARROW_PLACE_QUANTITY, THIN_SECTION_QUANTITY]
+    narrow, warning = generated.warnings
+    assert narrow.value == pytest.approx(0.008, rel=1e-6)
     assert warning.value is not None
     assert warning.value > UNRESOLVED_SURFACE_TOLERANCE
     assert FINER_INPUT_ADVICE in warning.message
@@ -320,7 +321,7 @@ def test_a_section_without_a_ridge_is_warned_about() -> None:
     assert generated.thinnest_wall_m > thickness_m + 2.0 * generated.grid.max_spacing_m
     assert thickness_m / generated.grid.max_spacing_m >= MIN_VOXELS_ACROSS_WALL
     (warning,) = generated.warnings
-    assert warning.quantity == HIDDEN_SECTION_QUANTITY
+    assert warning.quantity == NARROW_PLACE_QUANTITY
     assert warning.value == pytest.approx(thickness_m, rel=1e-6)
     assert warning.valid_range is not None
     assert warning.valid_range.min == generated.thinnest_wall_m

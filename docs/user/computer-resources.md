@@ -129,7 +129,8 @@ estimate of the time and memory and asks whether to continue. The estimate comes
 on other computers, not from the memory of yours
 ([Hot spots and feeding zones](hot-spots-and-feeding-zones.md#in-the-desktop-app)). The convergence
 check builds a second grid at half the spacing, about eight times as many cells, so it can reach the
-cell limit when the analysis did not. It then fails with a message that says so.
+cell limit when the analysis did not. The app then says so at once, without the question, and does not
+start the check.
 
 **To keep the memory use low:**
 

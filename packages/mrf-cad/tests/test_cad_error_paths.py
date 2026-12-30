@@ -115,9 +115,11 @@ def test_tessellate_reports_a_face_without_triangulation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        tessellation_module, "BRep_Tool", SimpleNamespace(Triangulation_s=lambda *_: None)
+        tessellation_module,
+        "BRep_Tool",
+        SimpleNamespace(Triangulation_s=lambda *_: None, IsClosed_s=lambda *_: False),
     )
-    with pytest.raises(TessellationError, match="face 0 has no triangulation"):
+    with pytest.raises(TessellationError, match="no triangles for 6 of the 6 faces"):
         tessellate(_box(), 1e-3, 0.5)
 
 

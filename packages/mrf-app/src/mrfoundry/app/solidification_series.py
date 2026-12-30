@@ -3,7 +3,8 @@
 :func:`temperature_series` and :func:`solid_fraction_series` give what
 :class:`~mrfoundry.app.time_series_view.TimeSeriesSource` asks for: one frame for each output
 state of a :class:`~mrfoundry.solid.SolidificationResult`, in SI units (K, and a fraction from 0
-to 1). :func:`load_playback` reads a results file and keeps only what a window shows.
+to 1). :func:`load_playback` reads a results file and keeps only what a window shows: these series
+and the curves of the thermocouples (:func:`thermocouple_curves`).
 
 **Only the metal is shown**: the cells of the casting, the risers and the gating system. The player
 draws the outside of the cells it gets. With the mold among them that is the outside of the sand
@@ -36,10 +37,12 @@ __all__ = [
     "TEMPERATURE",
     "FieldSeries",
     "SolidificationPlayback",
+    "ThermocoupleCurve",
     "load_playback",
     "playback_of",
     "solid_fraction_series",
     "temperature_series",
+    "thermocouple_curves",
 ]
 
 TEMPERATURE: Final = "temperature"
@@ -81,12 +84,31 @@ class FieldSeries:
 
 
 @dataclass(frozen=True, eq=False)
+class ThermocoupleCurve:
+    """The recorded temperatures of one thermocouple.
+
+    Attributes:
+        name: name of the thermocouple.
+        interpolated: ``False`` where the value is that of the voxel, or on a face the mean of the
+            voxels there, and not interpolated to the point (:mod:`mrfoundry.solid.probes`).
+        times_s: time zero and the end of every step, read-only; all curves share one array.
+        temperature_k: the temperatures at these times, read-only.
+    """
+
+    name: str
+    interpolated: bool
+    times_s: NDArray[np.float64] = field(repr=False)
+    temperature_k: NDArray[np.float64] = field(repr=False)
+
+
+@dataclass(frozen=True, eq=False)
 class SolidificationPlayback:
     """What a window shows of a results file, without the result itself.
 
     Attributes:
         temperature: the temperature of the metal, in K.
         solid_fraction: its solid fraction; ``None`` for an alloy that has none.
+        thermocouples: the curves of the thermocouples, in the order of the file.
         end_time_s: simulated time at the end of the run.
         stopped: whether the user stopped the run before its end time.
         unfinished: whether the run ended before all metal was solid, stopped or not. The solver
@@ -99,6 +121,7 @@ class SolidificationPlayback:
 
     temperature: FieldSeries
     solid_fraction: FieldSeries | None
+    thermocouples: tuple[ThermocoupleCurve, ...]
     end_time_s: float
     stopped: bool
     unfinished: bool
@@ -125,11 +148,35 @@ def solid_fraction_series(result: SolidificationResult) -> FieldSeries | None:
     return _series(result, SOLID_FRACTION, "1", grid, box, values)
 
 
+def thermocouple_curves(result: SolidificationResult) -> tuple[ThermocoupleCurve, ...]:
+    """The curves of the thermocouples of ``result``, as copies."""
+    records = result.thermocouples
+    if not records:
+        return ()
+    times_s = _copy(records[0].time_s)  # a results file has one time axis for all curves
+    return tuple(
+        ThermocoupleCurve(
+            name=record.name,
+            interpolated=record.interpolated,
+            times_s=times_s,
+            temperature_k=_copy(record.temperature_k),
+        )
+        for record in records
+    )
+
+
+def _copy(values: NDArray[np.float64]) -> NDArray[np.float64]:
+    copy = np.array(values, dtype=np.float64)
+    copy.flags.writeable = False
+    return copy
+
+
 def playback_of(result: SolidificationResult) -> SolidificationPlayback:
     """What a window shows of ``result``; it holds no array of the result."""
     return SolidificationPlayback(
         temperature=temperature_series(result),
         solid_fraction=solid_fraction_series(result),
+        thermocouples=thermocouple_curves(result),
         end_time_s=result.end_time_s,
         stopped=result.stopped_by_caller,
         unfinished=any(warning.quantity == UNFINISHED_QUANTITY for warning in result.warnings),
