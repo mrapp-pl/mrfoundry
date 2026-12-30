@@ -257,9 +257,12 @@ shape-factor values `r/k` are only a comparison, not the modulus. The `modulus v
 how the volume was taken
 ([How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)):
 
-- `exact, from the part of every voxel that is metal`. Walls thinner than a voxel can still be
+- `exact, from the part of every voxel that is metal`. Where bodies overlap, this is also said of a
+  volume with an estimated error of at most 0.1 %. Walls thinner than a voxel can still be
   missing from the cooling area. A `modulus interval:` line then gives the two ends between which
   the modulus lies, and how much of the surface is missing.
+- `from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)`.
+  A warning gives the accuracy.
 - `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
   line then gives the difference from the volume of the model, an error that the modulus carries. A
   warning says what to do.
@@ -992,8 +995,9 @@ undecided metal has `V undecided = ... % (could be in: ...)`: the
 share of its volume that could as well belong to those zones
 ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
 give the same for the zones at h/2 when one warning stands for more than four of them. The
-`volumes:` line says whether the volumes are exact or counted in whole voxels, as the `modulus
-volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the neck radius.
+`volumes:` line says whether the volumes are exact, estimated in part or counted in whole voxels,
+as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the
+neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,

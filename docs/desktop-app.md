@@ -922,9 +922,10 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the
-  modulus lies and the share of the surface that is missing. For the other models, mostly those
-  drawn as several bodies, V is "counted in whole voxels", and a warning gives the reason and what
-  to do.
+  modulus lies and the share of the surface that is missing. For a model drawn as several
+  bodies that overlap, V can be "from the part of every voxel that is metal, estimated where bodies
+  overlap (see the warnings)"; a warning then gives the accuracy. For the other models V is "counted
+  in whole voxels", and a warning gives the reason and what to do.
 - **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
   volume of the model, in percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
@@ -966,8 +967,8 @@ columns "Step", "State" and "Reason", read only. What each state means is descri
 Appears at the bottom after Analysis > Find hot spots. It shows a note that the method is
 geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
 the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence of a hot spot:
-\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact or counted in
-whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
+\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact, estimated
+where bodies of the model overlap, or counted in whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r and how much larger the true radius can be because of the grid,
@@ -1081,9 +1082,10 @@ status bar and in the project list.
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; part of the cooling area lies in gaps narrower than a
   voxel between bodies that the voxel grid joins, so the modulus is too small if the bodies touch there
-  (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the
-  modulus is counted in whole
-  voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
+  (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the modulus
+  is counted in whole voxels, for example because voids overlap; bodies of the model overlap, so the
+  volume is estimated in part (the warning says how accurate it is); the surface is so large for the
+  voxel spacing that
   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
