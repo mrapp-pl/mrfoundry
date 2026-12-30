@@ -469,6 +469,40 @@ GridShape grid_shape(nb::handle value, const char* name) {
     return {array.shape(0), array.shape(1), array.shape(2)};
 }
 
+// --- the distance query on a grid ---------------------------------------------------------
+
+nb::tuple nearest_in_grid(const TriangleBvh& bvh, nb::handle mask, nb::handle x_m, nb::handle y_m,
+                          nb::handle z_m, double least_m, std::int64_t threads) {
+    const std::array<InputArray, 3> centers{array_argument(x_m, "x_m"), array_argument(y_m, "y_m"),
+                                            array_argument(z_m, "z_m")};
+    mrfoundry::native::GridView grid;
+    constexpr std::array<const char*, 3> kNames{"x_m", "y_m", "z_m"};
+    const std::array<nb::handle, 3> given{x_m, y_m, z_m};
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        grid.shape[axis] = centers[axis].size();
+        grid.center[axis] = static_cast<const double*>(
+            plain_array<double>(given[axis], kNames[axis], "float64", {grid.shape[axis]}).data());
+    }
+    const std::size_t cells = grid.shape[0] * grid.shape[1] * grid.shape[2];
+    grid.mask = static_cast<const bool*>(
+        plain_array<bool>(mask, "mask", "bool", {grid.shape.begin(), grid.shape.end()}).data());
+    if (!(least_m >= 0.0 && least_m <= std::numeric_limits<float>::max())) {
+        throw std::invalid_argument("least_m must be a float32 number of at least 0");
+    }
+    std::unique_ptr<float[]> distance(new float[cells]);
+    std::unique_ptr<std::int32_t[]> triangle(new std::int32_t[cells]);
+    {
+        const nb::gil_scoped_release release;
+        std::fill_n(triangle.get(), cells, std::int32_t{-1});
+        std::fill_n(distance.get(), cells, 0.0F);
+        bvh.nearest_in_grid(grid, threads, static_cast<float>(least_m), distance.get(),
+                            triangle.get());
+    }
+    return nb::make_tuple(to_numpy(std::move(distance), cells),
+                          to_numpy(std::move(triangle), cells));
+}
+
+
 ResultArray<std::uint8_t> steepest_ascent(nb::handle values_m, nb::handle mask, nb::handle bodies,
                                           nb::handle distances_m, std::int64_t threads) {
     const std::size_t workers = mrfoundry::native::checked_threads(threads);
@@ -542,7 +576,11 @@ NB_MODULE(_native, m) {
                      "Number of triangles, the degenerate ones included.")
         .def("nearest", &nearest, nb::arg("points_m"), nb::kw_only(), nb::arg("threads") = 1,
              "Return (distance_m, triangle) for every point: float64 distances and int32 rows of "
-             "the face array.");
+             "the face array.")
+        .def("nearest_in_grid", &nearest_in_grid, nb::arg("mask"), nb::arg("x_m"), nb::arg("y_m"),
+             nb::arg("z_m"), nb::kw_only(), nb::arg("least_m") = 0.0, nb::arg("threads") = 1,
+             "Return (distance_m, triangle) for every cell of a grid: float32 distances and int32 "
+             "rows of the face array.");
     nb::class_<ConductionStep>(m, "ConductionStep",
                                "One explicit step of heat conduction on a grid of cells.")
         .def("__init__", &init_conduction_step, nb::arg("material_ids"), nb::arg("spacing_m"),

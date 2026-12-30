@@ -69,6 +69,16 @@ threads=1)` gives the highest pass between every two basins that touch. Use them
   list of 16 bytes per entry, which is shortened to one entry per pair of basins when it has 65,536
   entries, or twice as many as after the last time.
 
+## The distance query on a grid
+
+`bvh.nearest_in_grid(mask, x_m, y_m, z_m, least_m=0.0, threads=1)` gives the answers of `nearest`
+for the voxel centers of a grid, as float32 distances and rows of `faces` for every cell.
+
+- **The same bits as `nearest`**, for every number of threads. Tiles of 8 x 8 x 8 voxels share the
+  search for the triangles near them; what a tile leaves out is proven to be farther away, or the
+  voxel goes through the whole tree.
+- **Memory:** 8 bytes per cell for the result, and little else.
+
 ## The conduction step
 
 `ConductionStep` holds the cells, the material curves, the contact resistances and the outer faces

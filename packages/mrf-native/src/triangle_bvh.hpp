@@ -76,6 +76,15 @@ struct Node {
     std::int32_t count;
 };
 
+// The cells of a grid: C order, z fastest.
+struct GridView {
+    const bool* mask = nullptr;
+    std::array<std::size_t, 3> shape{};
+    std::array<const double*, 3> center{};  // the coordinates of the centers on each axis
+};
+
+struct Search;  // the best triangle so far of one query point
+
 // Immutable after construction, so any number of threads can query one tree at the same time.
 class TriangleBvh {
 public:
@@ -94,7 +103,22 @@ public:
     void nearest(const PointView& points, std::int64_t threads, double* distance,
                  std::int32_t* triangle) const;
 
+    // The same answer for the voxel centers of a grid: the point of the cell (i, j, k) is
+    // (x[i], y[j], z[k]). Writes the cells with `mask` only. The distance is rounded to float32
+    // once, and is at least `least_m`.
+    void nearest_in_grid(const GridView& grid, std::int64_t threads, float least_m,
+                         float* distance, std::int32_t* triangle) const;
+
 private:
+    struct Tile;
+
+    // Goes through the tree from the root for the best triangle of `search`.
+    void search_tree(Search& search) const noexcept;
+    void collect(const Vec3& center, double reach, Tile& tile) const;
+    void nearest_in_tile(const GridView& grid, const std::array<std::size_t, 3>& begin,
+                         const std::array<std::size_t, 3>& end, float least_m, Tile& tile,
+                         float* distance, std::int32_t* triangle) const;
+
     void nearest_block(const PointView& points, std::size_t begin, std::size_t end,
                        double* distance, std::int32_t* triangle) const noexcept;
 

@@ -19,7 +19,6 @@ from numpy.typing import NDArray
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.mesh import Alignment, GeneratedVoxelGrid, VoxelGrid, generate_voxel_grid
-from mrfoundry.mesh import surface_distance as module
 from mrfoundry.mesh.surface_distance import (
     MIN_INSIDE_DISTANCE_M,
     NO_TRIANGLE,
@@ -27,6 +26,7 @@ from mrfoundry.mesh.surface_distance import (
     nearest_triangle,
     surface_distance,
 )
+from mrfoundry.native import TriangleBvh
 
 type Point = tuple[float, float, float]
 type Box = tuple[Point, Point]
@@ -134,15 +134,17 @@ def test_the_arrays_have_the_documented_types_and_are_read_only() -> None:
     assert not result.triangle.flags.writeable
 
 
-def test_threads_and_block_size_do_not_change_the_result(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_threads_and_the_way_of_asking_do_not_change_the_result() -> None:
     mesh = t0.sphere(0.02, subdivisions=3).mesh
-    _, one = _distance(mesh, 0.0017)
+    generated, one = _distance(mesh, 0.0017)
     _, many = _distance(mesh, 0.0017, parallel=5000)  # more than the query takes
-    monkeypatch.setattr(module, "_QUERY_POINTS", 97)
-    _, blocks = _distance(mesh, 0.0017, parallel=2)
-    for other in (many, blocks):
-        np.testing.assert_array_equal(one.distance_m, other.distance_m)
-        np.testing.assert_array_equal(one.triangle, other.triangle)
+    np.testing.assert_array_equal(one.distance_m, many.distance_m)
+    np.testing.assert_array_equal(one.triangle, many.triangle)
+    grid = generated.grid
+    centers_m = np.stack(np.meshgrid(*map(grid.centers_m, range(3)), indexing="ij"), axis=-1)
+    away_m, nearest = TriangleBvh(mesh.vertices_m, mesh.faces).nearest(centers_m[grid.mask])
+    np.testing.assert_array_equal(one.distance_m[grid.mask], away_m.astype(np.float32))
+    np.testing.assert_array_equal(one.triangle[grid.mask], nearest)
 
 
 def test_a_center_on_the_surface_is_positive() -> None:

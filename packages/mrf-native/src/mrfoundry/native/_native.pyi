@@ -71,6 +71,40 @@ class TriangleBvh:
                 ``threads`` out of range.
         """
 
+    def nearest_in_grid(
+        self,
+        mask: NDArray[np.bool_],
+        x_m: NDArray[np.float64],
+        y_m: NDArray[np.float64],
+        z_m: NDArray[np.float64],
+        *,
+        least_m: float = 0.0,
+        threads: int = 1,
+    ) -> tuple[NDArray[np.float32], NDArray[np.int32]]:
+        """Return the answers of :meth:`nearest` for the voxels of a grid.
+
+        They are the same to the last bit, but found faster: voxels that are close together share
+        the search for the triangles near them.
+
+        Args:
+            mask: The voxels to work on, shape ``(nx, ny, nz)``.
+            x_m: The coordinates of the voxel centers on the first axis, increasing.
+            y_m: The same on the second axis.
+            z_m: The same on the third axis.
+            least_m: The smallest distance to return.
+            threads: Number of threads to use, 1 to 1024. It does not change the result.
+
+        Returns:
+            ``(distance_m, triangle)``, both of shape ``(nx * ny * nz,)`` in C order: the distances
+            rounded to float32, 0 outside ``mask``, and the rows of ``faces``, -1 outside.
+
+        Raises:
+            TypeError: An argument is not an array, or has another dtype.
+            ValueError: Wrong shape, an array that is not C-contiguous, centers that do not
+                increase, are not finite or are above 2**240 m, or ``least_m`` or ``threads`` out
+                of range.
+        """
+
 class ConductionStep:
     """One explicit step of heat conduction on a grid of cells, on the volumetric enthalpy.
 
