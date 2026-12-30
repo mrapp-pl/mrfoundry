@@ -394,7 +394,7 @@ def test_a_riser_that_was_solid_before_the_casting_is_named(
     inputs, run = full
     early = _with_times(run, 5.0, 3.0, 5.0, 7.0, None, 4.5)
     out = render_solidification_section(inputs, early)
-    result = out[out.index("<h3>Result</h3>") : out.index("<h3>Metal bodies</h3>")]
+    result = out[out.index("<h3>Result</h3>") : out.index("<h3>Warnings (")]
     lines = [
         comparison.describe_early()
         for comparison in compare_risers_with_casting(early.bodies, run.result.end_time_s)
@@ -509,6 +509,60 @@ def test_every_warning_of_the_run_is_shown(
     assert f"<h3>Warnings ({len(run.warnings) + 1})</h3>" in out
     for warning in (more, *run.warnings):
         assert html.escape(warning.message, quote=True) in out
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+def test_the_result_comes_before_the_warnings_of_many_bodies(
+    full: tuple[SolidificationInputs, SolidificationRun], for_print: bool
+) -> None:
+    """The warnings of many bodies fill pages; what stands before them has a fixed length."""
+    inputs, run = full
+    many = tuple(
+        AnalysisWarning(
+            code="out_of_range",
+            message=f"body 'riser {number}': fictitious thin sections",
+            quantity="thin_section_fraction",
+            value=number / 100.0,
+        )
+        for number in range(1, 27)
+    )
+    page = _page(
+        inputs, dataclasses.replace(_with_times(run, 5.0, 3.0), warnings=many), for_print=for_print
+    )
+    marks = [
+        "have not been compared with measured castings",
+        "<h3>Result</h3>",
+        "<strong>This run has 26 warnings.</strong> Read the result with them: they are in full "
+        'after the result, under "Warnings (26)".',
+        "All metal solid at the end of the run",
+        "Stopped before its end time by the user",
+        "Last metal solid after",
+        EARLY,
+        html.escape(RISER_COMPARISON_LIMITS),
+        "<h3>Warnings (26)</h3>",
+        *(html.escape(warning.message) for warning in many),
+        "<h3>Metal bodies</h3>",
+    ]
+    places = [page.index(mark) for mark in marks]
+    assert places == sorted(places)
+    assert [page.count(mark) for mark in marks] == [1] * len(marks)
+
+
+def test_one_warning_and_none_are_counted_too(
+    full: tuple[SolidificationInputs, SolidificationRun],
+) -> None:
+    inputs, run = full
+    warning = AnalysisWarning(code="out_of_range", message="m")
+    out = render_solidification_section(inputs, dataclasses.replace(run, warnings=(warning,)))
+    assert (
+        "<strong>This run has 1 warning.</strong> Read the result with it: it is in full after "
+        'the result, under "Warnings (1)".'
+    ) in out
+    assert "<h3>Warnings (1)</h3>" in out
+    out = render_solidification_section(inputs, dataclasses.replace(run, warnings=()))
+    assert "This run has" not in out
+    assert out.count("No warnings.") == 1
+    assert out.index("No warnings.") < out.index("All metal solid at the end of the run")
 
 
 # --- inputs -----------------------------------------------------------------------------
@@ -752,6 +806,25 @@ def test_a_cut_casting_is_named_and_the_settings_are_shown(
     remelted = dataclasses.replace(run, result=dataclasses.replace(run.result, remelted_cells=5))
     out = render_solidification_section(inputs, remelted)
     assert _row(out, "Voxels that were solid and melted again") == ["5"]
+
+
+def test_the_output_times_are_running_text_for_print_too() -> None:
+    times_s = (0.25, 1.0 / 3.0, 1.0, 400.0)
+    settings = RunSettings(end_time_s=500.0, output_times_s=times_s, stop_when_solid=True)
+    inputs = _inputs(settings=settings)
+    run = run_solidification(CUBE, inputs, now=NOW)
+    assert 1.0 < run.result.end_time_s < 400.0
+    later = "(those after the end of the run were not reached)"
+    # The exact value only where another number is shown; a unit stays with its number.
+    page = _page(inputs, run, for_print=True)
+    assert _row(page, "Output times")[0] == (
+        f"0.25\xa0s, 0.333333\xa0s (0.3333333333333333\xa0s), 1\xa0s, 400\xa0s {later}"
+    )
+    screen = _page(inputs, run)
+    assert _row(screen, "Output times")[0] == f"0.25 s, 0.333333 s, 1 s, 400 s {later}"
+    assert 'data-si="0.3333333333333333 s"' in screen
+    # A list with positions keeps one value for each line.
+    assert _row(page, "Sand thickness asked for")[0].count(" | ") == 5
 
 
 @pytest.mark.parametrize(
