@@ -25,8 +25,8 @@ back. The switch takes effect at once and is kept for the next start
    the status bar says "Ready. Showing a demo solid." See
    [Starting the app](../desktop-app.md#starting-the-app).
 
-The installer also installs the command-line tool `mrf.exe` in the same folder; it is not on
-`PATH` ([cli.md](../cli.md)).
+The installer also installs the command-line tool `mrf.exe` in the same folder:
+[how to call it](#call-mrf-in-powershell-on-windows).
 
 The window remembers its size, position and maximized state, and where each panel sits (docked
 or floating), when it closes, and opens the same way at the next start. Whether a panel is shown
@@ -209,8 +209,8 @@ mrf export-step project.mrcast -o out.step
 ```
 
 Options (`--schema AP242`, `--solid`, `--force`), the checks and the exit codes:
-[mrf export-step](../cli.md#mrf-export-step). In the Windows installer the program is `mrf.exe`
-in the install folder.
+[mrf export-step](../cli.md#mrf-export-step). In the Windows installation, first
+[make PowerShell find `mrf`](#call-mrf-in-powershell-on-windows).
 
 ## 9. Open the project again
 
@@ -246,3 +246,25 @@ mrf export-step part.mrcast -o part-out.step
 ```
 
 All commands and their output: [cli.md](../cli.md).
+
+### Call mrf in PowerShell on Windows
+
+The installer does not add its folder to `PATH`, so Windows does not find `mrf` by its name. Open
+PowerShell and type one line first. After an installation for you only:
+
+```powershell
+Set-Alias mrf "$env:LOCALAPPDATA\Programs\mrFOUNDRY Cast Design\mrf.exe"
+```
+
+After an installation for all users:
+
+```powershell
+Set-Alias mrf "$env:ProgramFiles\mrFOUNDRY Cast Design\mrf.exe"
+```
+
+These are the folders that the installer suggests. If you chose another one, write its path instead,
+in quotation marks. `mrf --version` then shows whether it works. The line holds until you close the
+window.
+
+Go to the folder of your files with `cd`, and type the commands of this guide there. Where a page shows
+a `$` at the start of a command, leave it out.

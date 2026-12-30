@@ -247,8 +247,8 @@ output stands for lines left out here, and `...` at the end of a line for the re
   Set-Alias mrf "$env:LOCALAPPDATA\Programs\mrFOUNDRY Cast Design\mrf.exe"
   ```
 
-  This is the folder that the installer suggests when it installs for you only. If you chose another one, write its
-  path instead.
+  After an installation for all users or in a folder of your choice, the line
+  [is a different one](getting-started.md#call-mrf-in-powershell-on-windows).
 - The installation contains no materials of its own, and this example needs none besides those of its profile.
   Make an empty folder `empty` beside `profile`, and add `--public-materials empty` to every `mrf set-alloy` and
   `mrf solidify` below.
