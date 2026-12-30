@@ -53,6 +53,9 @@ Look for such junctions yourself, or check them with a
 [solidification simulation](solidification.md). A junction of walls is thicker than the walls, but a coarse
 grid can miss it; a finer voxel spacing finds it more reliably.
 
+A hot spot whose section is only slightly thicker than the bar around it (less than about one voxel edge in
+radius) can be missed without a warning; a finer spacing finds it.
+
 **The modulus of a zone includes its thinner parts.** Thin walls and bars pull it down, so a riser
 sized from it can freeze before the thick part. The program warns about many such zones, not about
 all: see [Warnings](#warnings).

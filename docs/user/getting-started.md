@@ -141,6 +141,8 @@ The numbers a first session needs:
   warning names a narrow place that is thinner) or "(given)" when you entered it. "not found" or
   "not determined (part of the solid is not resolved)" means that the voxel grid gives no reliable
   figure.
+  The estimate is the diameter of the largest ball that fits into the thinnest section, so a rib with
+  draft reads thicker than its tip.
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning. Often there are many more: the
   hot spots need a finer grid than the wall, so the program refines a small grid to about 1 million
