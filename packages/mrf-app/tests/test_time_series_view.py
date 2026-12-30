@@ -10,6 +10,7 @@ and NaN outside, except where a test says otherwise.
 from __future__ import annotations
 
 import itertools
+import os
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -17,6 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pytest
+import pyvista as pv
 
 from mrfoundry.mesh import VoxelGrid
 
@@ -1205,7 +1207,114 @@ def test_the_player_outlives_a_deleted_3d_view(qapp: QApplication) -> None:
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+# -- color bar over the casting ------------------------------------------------------
+
+
+class _OffScreenPlotter(pv.Plotter):
+    """A plotter that renders without a window, with the Qt calls TimeSeriesView makes."""
+
+    def isVisible(self) -> bool:
+        return True
+
+    def width(self) -> int:
+        return int(self.window_size[0])
+
+    def height(self) -> int:
+        return int(self.window_size[1])
+
+    def devicePixelRatioF(self) -> float:
+        return 1.0
+
+    def installEventFilter(self, _watcher: object) -> None:
+        pass
+
+    def removeEventFilter(self, _watcher: object) -> None:
+        pass
+
+
+def _pixels(plotter: pv.Plotter) -> np.ndarray:
+    plotter.render()
+    return np.asarray(plotter.screenshot(None, return_img=True), dtype=float)[:, :, :3]
+
+
+def _contrast_to_black(pixels: np.ndarray) -> np.ndarray:
+    """The WCAG contrast ratio of each sRGB pixel to black."""
+    srgb = pixels / 255.0
+    linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+    return np.asarray((linear @ (0.2126, 0.7152, 0.0722) + 0.05) / 0.05)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" and "CI" in os.environ,
+    reason="the Windows CI runners cannot create a VTK OpenGL context",
+)
+@pytest.mark.parametrize("size_px", [(880, 340), (440, 140)])
+@pytest.mark.parametrize("quantity", ["Temperature", "Solid fraction", "Udział fazy stałej"])
+def test_the_color_bar_can_be_read_over_a_dark_casting(
+    qapp: QApplication, size_px: tuple[int, int], quantity: str
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    plotter = _OffScreenPlotter(off_screen=True, window_size=list(size_px))
+    try:
+        # The first frame has the darkest color everywhere.
+        view = TimeSeriesView(_temperatures(quantity), cast("QtInteractor", plotter))
+        plotter.renderer.view_isometric()
+        plotter.renderer.GetActiveCamera().Zoom(20.0)
+        shown = _pixels(plotter)
+        assert _contrast_to_black(shown[:20]).max() < 3.0, "the casting must fill the view"
+
+        (bar,) = plotter.scalar_bars.values()
+        labels = view._legend_label_actors
+        assert labels
+        texts = [bar.GetTitleTextProperty(), *(label.GetTextProperty() for label in labels)]
+        for text in texts:
+            assert text.GetColor() == (0.0, 0.0, 0.0)
+            # The place of a text is where the picture changes without it.
+            opacities = text.GetOpacity(), text.GetBackgroundOpacity()
+            text.SetOpacity(0.0)
+            text.SetBackgroundOpacity(0.0)
+            rows, columns = np.nonzero(np.abs(shown - _pixels(plotter)).sum(axis=2))
+            text.SetOpacity(opacities[0])
+            text.SetBackgroundOpacity(opacities[1])
+            assert rows.size > 0, "the text is not drawn"
+            box = shown[rows.min() : rows.max() + 1, columns.min() : columns.max() + 1]
+            # The letters cover less than half of the box, so the median is what is behind them.
+            # 4.5 to 1 is the least contrast of WCAG 2.2, success criterion 1.4.3.
+            assert np.median(_contrast_to_black(box)) >= 4.5
+        view.clear()
+    finally:
+        plotter.close()
+
+
 # -- translation ---------------------------------------------------------------------
+
+
+def test_the_speed_box_fits_the_texts_of_a_new_language(qapp: QApplication) -> None:
+    from PySide6.QtCore import QTranslator
+    from PySide6.QtWidgets import QComboBox
+
+    from mrfoundry.app.languages import ensure_translation_binary
+
+    translator = QTranslator()
+    assert translator.load(str(ensure_translation_binary("pl")))
+    qapp.installTranslator(translator)
+    try:
+        view, _ = _view(_series(3))
+        view.resize(440, 200)  # the least width in the window of the results
+        view.show()
+        qapp.processEvents()
+        assert view.speed_combo.itemText(0) == "1 kl./s"
+    finally:
+        qapp.removeTranslator(translator)
+    view.retranslate_ui()
+    qapp.processEvents()
+    fresh = QComboBox()
+    for item in range(view.speed_combo.count()):
+        fresh.addItem(view.speed_combo.itemText(item))
+    assert fresh.itemText(0) == "1 frames/s"
+    assert view.speed_combo.width() >= fresh.sizeHint().width()
+    view.close()
 
 
 def test_the_texts_follow_a_switch_to_polish(qapp: QApplication) -> None:
