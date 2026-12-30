@@ -49,7 +49,40 @@ The volume of the metal was off by up to 7.8 % at 5 mm and 1.7 % at 2.5 mm. With
 up to rounding in all 18 runs. These castings are single bodies; for overlapping ones see [Limits](#limits).
 
 **What is left in the housing** has another cause: in the oblique poses the metal was right before, and the time hardly
-changes.
+changes. See [What is left](#what-is-left).
+
+## Against a run on a fine grid
+
+Independent runs by another agent, h = 500 and 60 mm of sand. Error of the last solidification time against the casting
+as drawn on voxels of 1 mm with contents (bracket 250.2 s, housing 206.7 s) or without them (wheel 302.9 s, good to
+about 1 %). Root mean square over the poses, and in brackets the highest minus the lowest error in points:
+
+| Casting | Voxel | Poses | Before both changes | Contact area | Contact area and contents |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bracket | 2.5 mm | 6 | 3.7 % (5.9) | 2.7 % (8.4) | **1.0 % (2.5)** |
+| Bracket | 1.67 mm | 6 | 3.0 % (7.6) | 2.8 % (4.6) | **1.0 % (0.7)** |
+| Housing | 2.5 mm | 6 | 3.2 % (1.0) | 2.0 % (5.0) | **1.7 % (2.8)** |
+| Housing | 1.67 mm | 4 | 3.0 % (6.2) | 2.5 % (1.6) | **1.4 % (1.4)** |
+| Wheel with riser | 2.5 mm | 5 | 4.9 % (6.1) | 3.9 % (8.8) | **2.4 % (4.8)** |
+
+- **The bracket gains most, the housing least.** Against its fine run without contents (206.0 s) the housing at 2.5 mm
+  has 2.0 % with and without the contents, so there the gain is within the doubt about the reference.
+- The small spread of the housing at 2.5 mm before both changes is chance: all six times were about 3 % too short. At
+  1.67 mm it was 6.2 points.
+- **Voxels of 5 mm stay too coarse:** 5.1 % for the bracket and 4.7 % for the housing with both changes, and up to 9 %
+  in one pose.
+
+## What is left
+
+With both changes nearly all times are too long, by up to 3 % for the housing and 5 % for the wheel at 2.5 mm, most in
+oblique poses. The study in issue #3131 finds two causes:
+
+- **The ordinary error of the grid,** which a plate along the grid has too: +2.0 % at 2.5 mm for a plate of 20 mm, and
+  +1.9 % when it is turned. It falls with about the square of the voxel.
+- **A small added resistance of the staircase** at the contact, up to about 0.06 voxels of sand. It falls only in
+  proportion to the voxel, so it is the larger part at 1.25 mm: +1.0 % turned against +0.5 % along the grid.
+
+Up to 1 point in the housing and 2 in the wheel is not explained.
 
 ## What it costs
 
