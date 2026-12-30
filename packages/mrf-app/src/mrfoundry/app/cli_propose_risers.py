@@ -270,12 +270,16 @@ def _moduli_text(neck: NeckModuli) -> str:
 
 
 def _unfed_lines(proposals: RiserProposals) -> list[str]:
+    from mrfoundry.workflow import TOO_COARSE_GRID_REASON
+
     if not proposals.unfed_zones:
         return ["zones without feed: none"]
     lines = [f"zones without feed: {_labels(proposals.unfed_zones)} (no riser is sized for them)"]
     for zone in proposals.unfed_zones:
         if zone in proposals.blocked_by:
             lines.append(f"  zone {zone} is not fed: {_blocked_text(proposals.blocked_by[zone])}")
+        elif zone in proposals.zones_on_too_coarse_a_grid:
+            lines.append(f"  zone {zone} is not fed: {TOO_COARSE_GRID_REASON}")
         elif (route := proposals.routes.route(zone)) is not None and route.gaps:
             lines.append(f"  zone {zone} is not fed: a gap between bodies on its route")
     return lines

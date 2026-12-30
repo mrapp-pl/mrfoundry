@@ -17,15 +17,18 @@ from typing import Any
 import pytest
 
 from mrfoundry import workflow
+from mrfoundry.analysis.modulus import MODULUS_FOR_RISER_UNKNOWN_QUANTITY
 from mrfoundry.app import cli
 from mrfoundry.app.cli_propose_risers import _blocked_text, _size_lines
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.core.units import format_significant
+from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.project import AnalysisWarning, load_project, save_project
 from mrfoundry.workflow import (
     FEEDING_DISTANCE_NOTE,
+    TOO_COARSE_GRID_REASON,
     NeckModuli,
     NoRiserSize,
     RiserInputs,
@@ -370,6 +373,32 @@ def test_a_gap_on_the_route_is_named(tmp_path: Path, capsys: pytest.CaptureFixtu
     capsys.readouterr()
     assert _main(_argv(path, VALUES, SOURCES, {"--riser-zone": "1"})) == cli.EXIT_OK
     assert "  zone 2 is not fed: a gap between bodies on its route\n" in capsys.readouterr().out
+
+
+def test_a_grid_without_a_modulus_for_the_riser_is_named(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    analyze = workflow.analyze_hot_spots
+
+    def with_lost_walls(*args: Any, **kwargs: Any) -> Any:
+        analysis = analyze(*args, **kwargs)
+        lost = AnalysisWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+            value=0.4,
+            message="lost",
+        )
+        first = dataclasses.replace(analysis.zones[0], warnings=(lost,))
+        return dataclasses.replace(analysis, zones=(first, *analysis.zones[1:]))
+
+    monkeypatch.setattr(workflow, "analyze_hot_spots", with_lost_walls)
+    assert _main(_argv(dumbbell, VALUES, SOURCES)) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "zones without feed: 1 (no riser is sized for them)\n" in out
+    assert f"  zone 1 is not fed: {TOO_COARSE_GRID_REASON}\n" in out
+
+    assert _main(_argv(dumbbell, VALUES, SOURCES, {"--riser-zone": "1"})) == cli.EXIT_ERROR
+    assert TOO_COARSE_GRID_REASON in capsys.readouterr().err
 
 
 def test_a_neck_with_an_unknown_error_is_not_shown_as_0() -> None:

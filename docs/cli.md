@@ -1376,17 +1376,21 @@ options:
 - **Which zones get a riser.** The zone with the largest modulus gets the first one. Then the thickest zone
   that no riser feeds gets one, until every zone is fed. `--riser-zone` gives the zones instead; the
   command then lists what they do not feed after `zones without feed:`. A zone without a modulus is
-  listed there too.
+  listed there too, and so is a zone on a grid too coarse to give a modulus for its riser. The command then
+  asks for a new analysis with a finer voxel spacing, or without one.
 - **Size.** `zone modulus:` is the largest modulus of the zones that the riser feeds, counting the zone
   under the riser with the riser on it. When a zone warns
-  about its thick part, it is the modulus of the thick part. `fed volume:` is the sum of the volumes of
+  about its thick part, it is the modulus of the thick part. When a zone warns about walls that the voxel
+  grid does not resolve, it is the modulus for a riser that this warning names. On such a coarse grid that
+  value can still be too small; a finer voxel spacing gives a better one. `fed volume:` is the sum of the volumes of
   the zones. The riser gets the modulus with the margin; when it then holds too little metal, it is
   enlarged at the same height-to-diameter ratio to the minimum volume. `size decided by:` says which of
   the two it was. When no riser volume is enough, a `warning:` says so and the riser has the size that the
   modulus asks for.
 - **Contact with the casting.** With `--cooling-faces top` or `none` the riser stands on its zone with the
   whole base. The zone then loses that area of cooling surface, so its modulus rises from `V / A` to
-  `V / (A - pi D^2 / 4)`; for a thick part, `V` and `A` are its own. The riser gets the smallest diameter
+  `V / (A - pi D^2 / 4)`; for a thick part, `V` and `A` are its own, and with the modulus of a warning, `V` is that modulus
+  times `A`. The riser gets the smallest diameter
   that keeps the margin over this modulus, and both moduli of the zone are printed. The other zones keep
   theirs. When the bottom cools, as on a neck, nothing is corrected and the output says so.
 - **`no size:`** A wider riser also takes more cooling surface from the zone. So there can be no diameter

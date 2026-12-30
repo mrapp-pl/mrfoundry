@@ -88,6 +88,7 @@ from mrfoundry.workflow.project_merge import (
 )
 from mrfoundry.workflow.risers import (
     FEEDING_DISTANCE_NOTE,
+    TOO_COARSE_GRID_REASON,
     NeckModuli,
     NoRiserSize,
     ProposedRiser,
@@ -176,6 +177,7 @@ __all__ = [
     "STAGE_RUN_ESTIMATE",
     "STAGE_SOLIDIFICATION",
     "STAGE_ZONE_MODULI",
+    "TOO_COARSE_GRID_REASON",
     "ZONE_REFERENCE_VOLUME_QUANTITY",
     "AnalysisTooLargeToStoreError",
     "BodyRole",

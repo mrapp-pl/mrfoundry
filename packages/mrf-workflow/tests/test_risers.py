@@ -10,19 +10,27 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import re
 from typing import Any, cast
 
 import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, NeckCheck, feeding_routes
+from mrfoundry.analysis.modulus import (
+    MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+)
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.project import AnalysisWarning
 from mrfoundry.rules.riser import CylindricalRiser, FeedVolumeCheck
 from mrfoundry.workflow import (
+    TOO_COARSE_GRID_REASON,
+    FeedingZone,
     FeedingZoneAnalysis,
     ProposedRiser,
     RiserInputs,
@@ -284,6 +292,117 @@ def test_the_analysis_gives_the_thick_part_of_a_zone_that_warns_about_it() -> No
     ]
     assert any(value is not None for value in warned)
     assert [z.thick_part and z.thick_part.modulus_m for z in zones] == warned
+
+
+def _cube_with_ribs(thickness_m: float) -> FeedingZoneAnalysis:
+    """A cube of 60 mm with 20 ribs, each midway between two voxel centers of the 10 mm grid."""
+    boxes: list[Box] = [((0.0, 0.0, 0.0), (0.06, 0.06, 0.06))]
+    for n in range(1, 6):
+        low, high = 0.01 * n - thickness_m / 2, 0.01 * n + thickness_m / 2
+        boxes += [
+            ((0.06, low, 0.0), (0.09, high, 0.06)),
+            ((-0.03, low, 0.0), (0.0, high, 0.06)),
+            ((0.0, low, 0.06), (0.06, high, 0.09)),
+            ((0.0, low, -0.03), (0.06, high, 0.0)),
+        ]
+    return _zones(boxes, 0.01)
+
+
+def test_the_warning_about_unresolved_walls_sizes_the_riser() -> None:
+    """The warning names a third of the inscribed radius, more than V/A and than the thick part."""
+    analysis = _cube_with_ribs(0.0015)
+    (zone,) = analysis.zones
+    (walls,) = [w for w in zone.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY]
+    assert zone.modulus_m is not None
+    assert zone.thick_part is not None
+    assert zone.thick_part.modulus_m is not None
+    assert walls.value is not None
+    assert walls.value == pytest.approx(0.025 / 3.0)
+    assert walls.value > zone.thick_part.modulus_m > zone.modulus_m
+
+    (riser,) = propose_risers(analysis, INPUTS).risers
+    assert riser.zone_modulus_m == walls.value
+    assert riser.fed_volume_m3 == zone.volume_m3
+    assert riser.required_modulus_m == pytest.approx(1.2 * walls.value)
+
+    # On the zone, the base takes surface of the thick part, whose modulus is that of the warning.
+    (riser,) = propose_risers(analysis, dataclasses.replace(ON_ZONE, margin=_margin(1.01))).risers
+    assert riser.riser is not None
+    area_m2 = zone.thick_part.cooling_area_m2
+    base_m2 = math.pi / 4.0 * riser.riser.diameter_m**2
+    assert riser.carrier_modulus_m == walls.value
+    assert riser.carrier_modulus_with_riser_m == pytest.approx(
+        walls.value * area_m2 / (area_m2 - base_m2)
+    )
+
+
+def _margin(value: float) -> SourcedValue:
+    return SourcedValue(value, ("key_margin",))
+
+
+def _warned(zone: FeedingZone, quantity: str, value: float | None) -> FeedingZone:
+    warning = AnalysisWarning(
+        code=WarningCode.LOW_CONFIDENCE, quantity=quantity, value=value, message="walls"
+    )
+    return dataclasses.replace(zone, warnings=(*zone.warnings, warning))
+
+
+def test_the_modulus_of_the_warning_chooses_the_thickest_zone(
+    thin_bar: FeedingZoneAnalysis,
+) -> None:
+    first, second = thin_bar.zones
+    assert first.modulus_m is not None
+    value_m = 2.0 * first.modulus_m
+    warned = _warned(second, MODULUS_UNRESOLVED_WALLS_QUANTITY, value_m)
+    proposals = propose_risers(dataclasses.replace(thin_bar, zones=(first, warned)), INPUTS)
+    # The first riser is on zone 2, and the thin bar is the reason for the one on zone 1.
+    assert set(propose_risers(thin_bar, INPUTS).blocked_by) == {2}
+    assert set(proposals.blocked_by) == {1}
+    assert proposals.risers[1].zone_modulus_m == value_m
+
+    # Without a thick part of its own, the zone loses the base from its whole surface.
+    (riser,) = propose_risers(
+        dataclasses.replace(
+            thin_bar,
+            zones=(first, _warned(second, MODULUS_UNRESOLVED_WALLS_QUANTITY, 0.006)),
+        ),
+        dataclasses.replace(ON_ZONE, margin=_margin(1.0)),
+        riser_zones=[2],
+    ).risers
+    assert riser.riser is not None
+    base_m2 = math.pi / 4.0 * riser.riser.diameter_m**2
+    area_m2 = second.cooling_area_m2
+    assert riser.carrier_modulus_with_riser_m == pytest.approx(
+        0.006 * area_m2 / (area_m2 - base_m2)
+    )
+
+
+@pytest.mark.parametrize(
+    ("quantity", "value"),
+    [(MODULUS_FOR_RISER_UNKNOWN_QUANTITY, 0.4), (MODULUS_UNRESOLVED_WALLS_QUANTITY, None)],
+)
+def test_a_zone_without_a_modulus_for_a_riser_gets_no_size(
+    thin_bar: FeedingZoneAnalysis, quantity: str, value: float | None
+) -> None:
+    first, second = thin_bar.zones
+    zones = dataclasses.replace(thin_bar, zones=(_warned(first, quantity, value), second))
+    proposals = propose_risers(zones, INPUTS)
+
+    assert [riser.zone for riser in proposals.risers] == [2]
+    assert proposals.unfed_zones == (1,)
+    assert proposals.zones_on_too_coarse_a_grid == (1,)
+    with pytest.raises(ValueError, match=f"riser on zone 1 .*{re.escape(TOO_COARSE_GRID_REASON)}"):
+        propose_risers(zones, INPUTS, riser_zones=[1])
+
+
+def test_no_riser_on_a_grid_that_loses_the_ribs() -> None:
+    analysis = _cube_with_ribs(0.003)
+    (zone,) = analysis.zones
+    assert zone.modulus_m is not None  # V/A, far too small for a riser
+    assert MODULUS_FOR_RISER_UNKNOWN_QUANTITY in {w.quantity for w in zone.warnings}
+    assert zone.thick_part is None
+    with pytest.raises(ValueError, match=f"no riser can be .*{re.escape(TOO_COARSE_GRID_REASON)}"):
+        propose_risers(analysis, INPUTS)
 
 
 def _on_the_zone(area_m2: float, modulus_m: float, margin: float = 1.2) -> tuple[float, float]:

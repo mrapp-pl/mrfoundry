@@ -7,7 +7,11 @@ shrinkage are inputs without a default, each with its source keys.
 
 **Modulus of a zone.** The modulus ``V/A`` of the zone, or that of its thick part when the zone
 warns that the thick part has a clearly higher one
-(:attr:`~mrfoundry.workflow.FeedingZone.thick_part`). The volume is always that of
+(:attr:`~mrfoundry.workflow.FeedingZone.thick_part`). A zone with walls that the grid does not
+resolve warns about them instead, and the modulus for a riser that this warning names counts
+(:data:`~mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY`). When the zone warns that
+the grid gives no modulus for a riser, the zone has none here
+(:attr:`RiserProposals.zones_on_too_coarse_a_grid`). The volume is always that of
 the whole zone. "Thickest" means the largest of these moduli.
 
 **When a riser feeds a zone.** :func:`~mrfoundry.analysis.feeding.feeding_routes` gives the route
@@ -72,7 +76,11 @@ from dataclasses import dataclass
 from typing import Any, Final, Literal
 
 from mrfoundry.analysis.feeding import FeedingAnalysis, FeedingRoute, feeding_routes
-from mrfoundry.analysis.modulus import shape_factor_modulus_m
+from mrfoundry.analysis.modulus import (
+    MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    shape_factor_modulus_m,
+)
 from mrfoundry.core.validity import Result, RuleWarning
 from mrfoundry.rules.riser import (
     FEED_VOLUME_RATIO_QUANTITY,
@@ -91,6 +99,7 @@ from mrfoundry.workflow.hot_spots import FeedingZone, FeedingZoneAnalysis
 
 __all__ = [
     "FEEDING_DISTANCE_NOTE",
+    "TOO_COARSE_GRID_REASON",
     "NeckModuli",
     "NoRiserSize",
     "ProposedRiser",
@@ -108,6 +117,12 @@ FEEDING_DISTANCE_NOTE: Final = (
     "a zone that is listed as fed can be too far from its riser"
 )
 """The limit that holds for every proposal; to be shown once with the results."""
+
+TOO_COARSE_GRID_REASON: Final = (
+    "the voxel grid is too coarse for the thin walls of the casting and gives no modulus for a "
+    "riser; analyze again with a finer voxel spacing, or without one"
+)
+"""Why a zone of :attr:`RiserProposals.zones_on_too_coarse_a_grid` has no riser."""
 
 _MAX_FLOAT_STEPS: Final = 64
 """Bound on the last-digit steps in :func:`_riser_of_volume`; numerical, not a physical constant.
@@ -240,6 +255,8 @@ class RiserProposals:
         blocked_by: For a zone that the other risers do not feed because of a neck, that neck: for
             an unfed zone, and for a zone that got its riser because of it. No entry when there is
             another reason (the first riser of a body, a gap, no modulus, a zone that was given).
+        zones_on_too_coarse_a_grid: Labels of the zones for which the voxel grid gives no modulus
+            for a riser. No riser is sized for them, so they are in ``unfed_zones`` too.
         routes: The feeding routes to the riser zones, with their warnings.
         warnings: The warnings of the routes and of the rules, each once. Those of the zones stay
             with the :class:`~mrfoundry.workflow.FeedingZoneAnalysis`.
@@ -248,6 +265,7 @@ class RiserProposals:
     risers: tuple[ProposedRiser, ...]
     unfed_zones: tuple[int, ...]
     blocked_by: Mapping[int, NeckModuli]
+    zones_on_too_coarse_a_grid: tuple[int, ...]
     routes: FeedingAnalysis
     warnings: tuple[RuleWarning, ...]
 
@@ -273,8 +291,11 @@ def propose_risers(
     """
     modulus_m = {zone.zone: _sizing_modulus_m(zone) for zone in analysis.zones}
     known = {zone: value for zone, value in modulus_m.items() if value is not None}
+    too_coarse = tuple(zone.zone for zone in analysis.zones if _on_too_coarse_a_grid(zone))
     if riser_zones is None:
         if not known:
+            if too_coarse:
+                raise ValueError(f"no riser can be sized: {TOO_COARSE_GRID_REASON}")
             raise ValueError("no feeding zone has a modulus, so no riser can be sized")
         routes, blocked_by = _chosen_risers(analysis, known)
     else:
@@ -283,6 +304,10 @@ def propose_risers(
             raise ValueError("riser_zones is empty; leave it out to let the program choose")
         routes = feeding_routes(analysis.hot_spots, given)  # checks the labels
         for zone in routes.riser_zones:
+            if zone in too_coarse:
+                raise ValueError(
+                    f"the riser on zone {zone} cannot be sized: {TOO_COARSE_GRID_REASON}"
+                )
             if zone not in known:
                 raise ValueError(f"zone {zone} has no modulus, so its riser cannot be sized")
         blocked_by = _blocking_necks(routes, known)
@@ -307,6 +332,7 @@ def propose_risers(
         risers=risers,
         unfed_zones=tuple(zone for zone in sorted(zones) if zone not in feeder),
         blocked_by=blocked_by,
+        zones_on_too_coarse_a_grid=too_coarse,
         routes=routes,
         warnings=tuple(
             dict.fromkeys((*routes.warnings, *(w for riser in risers for w in riser.warnings)))
@@ -316,9 +342,36 @@ def propose_risers(
 
 def _sizing_modulus_m(zone: FeedingZone) -> float | None:
     """The modulus that sizes a riser for ``zone``; ``None`` when it has none."""
-    if zone.modulus_m is None or zone.modulus_m <= 0.0:
+    if zone.modulus_m is None or zone.modulus_m <= 0.0 or _on_too_coarse_a_grid(zone):
         return None
-    return zone.modulus_m if zone.thick_part is None else zone.thick_part.modulus_m
+    named_m = [
+        warning.value
+        for warning in zone.warnings
+        if warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY and warning.value is not None
+    ]
+    if zone.thick_part is not None and zone.thick_part.modulus_m is not None:
+        named_m.append(zone.thick_part.modulus_m)
+    return max(named_m, default=zone.modulus_m)
+
+
+def _on_too_coarse_a_grid(zone: FeedingZone) -> bool:
+    """Whether a warning of the zone says that the grid gives no modulus for a riser."""
+    return any(
+        warning.quantity == MODULUS_FOR_RISER_UNKNOWN_QUANTITY
+        or (warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY and warning.value is None)
+        for warning in zone.warnings
+    )
+
+
+def _covered_area_m2(zone: FeedingZone, modulus_m: float) -> float:
+    """The cooling surface that the base of a riser on ``zone`` takes a part of: that of the thick
+    part, when that or a warning gives ``modulus_m``, else that of the zone."""
+    if zone.thick_part is None:
+        return zone.cooling_area_m2
+    if zone.thick_part.cooling_area_m2 > 0.0:
+        return zone.thick_part.cooling_area_m2
+    # No surface next to the thick part: the surface that gives the modulus with the whole volume.
+    return zone.volume_m3 / modulus_m
 
 
 def _chosen_risers(
@@ -407,7 +460,7 @@ def _sized_riser(
     moduli_m = {z.zone: modulus_m[z.zone] for z in fed}
     fed_volume_m3 = math.fsum(z.volume_m3 for z in fed)
     on_zone = not inputs.bottom_cools
-    part = zone if zone.thick_part is None else zone.thick_part
+    area_m2 = _covered_area_m2(zone, moduli_m[zone.zone])
     results: list[Result[Any]] = []  # their warnings and source keys belong to the riser
 
     needed_m = _required(max(moduli_m.values()), inputs).value
@@ -416,7 +469,7 @@ def _sized_riser(
     if on_zone:
         allowed = riser_diameters_on_zone(
             _required(moduli_m[zone.zone], inputs).value,
-            cooling_area_m2=part.cooling_area_m2,
+            cooling_area_m2=area_m2,
             height_to_diameter=inputs.height_to_diameter.value,
             height_to_diameter_source_keys=inputs.height_to_diameter.source_keys,
             top_cools=inputs.top_cools,
@@ -460,7 +513,7 @@ def _sized_riser(
     with_riser_m: float | None = None
     if on_zone and riser is not None:
         with_riser_m = modulus_under_riser_m(
-            part.volume_m3, part.cooling_area_m2, riser_diameter_m=riser.diameter_m
+            moduli_m[zone.zone] * area_m2, area_m2, riser_diameter_m=riser.diameter_m
         ).value
         moduli_m[zone.zone] = with_riser_m
     sizing_zone = min(moduli_m, key=lambda label: (-moduli_m[label], label))
