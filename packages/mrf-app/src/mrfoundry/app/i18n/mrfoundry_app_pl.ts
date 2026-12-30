@@ -5592,6 +5592,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Symulacja nie przyjmie kierunku o długości 0.</translation>
     </message>
     <message>
+        <source>With an open top, a run refuses a direction that lies along no axis. Turn the model first, or choose an axis.</source>
+        <translation>Przy otwartej górnej powierzchni symulacja nie przyjmie kierunku, który nie leży wzdłuż żadnej osi. Najpierw obróć model albo wybierz oś.</translation>
+    </message>
+    <message>
         <source>A run refuses this name, which is that of the casting.</source>
         <translation>Symulacja nie przyjmie tej nazwy, ponieważ oznacza ona odlew.</translation>
     </message>
