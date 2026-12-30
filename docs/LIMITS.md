@@ -46,7 +46,9 @@ When the share is below the limit, the next task is a step of the plan, not a fi
 The merge queue enforces this balance. While the share of a partner is below 40 %, only 5 of their commits that are no `feat` may land in 24 hours. The next one is thrown out of the queue. It can go in again a day later, or after enough new function has landed. Do not put it in earlier, because every try runs the whole CI. So use the 5 places for the fixes that matter most.
 
 - Reverts and commits of bots always pass.
-- A human partner can lift the limit for one pull request. Set the label `limit-lifted` only after that person said so for this pull request, and name the person in its text. Every commit counts, also one with the label.
+- The label `limit-lifted` lets one pull request pass. An agent may set it without asking only for a fix of a crash, of lost work or data, or of a red `main`, and writes the reason in the pull request.
+- In every other case a human partner must first say so for this pull request. Name that person in its text.
+- Every commit counts, also one with the label.
 - Do not call a fix `feat` to get past the limit.
 - The tests and texts of a new function belong in its own pull request, so they cost no place.
 
