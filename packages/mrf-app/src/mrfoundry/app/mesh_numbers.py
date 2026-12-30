@@ -60,8 +60,8 @@ class MeshNumbers:
     ``area_m2`` is ``None`` when separate bodies touch or overlap (docstring of
     :mod:`mrfoundry.app.model_panel`), so the mesh area would count surface inside the material,
     and when the touching-face test stopped at its work limit or could not run because the
-    normals of several bodies are wrong (``touching_check_stopped`` in both cases), so the mesh
-    area may count such surface.
+    normals of several bodies that are not clearly apart are wrong (``touching_check_stopped`` in
+    both cases), so the mesh area may count such surface.
     It is also ``None`` when the surface runs through itself. ``runs_through_itself`` is set only
     when that is the reason to give: when separate bodies overlap too, the overlap is named.
     """
