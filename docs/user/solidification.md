@@ -3,6 +3,7 @@
 This page explains how to simulate the freezing of a casting for the first time, from an STL file to
 the result, with the command `mrf solidify` in a terminal. The app does the same steps with the same
 input file: see [In the app](#in-the-app). [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
+[A worked example](solidification-example.md) is one complete case to repeat, with every file.
 
 Read this first:
 
