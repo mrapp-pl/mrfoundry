@@ -3690,6 +3690,14 @@ To get them into the report, use File &gt; Save, which stores them again, and th
 Aby znalazły się w raporcie, użyj Plik &gt; Zapisz, co zapisze je ponownie, a potem wyeksportuj raport jeszcze raz.</translation>
     </message>
     <message>
+        <source>The project file {name} can no longer be read as a project, so perhaps only this window still holds the analyses it lists. Save the project under another name to keep them?</source>
+        <translation>Pliku projektu {name} nie da się już odczytać jako projektu, więc być może wymienione tu analizy są już tylko w tym oknie. Czy zapisać projekt pod inną nazwą, aby je zachować?</translation>
+    </message>
+    <message>
+        <source>The project {name} has unsaved changes, and its file can no longer be read as a project. Save the project under another name to keep the changes?</source>
+        <translation>Projekt {name} ma niezapisane zmiany, a jego pliku nie da się już odczytać jako projektu. Czy zapisać projekt pod inną nazwą, aby zachować zmiany?</translation>
+    </message>
+    <message>
         <source>The project file {name} now holds another casting model, so only this window still holds the analyses it lists. Save the project under another name to keep them?</source>
         <translation>Plik projektu {name} zawiera teraz inny model odlewu, więc wymienione tu analizy są już tylko w tym oknie. Czy zapisać projekt pod inną nazwą, aby je zachować?</translation>
     </message>

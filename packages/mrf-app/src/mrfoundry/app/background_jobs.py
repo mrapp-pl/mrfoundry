@@ -431,8 +431,10 @@ def export_step(
     output: Path,
     schema: StepSchema,
     report_stage: StageReporter,
-) -> Path:
+) -> LoadedProject:
     """Write the solid in the ``cad/`` folder of the project file ``project`` to ``output``.
+
+    Returns the project as read from its file, not as the window holds it.
 
     This is ``mrf export-step`` (``mrfoundry.app.step_export.export_loaded_solid``, schema
     ``schema``, ``AP214`` or ``AP242``); an existing ``output`` is replaced. ``held`` is the
@@ -452,7 +454,7 @@ def export_step(
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
     export_loaded_solid(loaded, output, schema)
-    return output
+    return loaded
 
 
 class JobWorker(QThread):

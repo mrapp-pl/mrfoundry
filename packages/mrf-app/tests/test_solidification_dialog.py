@@ -325,6 +325,23 @@ def test_every_missing_input_is_shown_and_no_run_can_start(
     assert dialog.start() is False
 
 
+def test_a_missing_contact_that_only_the_grid_shows_is_named(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    fake = helpers.fake
+    (bench.profile / "materials" / f"contact_{fake.CHILL}.toml").unlink()
+
+    _estimate(qapp, dialog, bench)
+
+    assert dialog.message_text() == "The run cannot start, because inputs are missing."
+    lines = dialog.details_text.toPlainText().splitlines()
+    head = lines.index("Missing inputs, in English (1):")
+    assert lines[head + 1].endswith(
+        f"interface of {fake.ALLOY} and {fake.CHILL}: heat_transfer_coefficient_w_per_m2_k"
+    )
+    assert not dialog.start_button.isEnabled()
+
+
 @pytest.mark.parametrize(
     ("inputs", "message", "detail"),
     [

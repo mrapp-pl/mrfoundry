@@ -444,7 +444,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Details:** `<file> uses project schema version N, but this version of mrFOUNDRY supports up
   to version M; update mrFOUNDRY to open it`
 - **Cause:** the file was written by a newer release (`NewerSchemaVersionError`).
-- **What to do:** install the newer release.
+- **What to do:** install the newer release. If the project is still open in the window, first use **File > Save as...**
+  with a new file name, as in [The project file is damaged](#the-project-file-is-damaged): it keeps
+  the analyses that the window lists.
 
 ### The project cannot be upgraded
 
@@ -546,8 +548,13 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **What to do:** if the project is still open in the window, do not restore a copy yet. **File >
   Save** fails with this same reason, but **File > Save as...** with a new file name writes a
   complete project with all analyses that the window lists. "Analyses not merged" then says that the
-  damaged file could not be read; that is expected. If the project is not open, restore the file
-  from a copy; analyses made after that copy are lost.
+  damaged file could not be read; that is expected. If you close the window or open a project or a
+  model without that, and the window lists analyses, the app asks "Unsaved changes": "The project file
+  \<name> can no longer be read as a project, so perhaps only this window still holds the analyses it
+  lists. Save the project under another name to keep them?" **Save as...** saves them to a new file,
+  Discard drops them, and Cancel changes nothing. The app asks only after it has found the damage, for
+  example when you analyzed, saved or exported; an estimate of the simulation does not count. If the project is not open, restore the file from a
+  copy; analyses made after that copy are lost.
 
 ### The project file cannot be read
 
@@ -573,6 +580,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   limit of M bytes (while reading '...')` (`ArchiveTooLargeError`).
 - **Cause:** the limit on the uncompressed size is 2 GiB (`DEFAULT_MAX_UNCOMPRESSED_BYTES` in
   `archive.py`); it protects against decompression bombs.
+- **What to do:** If the project is still open in the window, first use **File > Save as...**
+  with a new file name, as in [The project file is damaged](#the-project-file-is-damaged): it keeps
+  the analyses that the window lists.
 
 ### The analysis finished, but its result is too large to store
 
