@@ -818,6 +818,7 @@ NEWER_LINE = {
     "en": "Computed with a newer version of mrFOUNDRY ({}). Update mrFOUNDRY.",
     "pl": "Obliczono w nowszej wersji mrFOUNDRY ({}). Zaktualizuj mrFOUNDRY.",
 }
+MODULUS_LINE = {"en": "Solidification modulus: ", "pl": "Moduł krzepnięcia: "}
 NEWER_WARNING = {
     "en": (
         "• The distance field was stored by a newer version of mrFOUNDRY ({}): the radii of the "
@@ -854,6 +855,10 @@ def test_the_window_says_that_a_newer_version_stored_the_analysis(
         info = window.field_panel.info_text().splitlines()
         lines = [NEWER_LINE[language].format(NEWER_VERSIONS[language][index]) for index in noted]
         assert [line for line in info if line in lines] == lines
+        # Each notice stands next to the modulus line, as in ``mrf info``.
+        modulus = next(i for i, text in enumerate(info) if text.startswith(MODULUS_LINE[language]))
+        around = {0: info[modulus - 1], 1: info[modulus + 1]}
+        assert [around[index] for index in noted] == lines
         zones = window.feeding_zone_panel.warnings_text().splitlines()
         warnings = [
             NEWER_WARNING[language].format(NEWER_VERSIONS[language][index])
