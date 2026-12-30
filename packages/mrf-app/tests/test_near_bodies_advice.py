@@ -16,7 +16,10 @@ import trimesh
 
 from mrfoundry.app import cli
 from mrfoundry.app.cli_analysis import _print_analysis_notes
-from mrfoundry.app.near_bodies_advice import gap_spacing_exceeds_cell_limit
+from mrfoundry.app.near_bodies_advice import (
+    gap_spacing_exceeds_cell_limit,
+    surely_keeps_bodies_apart,
+)
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid, layout_voxel_grid
 from mrfoundry.mesh.errors import CellLimitError
@@ -236,3 +239,23 @@ def test_the_narrowest_of_the_gaps_decides() -> None:
 def test_other_messages(message: str, exceeds: bool) -> None:
     grid = _grid_of(np.array([[0.0, 0.0, 0.0], [0.24, 0.12, 0.1]]), 0.004)
     assert gap_spacing_exceeds_cell_limit(message, grid) is exceeds
+
+
+@pytest.mark.parametrize(
+    ("spacing_m", "gaps_m", "apart"),
+    [
+        (0.00196, (0.002,), True),
+        (0.00198, (0.002,), False),  # the true gap can be a little narrower than the number
+        (0.00196, (0.003, 0.002), True),
+        (0.0025, (0.003, 0.002), False),
+        (0.001, (0.0,), False),
+    ],
+)
+def test_only_a_spacing_below_the_narrowest_gap_surely_keeps_bodies_apart(
+    spacing_m: float, gaps_m: tuple[float, ...], apart: bool
+) -> None:
+    assert surely_keeps_bodies_apart(spacing_m, _message(*gaps_m)) is apart
+
+
+def test_without_a_known_gap_no_spacing_surely_keeps_bodies_apart() -> None:
+    assert not surely_keeps_bodies_apart(1e-6, "another text")

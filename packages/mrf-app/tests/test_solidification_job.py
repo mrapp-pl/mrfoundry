@@ -461,6 +461,7 @@ def test_the_outcome_has_the_page_for_the_screen_and_for_a_pdf(bench: Bench) -> 
             build_commit=versions[BUILD_COMMIT_KEY],
             app_version=versions[APP_VERSION_KEY],
             model_path=model.path,
+            model_source_file="cube.stl",
             model_sha256=sha256,
             model_length_unit="mm",
             model_scale_to_m=0.001,
@@ -477,7 +478,7 @@ def test_the_outcome_has_the_page_for_the_screen_and_for_a_pdf(bench: Bench) -> 
 
 def _cells(page: str, label: str) -> list[str]:
     """The texts of the cells after ``label`` in the only row that starts with it."""
-    (row,) = re.findall(rf"<tr><t[dh]>{re.escape(label)}</t[dh]>(.*?)</tr>", page)
+    (row,) = re.findall(rf"<tr><t[dh][^>]*>{re.escape(label)}</t[dh]>(.*?)</tr>", page)
     return [
         html.unescape(re.sub(r"<[^>]*>", "", cell)) for cell in re.findall(r"<td>(.*?)</td>", row)
     ]
@@ -532,6 +533,23 @@ def test_the_page_has_what_mrf_solidify_prints(
     row = re.findall("<tr><td>riser 1</td>.*?</tr>", page)[-1]  # that of the bodies in the mold
     texts = [re.sub(r"<[^>]*>", "", cell) for cell in re.findall(r"<td>(.*?)</td>", row)]
     assert texts[1:5] == ["riser", fake.ALLOY, "no", "x 20 mm, y 20 mm, z 12 mm"]
+
+
+def test_the_page_names_the_file_that_was_imported(bench: Bench) -> None:
+    """The project keeps the model under a name of plain letters (#3201)."""
+    name = "\u0141o\u017cysko g\u00f3rne.stl"
+    (bench.folder / name).write_bytes((bench.folder / "cube.stl").read_bytes())
+    bench.project.unlink()
+    _make_project(bench, bench.folder / name)
+
+    sheet = _sheet(solidification_run_job(bench.estimate(), bench.results)(_no_stage).sheet)
+
+    stored = load_project(bench.project).project.casting_model
+    assert stored is not None
+    assert "\u0141" not in stored.path
+    for page in (sheet.html, sheet.print_html):
+        assert _cells(page, "Original file name") == [name]
+        assert _cells(page, "Model file") == [stored.path]
 
 
 def test_the_page_says_that_the_unit_of_an_stl_was_assumed(bench: Bench) -> None:
@@ -682,15 +700,19 @@ def test_a_cancel_before_the_start_starts_no_process(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = bench.run_job()
+    started: list[object] = []
 
-    def fail(*args: object) -> None:
+    def start(*args: object) -> None:
+        # Noted, because a canceled job turns every error into ``JobCancelledError``.
+        started.append(args)
         raise AssertionError("a process was started")
 
-    monkeypatch.setattr("mrfoundry.app.child_jobs.SolverProcess", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.SolverProcess", start)
     assert job.cancel()
     assert not job.end_early()
     with pytest.raises(JobCancelledError):
         job(_no_stage)
+    assert started == []
     assert not bench.results.exists()
 
 

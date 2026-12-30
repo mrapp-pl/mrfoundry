@@ -29,6 +29,8 @@ models = importlib.import_module("self_crossing_models")
 
 _BOX_MM = (10.0, 20.0, 30.0)
 _BODIES_NOTE = "surface area: not available (separate bodies touch or overlap)"
+_NOT_CHECKED_NOTE = "surface area: not available (could not check whether separate bodies touch)"
+_NO_VOLUME_NOTE = "volume: not available (see the warnings)"
 
 
 def _box() -> trimesh.Trimesh:
@@ -37,12 +39,19 @@ def _box() -> trimesh.Trimesh:
     return box
 
 
-def _two_boxes(shift_mm: float) -> trimesh.Trimesh:
+def _two_boxes(shift_mm: float, along_face_mm: float = 0.0) -> trimesh.Trimesh:
     second = _box()
-    second.apply_translation((shift_mm, 0.0, 0.0))
+    second.apply_translation((shift_mm, along_face_mm, along_face_mm))
     both = trimesh.util.concatenate([_box(), second])
     assert isinstance(both, trimesh.Trimesh)
     return both
+
+
+def _turned(mesh: trimesh.Trimesh, count: int) -> trimesh.Trimesh:
+    """``mesh`` with its first ``count`` triangles reversed; a box has 12."""
+    faces = np.array(mesh.faces)
+    faces[:count] = faces[:count, ::-1]
+    return trimesh.Trimesh(mesh.vertices, faces, process=False)
 
 
 def _open_box() -> trimesh.Trimesh:
@@ -103,6 +112,33 @@ def _shown(model: Path) -> dict[str, str]:
             lambda: _two_boxes(10.0),
             ["size: 20 x 20 x 30 mm", _BODIES_NOTE, "volume: 12 cm3"],
             id="touching",
+        ),
+        pytest.param(
+            lambda: _turned(_two_boxes(5.0), 6),
+            ["size: 15 x 20 x 30 mm", _NOT_CHECKED_NOTE, _NO_VOLUME_NOTE],
+            id="overlapping, inconsistent orientation",
+        ),
+        pytest.param(
+            # Off center: with wrong normals, boxes that share the edges of a face are not
+            # watertight.
+            lambda: _turned(_two_boxes(10.0, 5.0), 6),
+            ["size: 20 x 25 x 35 mm", _NOT_CHECKED_NOTE, _NO_VOLUME_NOTE],
+            id="touching, inconsistent orientation",
+        ),
+        pytest.param(
+            lambda: _turned(_two_boxes(10.0, 5.0), 12),
+            ["size: 20 x 25 x 35 mm", _NOT_CHECKED_NOTE, _NO_VOLUME_NOTE],
+            id="touching, one inverted",
+        ),
+        pytest.param(
+            lambda: _turned(_box(), 6),
+            ["size: 10 x 20 x 30 mm", "surface area: 22 cm2", _NO_VOLUME_NOTE],
+            id="one body, inconsistent orientation",
+        ),
+        pytest.param(
+            lambda: _turned(_box(), 12),
+            ["size: 10 x 20 x 30 mm", "surface area: 22 cm2", _NO_VOLUME_NOTE],
+            id="one body, inverted",
         ),
         pytest.param(
             _open_box, ["size: 10 x 20 x 30 mm", "surface area: 20 cm2"], id="open surface"

@@ -38,6 +38,7 @@ def render_solidification_page(
     build_commit: str,
     app_version: str,
     model_path: str | None = None,
+    model_source_file: str | None = None,
     model_sha256: str | None = None,
     model_length_unit: str | None = None,
     model_scale_to_m: float | None = None,
@@ -51,7 +52,8 @@ def render_solidification_page(
 
     A run of a project records its model file, so the caller can leave out the path, the SHA-256,
     the length unit and its scale. A run of a surface mesh does not. What neither the caller nor the
-    run knows is named as not known.
+    run knows is named as not known. A run never knows the original name of the model file: it reads
+    the copy in the project, whose name can differ.
 
     Args:
         inputs: The inputs the run was made with.
@@ -63,6 +65,8 @@ def render_solidification_page(
             :func:`mrfoundry.project.build_identity.build_versions` gives it.
         app_version: The version of that program, from the same function.
         model_path: The path of the casting model, e.g. ``"input/part.stl"``.
+        model_source_file: The name the model file had when it was imported into the project, e.g.
+            ``"Part 1.stl"``.
         model_sha256: SHA-256 (hex) of the model file the run was made with.
         model_length_unit: The length unit that file was read in, e.g. ``"mm"``.
         model_scale_to_m: Length of one ``model_length_unit`` in meters.
@@ -96,7 +100,11 @@ def render_solidification_page(
                 "project or of the inputs does not change the page. "
                 f"{_EXACT_VALUE_NOTE_PRINT if for_print else _EXACT_VALUE_NOTE}</p>",
                 "<h2>Casting model</h2>",
-                _table(_model_rows(model, unit_assumed=model_unit_assumed)),
+                _table(
+                    _model_rows(
+                        model, source_file=model_source_file, unit_assumed=model_unit_assumed
+                    )
+                ),
                 render_solidification_section(inputs, run, model_volume_m3=model_volume_m3),
                 "<h2>Software versions</h2>",
                 _table(_version_rows(run, build_commit=build_commit, app_version=app_version)),
@@ -119,7 +127,9 @@ def _model(run: SolidificationRun, **given: str | float | None) -> dict[str, Any
     return {name: recorded.get(name, value) for name, value in given.items()}
 
 
-def _model_rows(model: Mapping[str, Any], *, unit_assumed: bool | None) -> list[tuple[str, str]]:
+def _model_rows(
+    model: Mapping[str, Any], *, source_file: str | None, unit_assumed: bool | None
+) -> list[tuple[str, str]]:
     path, sha256, unit = model["path"], model["sha256"], model["source_unit"]
     if unit is None:
         length_unit = _NOT_KNOWN
@@ -131,6 +141,10 @@ def _model_rows(model: Mapping[str, Any], *, unit_assumed: bool | None) -> list[
         length_unit += "; not stated here whether this unit was assumed"
     return [
         ("Model file", _NOT_KNOWN if path is None else f"<code>{_e(path)}</code>"),
+        (
+            "Original file name",
+            _NOT_KNOWN if source_file is None else f"<code>{_e(source_file)}</code>",
+        ),
         ("Model file SHA-256", _NOT_KNOWN if sha256 is None else f"<code>{_e(sha256)}</code>"),
         ("Input length unit", length_unit),
     ]

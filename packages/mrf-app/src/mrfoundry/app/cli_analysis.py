@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     # The modules of the analysis are imported in the functions that use them: they load
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.analysis.distance_analysis import DistanceAnalysis
+    from mrfoundry.core.validity import RuleWarning
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
     from mrfoundry.mesh import VoxelGrid
     from mrfoundry.mesh.errors import CellLimitError
@@ -260,7 +262,9 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         bodies = separate_bodies_line(analysis.field.surface_mesh, codes)
         if bodies is not None:
             print(bodies, file=out)
-        for line in _flat_walls_lines(analysis.grid, analysis.field.surface_mesh):
+        for line in _flat_walls_lines(
+            analysis.grid, analysis.field.surface_mesh, analysis.warnings
+        ):
             print(line, file=out)
     timings = ", ".join(
         f"{stage} {format_seconds(seconds)} s" for stage, seconds in record.timings_s.items()
@@ -271,7 +275,9 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
-def _flat_walls_lines(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> list[str]:
+def _flat_walls_lines(
+    grid: VoxelGrid, surface_mesh: SurfaceMesh, warnings: Iterable[RuleWarning]
+) -> list[str]:
     """The thickness of the flat walls on the grid (:mod:`mrfoundry.app.flat_walls_text`).
 
     A number without a limit, so no warning. The first line says how much of the surface it covers,
@@ -284,7 +290,7 @@ def _flat_walls_lines(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> list[str]:
         return f"from {wall.axis} = {wall.start_mm} to {wall.end_mm} mm"
 
     title = "flat walls along the grid axes"
-    walls = flat_walls_text(grid, surface_mesh)
+    walls = flat_walls_text(grid, surface_mesh, warnings)
     lines = []
     if walls.share_percent is None:
         lines.append(f"{title}: none found, so no thickness error is stated")

@@ -13,6 +13,7 @@ from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, better_spacing, flat_walls, generate_voxel_grid
 from mrfoundry.mesh.voxelization import sample_shift_m
+from mrfoundry.mesh.wall_thickness import _is_metal
 
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
 
@@ -334,3 +335,17 @@ def test_an_exact_grid_has_no_better_spacing() -> None:
     walls = flat_walls(grid, mesh)
     assert walls.worst is None
     assert better_spacing(walls, grid, mesh) is None
+
+
+def test_the_metal_of_ranges_of_voxels_is_that_of_every_voxel() -> None:
+    rng = np.random.default_rng(1)
+    last = 0
+    for _ in range(400):
+        columns = rng.random((rng.integers(1, 9), rng.integers(1, 12))) < rng.choice([0.5, 0.95])
+        layers = columns.shape[1]
+        column = np.sort(rng.integers(0, len(columns), 6))
+        first, stop = rng.integers(0, layers, 6), rng.integers(0, layers + 1, 6)
+        expected = [columns[c, a:b].all() for c, a, b in zip(column, first, stop, strict=True)]
+        assert _is_metal(columns, column, first, stop).tolist() == expected
+        last += bool(np.any((column == len(columns) - 1) & (stop == layers) & (first < stop)))
+    assert last > 50  # ranges up to the last voxel of the last column

@@ -210,7 +210,7 @@ def flat_walls_of(analysis: DistanceAnalysis, warn: Callable[[str], None]) -> Fl
     if mesh is None:
         return None
     try:
-        return flat_walls_text(analysis.grid, mesh)
+        return flat_walls_text(analysis.grid, mesh, analysis.warnings)
     except MemoryError as error:  # without a traceback, which needs memory too
         warn(f"no comparison of the flat walls with the voxel grid: MemoryError: {error}")
         return None
