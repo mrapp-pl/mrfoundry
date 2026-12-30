@@ -12,6 +12,7 @@ import importlib
 import re
 import shutil
 import sys
+import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import timedelta
@@ -39,6 +40,10 @@ if _TESTS_DIRECTORY not in sys.path:
 helpers = importlib.import_module("solidification_dialog_helpers")
 job_helpers = helpers.job_helpers
 OLD = b"an older results file"
+RUN_IS_SAVED = (
+    "The results file out.h5 was written.\nSave the sheet now if you need it: it cannot be made "
+    "later from the results file."
+)
 
 
 @pytest.fixture(scope="module")
@@ -98,15 +103,25 @@ def _estimate(qapp: QApplication, dialog: SolidificationDialog, bench: Any) -> N
 
 
 def _answer(
-    monkeypatch: pytest.MonkeyPatch, answer: str, during: Callable[[], object] = lambda: None
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+    during: Callable[[], object] = lambda: None,
+    defaults: list[object] | None = None,
 ) -> list[str]:
-    """Answer every question after ``during()``; return the list that gets their texts."""
+    """Answer every question after ``during()``; return the list that gets their texts.
+
+    ``defaults`` gets the default button of every question, which Enter presses.
+    """
     from PySide6.QtWidgets import QMessageBox
 
     asked: list[str] = []
 
-    def question(_parent: object, _title: str, text: str, *_args: object) -> object:
+    def question(
+        _parent: object, _title: str, text: str, _buttons: object, default: object
+    ) -> object:
         asked.append(text)
+        if defaults is not None:
+            defaults.append(default)
         during()
         return getattr(QMessageBox.StandardButton, answer)
 
@@ -123,6 +138,70 @@ def _hold_run(monkeypatch: pytest.MonkeyPatch, bench: Any, point: str) -> None:
 
 def _is_held(dialog: SolidificationDialog) -> bool:
     return bool(dialog._stage == job_helpers.HELD)
+
+
+# -- size --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("available_px", "dialog_px", "form_px"),
+    [
+        ((1920, 1040), (760, 640), (680, 720)),
+        ((1280, 680), (760, 640), (680, 640)),  # 1920 x 1080 at 150 %, less a task bar of 40
+        ((853, 440), (760, 400), (680, 400)),  # 1280 x 720 at 150 %, less a task bar of 40
+    ],
+)
+def test_the_window_and_the_form_open_no_larger_than_their_screen(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    dispose_window: Callable[[QApplication, QWidget], None],
+    available_px: tuple[int, int],
+    dialog_px: tuple[int, int],
+    form_px: tuple[int, int],
+) -> None:
+    from PySide6.QtCore import QRect, QSize
+    from PySide6.QtWidgets import QWidget
+
+    from mrfoundry.app.solidification_dialog import SolidificationDialog
+
+    available = QRect(0, 0, *available_px)
+
+    class Screen:
+        def availableGeometry(self) -> QRect:
+            return QRect(available)
+
+    parent = QWidget()
+    parent.setGeometry(available)
+    monkeypatch.setattr(QWidget, "screen", lambda _widget: Screen())
+    dialog = SolidificationDialog(parent)
+    try:
+        form = dialog._form()
+        # Before they are shown: a small real screen (a Windows CI runner) can limit the size then.
+        assert dialog.size().toTuple() == dialog_px
+        assert form.size().toTuple() == form_px
+        dialog.show()
+        dialog.new_inputs_button.click()
+        assert form.isVisible()
+        for window in (dialog, form):  # no least size of the content is above that
+            assert available.contains(QRect(window.pos(), window.size() + QSize(16, 40)))
+    finally:
+        dispose_window(qapp, dialog)
+        dispose_window(qapp, parent)
+
+
+def test_a_path_with_an_emoji_shows_its_end(
+    qapp: QApplication, dialog: SolidificationDialog, tmp_path: Path
+) -> None:
+    """Qt counts an emoji as two characters and Python as one."""
+    path = tmp_path / ("deep folder \U0001f600\U0001f600" * 4) / "in.toml"
+
+    dialog.set_inputs(path)
+
+    edit = dialog.inputs_edit
+    assert edit.text() == str(path)
+    end = edit.cursorPosition()
+    edit.end(False)
+    assert end == edit.cursorPosition()
 
 
 # -- before the start --------------------------------------------------------------------------
@@ -427,7 +506,7 @@ def test_a_run_shows_its_summary_all_warnings_and_its_file(
     outcome = dialog._outcome
     assert outcome is not None
     result = load_solidification_result(bench.results)
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
     text = dialog.details_text.toPlainText()
     assert "All metal is solid after" in text
     messages = {warning.message for warning in outcome.warnings}
@@ -469,15 +548,19 @@ def test_the_progress_is_shown_and_an_early_end_keeps_the_result(
 def test_a_cancel_asks_once_the_simulation_has_begun_and_leaves_no_file(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
     _hold_run(monkeypatch, bench, job_helpers.PROGRESS)
     _estimate(qapp, dialog, bench)
     dialog._results = bench.results
     dialog.start()
     helpers.wait_until(qapp, lambda: _is_held(dialog))
 
-    asked = _answer(monkeypatch, "No")
+    defaults: list[object] = []
+    asked = _answer(monkeypatch, "No", defaults=defaults)
     dialog.cancel_button.click()
     assert len(asked) == 1
+    assert defaults == [QMessageBox.StandardButton.No]  # Enter does not end the run
     assert dialog.is_busy
     assert dialog.end_button.isEnabled()
     _answer(monkeypatch, "Yes")
@@ -525,7 +608,7 @@ def test_a_cancel_during_the_save_comes_too_late(
     _end(qapp, dialog)
 
     assert bench.results.exists()
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
 
 
 @pytest.mark.real_child_process
@@ -557,16 +640,20 @@ def test_a_file_is_replaced_only_after_a_question(
     monkeypatch: pytest.MonkeyPatch,
     answer: str,
 ) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
     bench.results.write_bytes(OLD)
     _estimate(qapp, dialog, bench)
     dialog._results = bench.results
-    asked = _answer(monkeypatch, answer)
+    defaults: list[object] = []
+    asked = _answer(monkeypatch, answer, defaults=defaults)
 
     started = dialog.start()
 
     assert asked == [
         f"out.h5 already exists in the folder {bench.folder}. Do you want to replace it?"
     ]
+    assert defaults == [QMessageBox.StandardButton.No]  # Enter does not replace the file
     assert started is (answer == "Yes")
     _end(qapp, dialog)
     assert (bench.results.read_bytes() == OLD) is (answer == "No")
@@ -624,7 +711,11 @@ def test_a_missing_project_file_needs_a_new_estimate(
 
 
 @pytest.mark.parametrize(
-    ("kind", "reason"), [("full", "not enough free disk space"), ("too large", "would need up to")]
+    ("kind", "reason"),
+    [
+        ("full", "not enough free disk space for the results file."),
+        ("too large", "would need up to"),
+    ],
 )
 @pytest.mark.real_child_process
 def test_a_failed_save_still_shows_the_summary(
@@ -801,11 +892,171 @@ def test_a_results_folder_that_goes_during_the_run_is_named(
     _end(qapp, dialog)
 
     message = dialog.message_label.text()
-    assert "only the summary below is left. The folder results, chosen for the" in message
+    assert "was not written. The summary is below. The folder results, chosen for the" in message
     details = dialog.details_text.toPlainText()
     assert repr(str(folder)) in details
     assert ".mrf-" not in details
     assert "Result:" in details
+
+
+def _choose_results(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_options: (str(path), ""))
+
+
+@pytest.mark.parametrize("number", [errno.EPERM, errno.EROFS])
+def test_a_results_folder_that_cannot_be_written_is_named_until_another_file_is_chosen(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    monkeypatch: pytest.MonkeyPatch,
+    number: int,
+) -> None:
+    folder = bench.folder / "locked"
+    folder.mkdir()
+    _estimate(qapp, dialog, bench)
+    estimate = dialog.details_text.toPlainText()
+    dialog._results = folder / "out.h5"
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", job_helpers.refuse_new_folders(number))
+        dialog.start()
+        _end(qapp, dialog)
+
+    text = (
+        "The results file cannot be written to the folder locked: there is no write permission, or "
+        "the disk is read-only. Choose another results file, then start the simulation."
+    )
+    assert dialog.message_label.text() == text
+    assert repr(str(folder)) in dialog.details_text.toPlainText()
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert "Pliku wyników nie można zapisać w folderze locked:" in dialog.message_label.text()
+    switcher.set_language("en")
+    qapp.processEvents()
+
+    for same in (folder / "out.h5", folder / "other.h5"):
+        _choose_results(monkeypatch, same)
+        assert dialog.choose_results()
+        assert dialog.message_label.text() == text  # the same folder
+
+    _choose_results(monkeypatch, bench.results)
+    assert dialog.choose_results()
+    assert dialog.message_label.text() == (
+        "Check the estimate, the warnings and the values, then start."
+    )
+    assert dialog.details_text.toPlainText() == estimate
+    dialog.start()
+    _end(qapp, dialog)
+    assert dialog.message_label.text() == RUN_IS_SAVED
+
+
+def test_a_model_of_a_body_is_no_place_for_the_result(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    riser = bench.folder / "riser.stl"
+    before = riser.read_bytes()
+    _estimate(qapp, dialog, bench)
+    dialog._results = riser
+
+    dialog.start()  # a question would fail the test
+    _end(qapp, dialog)
+
+    assert dialog.message_label.text() == (
+        "The results file must not replace the model of a body. Choose another results file."
+    )
+    assert riser.read_bytes() == before
+    _choose_results(monkeypatch, bench.results)
+    dialog.choose_results()
+    assert dialog.message_label.text().startswith("Check the estimate")
+
+
+def test_an_error_about_something_else_stays_when_another_results_file_is_chosen(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _choose_results(monkeypatch, bench.results)
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.folder / "out2.h5"
+    with bench.inputs.open("a", encoding="utf-8") as file:
+        file.write("\n# changed\n")
+    dialog.start()
+    _end(qapp, dialog)
+    message = dialog.message_label.text()
+    assert "was changed after the estimate" in message
+
+    assert dialog.choose_results()
+
+    assert dialog.message_label.text() == message
+
+
+def test_an_error_of_an_estimate_stays_when_another_results_file_is_chosen(
+    dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project cannot be read and was chosen as the results file, too."""
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.project
+    dialog._error = PermissionError(errno.EACCES, "denied", str(bench.project))
+    message = dialog.message_text()
+    assert message == "Access to the file was denied."
+    _choose_results(monkeypatch, bench.results)
+
+    assert dialog.choose_results()
+
+    assert dialog.message_text() == message
+
+
+def test_a_run_whose_file_was_not_written_stays_when_another_results_file_is_chosen(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_run: object, path: object) -> None:
+        monkeypatch.setattr(Path, "mkdir", job_helpers.refuse_new_folders(errno.EROFS))
+        raise OSError(errno.EROFS, "Read-only file system", str(path))
+
+    monkeypatch.setattr(solidification_job, "save_solidification_run", fail)
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    dialog.start()
+    _end(qapp, dialog)
+    message, details = dialog.message_label.text(), dialog.details_text.toPlainText()
+    assert "The summary is below. The results file cannot be written to the folder work:" in message
+    assert "The sheet is all that you can still save of this simulation." in message
+    assert "All metal is solid after" in details
+
+    _choose_results(monkeypatch, bench.folder / "other.h5")
+    assert dialog.choose_results()
+
+    assert dialog.message_label.text() == message
+    assert dialog.details_text.toPlainText() == details
+    assert dialog.save_sheet_button.isEnabled()
+
+
+def test_which_errors_are_about_the_place_of_the_results_file(tmp_path: Path) -> None:
+    from mrfoundry.app.solidification_dialog_texts import error_message, is_about_old_place
+    from mrfoundry.solid import ResultsFileTooLargeError
+
+    results, beside = tmp_path / "out.h5", tmp_path / "other.h5"
+    elsewhere = tmp_path / "other" / "out.h5"
+    for about, is_folder in (
+        (FileExistsError(errno.EEXIST, "exists", str(results)), False),
+        (OSError(errno.ENOSPC, "full", str(tmp_path.resolve())), True),
+        (ValueError(f"the results file cannot be a folder: {results}"), False),
+        (solidification_job.ResultsFolderMissingError(errno.ENOENT, "x", str(tmp_path)), True),
+    ):
+        assert is_about_old_place(about, results, elsewhere)
+        assert is_about_old_place(about, results, beside) is not is_folder
+        assert not is_about_old_place(about, results, results)
+    for other in (
+        PermissionError(errno.EACCES, "denied", str(tmp_path / "in.toml")),
+        OSError(errno.ENOSPC, "full"),
+        ValueError("spacing_m must be positive"),
+        ResultsFileTooLargeError("the results file is large", size_bytes=2, limit_bytes=1),
+        RuntimeError("x"),
+    ):
+        assert not is_about_old_place(other, results, elsewhere)
+    # An input that cannot be read has the general text.
+    read = PermissionError(errno.EACCES, "denied", str(tmp_path / "in.toml"))
+    assert error_message(read, ".") == "Access to the file was denied."
 
 
 def test_a_missing_project_is_named(
@@ -868,7 +1119,7 @@ def _run(qapp: QApplication, dialog: SolidificationDialog, bench: Any) -> None:
     dialog._results = bench.results
     dialog.start()
     _end(qapp, dialog)
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
 
 
 def test_a_changed_project_drops_the_estimate(
@@ -910,9 +1161,12 @@ def test_a_changed_project_keeps_the_result_and_says_that_it_is_older(
     _change(bench, mold_top="+x")
     _set_state(dialog, bench)
     lines = dialog.message_label.text().splitlines()
-    assert lines[0] == "The results file out.h5 was written."
-    assert lines[1].startswith(RESULT_IS_OLD)
-    assert lines[2:] == [ESTIMATE_IS_OLD]
+    assert lines[:2] == RUN_IS_SAVED.splitlines()
+    assert lines[2].startswith(RESULT_IS_OLD)
+    assert lines[3:] == [
+        "The sheet of this simulation does not show the change either.",
+        ESTIMATE_IS_OLD,
+    ]
     assert dialog.details_text.toPlainText() == summary
     assert not dialog.start_button.isEnabled()
     dialog.show_results_button.click()
@@ -932,7 +1186,7 @@ def test_a_change_by_another_program_before_the_estimate_is_no_change_after_it(
 
     _set_state(dialog, bench)  # the main window reads it at last
 
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
     assert dialog.can_start
 
 
@@ -1043,14 +1297,13 @@ def _start_held(
 def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any
 ) -> None:
-    _activate(dialog)
     dialog.notes_label.setFocus()
-    stops = [qapp.focusWidget()]
+    stops = [dialog.focusWidget()]  # also when another window is active
     for _stop in range(20):
         _press(dialog, "Tab")
-        if qapp.focusWidget() is stops[0]:
+        if dialog.focusWidget() is stops[0]:
             break
-        stops.append(qapp.focusWidget())
+        stops.append(dialog.focusWidget())
 
     assert stops == [
         dialog.notes_label,
@@ -1078,7 +1331,10 @@ def test_after_stop_the_focus_is_on_the_message(
     def keep(_old: object, new: object) -> None:
         gained.append(new)
 
-    _activate(dialog)  # Qt reports a change of the focus only in the active window
+    # Qt reports a change of the focus only in the active window. Not _activate(), which waits for
+    # the desktop: another window can become the active one right after that.
+    with pytest.deprecated_call():
+        qapp.setActiveWindow(dialog)
     qapp.focusChanged.connect(keep)
     _press_button(dialog.end_button)
     qapp.focusChanged.disconnect(keep)
@@ -1091,7 +1347,7 @@ def test_after_stop_the_focus_is_on_the_message(
     bench.let_go()
     _end(qapp, dialog)
     assert dialog.focusWidget() is dialog.message_label
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
 
 
 def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
@@ -1538,4 +1794,82 @@ def test_the_buttons_have_different_mnemonics(
     switcher.set_language(language)
     texts = [button.text() for button in dialog.findChildren(QPushButton) if button.text()]
     keys = [found[1].casefold() for text in texts if (found := re.search("&(.)", text))]
-    assert len(texts) == len(keys) == len(set(keys)) == 10
+    assert len(texts) == len(keys) == len(set(keys)) == 11
+
+
+@pytest.fixture
+def temporary_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "temporary"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+def _fill_disk_of(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """Let no file be written in ``folder``, as on a full disk; other folders have room."""
+    write = Path.write_bytes
+
+    def write_bytes(path: Path, data: Any) -> int:
+        if path.is_relative_to(folder):
+            raise OSError(errno.ENOSPC, "No space left on device")  # a write names no file
+        return write(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+
+
+@pytest.mark.parametrize("is_run", [False, True], ids=["estimate", "run"])
+def test_a_full_disk_of_the_temporary_files_is_not_blamed_on_the_results_file(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    monkeypatch: pytest.MonkeyPatch,
+    temporary_folder: Path,
+    is_run: bool,
+) -> None:
+    if is_run:
+        _estimate(qapp, dialog, bench)
+        assert dialog.can_start
+        dialog._results = temporary_folder / "out.h5"  # the same folder
+    with monkeypatch.context() as patch:
+        _fill_disk_of(patch, temporary_folder)
+        if is_run:
+            dialog.start()
+            _end(qapp, dialog)
+        else:
+            _estimate(qapp, dialog, bench)
+
+    text = (
+        f"There is not enough free disk space in the folder for temporary files, "
+        f"{temporary_folder}. Free some space on its disk, then try again."
+    )
+    assert dialog.message_label.text() == text
+    assert "TemporaryFolderError: " in dialog.details_text.toPlainText()
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert dialog.message_label.text() == (
+        f"W folderze plików tymczasowych {temporary_folder} jest za mało wolnego miejsca. Zwolnij "
+        "miejsce na dysku z tym folderem i spróbuj ponownie."
+    )
+    switcher.set_language("en")
+    qapp.processEvents()
+
+    if is_run:  # another results file does not help
+        _choose_results(monkeypatch, bench.results)
+        assert dialog.choose_results()
+        assert dialog.message_label.text() == text
+
+
+def test_a_full_disk_of_the_results_file_is_named_before_the_run(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", lambda _path: shutil._ntuple_diskusage(9, 9, 0))
+        dialog.start()
+        _end(qapp, dialog)
+
+    assert dialog.message_label.text() == (
+        "There is not enough free disk space for the results file."
+    )

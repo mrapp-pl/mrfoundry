@@ -1,4 +1,4 @@
-// The two loops over neighboring voxels with which mrf-analysis divides a casting into basins.
+// The loops with which mrf-analysis divides a casting into basins.
 
 #pragma once
 
@@ -47,5 +47,11 @@ struct BasinPass {
 // `values` is only read at voxels next to another basin. The passes do not depend on `threads`.
 std::vector<BasinPass> basin_passes(const GridShape& shape, const std::int32_t* basins,
                                     const double* values, std::size_t threads);
+
+// Follows the way of every voxel, from i to next[i] and on, to the voxel that points to itself, and
+// writes the number of that end into `basins`. The ends are numbered from 0 in the order of their
+// voxels. Throws std::invalid_argument for a way that leaves the list or has no end.
+template <typename Index>
+void basins_of_ways(const Index* next, std::size_t count, std::int32_t* basins);
 
 }  // namespace mrfoundry::native

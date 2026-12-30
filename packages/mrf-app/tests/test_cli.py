@@ -657,6 +657,37 @@ def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) 
     assert title not in _mrf("info", project).stdout
 
 
+@pytest.mark.parametrize(
+    ("gap_mm", "proposal"),
+    [
+        # Issue #3197: a grid of 5 mm fits the walls better, but joins the bodies.
+        (2.0, None),
+        # Bodies that nearly touch on the grid, and a proposal of less than half the gap.
+        (6.0, "; --spacing-mm 2.962 would leave at most "),
+    ],
+)
+def test_analyze_proposes_no_spacing_that_could_join_bodies(
+    project_of: ProjectOf, gap_mm: float, proposal: str | None
+) -> None:
+    def write_two_bodies(path: Path) -> None:
+        casting = trimesh.creation.box(bounds=[(0, 0, 0), (60, 60, 33)])
+        riser = trimesh.creation.box(bounds=[(10, 10, 33 + gap_mm), (50, 50, 71 + gap_mm)])
+        joined = trimesh.util.concatenate([casting, riser])
+        assert isinstance(joined, trimesh.Trimesh)
+        joined.export(path)
+
+    project = project_of(f"two_bodies_{gap_mm:g}.stl", write_two_bodies, "--unit", "mm")
+    done = _mrf("analyze", project, "--no-field")
+    assert done.returncode == 0, done.stderr
+    assert "warning: separate bodies of the casting model nearly touch, 1 pair (0 " in done.stderr
+    line = _line(done.stdout, "flat walls along the grid axes: ")
+    assert line.startswith("flat walls along the grid axes: largest thickness error ")
+    if proposal is None:
+        assert line.endswith(" % of the surface")
+    else:
+        assert proposal in line
+
+
 def test_the_lines_about_flat_walls_name_missing_walls_and_do_not_round_an_error_away() -> None:
     from mrfoundry.app.cli_analysis import _flat_walls_lines
     from mrfoundry.app.flat_walls_text import percent_text
@@ -669,7 +700,7 @@ def test_the_lines_about_flat_walls_name_missing_walls_and_do_not_round_an_error
     def lines(*boxes: tuple[tuple[float, float, float], tuple[float, float, float]]) -> list[str]:
         mesh = t0.boxes_union_mesh(boxes)
         surface = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
-        return _flat_walls_lines(generate_voxel_grid(surface, 0.004).grid, surface)
+        return _flat_walls_lines(generate_voxel_grid(surface, 0.004).grid, surface, ())
 
     base = ((0.0, 0.0, 0.0), (0.08, 0.06, 0.02))
     first, second = lines(base, ((0.0402, 0.0, 0.0), (0.0409, 0.06, 0.06)))
@@ -681,7 +712,7 @@ def test_the_lines_about_flat_walls_name_missing_walls_and_do_not_round_an_error
     (line,) = lines(base, ((0.0, 0.0, 0.0), (0.020001, 0.06, 0.06)))
     assert "is too thin on the grid (20.001 mm thick, 20 mm on the grid = 5 voxels, " in line
     sphere = t0.sphere(0.03).mesh
-    (line,) = _flat_walls_lines(generate_voxel_grid(sphere, 0.004).grid, sphere)
+    (line,) = _flat_walls_lines(generate_voxel_grid(sphere, 0.004).grid, sphere, ())
     assert line == f"{title}none found, so no thickness error is stated"
     assert [
         percent_text(0.0121, up=True),
@@ -817,9 +848,8 @@ def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Pat
     assert "unresolved_surface_fraction" in {w.quantity for w in record.warnings}
 
 
-def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(tmp_path: Path) -> None:
-    # C section: two 80 x 80 x 30 mm arms 4 mm apart, joined by a 20 mm back wall. On 8 mm
-    # voxels the slot is closed (finding 1 of the review of #306).
+def _write_c_section_mm(path: Path) -> None:
+    """Two 80 x 80 x 30 mm arms 4 mm apart, joined by a 20 mm back wall."""
     from mrfoundry.geometry import t0
 
     arm, size, slot, back = 0.03, 0.08, 0.004, 0.02
@@ -831,18 +861,22 @@ def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(tmp_path: 
             ((0.0, 0.0, 0.0), (back, size, top + arm)),
         ]
     )
-    model = tmp_path / "c_section.stl"
     trimesh.Trimesh(np.asarray(section.vertices) * 1000.0, section.faces, process=False).export(
-        model, file_type="stl"
+        path, file_type="stl"
     )
-    project = tmp_path / "c_section.mrcast"
-    assert _mrf("import", model, "-o", project).returncode == 0
+
+
+def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(
+    project_of: ProjectOf,
+) -> None:
+    # On 8 mm voxels the slot is closed (finding 1 of the review of #306).
+    project = project_of("c_section.stl", _write_c_section_mm)
 
     analyzed = _mrf("analyze", project, "--spacing-mm", "8", "--no-field")
 
     assert analyzed.returncode == 0, analyzed.stderr
     assert "thinnest wall: not determined" in analyzed.stdout
-    assert "thinnest wall: not found" not in analyzed.stdout.replace(str(tmp_path), "")
+    assert "thinnest wall: not found" not in analyzed.stdout
     assert "warning: part of the solid is not resolved by the voxel grid" in analyzed.stderr
     assert "gaps narrower than a voxel" in analyzed.stderr
     assert "hint: a gap narrower than a voxel is closed" in analyzed.stderr
@@ -850,6 +884,32 @@ def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(tmp_path: 
     assert "--thinnest-wall-mm" not in analyzed.stderr.split("hint:")[-1]
     record = load_project(project).project.analyses[0]
     assert "unresolved_gap_fraction" in {w.quantity for w in record.warnings}
+
+
+def test_the_hint_about_a_closed_gap_rules_the_thinnest_wall_out_only_next_to_a_spacing(
+    project_of: ProjectOf,
+) -> None:
+    """Issue #3236: without ``--spacing-mm`` the thinnest wall sets the spacing of the grid."""
+    project = project_of("c_section.stl", _write_c_section_mm)
+
+    def analyzed(*options: str) -> str:
+        done = _mrf("analyze", project, *options, "--no-field")
+        assert done.returncode == 0, done.stderr
+        return done.stderr
+
+    finer = (
+        "hint: a gap narrower than a voxel is closed on the voxel grid; if it is real, give a "
+        "finer voxel spacing with --spacing-mm"
+    )
+    bodies = "; if separate bodies touch there, join them in the CAD program"
+    # 32 mm give voxels of 8 mm, which close the slot. 30 mm give smaller ones, which show it.
+    assert _hint(analyzed("--thinnest-wall-mm", "32")) == finer + bodies
+    assert "hint:" not in analyzed("--thinnest-wall-mm", "30")
+    # Next to a given spacing the thinnest wall leaves the grid as it is.
+    no_help = " (the thinnest wall does not change this)"
+    assert _hint(analyzed("--spacing-mm", "8")) == finer + no_help + bodies
+    both = analyzed("--spacing-mm", "8", "--thinnest-wall-mm", "30")
+    assert _hint(both) == finer + no_help + bodies
 
 
 def _open_housing_stl(path: Path) -> Path:

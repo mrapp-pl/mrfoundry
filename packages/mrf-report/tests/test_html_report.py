@@ -229,15 +229,41 @@ def test_browser_units_note_names_millimeters_cm2_and_cm3(tmp_path: Path) -> Non
 def test_units_note_names_the_values_shown_in_si_unconverted(
     tmp_path: Path, for_print: bool
 ) -> None:
-    # The workflow steps, the warnings and the grid provenance show stored values in SI,
+    # The workflow steps, the warning values and the grid provenance show stored values in SI,
     # unconverted (#525), while the rest of the report shows millimeters. The note under the
     # title must say so in both variants, or the same length reads in two units unexplained.
     path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
     report = render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
     assert (
-        "The parameters of the workflow steps, the warnings (messages and values) and the "
-        "grid provenance are stored values and are shown in SI, unconverted." in report
+        "The parameters of the workflow steps, the values of the warnings and the grid "
+        "provenance are stored values and are shown in SI, unconverted." in report
     )
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+@pytest.mark.parametrize(
+    "sizes",
+    ["estimated 40 mm, voxel 30 mm", "estimated 0.04 m, voxel 0.03 m"],
+    ids=["since #3050", "before #3050"],
+)
+def test_units_note_leaves_the_units_of_a_warning_message_to_the_message(
+    tmp_path: Path, sizes: str, for_print: bool
+) -> None:
+    # A message is shown as stored: this one is in millimeters since #3050 and was in meters
+    # before. The note must be true for both, so it gives no unit for the message.
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message=f"only about 1.33 voxels across the thinnest wall ({sizes})",
+        quantity="voxels_across_thinnest_wall",
+        value=4 / 3,
+        valid_min=4.0,
+        unit="1",
+    )
+    path, _ = _save(tmp_path, [_record(warnings=(warning,))])
+    report = render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
+    assert f"across the thinnest wall ({sizes})<br>" in report
+    assert "unconverted. The message of a warning names its own units.</p>" in report
+    assert "messages and values" not in report
 
 
 def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
@@ -394,7 +420,12 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # a table (#3167): a diff of the rendered fixture against main showed the ``@media print`` line and
 # a ``<thead>`` around three header rows as the only change; the print variant of the fixture is
 # byte-identical to main.
-_DEFAULT_REPORT_SHA256 = "7f0ec3d609bc3d9ca6d2bf59e0831a3d00ed4d762c0453253f9235d7a7245c1c"
+# Re-taken after the labels and their values got a minimum width on a narrow screen (#3201): a
+# diff of the rendered fixture with the old and the new rule showed that style line as the only
+# change; the print variant does not have it.
+# Re-taken after the units note left the units of a warning message to the message (#3246): a
+# diff of the rendered fixture against main showed the note under the title as the only change.
+_DEFAULT_REPORT_SHA256 = "6a9c2782349e57644b36d6c4c8d9c51c352c36648f235abd47bd1fcdabc21aab"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -592,8 +623,14 @@ def test_long_unbroken_text_may_wrap_anywhere_in_the_browser(tmp_path: Path) -> 
     assert "overflow-wrap:anywhere" in declarations
     # With text that may wrap anywhere, a fixed 16rem label column would squeeze the value
     # column on a phone (83 px value cells at 390 px in Chromium); there it gets an automatic
-    # width instead.
-    narrow_rule = "@media screen and (max-width:40rem){th{width:auto}}"
+    # width instead. A long value then squeezed the labels until they broke inside a word (70 px at
+    # 380 px), so a label, the only <th> of its row, keeps a minimum (#3201), and its value one
+    # too, or a number breaks between its digits ("17.573" and "6 cm2"). Both still may wrap
+    # anywhere: in the table of the hashes it holds a file name.
+    narrow_rule = (
+        "@media screen and (max-width:40rem){th{width:auto}"
+        "th:only-of-type{min-width:7.5rem}td:only-of-type{min-width:5rem}}"
+    )
     assert narrow_rule in report
     # Qt's QTextDocument applies a screen media rule without its width test, so the print
     # variant (the source of the PDF) leaves it out and its layout stays as before.

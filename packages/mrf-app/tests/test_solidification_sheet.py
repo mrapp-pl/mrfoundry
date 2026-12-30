@@ -7,8 +7,9 @@ the child process makes.
 import os
 import sys
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -22,8 +23,10 @@ from mrfoundry.app.solidification_job import (
 from mrfoundry.app.solidification_sheet import (
     SheetFailure,
     SolidificationSheet,
+    _source_file,
     write_solidification_sheet,
 )
+from mrfoundry.project import LoadedProject, Project, Provenance, ProvenanceStep
 
 SCREEN = "<!DOCTYPE html><title>t</title><p>screen \N{DEGREE SIGN}C</p>"
 PRINT = "<!DOCTYPE html><title>t</title><p>print \N{DEGREE SIGN}C</p>"
@@ -192,3 +195,50 @@ def test_a_run_without_a_page_says_why(run: Run) -> None:
         run.write(run.folder / "page.html")
 
     assert not (run.folder / "page.html").exists()
+
+
+SHA256, PATH = "a" * 64, "input/o_ysko.step"
+
+
+def _step(source_file: object, **changes: Any) -> ProvenanceStep:
+    """An import step of the model of the run, unless ``changes`` say otherwise."""
+    given = {"name": "import", "sha256": SHA256, "outputs": [PATH], **changes}
+    return ProvenanceStep(
+        name=given["name"],
+        timestamp=datetime(2026, 12, 30, tzinfo=UTC),
+        parameters=cast(Any, {"source_file": source_file, "source_sha256": given["sha256"]}),
+        outputs=given["outputs"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("steps", "name"),
+    [
+        ([_step("mine.step")], "mine.step"),
+        ([_step("mine.step"), _step("mine.step")], "mine.step"),
+        # Another content, another file of the project, or another step.
+        ([_step("mine.step"), _step("other.step", sha256="b" * 64)], "mine.step"),
+        ([_step("other.step", outputs=["input/b.step"]), _step("mine.step")], "mine.step"),
+        ([_step("mine.step"), _step("other.step", name="analysis")], "mine.step"),
+        ([_step("other.step", sha256="b" * 64)], None),
+        ([_step("other.step", outputs=[])], None),
+        # Nothing says which of the two it was.
+        ([_step("first.step"), _step("second.step")], None),
+        ([_step(None)], None),
+        ([_step("")], None),
+        ([_step(7)], None),
+        ([], None),
+    ],
+)
+def test_the_original_name_comes_from_the_import_of_the_model_of_the_run(
+    steps: list[ProvenanceStep], name: str | None
+) -> None:
+    now = datetime(2026, 12, 30, tzinfo=UTC)
+    project = LoadedProject(
+        project=Project(name="p", created_at=now, modified_at=now),
+        provenance=Provenance(steps=steps),
+        files={},
+    )
+    run = SimpleNamespace(provenance={"model": {"path": PATH, "sha256": SHA256}})
+
+    assert _source_file(project, cast(Any, run)) == name

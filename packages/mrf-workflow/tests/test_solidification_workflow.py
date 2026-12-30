@@ -63,6 +63,7 @@ from mrfoundry.mesh import (
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
     MIN_VOXELS_ACROSS_WALL,
     SECTION_RESOLVED,
@@ -2586,6 +2587,41 @@ def test_a_given_spacing_ignores_the_cell_budget() -> None:
     prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=0.01))
     assert prepared.spacing_source == "given"
     assert prepared.domain.domain.spacing_m == pytest.approx((0.01, 0.01, 0.01))
+
+
+def test_the_warnings_about_a_given_spacing_do_not_ask_for_the_thinnest_wall() -> None:
+    """Issue #3247: next to a given spacing the thinnest wall does not change the grid."""
+    plate = _boxes(((0.0, 0.0, 0.0), (0.12, 0.08, 0.015)))
+    # The step has fewer than 4 voxels, and its thickness is left out of the estimate.
+    step = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02)))
+    quantities = set()
+    for mesh, spacing_m in ((plate, 0.005), (step, 0.006)):
+        given = inputs(spacing_m=spacing_m)
+        prepared = prepare_solidification(mesh, given)
+        walled = prepare_solidification(mesh, replace(given, thinnest_wall_m=0.01))
+        assert walled.domain.domain.spacing_m == prepared.domain.domain.spacing_m
+        for run in (prepared, walled):
+            # The solver gives those of the domain again, and the record keeps those of the grid.
+            texts = [(w.quantity, w.message) for w in run.warnings]
+            texts += [(w.quantity, w.message) for w in run.domain.warnings]
+            recorded = run._provenance["grid"]["generation"]["warnings"]
+            assert recorded
+            texts += [(w["quantity"], w["message"]) for w in recorded]
+            for quantity, text in texts:
+                assert not re.search("(give|as|or) the thinnest wall", text)
+                if "give a finer voxel spacing" in text:
+                    quantities.add(quantity)
+    assert quantities >= {
+        "voxels_across_thinnest_wall",
+        "thin_section_fraction",
+        NARROW_PLACE_QUANTITY,
+    }
+
+
+def test_the_warnings_about_an_automatic_spacing_still_ask_for_the_thinnest_wall() -> None:
+    ledge = _boxes(((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.0, 0.0), (0.097, 0.006, 0.003)))
+    prepared = prepare_solidification(ledge, inputs(spacing_m=None))
+    assert any(EXPLICIT_INPUT_ADVICE in w.message for w in prepared.warnings)
 
 
 def test_an_automatic_spacing_that_fits_with_the_sand_is_kept() -> None:

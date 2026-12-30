@@ -10,6 +10,7 @@ import importlib
 import re
 import shutil
 import sys
+from collections import Counter
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -22,8 +23,10 @@ from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN
 
 if TYPE_CHECKING:
+    from PySide6.QtGui import QPalette
     from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
+    from mrfoundry.app.input_entries import Entry
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.app.solidification_dialog import SolidificationDialog
     from mrfoundry.app.solidification_input_panel import SolidificationInputPanel
@@ -44,6 +47,20 @@ _INPUTS_SAVED = {
 _RESULT_IS_OLDER = {
     "en": "The input file was changed after this simulation.",
     "pl": "Plik danych został zmieniony po tej symulacji.",
+}
+_SPACING_AFTER_MM = "11"
+"""FICTITIOUS. The voxel size that another program writes to the input file."""
+_CHANGED_AGAIN = {
+    "en": "Another program changed in.toml after it was read here.",
+    "pl": "Inny program zmienił plik in.toml po tym, jak został tu odczytany.",
+}
+_CHANGED_AND_UNREADABLE = {
+    "en": "Another program changed in.toml, and the file cannot be read now.",
+    "pl": "Inny program zmienił plik in.toml i tego pliku nie można teraz odczytać.",
+}
+_FROM_BEFORE = {
+    "en": "The form shows the inputs from before that change.",
+    "pl": "Formularz pokazuje dane sprzed tej zmiany.",
 }
 _BLOCKED = {"en": "The simulation is calculating.", "pl": "Trwają obliczenia symulacji."}
 _UNREADABLE = {
@@ -580,6 +597,260 @@ def test_a_file_changed_outside_waits_for_a_decision_in_the_form(
     assert _refuses(dialog, language)
 
 
+# -- a file that another program changes while the form is open -----------------------------------
+
+
+def _change_outside(bench: Any, before: str = "0.0125", after: str = "0.011") -> None:
+    text = bench.inputs.read_text("utf-8")
+    assert before in text
+    bench.write(text.replace(before, after))
+
+
+def _link(bench: Any, way: str) -> Path:
+    """Another path of the input file, in another folder for ``symbolic link``."""
+    if way == "path":
+        return Path(bench.folder / ".." / bench.folder.name / bench.inputs.name)
+    other = Path(bench.folder.parent / "elsewhere" / "link.toml")
+    other.parent.mkdir()
+    for name in ("riser.stl", "chill.stl"):
+        shutil.copy(bench.folder / name, other.parent / name)
+    try:
+        other.symlink_to(bench.inputs)
+    except OSError as error:  # Windows asks for a right that not every user has
+        pytest.skip(f"no symbolic links here: {error}")
+    return other
+
+
+def test_an_open_form_shows_the_inputs_of_the_estimate_and_of_the_run(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+) -> None:
+    form = _edit(dialog, bench)
+    spacing = form.form.spacing.edit
+    assert spacing.text() == _SPACING_MM[language]
+    _change_outside(bench)
+
+    _hold(qapp, dialog, bench, monkeypatch)
+
+    assert spacing.text() == _SPACING_AFTER_MM
+    assert spacing.isReadOnly()
+    bench.let_go()
+    _end(qapp, dialog)
+    assert dialog._preview is not None
+    assert dialog._preview.given.spacing_m == 0.011
+    assert spacing.text() == _SPACING_AFTER_MM
+    assert not spacing.isReadOnly()
+    assert not form.is_modified
+    assert dialog.can_start
+
+    dialog._results = bench.results
+    dialog.start_button.click()
+    _end(qapp, dialog)
+
+    assert dialog._outcome is not None
+    assert spacing.text() == _SPACING_AFTER_MM
+    assert "in.toml" not in form.status_label.text()
+    assert form.save()  # no question: the form knows the file as it is now
+    assert (answers.questions, answers.messages) == ([], [])
+
+
+def test_a_change_during_the_estimate_is_named_and_not_shown(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+) -> None:
+    form = _edit(dialog, bench)
+    _change_outside(bench)
+    _hold(qapp, dialog, bench, monkeypatch)  # it has read the file
+    _change_outside(bench, "0.011", "0.01")
+
+    bench.let_go()
+    _end(qapp, dialog)
+
+    assert dialog._preview is not None
+    assert dialog._preview.given.spacing_m == 0.011
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert _FROM_BEFORE[language] in form.status_label.text()
+    assert not form.is_modified
+    form.form.spacing.edit.setText("9")
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert _FROM_BEFORE[language] not in form.status_label.text()
+    form.form.spacing.edit.setText(_SPACING_AFTER_MM)
+    content = bench.inputs.read_bytes()
+    assert not form.save()  # the question at a save stays, and its default is Cancel
+    assert len(answers.messages) == 1
+    assert bench.inputs.read_bytes() == content
+
+
+def test_a_run_refused_for_a_changed_file_shows_the_new_inputs(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    _estimate(qapp, dialog)
+    _change_outside(bench)
+    dialog._results = bench.results
+
+    dialog.start_button.click()
+    assert form.form.spacing.edit.text() == _SPACING_MM[language]  # those of the estimate
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    _end(qapp, dialog)
+
+    assert not dialog.can_start  # an estimate has to come first
+    assert dialog._outcome is None
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _CHANGED_AGAIN[language] not in form.status_label.text()
+
+
+@pytest.mark.parametrize("damage", ["not valid", "gone"])
+def test_a_changed_file_that_cannot_be_read_is_named_in_the_form(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    language: str,
+    damage: str,
+) -> None:
+    form = _edit(dialog, bench)
+    content = bench.inputs.read_text("utf-8")
+    if damage == "gone":
+        bench.inputs.unlink()
+    else:
+        bench.write("spacing_m = 'wide'\n")
+
+    dialog.estimate_button.click()
+    assert _CHANGED_AND_UNREADABLE[language] in form.status_label.text()
+    _end(qapp, dialog)
+
+    assert _CHANGED_AND_UNREADABLE[language] in form.status_label.text()
+    assert form.form.spacing.edit.text() == _SPACING_MM[language]
+    assert not form.is_modified
+    bench.write(content)  # repaired
+    _estimate(qapp, dialog)
+    assert _CHANGED_AND_UNREADABLE[language] not in form.status_label.text()
+    assert (answers.questions, answers.messages) == ([], [])
+
+
+@pytest.mark.parametrize("way", ["path", "symbolic link"])
+def test_a_change_is_shown_when_the_file_was_chosen_in_another_way(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str, way: str
+) -> None:
+    form = _edit(dialog, bench)
+    dialog.set_inputs(_link(bench, way))
+    _change_outside(bench)
+
+    _estimate(qapp, dialog)
+
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert form.path == bench.inputs
+    assert not form.is_modified
+    # The files of the bodies are still those beside the file that the form names.
+    assert [row.file.path for row in form.form.bodies.rows] == [
+        bench.folder / "riser.stl",
+        bench.folder / "chill.stl",
+    ]
+
+
+def test_a_link_to_a_file_changed_during_the_estimate_shows_what_was_used(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+) -> None:
+    form = _edit(dialog, bench)
+    dialog.set_inputs(_link(bench, "symbolic link"))
+    _change_outside(bench)
+    _hold(qapp, dialog, bench, monkeypatch)
+    _change_outside(bench, "0.011", "0.01")
+
+    bench.let_go()
+    _end(qapp, dialog)
+
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert form.path == bench.inputs
+
+
+def test_inputs_read_through_a_link_keep_the_body_files_of_the_form(
+    dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    """The form has not seen the content that the job read, and the file is a newer one again."""
+    form = _edit(dialog, bench)
+    link = _link(bench, "symbolic link")
+    bodies = [row.file.path for row in form.form.bodies.rows]
+    _change_outside(bench)
+    used, sha256 = read_solidification_input_file(link), solidification_job._file_hash(link)
+    assert sha256 is not None
+    assert [body.path for body in used.bodies] != bodies
+    _change_outside(bench, "0.011", "0.01")
+
+    form.show_used(used, sha256)
+
+    assert form.form.spacing.edit.text() == _SPACING_AFTER_MM
+    assert _CHANGED_AGAIN[language] in form.status_label.text()
+    assert [row.file.path for row in form.form.bodies.rows] == bodies
+
+
+def test_a_new_comment_in_the_file_leaves_the_form_where_it_is(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, answers: _Answers
+) -> None:
+    form = _edit(dialog, bench)
+    bar = form.scroll_area.verticalScrollBar()
+    qapp.processEvents()
+    bar.setValue(bar.maximum())
+    place = bar.value()
+    assert place > 0
+    bench.write("# FICTITIOUS\n" + bench.inputs.read_text("utf-8"))
+
+    _estimate(qapp, dialog)
+
+    assert bar.value() == place
+    assert not form.save()  # the comment would be lost
+    ((_title, text),) = answers.messages
+    assert "Another program" not in text
+    assert "Inny program" not in text
+
+
+def test_a_form_of_another_file_does_not_change(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    dialog.set_inputs(Path(shutil.copy(bench.inputs, bench.folder / "other.toml")))
+    _change_outside(bench)
+    status = form.status_label.text()
+
+    _estimate(qapp, dialog)
+
+    assert form.path == bench.inputs
+    assert form.form.spacing.edit.text() == _SPACING_MM[language]
+    assert form.status_label.text() == status
+
+
+def test_unsaved_changes_stay_when_the_file_was_changed_too(
+    dialog: SolidificationDialog, bench: Any, answers: _Answers, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    form.form.spacing.edit.setText("10")
+    _change_outside(bench)
+
+    assert _refuses(dialog, language)
+    form.follow_file()
+    form.show_used(read_solidification_input_file(bench.inputs), "FICTITIOUS")
+
+    assert form.form.spacing.edit.text() == "10"
+    assert not form.save()  # asks first, and the default is Cancel
+    assert len(answers.messages) == 1
+    assert form.form.spacing.edit.text() == "10"
+
+
 # -- during a job --------------------------------------------------------------------------------
 
 
@@ -604,9 +875,11 @@ def test_during_an_estimate_no_input_file_can_be_chosen_or_changed(
 
     for button in (dialog.inputs_button, dialog.new_inputs_button, dialog.edit_inputs_button):
         assert not button.isEnabled()
-    for widget in (form.open_button, form.save_button, form.save_as_button, field):
-        assert not widget.isEnabled()
-    assert form.scroll_area.isEnabled()  # what is calculated can be read
+    for button in (form.open_button, form.save_button, form.save_as_button):
+        assert not button.isEnabled()
+    assert field.isReadOnly()
+    assert field.isEnabled()  # what is calculated can be read
+    assert form.scroll_area.isEnabled()
     assert _BLOCKED[language] in form.status_label.text()
     assert form.focusWidget() is form.status_label
     dialog.new_inputs()
@@ -623,7 +896,7 @@ def test_during_an_estimate_no_input_file_can_be_chosen_or_changed(
     bench.let_go()
     _end(qapp, dialog)
 
-    assert field.isEnabled()
+    assert not field.isReadOnly()
     assert field.text() == "10"
     assert form.focusWidget() is field
     assert _BLOCKED[language] not in form.status_label.text()
@@ -648,7 +921,7 @@ def test_during_a_run_the_form_is_blocked_and_closes_without_changes(
     helpers.wait_until(qapp, lambda: dialog._stage == helpers.job_helpers.HELD)
 
     assert not form.save_button.isEnabled()
-    assert not form.form.isEnabled()
+    assert form.form.end_time.edit.isReadOnly()
     assert not form.new_file()
     assert not form.open_file(bench.inputs)
     assert form.path == bench.inputs
@@ -658,7 +931,7 @@ def test_during_a_run_the_form_is_blocked_and_closes_without_changes(
     _end(qapp, dialog)
     dialog.edit_inputs_button.click()
     assert form.isVisible()
-    assert form.form.isEnabled()
+    assert not form.form.end_time.edit.isReadOnly()
 
 
 def test_a_job_that_begins_during_a_question_of_the_form_forbids_the_save(
@@ -694,6 +967,253 @@ def test_the_focus_goes_back_only_where_the_user_has_left_it(
     form.note_label.setFocus()
     form.set_blocked(False)
     assert form.focusWidget() is form.note_label
+
+
+def _with_every_kind_of_field(form: SolidificationInputPanel) -> list[Entry]:
+    """Fill a body, a thermocouple and a convection in; return the entries in use."""
+    fields = form.form
+    fields.bodies.add_button.click()
+    fields.thermocouples.add_button.click()
+    body = fields.bodies.rows[-1]
+    body.name.edit.setText("riser")
+    body.role.set_choice("riser")
+    body.file.set_path(Path("riser.stl"))
+    fields.thermocouples.rows[-1].name.edit.setText("T1")
+    fields.open_metal.kind.set_choice("convection")
+    fields.end_time.edit.setText("10")
+    return fields.entries()
+
+
+def _luminance(pixel: int) -> float:
+    """The relative luminance of WCAG 2.2 of an sRGB pixel."""
+    from PySide6.QtGui import QColor
+
+    color = QColor(pixel)
+    parts = [
+        part / 12.92 if part <= 0.04045 else ((part + 0.055) / 1.055) ** 2.4
+        for part in (color.redF(), color.greenF(), color.blueF())
+    ]
+    return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+
+def _text_contrast(widget: QWidget) -> float:
+    """The contrast on the screen between the text of ``widget`` and what is behind it."""
+    from PySide6.QtWidgets import (
+        QCheckBox,
+        QComboBox,
+        QLineEdit,
+        QStyle,
+        QStyleOptionButton,
+        QStyleOptionComboBox,
+    )
+
+    # Without the frame, the arrow and the check mark, which have colors of their own.
+    area = widget.rect()
+    if isinstance(widget, QLineEdit):
+        area = area.adjusted(4, 4, -4, -4)
+    elif isinstance(widget, QComboBox):
+        combo = QStyleOptionComboBox()
+        widget.initStyleOption(combo)
+        area = (
+            widget.style()
+            .subControlRect(
+                QStyle.ComplexControl.CC_ComboBox,
+                combo,
+                QStyle.SubControl.SC_ComboBoxEditField,
+                widget,
+            )
+            .adjusted(2, 2, -2, -2)
+        )
+    elif isinstance(widget, QCheckBox):
+        check = QStyleOptionButton()
+        widget.initStyleOption(check)
+        area = widget.style().subElementRect(QStyle.SubElement.SE_CheckBoxContents, check, widget)
+    image = widget.grab(area).toImage()
+    pixels = Counter(image.pixel(x, y) for x in range(image.width()) for y in range(image.height()))
+    behind = _luminance(pixels.most_common(1)[0][0])
+    others = [_luminance(pixel) for pixel in pixels]
+    return max((max(behind, other) + 0.05) / (min(behind, other) + 0.05) for other in others)
+
+
+@pytest.fixture
+def dark_palette(qapp: QApplication) -> Iterator[QPalette]:
+    """A palette with light text on dark gray; the one of the application comes back after it."""
+    from PySide6.QtGui import QColor, QPalette
+
+    before = qapp.palette()
+    yield QPalette(QColor(53, 53, 53))
+    qapp.setPalette(before)
+
+
+@pytest.mark.parametrize("theme", ["light", "dark", "dark since the lock"])
+def test_the_inputs_of_a_locked_form_are_as_readable_as_before(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    theme: str,
+    dark_palette: QPalette,
+) -> None:
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QLineEdit
+
+    form = _edit(dialog, bench)
+    entries = _with_every_kind_of_field(form)
+    if theme == "dark":
+        qapp.setPalette(dark_palette)
+    qapp.processEvents()
+    form.set_blocked(True)
+    if theme == "dark since the lock":
+        qapp.setPalette(dark_palette)
+    qapp.processEvents()
+
+    texts: list[QWidget] = [form.form.run_heading, form.form.bodies.rows[0].heading]
+    for entry in entries:
+        texts += [entry.label, entry.problem_label, entry.note_label]
+        if not isinstance(entry.editor, QLineEdit) or entry.editor.text():
+            texts.append(entry.editor)
+    shown = [text for text in texts if text.isVisible()]
+    assert {type(text).__name__ for text in shown} >= {
+        "QLabel",
+        "LineEdit",
+        "QCheckBox",
+        "_ChoiceBox",
+    }
+    # 4.5 to 1 is the least contrast of WCAG 2.2, success criterion 1.4.3.
+    pale = [text.accessibleName() or text for text in shown if _text_contrast(text) < 4.5]
+    assert pale == []
+
+    # It can be seen that a field is locked: it has the color of the window and no white of its own.
+    edit = form.form.end_time.edit
+    window_color = form.palette().color(QPalette.ColorRole.Window)
+    assert edit.palette().color(QPalette.ColorRole.Base) == window_color
+    form.set_blocked(False)
+    assert edit.palette().color(QPalette.ColorRole.Base) != window_color
+    assert edit.palette() == qapp.palette(edit)
+
+
+def test_nothing_in_a_locked_form_can_be_changed_and_everything_after_it(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QAbstractButton, QCheckBox, QComboBox, QLineEdit
+
+    from mrfoundry.app.solidification_input_entries import FileEntry
+
+    def use_everything() -> None:
+        for editor in [entry.editor for entry in form.form.entries()]:
+            QTest.mouseClick(editor, Qt.MouseButton.LeftButton)
+            if isinstance(editor, QComboBox):
+                editor.hidePopup()
+            keys = (Qt.Key.Key_Space, Qt.Key.Key_Down, Qt.Key.Key_Backspace, Qt.Key.Key_Delete)
+            for key in keys:
+                QTest.keyClick(editor, key)
+                if isinstance(editor, QComboBox):
+                    editor.hidePopup()
+            QTest.keyClicks(editor, "7")
+            for shortcut in (Qt.Key.Key_V, Qt.Key.Key_Z, Qt.Key.Key_X):
+                QTest.keyClick(editor, shortcut, Qt.KeyboardModifier.ControlModifier)
+
+    form = _edit(dialog, bench)
+    entries = _with_every_kind_of_field(form)
+    qapp.processEvents()
+    qapp.clipboard().setText("8")
+    state = form.form.state()
+    body = form.form.bodies.rows[-1]
+    row_buttons: list[QAbstractButton] = [
+        body.file.button,
+        body.remove_button,
+        form.form.bodies.add_button,
+        form.form.thermocouples.rows[-1].remove_button,
+        form.form.thermocouples.add_button,
+    ]
+
+    form.set_blocked(True)
+    use_everything()
+    for button in row_buttons:
+        assert not button.isEnabled()
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        QTest.keyClick(button, Qt.Key.Key_Space)
+    assert form.form.state() == state
+    assert form.form.entries() == entries
+
+    form.set_blocked(False)
+    assert all(button.isEnabled() for button in row_buttons)
+    for entry in entries:
+        editor = entry.editor
+        assert editor.isEnabled()
+        assert editor.focusPolicy() & Qt.FocusPolicy.TabFocus
+        if isinstance(entry, FileEntry):
+            assert entry.edit.isReadOnly()  # the button chooses the file
+        elif isinstance(editor, QLineEdit):
+            before = editor.text()
+            QTest.keyClicks(editor, "7")
+            assert editor.text() != before
+        elif isinstance(editor, QCheckBox):
+            checked = editor.isChecked()
+            QTest.keyClick(editor, Qt.Key.Key_Space)
+            assert editor.isChecked() != checked
+    body.remove_button.click()
+    assert body not in form.form.bodies.rows
+
+
+def test_tab_passes_the_fields_of_a_locked_form_by(
+    dialog: SolidificationDialog, bench: Any
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    form = _edit(dialog, bench)
+    form.form.end_time.edit.setFocus()
+    form.set_blocked(True)
+    _activate(form.window())
+    for _stop in range(20):
+        QTest.keyClick(form.window().focusWidget(), Qt.Key.Key_Tab)
+        assert not form.form.isAncestorOf(form.window().focusWidget())
+
+
+@pytest.mark.parametrize("how", ["new", "open", "close"])
+def test_a_job_that_begins_during_the_question_about_changes_keeps_them(
+    dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Else the form would show other inputs, in rows that are not locked."""
+    from PySide6.QtWidgets import QMessageBox
+
+    form = _edit(dialog, bench)
+    form.form.spacing.edit.setText("10")
+    state = form.form.state()
+
+    def discard(*_args: object) -> object:
+        form.set_blocked(True)
+        return QMessageBox.StandardButton.Discard
+
+    monkeypatch.setattr(QMessageBox, "question", discard)
+    act = {"new": form.new_file, "open": lambda: form.open_file(bench.inputs), "close": form.close}
+    assert not act[how]()
+    assert form.isVisible()
+    assert form.form.state() == state
+    assert all(row.name.edit.isReadOnly() for row in form.form.bodies.rows)
+    form.set_blocked(False)
+
+
+def test_a_file_chosen_after_the_lock_changes_no_body(
+    dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file dialog can be open when the calculation begins."""
+    from PySide6.QtWidgets import QFileDialog
+
+    form = _edit(dialog, bench)
+    form.form.bodies.add_button.click()
+    body = form.form.bodies.rows[-1]
+
+    def choose(*_args: object) -> tuple[str, str]:
+        form.set_blocked(True)
+        return "riser.stl", ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", choose)
+    body.file.button.click()
+    assert body.file.path is None
+    form.set_blocked(False)
 
 
 # -- another project -----------------------------------------------------------------------------

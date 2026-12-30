@@ -69,6 +69,10 @@ another program changed in the file of the panel since it was loaded or saved, o
 panel did not write. It asks once for all of them, and also when it cannot read the file to find
 out. The file of the open project, whatever its name, and a name that ends in ``.mrcast``, the
 suffix of a project, are refused before any question, also through a link.
+
+The panel looks at its own file before such a question about it, and after every save that failed or
+was refused, whichever file that was for. When its file is gone, has another content or cannot be
+read, the inputs count as unsaved until a save works or a later look finds them in the file again.
 """
 
 from __future__ import annotations
@@ -409,7 +413,7 @@ class GatingInputPanel(QDockWidget):
         self._file_bytes: bytes | Unreadable | None = None
         """The content of the file when it was loaded or saved last."""
         self._changed_outside = False
-        """Whether a save found the file changed by another program and has not replaced it."""
+        """Whether a save found that another program changed or removed the file, and wrote none."""
         self._loading = False
         self._offered_gate_level_m: float | None = None
         self._mold_top: MoldOrientation | None = None
@@ -1498,12 +1502,10 @@ class GatingInputPanel(QDockWidget):
         if self._is_refused(path):
             return False
         while True:
-            if self._is_changed_outside(path, present) and not self._changed_outside:
-                # Until a save, the inputs in the panel are in no file.
-                self._changed_outside = True
-                self._refresh()
             losses = self._losses(path, present, text)
             if losses:
+                if self._path is not None and is_same_file(path, self._path):
+                    self._note_lost_file()  # first: the user may answer that nothing is written
                 if ask_if_exists:
                     losses.insert(0, self._exists_question(path))
                 answer = self._ask_about_losses(losses)
@@ -1570,6 +1572,7 @@ class GatingInputPanel(QDockWidget):
         wrong = self._save_problems()
         if not wrong:
             return True
+        self._note_lost_file()
         self._show_error(
             self.tr("Cannot save gating inputs"),
             self.tr(
@@ -1707,7 +1710,14 @@ class GatingInputPanel(QDockWidget):
         """``message`` of the reader or the writer, which is not translated, with a word on that."""
         return self.tr("The reason, in English: {message}").format(message=message)
 
+    def _note_lost_file(self) -> None:
+        """Count the inputs as unsaved if, and only if, the file of the panel has not got them."""
+        if self._path is not None:
+            self._changed_outside = present_bytes(self._path) != self._file_bytes
+            self._refresh()
+
     def _show_not_saved(self, path: Path, reason: str) -> None:
+        self._note_lost_file()  # first: the message then stands beside "Unsaved changes"
         problem = self.tr("{name} was not saved.").format(name=path.name)
         self._show_error(self.tr("Cannot save gating inputs"), f"{problem}\n\n{reason}")
 
