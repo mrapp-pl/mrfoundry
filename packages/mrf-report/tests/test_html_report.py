@@ -390,7 +390,11 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # showed the note under the title as the only change.
 # Re-taken after the note under the title named what the project does not store (#3076): a diff of
 # the rendered fixture against main showed that note as the only change.
-_DEFAULT_REPORT_SHA256 = "8abeffcbce60bd48ee0967ba8b63b4c6196ce65a77d1d91f25fa471c13930ccd"
+# Re-taken after a browser's print could break a warning block and repeated the header row of
+# a table (#3167): a diff of the rendered fixture against main showed the ``@media print`` line and
+# a ``<thead>`` around three header rows as the only change; the print variant of the fixture is
+# byte-identical to main.
+_DEFAULT_REPORT_SHA256 = "7f0ec3d609bc3d9ca6d2bf59e0831a3d00ed4d762c0453253f9235d7a7245c1c"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -599,8 +603,10 @@ def test_long_unbroken_text_may_wrap_anywhere_in_the_browser(tmp_path: Path) -> 
 
 
 def test_browser_print_keeps_rows_warnings_and_headings_together(tmp_path: Path) -> None:
-    # A browser's own "Print" of the HTML report must not split a table row or a red warning
-    # block across pages, and must not leave a heading alone at the bottom of a page (#886).
+    # A browser's own "Print" of the HTML report must not split a table row or a single warning
+    # across pages, and must not leave a heading alone at the bottom of a page (#886). A red
+    # warning block goes on over the next page: moved as a whole, it left the page before it
+    # nearly empty (#3167).
     warning = AnalysisWarning(code="resolution", message="only 2.5 voxels across the wall")
     path, _ = _save(tmp_path, [_record(warnings=(warning,))])
     report = render_html(load_project(path), project_sha256="0" * 64)
@@ -614,13 +620,36 @@ def test_browser_print_keeps_rows_warnings_and_headings_together(tmp_path: Path)
     }
     avoid_inside = {"break-inside:avoid", "page-break-inside:avoid"}
     avoid_after = {"break-after:avoid", "page-break-after:avoid"}
-    assert avoid_inside <= rules["tr,.warnings"]
-    assert avoid_after <= rules["h1,h2,h3"]
-    # The warning blocks are tables with the class "warnings", so the rule above reaches them.
-    assert '<table class="warnings"' in report
+    assert avoid_inside <= rules["tr,.warnings li"]
+    assert avoid_after <= rules["h1,h2,h3,h4"]
+    # The block is a table with one row, so the rule of the rows must not hold for it.
+    assert {"break-inside:auto", "page-break-inside:auto"} <= rules[".warnings tr"]
+    assert not any(".warnings" in selector.split(",") for selector in rules)
+    assert re.search(r'<table class="warnings"[^>]*><tr><td[^>]*><h3>[^<]*</h3><ul><li>', report)
     # The print variant (the source of the PDF through Qt) has no print media rule.
     printed = render_html(load_project(path), project_sha256="0" * 64, for_print=True)
     assert "@media print" not in printed
+
+
+def test_a_browser_repeats_the_header_row_of_a_table_on_the_next_page(tmp_path: Path) -> None:
+    # A browser repeats a <thead> on each printed page, but not a plain first row (#3167).
+    path, _ = _save(tmp_path, [_record()])
+    screen, printed = (
+        render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
+        for for_print in (False, True)
+    )
+    headers = (
+        "<tr><th>Step</th><th>Time</th><th>Details</th></tr>",
+        "<tr><th>Applies to</th><th>Assumption</th><th>Value</th><th>Stored field</th></tr>",
+        "<tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
+        "<th>Method and validation</th><th>Validity range</th></tr>",
+    )
+    for header in headers:
+        assert screen.count(f"<table><thead>{header}</thead>") == 1, header
+        assert printed.count(header) == 1, header
+    assert screen.count("<thead>") == len(headers)
+    # The print variant (the source of the PDF) stays as it was.
+    assert "<thead>" not in printed
 
 
 STORED_FIXTURES = Path(__file__).parents[2] / "mrf-project" / "tests" / "data"

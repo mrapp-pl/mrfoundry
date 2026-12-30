@@ -20,6 +20,10 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
   Converted values are shown with at most 6 significant digits; the height of the parting
   plane is shown with at most two decimals instead, and an estimated thinnest wall is rounded to
   its uncertainty (`81 mm ± 33 mm`), as in the app and `mrf analyze`.
+- **It prints from the browser.** A table that goes on over a page repeats its header row there. A
+  red warning block can go on over the next page too, but a table row or a single warning that
+  fits on one page is not split, and a heading stays with what follows it. The gating sheet and
+  the solidification sheet print in the same way.
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
