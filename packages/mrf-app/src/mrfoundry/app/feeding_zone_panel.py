@@ -104,7 +104,10 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
-from mrfoundry.analysis.stored_analysis import with_casting_named
+from mrfoundry.analysis.stored_analysis import (
+    with_casting_named,
+    without_closed_gaps_of_contact,
+)
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     OTHER_SIZE_QUANTITY,
@@ -494,7 +497,8 @@ class FeedingZonePanel(QDockWidget):
         import turned triangles only after that analysis was stored
         (:func:`~mrfoundry.app.analysis_version_text.surface_turned_since_stored`): the results of
         the convergence check then say not to take them for the zones shown. A volume check of
-        an older modulus method is not listed.
+        an older modulus method is not listed, and neither is its warning about closed gaps when
+        a zone counts them as contact.
         With an analysis of another version of the distance analysis, or of the model with other
         triangles or in another size (its warning is among ``stored_warnings``), the distances can
         be measured to another surface, so the panel says that the uncertainty of r is not known.
@@ -503,7 +507,11 @@ class FeedingZonePanel(QDockWidget):
         self._analysis = analysis
         modulus = None if record is None else record.modulus
         self._stored_warnings = with_casting_named(
-            without_old_volume_check(stored_warnings, modulus)
+            without_closed_gaps_of_contact(
+                without_old_volume_check(stored_warnings, modulus),
+                record,
+                () if analysis is None else (w for z in analysis.zones for w in z.warnings),
+            )
         )
         self._old_field = measured_to_voxel_centers(record)
         self._surface_turned = surface_turned

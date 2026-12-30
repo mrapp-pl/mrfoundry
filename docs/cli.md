@@ -1026,7 +1026,10 @@ on the grid or an unlikely length unit), then those of reading the model again, 
 hot spots and of the two checks. A warning with the same text is printed once. A stored import
 warning whose text is outdated is left out when reading the model again gives the same warning in
 today's words. A stored warning about the voxel volume is left out when an older modulus method gave
-it: the command checks the volumes of its own moduli with the current method. When more than four
+it: the command checks the volumes of its own moduli with the current method. A stored warning about
+cooling area in closed gaps is left out when a modulus method before version 19 gave it and a zone
+now counts such gaps as contact; run `mrf analyze` again to be warned of the wider gaps of the same
+model. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
 undecided metal and for surface in narrow gaps between bodies that counts as contact. Too few voxels across the thinnest wall are also reported once: when the hot spot

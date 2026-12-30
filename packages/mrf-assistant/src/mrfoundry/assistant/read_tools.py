@@ -56,6 +56,7 @@ from mrfoundry.analysis.stored_analysis import (
     predates_triangle_repair,
     turned_since_stored,
     with_casting_named,
+    without_closed_gaps_of_contact,
     without_unturned_triangles,
 )
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
@@ -607,6 +608,9 @@ def _hot_spots(
     context.raise_if_cancelled()
     stored = with_casting_named(
         without_unturned_triangles(record.warnings, record, imported.warnings)
+    )
+    stored = without_closed_gaps_of_contact(
+        stored, record, (w for zone in result.zones for w in zone.warnings)
     )
     about_version = _analysis_version_warnings(
         record, _stored_values_advice(number, record, context)

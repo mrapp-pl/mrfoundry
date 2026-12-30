@@ -227,7 +227,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
-    from mrfoundry.analysis.stored_analysis import with_casting_named
+    from mrfoundry.analysis.stored_analysis import (
+        with_casting_named,
+        without_closed_gaps_of_contact,
+    )
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
         PADDING_NOTE,
@@ -341,6 +344,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     if other_size is not None:
         stored = without_past_import_warnings(stored, imported.warnings)
+    stored = without_closed_gaps_of_contact(
+        stored, record, (w for zone in result.zones for w in zone.warnings)
+    )
     turned = surface_turned_since_stored(record, imported)
     old_analysis = old_distance_analysis_warnings(record)
     # The distances of such a field can be measured to another surface.

@@ -21,9 +21,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final
 
+from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.modulus import (
     CASTING_NAME,
     CASTING_REGION,
+    MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -44,6 +46,7 @@ from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
 __all__ = [
+    "FIRST_CONTACT_GAP_MODULUS_VERSION",
     "FIRST_TRIANGLE_REPAIR_GRID_VERSION",
     "IMPORT_QUANTITY",
     "OtherSize",
@@ -52,6 +55,7 @@ __all__ = [
     "predates_triangle_repair",
     "turned_since_stored",
     "with_casting_named",
+    "without_closed_gaps_of_contact",
     "without_unturned_triangles",
 ]
 
@@ -61,6 +65,10 @@ from a surface with the triangles turned at import, also where bodies share an e
 version 17 did not turn those) or touch in an STL file (issue #2681; version 20 left some of those
 as they were). A grid of version 17 to 23 whose triangles still cannot be turned is reported as
 well: a new analysis usually gives it the same result, and ends the notice."""
+
+FIRST_CONTACT_GAP_MODULUS_VERSION: Final = "19"
+"""The first modulus method that counts narrow gaps between the bodies of a STEP import as contact
+(issue #2673)."""
 
 IMPORT_QUANTITY: Final = "import"
 """Quantity of the import warnings that a stored analysis carries (:mod:`mrfoundry.workflow`)."""
@@ -268,6 +276,30 @@ def with_casting_named(stored: Iterable[AnalysisWarning]) -> tuple[AnalysisWarni
         else w
         for w in stored
     )
+
+
+def without_closed_gaps_of_contact(
+    stored: Iterable[AnalysisWarning],
+    record: AnalysisRecord | None,
+    found: Iterable[AnalysisWarning],
+) -> tuple[AnalysisWarning, ...]:
+    """``stored`` without the warning about closed gaps that count as contact today.
+
+    ``stored`` are the warnings of ``record`` and ``found`` those of the zones that the hot spot
+    step finds on its field. A modulus method before :data:`FIRST_CONTACT_GAP_MODULUS_VERSION`
+    counted every gap as cooling surface, and its warning says that this modulus holds if the gaps
+    are real. The zones have the modulus of today. Where one of them warns that gaps count as
+    contact, the two warnings would contradict each other, so the old one is left out. Elsewhere it
+    stays, for example for a real gap that is wider: no zone warns of that. In a model with gaps of
+    both kinds only a new analysis warns of the wider ones.
+    """
+    warnings = tuple(stored)
+    modulus = None if record is None else record.modulus
+    if modulus is None or not modulus.is_older_than(FIRST_CONTACT_GAP_MODULUS_VERSION):
+        return warnings
+    if not any(w.quantity == MODULUS_CONTACT_GAPS_QUANTITY for w in found):
+        return warnings
+    return tuple(w for w in warnings if w.quantity != MODULUS_CLOSED_GAPS_QUANTITY)
 
 
 def _is_about_orientation(warning: AnalysisWarning) -> bool:
