@@ -726,10 +726,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   make up. Curved and oblique walls are not compared. It is information, not a warning: there is no
   limit for it. Another line can propose an "Explicit voxel spacing" that fits these walls better.
   When a warning says that separate bodies nearly touch, that line is there only for a spacing below
-  the narrowest gap, because any other could join the bodies. A line that starts with "Flat walls
-  missing on the grid" names walls that lie between two voxel centers. The figures are those of
-  [`mrf analyze`](cli.md#mrf-analyze), which has more about them. A project does not store them, so
-  they are there only right after an analysis; a stored analysis says "thickness error not known
+  the narrowest gap, because any other could join the bodies. Without it, a finer spacing below the
+  gap may still fit the walls better. A line that starts with "Flat walls missing on the grid" names
+  walls that lie between two voxel centers. The figures are those of [`mrf
+  analyze`](cli.md#mrf-analyze), which has more about them. A project does not store them, so they
+  are there only right after an analysis; a stored analysis says "thickness error not known
   (calculated only during an analysis, not stored)". Run the analysis again to see them. "the
   thickness error could not be calculated" means that only this comparison failed, for example for
   lack of memory; the analysis itself is complete.

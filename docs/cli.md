@@ -269,8 +269,9 @@ of the present one gives a smaller error, the line names it, with the largest er
 these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
 line `flat walls missing on the grid:` then gives the number of such walls and the one with the
 largest area. The proposed voxel spacing does not take these into account. When a warning says that
-separate bodies nearly touch, the line proposes only a voxel spacing below the narrowest gap, which
-surely keeps the bodies apart. Any other could join them, so the line then ends without a proposal.
+separate bodies nearly touch, the line names the spacing that fits the walls best only if it is below
+the narrowest gap, which surely keeps the bodies apart. Any other could join them, so the line then
+ends without a proposal, although a finer spacing below the gap may still fit the walls better.
 For a U profile with walls 9 and 12 mm thick:
 
 ```text
