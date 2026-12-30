@@ -6205,6 +6205,14 @@ Powód, po angielsku: {reason}</translation>
         <translation>{seconds} s ({minutes} min)</translation>
     </message>
     <message>
+        <source>{seconds} s ({hours} h)</source>
+        <translation>{seconds} s ({hours} h)</translation>
+    </message>
+    <message>
+        <source>{seconds} s ({days} days)</source>
+        <translation>{seconds} s ({days} d)</translation>
+    </message>
+    <message>
         <source>Voxels: {cells}, {metal_cells} of them metal</source>
         <translation>Woksele: {cells}, w tym metal: {metal_cells}</translation>
     </message>
