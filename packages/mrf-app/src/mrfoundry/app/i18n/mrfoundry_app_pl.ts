@@ -1175,6 +1175,10 @@
         <translation>Największa odległość może być za mała o najwyżej {share} krawędzi woksela.</translation>
     </message>
     <message>
+        <source>The maximum distance can be too small by up to {error} mm ({share} of a voxel edge).</source>
+        <translation>Największa odległość może być za mała o najwyżej {error} mm ({share} krawędzi woksela).</translation>
+    </message>
+    <message>
         <source>The cell limit forces a coarser voxel spacing of {spacing} mm.</source>
         <translation>Limit liczby komórek wymusza większy rozmiar woksela: {spacing} mm.</translation>
     </message>

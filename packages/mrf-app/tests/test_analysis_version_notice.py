@@ -210,6 +210,13 @@ def test_the_warning_about_the_radius_is_translated(qapp: "QApplication", polish
         unit="1",
     )
     panel = _panel(ANALYSIS_VERSION)
+    error_mm = 0.005 * max(_record(ANALYSIS_VERSION).spacing_m) * 1e3
     assert panel.warning_message(warning) == (
+        f"Największa odległość może być za mała o najwyżej {error_mm:.2g} mm "
+        "(0.005 krawędzi woksela)."
+    )
+    from mrfoundry.app.field_panel import FieldPanel
+
+    assert FieldPanel().warning_message(warning) == (
         "Największa odległość może być za mała o najwyżej 0.005 krawędzi woksela."
     )

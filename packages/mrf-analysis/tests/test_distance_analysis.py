@@ -6,6 +6,7 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.analysis import distance_analysis
 from mrfoundry.analysis.distance_analysis import (
@@ -286,5 +287,7 @@ def test_a_wide_bound_of_the_radius_warns(monkeypatch: pytest.MonkeyPatch) -> No
         "inscribed_radius",
         functools.partial(inscribed_radius, max_program_cubes=0),
     )
-    analysis = analyze_distance_field(generate_voxel_grid(t0.sphere(0.05).mesh, 0.0125))
+    tube = trimesh.creation.annulus(r_min=0.04, r_max=0.05, height=0.04, sections=64)
+    sleeve = SurfaceMesh.from_arrays(tube.vertices, tube.faces)
+    analysis = analyze_distance_field(generate_voxel_grid(sleeve, 0.004))
     assert INSCRIBED_RADIUS_ERROR_QUANTITY in [w.quantity for w in analysis.warnings]
