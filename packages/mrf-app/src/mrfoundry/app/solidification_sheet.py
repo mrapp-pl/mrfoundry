@@ -80,12 +80,17 @@ class _ReadModel:
 
 
 def make_solidification_sheet(
-    project: LoadedProject, inputs: SolidificationInputs, run: SolidificationRun
+    project: LoadedProject,
+    inputs: SolidificationInputs,
+    run: SolidificationRun,
+    *,
+    model_volume_m3: float | None,
 ) -> SolidificationSheet | SheetFailure:
     """The page of ``run``, which was made with ``project`` and ``inputs``.
 
     An error gives a :class:`SheetFailure` and is not raised: the run can have taken hours.
     ``run.warnings`` must have those of the models of the bodies, as the page shows them.
+    ``model_volume_m3`` is that of the prepared run, which the run does not keep.
     """
     try:
         versions = build_versions()
@@ -98,6 +103,7 @@ def make_solidification_sheet(
                 build_commit=versions[BUILD_COMMIT_KEY],
                 app_version=versions[APP_VERSION_KEY],
                 model_unit_assumed=_unit_was_assumed(project, run),
+                model_volume_m3=model_volume_m3,
                 for_print=for_print,
             )
             for for_print in (False, True)

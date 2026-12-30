@@ -4855,8 +4855,50 @@ The reason, in English: {reason}</source>
 Powód, po angielsku: {reason}</translation>
     </message>
     <message>
+        <source>HTML files (*.html)</source>
+        <translation>Pliki HTML (*.html)</translation>
+    </message>
+    <message>
+        <source>PDF files (*.pdf)</source>
+        <translation>Pliki PDF (*.pdf)</translation>
+    </message>
+    <message>
+        <source>Save the sheet of the simulation</source>
+        <translation>Zapisz kartę symulacji</translation>
+    </message>
+    <message>
+        <source>The sheet {name} could not be written:
+{reason}</source>
+        <translation>Nie udało się zapisać karty {name}:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Cannot save the sheet</source>
+        <translation>Nie można zapisać karty</translation>
+    </message>
+    <message>
+        <source>There is no result of a simulation in this window.</source>
+        <translation>W tym oknie nie ma wyniku symulacji.</translation>
+    </message>
+    <message>
+        <source>No sheet of this simulation could be made.</source>
+        <translation>Nie udało się utworzyć karty tej symulacji.</translation>
+    </message>
+    <message>
+        <source>Sheet not saved</source>
+        <translation>Karta nie jest zapisana</translation>
+    </message>
+    <message>
+        <source>The results file of the last simulation was not written, and its sheet is not saved. The sheet cannot be made later. Go on without it?</source>
+        <translation>Pliku wyników ostatniej symulacji nie zapisano, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
+    </message>
+    <message>
         <source>The input file was changed after this simulation. The result is for the inputs as they were before.</source>
         <translation>Plik danych został zmieniony po tej symulacji. Wynik dotyczy danych sprzed zmiany.</translation>
+    </message>
+    <message>
+        <source>The sheet of this simulation does not show the change either.</source>
+        <translation>Karta tej symulacji również nie pokazuje tej zmiany.</translation>
     </message>
     <message>
         <source>The project was changed after the estimate. Estimate again before you start.</source>
@@ -4907,6 +4949,22 @@ Powód, po angielsku: {reason}</translation>
         <translation>Zatrzymaj lub anuluj obliczenia, zanim zamkniesz to okno.</translation>
     </message>
     <message>
+        <source>No sheet of this simulation could be made. The reason is below.</source>
+        <translation>Nie udało się utworzyć karty tej symulacji. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The sheet {file} was written.</source>
+        <translation>Zapisano kartę {file}.</translation>
+    </message>
+    <message>
+        <source>The sheet is all that you can still save of this simulation. Save it now if you need it: it cannot be made later.</source>
+        <translation>Karta to wszystko, co można jeszcze zapisać z tej symulacji. Zapisz ją teraz, jeśli jej potrzebujesz: nie da się jej utworzyć później.</translation>
+    </message>
+    <message>
+        <source>Save the sheet now if you need it: it cannot be made later from the results file.</source>
+        <translation>Zapisz kartę teraz, jeśli jej potrzebujesz: nie da się jej utworzyć później z pliku wyników.</translation>
+    </message>
+    <message>
         <source>The results file {file} was written.</source>
         <translation>Zapisano plik wyników {file}.</translation>
     </message>
@@ -4951,8 +5009,16 @@ Powód, po angielsku: {reason}</translation>
         <translation>&amp;Edytuj plik...</translation>
     </message>
     <message>
+        <source>Save s&amp;heet...</source>
+        <translation>Zapisz &amp;kartę...</translation>
+    </message>
+    <message>
         <source>not chosen</source>
         <translation>nie wybrano</translation>
+    </message>
+    <message>
+        <source>Save the inputs and the result of this simulation as an HTML page or a draft PDF, in English.</source>
+        <translation>Zapisuje dane i wynik tej symulacji jako stronę HTML lub roboczy PDF, po angielsku.</translation>
     </message>
     <message>
         <source>Choose &amp;input file...</source>
@@ -5283,8 +5349,36 @@ Powód, po angielsku: {reason}</translation>
         <translation>Wynik:</translation>
     </message>
     <message>
-        <source>The simulation has ended, but its results file was not written, so only the summary below is left. {reason}</source>
-        <translation>Symulacja się zakończyła, ale pliku wyników nie zapisano, więc zostało tylko podsumowanie poniżej. {reason}</translation>
+        <source>Why there is no sheet, in English:</source>
+        <translation>Dlaczego nie ma karty, po angielsku:</translation>
+    </message>
+    <message>
+        <source>This installation cannot write a PDF, because a component or the fonts are missing. Save the sheet as HTML.</source>
+        <translation>Ta instalacja nie może zapisać pliku PDF, ponieważ brakuje w niej składnika lub czcionek. Zapisz kartę jako HTML.</translation>
+    </message>
+    <message>
+        <source>The folder was not found. Choose another one.</source>
+        <translation>Nie znaleziono folderu. Wybierz inny.</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>The sheet must not replace the input file.</source>
+        <translation>Karta nie może zastąpić pliku danych.</translation>
+    </message>
+    <message>
+        <source>The sheet must not replace the results file.</source>
+        <translation>Karta nie może zastąpić pliku wyników.</translation>
+    </message>
+    <message>
+        <source>The folder belongs to the foundry profile or to the public materials. Choose another one.</source>
+        <translation>Folder należy do profilu odlewni lub do materiałów publicznych. Wybierz inny.</translation>
+    </message>
+    <message>
+        <source>The sheet must not replace the model of a body.</source>
+        <translation>Karta nie może zastąpić modelu bryły.</translation>
     </message>
     <message>
         <source>This came while the results file was being written. {file} can be missing, or it can still be the earlier file that was to be replaced: check its time before you use it.</source>
@@ -5313,6 +5407,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>The folder {folder}, chosen for the public materials, and the foundry profile do not fit together. Check both. The reason is below.</source>
         <translation>Folder {folder}, wybrany dla materiałów publicznych, i profil odlewni nie pasują do siebie. Sprawdź oba foldery. Powód jest poniżej.</translation>
+    </message>
+    <message>
+        <source>The simulation has ended, but its results file was not written. The summary is below. {reason}</source>
+        <translation>Symulacja się zakończyła, ale pliku wyników nie zapisano. Podsumowanie jest poniżej. {reason}</translation>
     </message>
     <message>
         <source>The foundry profile cannot be used. The reason is below.</source>

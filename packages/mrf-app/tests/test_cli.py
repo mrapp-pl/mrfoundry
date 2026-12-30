@@ -618,6 +618,8 @@ def test_a_resolved_section_does_not_hide_the_hint_about_a_narrow_place(
         assert "hint:" not in notes(*resolved)
     hint = "hint: if that place matters, give its thickness with --thinnest-wall-mm"
     assert _hint(notes(section, place)) == _hint(notes(place)) == hint
+    # One place is fine on the grid and the other one is not (issue #3143).
+    assert _hint(notes(fine, place)) == _hint(notes(place, fine)) == hint
 
 
 def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) -> None:

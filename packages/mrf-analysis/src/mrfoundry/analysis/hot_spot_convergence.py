@@ -208,14 +208,16 @@ from mrfoundry.core.units import m_to_mm, mm_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
 from mrfoundry.mesh.alignment import FLOAT32_EPS
-from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
+from mrfoundry.mesh.narrow_places import BALL_TOLERANCE, NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import (
     HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
     VOXELS_ACROSS_WALL_QUANTITY,
+    WALL_ESTIMATE_UNCERTAINTY_VOXELS,
 )
 
 if TYPE_CHECKING:
+    from mrfoundry.analysis.distance_analysis import DistanceAnalysis
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
@@ -1079,6 +1081,19 @@ def _required_voxels(warning: RuleWarning) -> float:
     return warning.valid_range.min if warning.valid_range is not None else -math.inf
 
 
+def _searched_below_m(analysis: DistanceAnalysis) -> float:
+    """The thickness below which the grid of the analysis was searched for narrow places."""
+    estimate = analysis.wall_estimate
+    if estimate is None or analysis.thinnest_wall_m is None:
+        return 0.0
+    return estimate.thickness_m - WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
+
+
+def _same_width(one_m: float, other_m: float) -> bool:
+    """Whether two narrow places are as wide as each other, within the tolerance of the search."""
+    return abs(one_m - other_m) <= BALL_TOLERANCE * max(one_m, other_m)
+
+
 def _repeated_wall_warnings(
     grid_warnings: tuple[RuleWarning, ...], hot_spot_warnings: tuple[RuleWarning, ...]
 ) -> list[RuleWarning]:
@@ -1188,6 +1203,11 @@ class HotSpotConvergence:
         warning is about the estimate, and a riser sunk into a block often gives it. This does not
         show that no hot spot is missing: a grid at h/4 gave other hot spots in 4 of 42 made-up
         castings with only this warning, and in 8 of 115 that were confirmed without it.
+
+        A low pin or rib is named from a height in voxels on
+        (:data:`~mrfoundry.mesh.narrow_places.LEAST_HEIGHT_VOXELS`), so the grid at h/2 can name one
+        that the grid at h leaves out. That one is left out here, too: it says nothing about the
+        other hot spots.
         """
         _, fine = self.grid_warnings
         resolved_m = MIN_VOXELS_ACROSS_WALL * max(self.study.fine.grid.spacing_m)
@@ -1198,9 +1218,34 @@ class HotSpotConvergence:
             and not (
                 w.quantity in _ABOUT_THE_WALL_ESTIMATE
                 and w.value is not None
-                and w.value >= resolved_m
+                and (w.value >= resolved_m or self._only_low_at_h(w))
             )
         )
+
+    def _only_low_at_h(self, warning: RuleWarning) -> bool:
+        """Whether a narrow place at h/2 was left out at h for its small height alone.
+
+        Both grids search the same surface, so the height is the only reason where the search at h
+        covered that thickness. Each grid names only its narrowest low place. So one that only h
+        names, too thin for the grid at h/2, can be hidden there by this one, which then stays.
+        """
+        if warning.quantity != NARROW_PLACE_QUANTITY or warning.value is None:
+            return False
+        coarse, fine = self.study.coarse, self.study.fine
+        at_h, at_half = (
+            [w.value for w in one.warnings if w.quantity == NARROW_PLACE_QUANTITY and w.value]
+            for one in (coarse, fine)
+        )
+        resolved_m = MIN_VOXELS_ACROSS_WALL * max(fine.grid.spacing_m)
+        hides_another = any(
+            value < min(resolved_m, _searched_below_m(fine))
+            and not any(_same_width(value, other) for other in at_half)
+            for value in at_h
+        )
+        named = any(_same_width(warning.value, value) for value in at_h)
+        # A place within the tolerance of the limit can be missed at h, whatever its height.
+        surely_m = (1.0 - BALL_TOLERANCE) * _searched_below_m(coarse)
+        return warning.value < surely_m and not named and not hides_another
 
     @property
     def is_confirmed(self) -> bool:

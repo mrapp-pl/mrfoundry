@@ -20,6 +20,10 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
   Converted values are shown with at most 6 significant digits; the height of the parting
   plane is shown with at most two decimals instead, and an estimated thinnest wall is rounded to
   its uncertainty (`81 mm ± 33 mm`), as in the app and `mrf analyze`.
+- **It prints from the browser.** A table that goes on over a page repeats its header row there. A
+  red warning block can go on over the next page too, but a table row or a single warning that
+  fits on one page is not split, and a heading stays with what follows it. The gating sheet and
+  the solidification sheet print in the same way.
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
@@ -326,8 +330,9 @@ it also equals the hash recorded for the source file in the `import` workflow st
 
 `mrfoundry.report.solidification_page.render_solidification_page` makes a separate HTML page of one
 solidification simulation. **It is not part of the project report**, and the page says so: a project
-does not store a solidification run. No command and no menu writes the page yet; it is there for
-Python code:
+does not store a solidification run. **Save sheet...** in the window of the
+[solidification simulation](desktop-app.md#solidification-simulation) writes it right after a run. No
+command writes it yet. Python code can make it too:
 
 ```python
 from mrfoundry.report.solidification_page import render_solidification_page
@@ -339,28 +344,34 @@ page = render_solidification_page(
     build_commit=build_commit,
     app_version=app_version,
     model_unit_assumed=False,
+    model_volume_m3=prepared.model_volume_m3,  # of the PreparedSolidification; None: not known
 )
 ```
 
 - It has the styles of the report, with no script and nothing from the network. `for_print=True`
   gives the variant for a PDF, with the exact SI values in the text.
 - It shows every warning, the result (whether all metal was solid at the end, whether the run was
-  stopped, the time of the last solid of each body, the last place to freeze), the inputs and the
+  stopped, the time of the last solid of each body, the last place to freeze, each riser that was
+  solid before the casting), the size and the volume of the casting on the voxel grid with the
+  volume of the model and the difference in percent, the highest temperature of each thermocouple
+  and the one at the end of the run, the size of the models of the other bodies, the inputs and the
   values of the materials with their sources, the grid, the time step, the assumptions of the model,
   the model file with its SHA-256 and length unit, and the build. It says that the results have not
   been compared with measured castings.
-- Nothing is recomputed. Lengths are in millimeters, volumes in cm3, temperatures in degC and times
-  in seconds, from one minute on also in minutes. The temperatures in the tables of a material stay
-  in K.
+- Nothing is simulated again. A run does not record the volume of the casting model, so the caller
+  passes it; without it the page says that it is not known. Lengths are in millimeters, volumes in
+  cm3, temperatures in degC and times in seconds, from one minute on also in minutes. The
+  temperatures in the tables of a material stay in K.
 - A value without a source reads `TODO(source)`. What is not known is named as not known, for example
   the last place to freeze when not all metal was solid, or the model file of a run that was made
   from a surface mesh.
 - A run does not know the warnings of reading the models of the risers, chills and other bodies. Put
   them into `run.warnings` first, as `mrf solidify` does.
 - Inputs that contradict the record of the run are refused. The surfaces of the bodies and the values
-  of the materials are not compared: the page shows those that the run recorded.
-- For a casting that is cut at a plane of symmetry, the page says that the volumes are those of the
-  part that was simulated.
+  of the materials are not compared: the page shows those that the run recorded, and the sizes of the
+  models of the other bodies from the inputs.
+- For a casting that is cut at a plane of symmetry, the page says that the size and the volumes
+  are those of the part that was simulated.
 - The page can name the foundry profile, the project and the bodies. Look at it before you pass it on.
 
 ## PDF (draft)
