@@ -348,6 +348,7 @@ class MainWindow(QMainWindow):
     # Created by main_window_solidification.add_actions.
     solidification_action: QAction
     open_solidification_results_action: QAction
+    compare_solidification_results_action: QAction
     # Created by main_window_menus.build_menus, in the order of the menus.
     file_menu: QMenu
     new_project_action: QAction
@@ -1490,7 +1491,7 @@ class MainWindow(QMainWindow):
         """Whether a background job (analysis, import, open, save or export) is running.
 
         Also while a solidification simulation is estimated or run in its own window, and while
-        a results window reads a file.
+        a results window or the comparison reads a file.
         """
         return self._worker is not None or main_window_solidification.is_busy(self)
 

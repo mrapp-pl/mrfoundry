@@ -1,4 +1,4 @@
-"""Solidification simulation and Open solidification results of the Analysis menu.
+"""The simulation, its results and their comparison in the Analysis menu.
 
 A block of :mod:`mrfoundry.app.main_window` in its own module, following the pattern set by
 :mod:`mrfoundry.app.main_window_save_as`: module-level functions that take the window as their
@@ -7,8 +7,9 @@ first argument, ``MainWindow`` imported only for type checking, and translated t
 
 The estimate and the run happen in the window of :mod:`mrfoundry.app.solidification_dialog`, with a
 worker of its own, and a results file is played in that of
-:mod:`mrfoundry.app.solidification_results_window`. This module makes them and keeps the rules that
-need both sides:
+:mod:`mrfoundry.app.solidification_results_window`. Two results files are compared in that of
+:mod:`mrfoundry.app.solidification_comparison_window`. This module makes them and keeps the rules
+that need both sides:
 
 - **One heavy job at a time.** ``MainWindow.is_busy`` is true while the dialog calculates and while
   a results file is read, which takes memory for all its fields. The dialog starts nothing while
@@ -32,7 +33,7 @@ need both sides:
 The dialog calculates with the number of threads of Analysis > Computation settings
 (:func:`threads_of_run`), which it asks for when a job starts.
 
-Both classes are imported when they are first needed: they load the solver, and the program should
+The classes are imported when they are first needed: they load the solver, and the program should
 not start later for it.
 """
 
@@ -54,6 +55,7 @@ from mrfoundry.app.profile_setting import load_profile_dir
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.solidification_comparison_window import SolidificationComparisonWindow
     from mrfoundry.app.solidification_dialog import SolidificationDialog
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
     from mrfoundry.project import LoadedProject
@@ -74,6 +76,7 @@ __all__ = [
     "open_results_dialog",
     "project_saved_as",
     "retranslate_actions",
+    "show_comparison",
     "show_dialog",
     "threads_of_run",
     "update_state",
@@ -86,12 +89,14 @@ class SolidificationWindows:
 
     dialog: SolidificationDialog | None = None
     results: list[SolidificationResultsWindow] = field(default_factory=list)
+    comparison: SolidificationComparisonWindow | None = None
 
 
 def add_actions(window: MainWindow) -> None:
     """Create the menu entries; :mod:`mrfoundry.app.main_window_menus` puts them into its menu."""
     window.solidification_action = QAction(window)
     window.open_solidification_results_action = QAction(window)
+    window.compare_solidification_results_action = QAction(window)
 
 
 def retranslate_actions(window: MainWindow) -> None:
@@ -116,6 +121,16 @@ def retranslate_actions(window: MainWindow) -> None:
             "no project is needed",
         )
     )
+    window.compare_solidification_results_action.setText(
+        QCoreApplication.translate("MainWindow", "Co&mpare solidification results...")
+    )
+    window.compare_solidification_results_action.setStatusTip(
+        QCoreApplication.translate(
+            "MainWindow",
+            "Show the times of two results files of the simulation side by side, and the inputs "
+            "that differ; no project is needed",
+        )
+    )
     _update_open_buttons(window)
 
 
@@ -126,8 +141,11 @@ def is_calculating(window: MainWindow) -> bool:
 
 
 def is_reading(window: MainWindow) -> bool:
-    """Whether a results window reads a file."""
-    return any(player.is_busy for player in window._solidification.results)
+    """Whether a results window or the comparison reads a file."""
+    windows = window._solidification
+    if windows.comparison is not None and windows.comparison.is_busy:
+        return True
+    return any(player.is_busy for player in windows.results)
 
 
 def is_busy(window: MainWindow) -> bool:
@@ -182,6 +200,8 @@ def _update_open_buttons(window: MainWindow) -> None:
         # A window that reads a file has disabled its button itself.
         player.open_button.setEnabled(not busy)
         player.open_button.setToolTip(_wait_text() if busy else "")
+    if window._solidification.comparison is not None:
+        window._solidification.comparison.set_blocked(_wait_text() if busy else "")
 
 
 def show_dialog(window: MainWindow) -> None:
@@ -277,6 +297,29 @@ def open_results(window: MainWindow, path: Path) -> SolidificationResultsWindow 
     return player
 
 
+def show_comparison(window: MainWindow) -> SolidificationComparisonWindow:
+    """Show the window that compares two results files, with the files opened in it before."""
+    from mrfoundry.app.main_window import bring_to_front  # it imports this module
+    from mrfoundry.app.solidification_comparison_window import SolidificationComparisonWindow
+
+    window.parting_plane_panel.commit_pending_input()  # its fields are disabled during a job
+    windows = window._solidification
+    if windows.comparison is None:
+
+        def near() -> Path | None:
+            shown = [player.path for player in windows.results if player.path is not None]
+            return shown[-1] if shown else window._project_path
+
+        comparison = SolidificationComparisonWindow(
+            window, decimal_point=window.decimal_point, near=near
+        )
+        comparison.busy_changed.connect(lambda: _on_busy_changed(window))
+        windows.comparison = comparison
+        _update_open_buttons(window)
+    bring_to_front(windows.comparison)
+    return windows.comparison
+
+
 def close_refused_text(window: MainWindow) -> str:
     """Why the main window cannot close because of these windows; empty if it can."""
     dialog = window._solidification.dialog
@@ -333,5 +376,7 @@ def close_windows(window: MainWindow) -> None:
     windows = window._solidification
     for player in windows.results:
         player.close()
+    if windows.comparison is not None:
+        windows.comparison.close()
     if windows.dialog is not None:
         windows.dialog.close()

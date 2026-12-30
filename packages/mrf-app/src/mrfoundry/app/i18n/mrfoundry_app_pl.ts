@@ -4318,6 +4318,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Odtwórz plik wyników symulacji krzepnięcia w osobnym oknie; projekt nie jest potrzebny</translation>
     </message>
     <message>
+        <source>Co&amp;mpare solidification results...</source>
+        <translation>Po&amp;równaj wyniki symulacji krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Show the times of two results files of the simulation side by side, and the inputs that differ; no project is needed</source>
+        <translation>Pokaż obok siebie czasy z dwóch plików wyników symulacji i różniące się dane wejściowe; projekt nie jest potrzebny</translation>
+    </message>
+    <message>
         <source>Reading a results file of a solidification simulation...</source>
         <translation>Wczytywanie pliku wyników symulacji krzepnięcia...</translation>
     </message>
@@ -4854,6 +4862,377 @@ wall [mm]</source>
     <message>
         <source>Only while the 3D view has the focus</source>
         <translation>Tylko gdy widok 3D ma fokus</translation>
+    </message>
+</context>
+<context>
+    <name>SolidificationComparisonWindow</name>
+    <message>
+        <source>Open results file {run}</source>
+        <translation>Otwórz plik wyników {run}</translation>
+    </message>
+    <message>
+        <source>Compare solidification results</source>
+        <translation>Porównanie wyników symulacji krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Open file &amp;A...</source>
+        <translation>Otwórz plik &amp;A...</translation>
+    </message>
+    <message>
+        <source>Open file &amp;B...</source>
+        <translation>Otwórz plik &amp;B...</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>Porównanie</translation>
+    </message>
+    <message>
+        <source>Warnings</source>
+        <translation>Ostrzeżenia</translation>
+    </message>
+    <message>
+        <source>Results of both runs</source>
+        <translation>Wyniki obu symulacji</translation>
+    </message>
+    <message>
+        <source>Inputs that differ</source>
+        <translation>Różniące się dane wejściowe</translation>
+    </message>
+    <message>
+        <source>Result</source>
+        <translation>Wynik</translation>
+    </message>
+    <message>
+        <source>B minus A [s]</source>
+        <translation>B minus A [s]</translation>
+    </message>
+    <message>
+        <source>B minus A [% of A]</source>
+        <translation>B minus A [% A]</translation>
+    </message>
+    <message>
+        <source>Input</source>
+        <translation>Dana wejściowa</translation>
+    </message>
+    <message>
+        <source>File {run} was changed or removed after it was read. The window shows the run that it has read. Open the file again to compare the new one.</source>
+        <translation>Plik {run} został zmieniony lub usunięty po wczytaniu. Okno pokazuje symulację, którą wczytało. Otwórz plik ponownie, aby porównać nową.</translation>
+    </message>
+    <message>
+        <source>It was changed while it was being read. Open it again.</source>
+        <translation>Został zmieniony podczas wczytywania. Otwórz go ponownie.</translation>
+    </message>
+    <message>
+        <source>No results file is open.</source>
+        <translation>Nie otwarto pliku wyników.</translation>
+    </message>
+    <message>
+        <source>{file}, written {time}</source>
+        <translation>{file}, zapisany {time}</translation>
+    </message>
+    <message>
+        <source>{run}: no file is open.</source>
+        <translation>{run}: nie otwarto pliku.</translation>
+    </message>
+    <message>
+        <source>{run}: warnings in the file, in English ({count}):</source>
+        <translation>{run}: ostrzeżenia w pliku, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>{run}: the file holds no warnings.</source>
+        <translation>{run}: plik nie zawiera ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>Open two results files to compare them.</source>
+        <translation>Otwórz dwa pliki wyników, aby je porównać.</translation>
+    </message>
+    <message>
+        <source>The casting is not the same in both runs.</source>
+        <translation>Odlew nie jest taki sam w obu symulacjach.</translation>
+    </message>
+    <message>
+        <source>Neither file says which casting it is for: it may not be the same.</source>
+        <translation>Żaden z plików nie podaje, którego odlewu dotyczy: odlewy mogą się różnić.</translation>
+    </message>
+    <message>
+        <source>File {run} does not say which casting it is for: it may not be the same.</source>
+        <translation>Plik {run} nie podaje, którego odlewu dotyczy: odlewy mogą się różnić.</translation>
+    </message>
+    <message>
+        <source>The voxel size differs (A: {first}, B: {second}). That alone changes the times.</source>
+        <translation>Rozmiar woksela jest różny (A: {first}, B: {second}). Już to zmienia czasy.</translation>
+    </message>
+    <message>
+        <source>Different versions of the solver calculated the runs (A: {first}, B: {second}). That alone can change the times.</source>
+        <translation>Symulacje obliczyły różne wersje solvera (A: {first}, B: {second}). Już to może zmienić czasy.</translation>
+    </message>
+    <message>
+        <source>Neither file says which version of the solver calculated it.</source>
+        <translation>Żaden z plików nie podaje, która wersja solvera go obliczyła.</translation>
+    </message>
+    <message>
+        <source>File {run} does not say which version of the solver calculated it.</source>
+        <translation>Plik {run} nie podaje, która wersja solvera go obliczyła.</translation>
+    </message>
+    <message>
+        <source>Run {run} was stopped by the user at {time}.</source>
+        <translation>Symulacja {run} została zatrzymana przez użytkownika w chwili {time}.</translation>
+    </message>
+    <message>
+        <source>Run {run} ended at {time}, before all metal was solid.</source>
+        <translation>Symulacja {run} zakończyła się w chwili {time}, zanim cały metal zakrzepł.</translation>
+    </message>
+    <message>
+        <source>The runs calculated different times although no input that the files hold differs. A results file does not hold everything, for example not the exact shape of the risers.</source>
+        <translation>Symulacje obliczyły różne czasy, choć dane wejściowe zapisane w plikach nie różnią się. Plik wyników nie zawiera wszystkiego, na przykład dokładnego kształtu nadlewów.</translation>
+    </message>
+    <message>
+        <source>Neither file holds the times of the single bodies.</source>
+        <translation>Żaden z plików nie zawiera czasów poszczególnych brył.</translation>
+    </message>
+    <message>
+        <source>File {run} does not hold the times of the single bodies.</source>
+        <translation>Plik {run} nie zawiera czasów poszczególnych brył.</translation>
+    </message>
+    <message>
+        <source>Neither file says how its run was prepared, so warnings of the runs can be missing.</source>
+        <translation>Żaden z plików nie podaje, jak przygotowano symulację, więc może brakować jej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>File {run} does not say how its run was prepared, so warnings of the run can be missing.</source>
+        <translation>Plik {run} nie podaje, jak przygotowano symulację, więc może brakować jej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>No input that the files hold differs.</source>
+        <translation>Dane wejściowe zapisane w plikach nie różnią się.</translation>
+    </message>
+    <message>
+        <source>Inputs that differ or are not known ({count}). The other inputs that the files hold are equal; sources and notes of the values are not compared.</source>
+        <translation>Dane wejściowe, które się różnią lub nie są znane ({count}). Pozostałe dane zapisane w plikach są równe; źródła wartości i uwagi do nich nie są porównywane.</translation>
+    </message>
+    <message>
+        <source>All metal solid after</source>
+        <translation>Cały metal zakrzepł po</translation>
+    </message>
+    <message>
+        <source>Metal not solid at the end</source>
+        <translation>Metal niezakrzepły na końcu</translation>
+    </message>
+    <message>
+        <source>End of the run</source>
+        <translation>Koniec symulacji</translation>
+    </message>
+    <message>
+        <source>Voxel size</source>
+        <translation>Rozmiar woksela</translation>
+    </message>
+    <message>
+        <source>Version of the solver</source>
+        <translation>Wersja solvera</translation>
+    </message>
+    <message>
+        <source>{body} solid after</source>
+        <translation>{body}: zakrzepnięcie po</translation>
+    </message>
+    <message>
+        <source>Surface of the casting</source>
+        <translation>Powierzchnia odlewu</translation>
+    </message>
+    <message>
+        <source>Bodies</source>
+        <translation>Bryły</translation>
+    </message>
+    <message>
+        <source>Body: {subject}</source>
+        <translation>Bryła: {subject}</translation>
+    </message>
+    <message>
+        <source>Shape and place of the body: {subject}</source>
+        <translation>Kształt i położenie bryły: {subject}</translation>
+    </message>
+    <message>
+        <source>Bodies with an open top</source>
+        <translation>Bryły z otwartym wierzchem</translation>
+    </message>
+    <message>
+        <source>Bodies cut at a side without sand</source>
+        <translation>Bryły przecięte po stronie bez masy</translation>
+    </message>
+    <message>
+        <source>Alloy</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>Sand</source>
+        <translation>Masa formierska</translation>
+    </message>
+    <message>
+        <source>Material data</source>
+        <translation>Dane materiałowe</translation>
+    </message>
+    <message>
+        <source>{subject}: thermal model</source>
+        <translation>{subject}: model cieplny</translation>
+    </message>
+    <message>
+        <source>{subject}: {property}</source>
+        <translation>{subject}: {property}</translation>
+    </message>
+    <message>
+        <source>Contact {subject}: {property}</source>
+        <translation>Styk {subject}: {property}</translation>
+    </message>
+    <message>
+        <source>Pouring temperature</source>
+        <translation>Temperatura zalewania</translation>
+    </message>
+    <message>
+        <source>Mold temperature</source>
+        <translation>Temperatura formy</translation>
+    </message>
+    <message>
+        <source>Sand thickness (x min; x max; y min; ...)</source>
+        <translation>Grubość masy (x min; x max; y min; ...)</translation>
+    </message>
+    <message>
+        <source>Sand thickness in whole voxels (x min; x max; y min; ...)</source>
+        <translation>Grubość masy w całych wokselach (x min; x max; y min; ...)</translation>
+    </message>
+    <message>
+        <source>Mold above the open top</source>
+        <translation>Forma ponad otwartym wierzchem</translation>
+    </message>
+    <message>
+        <source>Outer side of the mold {subject}</source>
+        <translation>Zewnętrzna strona formy {subject}</translation>
+    </message>
+    <message>
+        <source>Open metal surface</source>
+        <translation>Otwarta powierzchnia metalu</translation>
+    </message>
+    <message>
+        <source>Latest end of the run</source>
+        <translation>Najpóźniejszy koniec symulacji</translation>
+    </message>
+    <message>
+        <source>Times of stored states</source>
+        <translation>Czasy zapisanych stanów</translation>
+    </message>
+    <message>
+        <source>End when all metal is solid</source>
+        <translation>Koniec, gdy cały metal zakrzepnie</translation>
+    </message>
+    <message>
+        <source>Longer time steps in the mold</source>
+        <translation>Dłuższe kroki czasowe w formie</translation>
+    </message>
+    <message>
+        <source>Time step (share of the largest possible)</source>
+        <translation>Krok czasowy (ułamek największego możliwego)</translation>
+    </message>
+    <message>
+        <source>Setting {subject}</source>
+        <translation>Ustawienie {subject}</translation>
+    </message>
+    <message>
+        <source>Placement of the voxel grid</source>
+        <translation>Położenie siatki wokselowej</translation>
+    </message>
+    <message>
+        <source>Limit of the number of voxels</source>
+        <translation>Limit liczby wokseli</translation>
+    </message>
+    <message>
+        <source>Thermocouple {subject} (x; y; z)</source>
+        <translation>Termopara {subject} (x; y; z)</translation>
+    </message>
+    <message>
+        <source>Additional evaluations</source>
+        <translation>Dodatkowe analizy</translation>
+    </message>
+    <message>
+        <source>Calculation step of the solver</source>
+        <translation>Krok obliczeniowy solvera</translation>
+    </message>
+    <message>
+        <source>Version of the voxel grid generator</source>
+        <translation>Wersja generatora siatki wokselowej</translation>
+    </message>
+    <message>
+        <source>Correction of the contact area</source>
+        <translation>Korekta powierzchni styku</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>nieznane</translation>
+    </message>
+    <message>
+        <source>not in this run</source>
+        <translation>brak w tej symulacji</translation>
+    </message>
+    <message>
+        <source>not given</source>
+        <translation>nie podano</translation>
+    </message>
+    <message>
+        <source>{volume} cm³ ({percent} %) not solid at the end</source>
+        <translation>{volume} cm³ ({percent} %) niezakrzepłe na końcu</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>brak</translation>
+    </message>
+    <message>
+        <source>no voxel, so no time</source>
+        <translation>brak wokseli, więc brak czasu</translation>
+    </message>
+    <message>
+        <source>yes</source>
+        <translation>tak</translation>
+    </message>
+    <message>
+        <source>no</source>
+        <translation>nie</translation>
+    </message>
+    <message>
+        <source>volume unknown</source>
+        <translation>objętość nieznana</translation>
+    </message>
+    <message>
+        <source>{low} to {high} ({count} points)</source>
+        <translation>od {low} do {high} (liczba punktów: {count})</translation>
+    </message>
+    <message>
+        <source>{value} (point {number}, the first that differs)</source>
+        <translation>{value} (punkt {number}, pierwszy różny)</translation>
+    </message>
+    <message>
+        <source>no heat passes</source>
+        <translation>ciepło nie przepływa</translation>
+    </message>
+    <message>
+        <source>plane of symmetry</source>
+        <translation>płaszczyzna symetrii</translation>
+    </message>
+    <message>
+        <source>held at {temperature}</source>
+        <translation>stała temperatura {temperature}</translation>
+    </message>
+    <message>
+        <source>kind unknown</source>
+        <translation>rodzaj nieznany</translation>
+    </message>
+    <message>
+        <source>Core</source>
+        <translation>Rdzeń</translation>
+    </message>
+    <message>
+        <source>Chill</source>
+        <translation>Ochładzalnik</translation>
+    </message>
+    <message>
+        <source>Sleeve</source>
+        <translation>Otulina</translation>
     </message>
 </context>
 <context>

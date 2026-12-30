@@ -321,8 +321,9 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    of the run.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
-solidification results**. It needs no project, and each file gets a window of its own, so you can compare
-two runs. It is not available while the app works.
+solidification results**. It needs no project, and each file gets a window of its own. It is not available
+while the app works. To see the times of two runs side by side, use
+[Compare two runs](#compare-two-runs).
 
 **The curves of thermocouples** are in the same window. A thermocouple is a point of the input file whose
 temperature is recorded in every step ([All keys](#all-keys)). The tab "Temperature curves" plots the
@@ -343,6 +344,43 @@ profile builds on, because the installation does not contain them. Press **Choos
 take the folder that you give to the commands with `--public-materials`; an empty one is enough when your
 profile has every material of the run. **Material > Alloy** has no alloys to offer there, so set the alloy with
 `mrf set-alloy` as in [step 1](#step-1-make-the-project). [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
+
+## Compare two runs
+
+**Analysis > Compare solidification results** shows two results files side by side, for example a casting with
+and without a riser. It needs no project. Open the first file with **Open file A...** and the second with
+**Open file B...**.
+
+![Two invented runs side by side: B has no riser and a higher pouring temperature](../images/solidification-comparison.png)
+
+The upper table has the time after which all metal and each body was solid, the metal that was not solid at the
+end, the end of the run, the voxel size and the version of the solver. The last two columns give the time of B
+minus that of A, in seconds and in percent of A: `+` means that B took longer. The app does not say which
+run is better, because that depends on what you want: a casting that freezes sooner is good, a riser that does
+is not.
+
+The lower table lists the inputs that differ, with both values: materials, temperatures, sand, bodies, the
+heat transfer between the metal and the mold, and the settings of the run. Inputs that are equal are not listed.
+When none differs, the window says "No input that the files hold differs."
+
+- **Read the lines above the tables first.** They say what can change the times besides your
+  change: another casting, another voxel size, another version of the solver, or a run that ended before all
+  metal was solid. To see what one change does, give both runs the same `spacing_m` and change only
+  that. Without `spacing_m` the program can take other voxels for each variant.
+- **"unknown" does not mean equal.** A results file does not hold everything. It has a hash of the surface of the
+  casting, but not the shape of a riser, a chill or another body. The window takes such a body as the same only when
+  both runs have the same voxels and the volumes and areas are equal. A shift that is so small
+  that no voxel changes is not noticed. With other voxels it says "unknown", although the volume is equal.
+- Bodies are matched by name. A riser that has another `name` in the second input file is
+  listed twice, each time with "not in this run" for the other file. Use the same names in both input files.
+- A file from an older version may lack the times of the single bodies, or which casting it is for. The
+  time of all metal is in every file.
+- Where the values come from is not compared: sources, notes and the layer of the profile.
+- The tab "Warnings" has all warnings of both files. They count here too: when both runs have voxels that are
+  too coarse, their difference can be wrong as well.
+
+The window keeps the runs that it has read, also after you close it, until you close the app. If a file was
+replaced since then, the window says so when you open the other one.
 
 ## Half of a symmetric casting
 
