@@ -989,11 +989,25 @@ class _FillSource:
             return fill
         if self.body_of_face is None:
             return fill
-        within = closed_gap_share_within_bodies(
-            self.surface_mesh, grid, self.body_of_face, self.on_boundary
-        )
+        within = self.closed_gap_share_within(self.body_of_face, grid)
         return dataclasses.replace(
             fill, accepted_gap_fraction=fill.unresolved_gap_fraction - within
+        )
+
+    def closed_gap_share_within(
+        self, body_of_face: NDArray[np.int64], grid: VoxelGrid, parallel: int = 1
+    ) -> float:
+        """The part of the closed gaps of :meth:`check` that lies within single bodies."""
+        return closed_gap_share_within_bodies(
+            self.surface_mesh,
+            grid,
+            body_of_face,
+            self.on_boundary,
+            between_voids=self.between_voids,
+            has_material=self.has_material,
+            material_known=self.inward_normals is not None,
+            ordered=self.ordered,
+            parallel=parallel,
         )
 
     def joined_bodies_hide_a_wall(
@@ -1825,9 +1839,7 @@ def generate_voxel_grid(
         # The gap between two bodies has a warning of its own, below: this one leaves it out.
         warned = fill
         if near and body_of_face is not None and not fill.gaps_resolved:
-            within = closed_gap_share_within_bodies(
-                surface_mesh, grid, body_of_face, fill_source.on_boundary, parallel=parallel
-            )
+            within = fill_source.closed_gap_share_within(body_of_face, grid, parallel)
             warned = dataclasses.replace(
                 fill, unresolved_gap_fraction=within, accepted_gap_fraction=0.0
             )

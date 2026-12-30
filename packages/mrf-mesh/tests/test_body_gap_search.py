@@ -130,6 +130,77 @@ def _union(*boxes_mm: tuple[Corner, Corner]) -> tuple[np.ndarray, np.ndarray]:
     return np.asarray(mesh.vertices), np.asarray(mesh.faces)
 
 
+def _joined_mesh(
+    first: tuple[np.ndarray, np.ndarray], *boxes_mm: tuple[Corner, Corner], void: bool = False
+) -> SurfaceMesh:
+    """One body of joined boxes with more boxes beside or, as voids, inside it."""
+    points, faces = [first[0]], [first[1]]
+    for box in boxes_mm:
+        other = _boxes(box)
+        triangles = np.asarray(other.faces)
+        faces.append((triangles[:, ::-1] if void else triangles) + sum(map(len, points)))
+        points.append(other.vertices_m)
+    return SurfaceMesh.from_arrays(np.concatenate(points), np.concatenate(faces))
+
+
+def _slotted(web_mm: float) -> tuple[np.ndarray, np.ndarray]:
+    """A block of two halves of 31 mm with a slot of 0.05 mm between them, up to the web."""
+    return _union(
+        ((0, 0, 0), (80, 60, 31)),
+        ((0, 0, 31), (web_mm, 60, 31.05)),
+        ((0, 0, 31.05), (80, 60, 62)),
+    )
+
+
+def test_overlapping_voids_accept_no_slot_of_their_body() -> None:
+    """The faces of a void inside another void belong to neither share (one body, five voids)."""
+    slotted = _union(
+        ((0, 0, 0), (60, 60, 20)),
+        ((0, 0, 20), (30, 60, 20.05)),
+        ((0, 0, 20), (60, 27, 20.05)),
+        ((0, 33, 20), (60, 60, 20.05)),
+        ((0, 0, 20.05), (60, 60, 60)),
+    )
+    voids: list[tuple[Corner, Corner]] = [
+        ((10 + i, 10 + i, 27 + i), (36 + i, 34 + i, 48 + i)) for i in range(0, 10, 2)
+    ]
+    generated = generate_voxel_grid(_joined_mesh(slotted, *voids, void=True), max_cells=MAX_CELLS)
+    assert generated.grid.cell_count >= SEARCH_CELLS
+    assert generated.fill_check is not None
+    assert generated.fill_check.accepted_gap_fraction == 0.0
+    assert UNRESOLVED_GAP_QUANTITY in _messages(generated)
+
+
+def test_a_slot_is_not_accepted_with_the_gap_of_a_thinner_riser() -> None:
+    """The riser is thinner than the halves, so nothing but the share asks for a finer grid."""
+    generated = generate_voxel_grid(
+        _joined_mesh(_slotted(40), ((5, 20, 62.05), (75, 40, 112))), max_cells=MAX_CELLS
+    )
+    assert generated.thinnest_wall_m is None
+    assert UNRESOLVED_GAP_QUANTITY in _messages(generated)
+
+
+def test_the_slot_keeps_its_warning_when_the_gap_of_a_riser_is_accepted() -> None:
+    """The warning gives the share of the slot alone, and it counts in full."""
+    generated = generate_voxel_grid(
+        _joined_mesh(_slotted(74), ((5, 20, 62.05), (75, 40, 112))), max_cells=MAX_CELLS
+    )
+    fill = generated.fill_check
+    assert fill is not None
+    assert fill.accepted_gap_fraction > 0.01
+    (warning,) = [w for w in generated.warnings if w.quantity == UNRESOLVED_GAP_QUANTITY]
+    assert warning.value == pytest.approx(
+        fill.unresolved_gap_fraction - fill.accepted_gap_fraction, abs=1e-12
+    )
+
+
+def test_the_accepted_share_is_stored() -> None:
+    fill = generate_voxel_grid(_with_riser(0.05), max_cells=MAX_CELLS).fill_check
+    assert fill is not None
+    assert fill.accepted_gap_fraction > 0.0
+    assert fill.to_provenance()["accepted_gap_fraction"] == fill.accepted_gap_fraction
+
+
 def test_bodies_whose_joint_hides_a_thin_wall_are_searched_to_the_end() -> None:
     """A plate of 5 mm under a block of the same outline: joined, there is no wall of 5 mm."""
     hidden = _boxes(((0, 0, 0), (60, 60, 5)), ((0, 0, 5.05), (60, 60, 35.05)))
