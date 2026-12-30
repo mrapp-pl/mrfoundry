@@ -33,7 +33,9 @@ out.
 point, so it does not tell the narrow end from a point halfway. From a point on such a taper the
 depth falls by ``s`` per unit of the way against the direction of the fastest growth, until a
 further face closes the taper; there it falls faster. :meth:`SurfaceContacts.taper_fall_m` goes to
-that place.
+that place. No step is longer than the depth, so each stays inside the inscribed ball and cannot
+reach a part on the other side of a gap. A taper that runs out to a sharp edge has no such place;
+nothing is followed there.
 
 **Fewer boundary tests.** On a finely divided curved body most triangles are contacts, and
 that boundary test would take most of the time. The generator only asks whether the rate is
@@ -306,8 +308,9 @@ class SurfaceContacts:
 
         Returns:
             The fall in meters ("The end of a taper" in the module docstring), zero at a wall that
-            does not taper and at the narrow end itself. ``None`` where the growth rate is above
-            ``limit``, and without a contact.
+            does not taper, at the narrow end itself, and where the taper has no end at least one
+            voxel edge deep. ``None`` where the growth rate is above ``limit``, and without a
+            contact.
         """
         contacts = self._contacts(point_m, voxel_m)
         if contacts is None:
@@ -320,15 +323,18 @@ class SurfaceContacts:
         while rate > 0.0 and step >= 0.5 * voxel_m:
             closer = point_m - step / rate * growth
             contacts = self._contacts(closer, voxel_m)
-            reached = math.inf if contacts is None else float(contacts.distance_m.min())
-            expected = rate * step
-            if contacts is None or abs(depth - reached - expected) > _TAPER_TOLERANCE * expected:
-                step *= 0.5  # past the end of the taper, or outside the solid
-                continue
-            point_m, depth = closer, reached
-            growth = _growth(self._on_boundary(contacts).direction)
-            rate = float(np.linalg.norm(growth))
-            step = min(step, depth)
+            if contacts is not None:
+                reached = float(contacts.distance_m.min())
+                next_growth = _growth(self._on_boundary(contacts).direction)
+                next_rate = float(np.linalg.norm(next_growth))
+                off = abs(depth - reached - rate * step)
+                if off <= _TAPER_TOLERANCE * rate * step and next_rate <= limit:
+                    if reached < voxel_m:
+                        return 0.0
+                    point_m, depth, growth, rate = closer, reached, next_growth, next_rate
+                    step = min(step, depth)
+                    continue
+            step *= 0.5  # past the end of the taper
         return start - depth
 
     def grows_faster(self, point_m: NDArray[np.float64], voxel_m: float, limit: float) -> bool:

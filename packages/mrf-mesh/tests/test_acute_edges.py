@@ -491,6 +491,16 @@ def test_the_depth_falls_along_a_taper_to_its_narrow_end(opening_deg: float, sha
     assert fall == pytest.approx(depth - end, abs=0.5 * voxel_m)
 
 
+@pytest.mark.parametrize("voxel_m", [0.0002, 0.0008])
+def test_a_taper_that_runs_out_to_a_sharp_edge_is_not_followed(voxel_m: float) -> None:
+    source = _FillSource.of(_wedge(20.0))
+    assert source.inward_normals is not None
+    surface = SurfaceContacts(source.surface_mesh.triangles_m, source.inward_normals)
+    for y in (0.02, 0.05):
+        point = np.array([0.0, y, 0.05])
+        assert surface.taper_fall_m(point, voxel_m, SECTION_GROWTH_RATE) == 0.0
+
+
 def test_the_depth_does_not_fall_along_a_plate_and_an_edge_is_no_taper() -> None:
     source = _FillSource.of(t0.plate(0.01, 0.05, 0.05).mesh)
     assert source.inward_normals is not None
