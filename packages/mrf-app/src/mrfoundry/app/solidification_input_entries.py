@@ -301,6 +301,11 @@ class FileEntry(_Entry):
         super().set_messages(problem, note, beside)
         self.button.setAccessibleDescription(self.editor.accessibleDescription())
 
+    def set_locked(self, locked: bool) -> None:
+        super().set_locked(locked)
+        self.edit.setReadOnly(True)  # also when it is not locked: the button chooses the file
+        self.button.setEnabled(not locked)
+
     @property
     def is_blank(self) -> bool:
         return self._path is None
@@ -404,6 +409,12 @@ class ItemRow(QWidget):
         for entry in entries:
             self._layout.addWidget(entry)
 
+    def set_locked(self, locked: bool) -> None:
+        """As :meth:`Entry.set_locked` for every field; the row cannot be removed either."""
+        self.remove_button.setEnabled(not locked)
+        for entry in self.entries:
+            entry.set_locked(locked)
+
 
 class ItemList[RowT: ItemRow](QWidget):
     """The rows of a list, which can be empty, with a button to add one."""
@@ -433,6 +444,12 @@ class ItemList[RowT: ItemRow](QWidget):
             for entry in row.entries:
                 entry.changed.connect(self.changed)
             row.remove_button.clicked.connect(lambda _=False, row=row: self._remove_by_user(row))
+
+    def set_locked(self, locked: bool) -> None:
+        """Forbid the user to add, change or remove a row, or allow it again."""
+        self.add_button.setEnabled(not locked)
+        for row in self.rows:
+            row.set_locked(locked)
 
     def _remove(self, row: RowT) -> None:
         self.rows.remove(row)
