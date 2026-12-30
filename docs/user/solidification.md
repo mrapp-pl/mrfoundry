@@ -369,6 +369,10 @@ coordinates of the casting, or click the place on the casting:
    moves straight into the metal, at a right angle to the clicked triangle of the surface, and the coordinates follow.
    An empty field counts as 0, on the surface. You can also type the depth before you click.
 
+![The main window with two thermocouples on a cube, and the form with their depths](../images/thermocouple-placing.png)
+
+The picture shows an invented cube with an edge of 40 mm.
+
 - **A depth that leaves the metal again is refused.** The message names the thermocouple and says how thick the metal
   is there: "Thermocouple 1: this depth leaves the metal again. Straight below the clicked place the metal is 40 mm
   thick. Enter a smaller depth; until then the point is on the surface." The inputs cannot be saved until you correct
