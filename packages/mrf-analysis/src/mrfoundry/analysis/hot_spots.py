@@ -1315,7 +1315,7 @@ def contact_gap_zones_warning(moduli: Iterable[RegionModulus], gap_m: float) -> 
             f"by its share, up to {share_text} in zone {worst}"
         )
     if closed:
-        # Not a second list of zones: the assistant cuts a stored text after 500 characters.
+        # Not a second list of zones, to keep the text short.
         have = f"zone {closed[0]} has" if len(closed) == 1 else f"{len(closed)} of them have"
         effects.append(f"{have} no other surface, so no modulus")
     return RuleWarning(
