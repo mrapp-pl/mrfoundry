@@ -129,6 +129,70 @@ def _is_held(dialog: SolidificationDialog) -> bool:
     return bool(dialog._stage == job_helpers.HELD)
 
 
+# -- size --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("available_px", "dialog_px", "form_px"),
+    [
+        ((1920, 1040), (760, 640), (680, 720)),
+        ((1280, 680), (760, 640), (680, 640)),  # 1920 x 1080 at 150 %, less a task bar of 40
+        ((853, 440), (760, 400), (680, 400)),  # 1280 x 720 at 150 %, less a task bar of 40
+    ],
+)
+def test_the_window_and_the_form_open_no_larger_than_their_screen(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    dispose_window: Callable[[QApplication, QWidget], None],
+    available_px: tuple[int, int],
+    dialog_px: tuple[int, int],
+    form_px: tuple[int, int],
+) -> None:
+    from PySide6.QtCore import QRect, QSize
+    from PySide6.QtWidgets import QWidget
+
+    from mrfoundry.app.solidification_dialog import SolidificationDialog
+
+    available = QRect(0, 0, *available_px)
+
+    class Screen:
+        def availableGeometry(self) -> QRect:
+            return QRect(available)
+
+    parent = QWidget()
+    parent.setGeometry(available)
+    monkeypatch.setattr(QWidget, "screen", lambda _widget: Screen())
+    dialog = SolidificationDialog(parent)
+    try:
+        form = dialog._form()
+        # Before they are shown: a small real screen (a Windows CI runner) can limit the size then.
+        assert dialog.size().toTuple() == dialog_px
+        assert form.size().toTuple() == form_px
+        dialog.show()
+        dialog.new_inputs_button.click()
+        assert form.isVisible()
+        for window in (dialog, form):  # no least size of the content is above that
+            assert available.contains(QRect(window.pos(), window.size() + QSize(16, 40)))
+    finally:
+        dispose_window(qapp, dialog)
+        dispose_window(qapp, parent)
+
+
+def test_a_path_with_an_emoji_shows_its_end(
+    qapp: QApplication, dialog: SolidificationDialog, tmp_path: Path
+) -> None:
+    """Qt counts an emoji as two characters and Python as one."""
+    path = tmp_path / ("deep folder \U0001f600\U0001f600" * 4) / "in.toml"
+
+    dialog.set_inputs(path)
+
+    edit = dialog.inputs_edit
+    assert edit.text() == str(path)
+    end = edit.cursorPosition()
+    edit.end(False)
+    assert end == edit.cursorPosition()
+
+
 # -- before the start --------------------------------------------------------------------------
 
 
