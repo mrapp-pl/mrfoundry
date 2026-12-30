@@ -1,0 +1,65 @@
+## What changes
+
+The automatic voxel grid of `mrf analyze`, `mrf run` and the app. A given `--spacing-mm` is not affected. Solidification runs do not take the finer grids for the hot spots, but with an automatic spacing they use the new wall estimate, so they can get another grid: a finer one where main missed a thin wall. An invented cube of 80 mm with a spur of 17 x 6 x 3 mm gets 7.8 million cells instead of 0.5 million, as any casting with a 3 mm wall does. A plate with a fin, a cube with a rib and a stepped block keep their grids.
+
+1. **The estimate of the thinnest wall settles before the grid is refined further.** It is right on 426 of 432 invented walls, main on 340. Two are wrong without a warning (main: none): ribs of 4 mm with 9 and 10 degrees of draft, both given as 6.1 mm. That is against the width of the tip; the program defines thickness as the largest ball, which is 4.6 to 4.8 mm there. Main names a hidden section or a narrow place in many of its wrong runs; here nearly all these places are the estimate itself.
+2. **The first grid has at least 1 million cells** (`ANALYSIS_GRID_CELLS`), more where the wall needs them.
+3. **One second grid of up to 50 million cells** (`REFINED_GRID_CELLS`), only when the hot-spot search warns that maxima stay unclear on the first one. The command line, the window and the report say so. If the warning is still there, it stays.
+
+480 runs of 80 invented castings, whole analysis with hot spots:
+
+| | main | this PR |
+|---|---:|---:|
+| Wrong number of hot spots | 27 runs (8 castings) | 16 runs (3 castings) |
+| Of these without a warning | 11 | 10 |
+| Runs with the warning | 24 | 12 |
+| Time, sum / median / longest | 6030 / 0.9 / 254 s | 2095 / 1.5 / 86 s |
+| Peak memory | 4.75 GB | 2.3 GB |
+
+**Stated plainly:** the misses without a warning hardly fall, 10 instead of 11. They are the small ones now (0.3 to 0.6 mm of prominence); on main some have 5 mm. The median run gets slower. 101 runs have a coarser grid than on main; all 16 wrong ones are among them, and main is wrong in 12 of these 16.
+
+A wheel with 12 hot spots by design, in 4 orientations: 12, 1, 1, 1 on main, 12 in each on 50 million cells.
+
+**Costs after a second grid**
+
+- `mrf hot-spots` takes longer: 23 s instead of 1.4 s for an invented bracket. A profile shows no single cause.
+- `--convergence` exceeds the limit of 100 million cells and says so (28 of the 480 runs, 70 on main).
+- If Python runs out of memory in the second pass, the first result stays, with a new warning. If the operating system ends the process, there is no result, as before.
+
+**Stored projects** keep their results. A new analysis of the same model can give another grid, another number of hot spots and slightly other distances. The generator version is 26.
+
+**One loosened test bound:** in `test_the_sections_next_to_a_sharp_edge_count_whatever_its_angle` the share for one of 10 cases (44.9 degrees, 3 mm) may be off by 10 % instead of 5 %. The surface samples now have one fixed order, and over 30 lengths of this wedge the share is 0.89 to 1.13 of the documented one.
+
+**For partner B:** mrf-app (one line in the field panel, one stage text, one warning text, all with Polish translations; help text of `mrf mesh`), mrf-report (text and source of "Voxel spacing source"). mrf-cad, CI and the installer are not touched.
+
+## How it was tested
+
+TODO: repeat after the merge of main. Trial branch with the branches for #1068 and #91 (fc4376c1): 25,148 passed, none failed. Measurements: `docs/measurements/data/thinnest-wall-2026-12-29`.
+
+**Comparison on 32 public castings** (made by another agent, 3b070f8e against d622bc25): no casting is worse than on `main` without a warning. The number of hot spots differs in 8. Finer grids confirm the new number in 6 of them; the other 2 have overlapping bodies, cannot be settled, and warn in both versions. Longest `mrf analyze`: 124 s (`main` 122 s). Highest memory: 4.1 GB (4.0 GB).
+Two known limits: one housing keeps 23 hot spots without a warning where grids of 0.14 to 0.17 mm give 25 (`main` misses the same two, r = 2.45 mm); and one gear link gets a wall of 0.28 mm, with the warning that it did not settle, where the thinnest parallel faces are 0.99 mm apart (`main` says 0.99 mm).
+A drafted rib is given thicker than its tip; the user guide says so. A closed gap of 0.05 to 0.2 mm between two bodies still sends the grid to the cell limit, as on main (#3156); a branch on top of this one changes that.
+
+## Source of formulas and constants
+
+None from the literature. The cell counts are software parameters, chosen from the measurements above.
+
+## Checklist
+
+- [ ] Numeric path touched: needs a human partner's approval before merge (yes of partner A on the rule and on 50 million cells).
+- [x] Results carry units and a validity range; out of range gives a warning
+- [ ] Tool contract changed: no.
+- [ ] M0 criteria 2, 4 and 5 (issue #91): waits for the decision
+- [ ] Architectural decision: TODO, does the automatic grid need an ADR?
+
+## Written by
+
+Claude (helper session A16, for partner A).
+
+## Review
+
+The wall estimate had several rounds by agents that did not write it (see the measurement page). The second grid was read twice by another one: no wrong number; it found that a lack of memory late in the second pass lost the first result, that a barely finer grid was made at full cost, and texts that called the grid of `mrf mesh` that of the analysis. All are fixed. A third reading covered the merge with #3055: no code defect. The commit after it changes tests, one docstring and the measurement page only.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_01PeJJa2WEfB4jcifG4xtvLk
