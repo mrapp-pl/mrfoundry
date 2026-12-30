@@ -33,6 +33,7 @@ from mrfoundry.app.main_window_settings import (
     tell_settings_changed,
 )
 from mrfoundry.app.main_window_unsaved import (
+    is_open_project,
     note_file_error,
     note_open_error,
     reopening_drops_analyses,
@@ -203,10 +204,21 @@ def on_open_project_read(window: "MainWindow", ask: bool, opened: object) -> Non
         if answer != QMessageBox.StandardButton.Discard:
             window._job_handler_failed = True  # the project was not opened
             if answer == QMessageBox.StandardButton.Save:
-                go_on = partial(window.open_project, opened.path)
+                go_on = partial(_open_after_save, window, held, opened.path)
                 window._retry_job = partial(window._save_to_go_on, go_on)
             return
     window._on_project_opened(opened)
+
+
+def _open_after_save(window: "MainWindow", held: Path, path: Path) -> bool:
+    """Open the project ``path``, another name of the file ``held``, after the chosen save.
+
+    Saving replaces the file ``held``, so a hard link ``path`` keeps the state without the analyses;
+    ``held`` is then opened. Save as leaves the file as it is, and the window holds the new one.
+    """
+    if window._project_path == held and not is_open_project(window, path):
+        path = held
+    return window.open_project(path)
 
 
 def on_open_project_failed(window: "MainWindow", path: Path, error: BaseException) -> None:

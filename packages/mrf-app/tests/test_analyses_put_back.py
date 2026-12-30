@@ -1983,7 +1983,8 @@ def test_save_as_keeps_the_analyses_and_opens_the_other_casting_model(
     assert finished == [("open_project", False)]
     assert boxes.titles == [_UNSAVED]
 
-    # The window knows about the file now, so it asks before it reads the file again.
+    # The window knows about the file now and would ask before it reads the file again. Forget that:
+    # this test is about the question that comes after the file was read.
     window._file_may_lack_analyses = window._file_holds_another_model = False
     _choose_file(monkeypatch, kept)
     opened = _open_same_again(window, monkeypatch, way)  # ends with Save as
@@ -1993,6 +1994,32 @@ def test_save_as_keeps_the_analyses_and_opens_the_other_casting_model(
     assert project.read_bytes() == other
     assert window.project_path == opened
     assert _rows(window) == 0
+
+
+def test_save_opens_the_saved_file_when_a_hard_link_keeps_the_older_state(
+    window: "MainWindow", project: Path, boxes: _Boxes
+) -> None:
+    """Saving replaces the file, so the link is then another file, without the analyses."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    older = project.with_name("older.mrcast")
+    _write(old, older)
+    project.write_bytes(older.read_bytes())
+    link = project.with_name("hard.mrcast")
+    try:
+        link.hardlink_to(project)
+    except OSError:
+        pytest.skip("the file system has no hard links")
+    boxes.answer = "Save"
+
+    assert window.open_recent_project(link)
+    _finish_job(window)  # ends with the save
+    _finish_job(window)  # the project again
+
+    assert boxes.titles == [_UNSAVED]
+    assert _spacings_mm(load_project(project)) == [5.0]
+    assert window.project_path == project
+    assert _rows(window) == 1
 
 
 def test_a_failed_save_from_the_question_keeps_the_open_project(
@@ -2044,6 +2071,33 @@ def test_discarded_settings_do_not_give_up_the_analyses(
     ]
     assert _rows(window) == 1
     assert window.is_modified
+
+
+def test_save_after_discarded_settings_saves_them_with_the_analyses(
+    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second question says that the project has unsaved changes, so Save writes them."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    assert window.set_mold_top("+z")
+    _write(old, project)
+    answers = iter(["Discard", "Save"])
+    ask = window._ask_save_changes
+
+    def answer_next(path: Path) -> object:
+        boxes.answer = next(answers)
+        return ask(path)
+
+    monkeypatch.setattr(window, "_ask_save_changes", answer_next)
+    _open_same_again(window, monkeypatch, _MENU)  # ends with the save
+    _finish_job(window)  # the project again
+
+    stored = load_project(project)
+    assert _spacings_mm(stored) == [5.0]
+    assert stored.project.casting_model is not None
+    assert stored.project.casting_model.mold_orientation is not None
+    assert _rows(window) == 1
+    assert not window._could_lose_changes
 
 
 @pytest.mark.parametrize("way", [_MENU, _RECENT, _LINK])

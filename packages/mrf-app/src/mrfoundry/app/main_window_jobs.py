@@ -277,8 +277,9 @@ def on_worker_finished(window: "MainWindow") -> None:
 def finish_job(window: "MainWindow") -> None:
     """Enable the actions again and emit ``MainWindow.job_finished``; the job's thread ended.
 
-    When the failure handler left a second attempt in ``MainWindow._retry_job``, that starts
-    instead, and the signal is emitted once, when it has ended.
+    When the handler left another job in ``MainWindow._retry_job`` (a second attempt, or a save
+    before a project is opened again), that starts instead, and the signal is emitted once, when it
+    has ended.
     """
     worker, kind = window._worker, window._worker_kind
     window._worker = None

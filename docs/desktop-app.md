@@ -386,7 +386,10 @@ When you open the same project again (also with **File > Open recent** or throug
 the app may find only then that the file lacks listed analyses or holds another casting model. It then
 asks the same question before it shows the project from the file. Save or **Save as...** keeps the
 analyses and then opens the project again, Discard shows the project from the file without them, and
-Cancel keeps the project that the window shows. Opening another project does not lead to this question.
+Cancel keeps the project that the window shows. If you had changed settings and just discarded them,
+this second question is about them too: they are in the window until the project is opened, so Save and
+**Save as...** also save them. Opening another project leads to a question only when the app already
+knows that the file does not hold the analyses.
 
 The app does not ask after a save that worked, or once it has read the file and found all analyses in
 it.
