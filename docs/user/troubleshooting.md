@@ -631,12 +631,12 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   Open the project again to see which, after saving it if the dialog says so, for the same reason as
   above; if the result is missing, close other programs and run the analysis again.
 
-### Analysis not run
+### No new analysis
 
-- **The dialog shows:** "Analysis not run": "The project file now holds another casting model than
-  the one shown, so the analysis was not stored. Reopen the project, then analyze again." If the
+- **The dialog shows:** "No new analysis": "The project file now holds another casting model than
+  the one shown, so there is no new analysis. Reopen the project, then analyze again." If the
   window lists analyses, it is: "The project file now holds another casting model than the one
-  shown, so the analysis was not stored. To keep the analyses listed in this window, first save the
+  shown, so there is no new analysis. To keep the analyses listed in this window, first save the
   project under another name (File > Save as), then analyze again. Opening the project again without
   that drops them."
 - **Cause:** another program replaced the project file by a project of another casting model while
@@ -1084,7 +1084,7 @@ in the log file; `mrf report` prints it after `error:`.
   If the window lists analyses, only the window still holds them, and the reason is: "The project
   file was replaced by another program. To keep the analyses listed in this window, first save the
   project under another name (File > Save as), then export again. Opening the project again without
-  that drops them." See also [Analysis not run](#analysis-not-run). "Cannot export STEP" gives the
+  that drops them." See also [No new analysis](#no-new-analysis). "Cannot export STEP" gives the
   same reasons.
 - "The PDF report needs fonts, and this Qt platform has none installed." (`PdfFontsMissingError`,
   `mrf-app/src/mrfoundry/app/report_pdf.py`).

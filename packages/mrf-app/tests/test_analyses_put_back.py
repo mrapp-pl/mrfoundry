@@ -93,13 +93,13 @@ _NOTE = _SAVE_KEEPS.strip()
 _SAVE_AND_EXPORT = "Save and export"
 _EXPORT_SAVED = "Export saved version"
 
-_NOT_RUN = "Analysis not run"
+_NOT_RUN = "No new analysis"
 _NO_REPORT = "Cannot export report"
 _NOT_MERGED = "Analyses not merged"
 _REPORT_NOT_WRITTEN = "The report {name} could not be written:\n{reason}"
 _OTHER_MODEL = (
-    "The project file now holds another casting model than the one shown, so the analysis was not "
-    "stored."
+    "The project file now holds another casting model than the one shown, so there is no new "
+    "analysis."
 )
 _FILE_REPLACED = "The project file was replaced by another program."
 _DROPS_THEM = "Opening the project again without that drops them."
@@ -824,7 +824,7 @@ def test_another_failed_save_does_not_make_the_analyses_an_unsaved_change(
     monkeypatch: pytest.MonkeyPatch,
     replaced: bool,
 ) -> None:
-    """Without an unread result, also after "Analysis not run", a failed save changes nothing."""
+    """Without an unread result, also after "No new analysis", a failed save changes nothing."""
     _analyze(window, _COARSE)
     if replaced:
         _replace_by_another_model(project)

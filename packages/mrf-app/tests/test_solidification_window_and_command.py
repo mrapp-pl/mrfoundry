@@ -147,7 +147,7 @@ def test_the_result_names_the_risers_that_the_command_names(
         assert found == helpers.notes_of(printed, language)
         assert len(found) == 1
         assert "(small)" in found[0]
-        assert ("separate bodies" in found[0] or "osobne bryły" in found[0]) == (castings == 2)
+        assert ("separate bodies" in found[0] or "oddzielne bryły" in found[0]) == (castings == 2)
 
 
 # --- the estimate ---------------------------------------------------------------------------

@@ -558,15 +558,15 @@ def _project_replaced_text(window: "MainWindow") -> str:
     if holds_earlier_analyses(window):
         return QCoreApplication.translate(
             "MainWindow",
-            "The project file now holds another casting model than the one shown, so the "
-            "analysis was not stored. To keep the analyses listed in this window, first save the "
+            "The project file now holds another casting model than the one shown, so there "
+            "is no new analysis. To keep the analyses listed in this window, first save the "
             "project under another name (File > Save as), then analyze again. Opening the project "
             "again without that drops them.",
         )
     return QCoreApplication.translate(
         "MainWindow",
-        "The project file now holds another casting model than the one shown, so the "
-        "analysis was not stored. Reopen the project, then analyze again.",
+        "The project file now holds another casting model than the one shown, so there "
+        "is no new analysis. Reopen the project, then analyze again.",
     )
 
 
@@ -601,7 +601,7 @@ def on_analysis_failed(
     if failure is AnalysisFailure.PROJECT_REPLACED:
         show_error_dialog(
             window,
-            QCoreApplication.translate("MainWindow", "Analysis not run"),
+            QCoreApplication.translate("MainWindow", "No new analysis"),
             _project_replaced_text(window),
             error,
         )

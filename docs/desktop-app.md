@@ -332,12 +332,12 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   File > Save or Analyze adds it back. If the file also has other settings than the window had, the
   same dialog names them with their values before and now; a new analysis does not restore the
   earlier ones.
-- **"Analysis not run"** (with a project only): the project file now holds another casting model
+- **"No new analysis"** (with a project only): the project file now holds another casting model
   than the one shown. The app normally finds this before the calculation starts, so there is no
   result. If the file was replaced during the calculation, the result is lost and the file is left
   as it is. Reopen the project, then analyze again. If the window lists earlier analyses, the
   dialog says to save the project under another name first (see below); the
-  [same entry](user/troubleshooting.md#analysis-not-run) covers this case.
+  [same entry](user/troubleshooting.md#no-new-analysis) covers this case.
 
 After "Cannot show analysis" and "Analysis may not be stored", the app does not know what the
 project file holds. If another program replaced it by an older state, only the window still holds
@@ -349,7 +349,7 @@ drops the ones that the file lacks. [Export report](#report) asks too. What kept
 reading the file can also make the save (or **Save as**) fail. The title bar then marks the project
 as changed. Choose Cancel when the app asks, remove the cause and save again.
 
-After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
+After "No new analysis", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses. **File > Save as...** with a new name keeps
 them: the window then holds the new file, so analyze again there. "Analyses not merged" says that the
 analyses of the other casting model are not in the new file; the other file stays as it is.
@@ -381,7 +381,7 @@ status bar then says what happened to the new analysis:
 - "The new analysis is stored in the project, but it is not shown." after "Cannot show analysis",
 - "The analysis finished, but it is not known whether it was stored." after "Analysis may not be
   stored",
-- "No new analysis: the project file now holds another casting model." after "Analysis not run".
+- "No new analysis: the project file now holds another casting model." after "No new analysis".
 
 If an earlier result is still on the screen, the status bar goes on with "The window shows the
 earlier analysis: voxel spacing \<spacing> mm, warnings: \<count>.", or "The window shows the earlier
