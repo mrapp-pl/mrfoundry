@@ -18,40 +18,48 @@ actually have (the bounding-box alignment may reduce the requested spacing per a
 ratio is not exactly 2).
 
 Grid placement matters. On one grid the maximum of the distance field is a sampled value:
-for a flat wall whose faces lie on voxel faces it is exact for an even number of voxels
-across the wall and half a voxel too large for an odd number. Halving the spacing therefore
-does not reduce the error of every single grid placement; it reduces the error bound. A
-convergence check on the error itself needs a controlled placement (ADR 0007), for example
-flat faces on voxel faces and the center of the inscribed sphere on a voxel center, which
-is what the T0 tests and ``tools/convergence_report.py`` use.
+the distance to the surface at the voxel center that comes nearest to the center of the
+inscribed sphere. For a flat wall whose faces lie on voxel faces it is exact for an odd number
+of voxels across the wall and half a voxel too small for an even number. Halving the spacing
+therefore does not reduce the error of every single grid placement; it reduces the error
+bound. A convergence check on the error itself needs a controlled placement (ADR 0007), for
+example flat faces on voxel faces and the center of the inscribed sphere on a voxel center,
+which is what the T0 tests and ``tools/convergence_report.py`` use.
 
 An error counts as zero when it is within the rounding error of the computation. The voxel
-volume is computed in float64 (:data:`ZERO_ERROR_RTOL`). The distance field comes from the
-``edt`` package in float32, whose rounding error grows with the distance counted in voxels;
-its bound is taken from the analysis on each grid
-(:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). With an even number of
-voxels across a flat wall both grids are exact, and the study reports the error as zero at
-both spacings and as decreased, with no observed order.
+volume is computed in float64 (:data:`ZERO_ERROR_RTOL`). The distance field is stored with
+float32 precision; the bound of its rounding error is taken from the analysis on each grid
+(:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). When both grids are exact,
+the study reports the error as zero at both spacings and as decreased, with no observed order.
+
+The two grids can get different kinds of distance field: bodies less than one voxel diagonal apart
+at h may be further apart than that at h / 2 (:mod:`.edt_field`). Part of the difference
+between the grids is then the change of the field, and the study warns
+(:data:`DISTANCE_REFERENCE_QUANTITY`).
 """
 
 from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike
 
+from mrfoundry.analysis._checks import real_number_as_float, thread_count
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.distance_analysis import DistanceAnalysis, analyze_distance_field
-from mrfoundry.core.validity import RuleWarning
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, generate_voxel_grid
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
+    "DISTANCE_REFERENCE_QUANTITY",
     "REFINEMENT_FACTOR",
     "ZERO_ERROR_RTOL",
     "ConvergenceQuantity",
@@ -70,6 +78,21 @@ faces). The default of :attr:`ConvergenceQuantity.coarse_zero_rtol` and
 :attr:`ConvergenceQuantity.fine_zero_rtol`. It is far below the float32 rounding of the
 distance field, which uses the bound of the field instead. A numerical tolerance, not a
 physical constant."""
+
+DISTANCE_REFERENCE_QUANTITY = "distance_reference"
+"""Quantity name of the warning that the fields at h and h / 2 are not measured to the same thing
+(module docstring)."""
+
+_DIFFERENT_REFERENCES = RuleWarning(
+    code=WarningCode.LOW_CONFIDENCE,
+    quantity=DISTANCE_REFERENCE_QUANTITY,
+    message=(
+        "the distance fields at h and h/2 are not measured the same way: separate bodies lie "
+        "less than one voxel diagonal apart on one of the two grids only, so part of the "
+        "difference between the grids comes from that and not from the voxel size; use a voxel "
+        "spacing at which neither grid warns that the distances can be too large"
+    ),
+)
 
 ReferenceKind = Literal["given", "finer"]
 
@@ -221,30 +244,50 @@ class ConvergenceStudy:
 
     @property
     def warnings(self) -> tuple[RuleWarning, ...]:
-        """Warnings of both analyses, coarse first (rule 11)."""
-        return self.coarse.warnings + self.fine.warnings
+        """Warnings of both analyses, coarse first, and the warning that their fields are
+        measured to different things (rule 11)."""
+        return self.coarse.warnings + self.fine.warnings + self.comparison_warnings
+
+    @property
+    def comparison_warnings(self) -> tuple[RuleWarning, ...]:
+        """The warnings about the comparison itself, not about one grid (rule 11)."""
+        if self.coarse.field.reference is not self.fine.field.reference:
+            return (_DIFFERENT_REFERENCES,)
+        return ()
 
     def to_provenance(self) -> dict[str, Any]:
-        """JSON-serializable record of both grids, both analyses and the comparison."""
+        """JSON-serializable record of both grids, both analyses and the comparison.
+
+        ``warnings`` holds :attr:`comparison_warnings`; those of a grid are in its analysis.
+        """
         return {
             "requested_spacing_m": list(self.requested_spacing_m),
             "refinement_factor": REFINEMENT_FACTOR,
             "coarse": self.coarse.to_provenance(),
             "fine": self.fine.to_provenance(),
             "quantities": [q.to_provenance() for q in self.quantities],
+            "warnings": [warning_provenance(w) for w in self.comparison_warnings],
         }
 
 
 def _spacing(spacing_m: ArrayLike) -> tuple[float, float, float]:
-    values = [float(v) for v in np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))]
+    # Each value is checked before it is converted (issue #1662): a float64 array would
+    # read True as 1 m, parse "0.01" and raise OverflowError for 10**400.
+    items = np.broadcast_to(np.asarray(spacing_m, dtype=object), (3,))
+    values = [real_number_as_float(item, "spacing_m") for item in items]
     if not all(math.isfinite(v) and v > 0.0 for v in values):
         raise ValueError(f"spacing_m must be positive and finite, got {spacing_m!r}")
     return values[0], values[1], values[2]
 
 
-def _check_reference(value: float | None, name: str) -> None:
-    if value is not None and not (math.isfinite(value) and value > 0.0):
+def _reference(value: float | None, name: str) -> float | None:
+    """The reference as a ``float`` (``None`` without one); the provenance records it."""
+    if value is None:
+        return None
+    reference = real_number_as_float(value, name)
+    if not (math.isfinite(reference) and reference > 0.0):
         raise ValueError(f"{name} must be positive and finite, got {value!r}")
+    return reference
 
 
 def _analyze(
@@ -255,7 +298,7 @@ def _analyze(
     parallel: int,
 ) -> DistanceAnalysis:
     start = time.perf_counter()
-    generated = generate_voxel_grid(surface_mesh, spacing_m, alignment=alignment)
+    generated = generate_voxel_grid(surface_mesh, spacing_m, alignment=alignment, parallel=parallel)
     elapsed = time.perf_counter() - start
     return analyze_distance_field(
         generated,
@@ -274,27 +317,38 @@ def convergence_study(
     reference_volume_m3: float | None = None,
     min_voxels_across_wall: float | None = None,
     parallel: int = 1,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> ConvergenceStudy:
     """Run the distance-field analysis at spacing h and h/2 and compare the results.
 
     Args:
         surface_mesh: Watertight surface mesh in meters.
-        spacing_m: Coarse voxel spacing h, one value or one per axis.
+        spacing_m: Coarse voxel spacing h, one value or one per axis. Each value may be
+            any real number and is used as the ``float`` it converts to.
         alignment: Grid placement used for both grids.
         reference_max_distance_m: Reference for the distance field maximum, e.g. the
-            analytic inscribed radius; ``None`` compares with the finer grid.
+            analytic inscribed radius; ``None`` compares with the finer grid. Any real
+            number is used and recorded as the ``float`` it converts to.
         reference_volume_m3: Reference volume, e.g. the analytic volume; ``None`` compares
-            with the finer grid.
+            with the finer grid. Converted as ``reference_max_distance_m``.
         min_voxels_across_wall: Required voxels across the thinnest wall (see
             :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field`).
-        parallel: Number of threads of the distance transform.
+        parallel: Number of threads of the exact distance to the surface and, in making the grids,
+            of the checks of narrow gaps and the search for thin places, at least 1. The result
+            does not depend on it. The distance transform does not use it
+            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        check_cancelled: Called before each of the two grids; raises to stop.
 
     Returns:
         The study with both analyses (their timings include the grid generation).
 
     Raises:
-        ValueError: For an invalid spacing or reference, or for any error of the grid
-            generator (open mesh, impossible alignment, too many cells).
+        ValueError: For an invalid spacing, reference or ``parallel`` (below 1), or for any
+            error of the grid generator (open mesh, impossible alignment, too many cells).
+        TypeError: If a spacing value or a reference is not a real number (a ``bool`` is
+            not one), if ``parallel`` is not an integer, or for an argument
+            :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field` refuses by
+            its type.
     """
     coarse_spacing = _spacing(spacing_m)
     fine_spacing = (
@@ -302,10 +356,16 @@ def convergence_study(
         coarse_spacing[1] / REFINEMENT_FACTOR,
         coarse_spacing[2] / REFINEMENT_FACTOR,
     )
-    _check_reference(reference_max_distance_m, "reference_max_distance_m")
-    _check_reference(reference_volume_m3, "reference_volume_m3")
+    reference_max_distance_m = _reference(reference_max_distance_m, "reference_max_distance_m")
+    reference_volume_m3 = _reference(reference_volume_m3, "reference_volume_m3")
+    # Checked here as well, so that a bad thread count fails before any grid is generated.
+    thread_count(parallel)
 
+    if check_cancelled is not None:
+        check_cancelled()
     coarse = _analyze(surface_mesh, coarse_spacing, alignment, min_voxels_across_wall, parallel)
+    if check_cancelled is not None:
+        check_cancelled()
     fine = _analyze(surface_mesh, fine_spacing, alignment, min_voxels_across_wall, parallel)
 
     def quantity(

@@ -2,7 +2,7 @@
 
 The directory is stored under one key, like the recent projects in
 :mod:`mrfoundry.app.recent_projects`. The functions here are plain logic over a ``QSettings``;
-no menu or dialog uses them yet.
+:mod:`mrfoundry.app.main_window_profile` (File > Foundry profile) uses them.
 
 :func:`check_profile_setting` loads the stored directory with
 :func:`mrfoundry.core.profile.load_profile`, with the public materials passed explicitly as
@@ -11,11 +11,24 @@ cannot be loaded: the result names the problem instead, so the window can show i
 profile loads; :attr:`ProfileSettingCheck.is_draft` tells the caller to show a warning.
 
 A stored value that is not a non-empty string (for example written by hand or by another
-version) reads as nothing stored. The module imports neither VTK nor any widget.
+version) reads as nothing stored, and so does a damaged entry that PySide cannot read (see
+:func:`mrfoundry.app.recent_projects.read_setting`). The module imports neither VTK nor any widget.
+
+A path that is not valid UTF-8 (possible on Linux) is not stored, and a warning names it:
+``QSettings`` would silently store the path of another directory (see
+:func:`mrfoundry.app.recent_projects.is_storable_path`).
+
+When a change cannot be written to the settings file (for example a read-only configuration
+folder or a full disk), a warning names the file and the key. The functions still return
+normally: ``QSettings`` keeps the change in memory for the rest of the session, but it is lost
+at the next start. A change written after an earlier failure logs nothing, although the
+``QSettings`` object keeps reporting that failure (see :func:`_sync`). A file that cannot be
+parsed is not a failure of the write: Qt writes over it, dropping the lines it cannot read.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -23,6 +36,8 @@ from typing import Final
 
 from PySide6.QtCore import QSettings
 
+from mrfoundry.app.path_checks import path_exists, path_is_dir
+from mrfoundry.app.recent_projects import is_storable_path, printable_path, read_setting
 from mrfoundry.core.profile import Profile, ProfileLoadError, load_profile
 
 __all__ = [
@@ -32,11 +47,14 @@ __all__ = [
     "check_profile_setting",
     "clear_profile_dir",
     "load_profile_dir",
+    "profile_dir_to_store",
     "save_profile_dir",
 ]
 
 PROFILE_DIR_SETTINGS_KEY: Final = "profile/directory"
 """QSettings key that stores the chosen foundry profile directory."""
+
+_log = logging.getLogger(__name__)
 
 
 class ProfileProblem(StrEnum):
@@ -85,28 +103,43 @@ def load_profile_dir(settings: QSettings) -> Path | None:
     :mod:`mrfoundry.app.recent_projects`. Whether the directory still exists is not checked
     here, so reading the setting never touches the file system.
     """
-    value = settings.value(PROFILE_DIR_SETTINGS_KEY)
+    value = read_setting(settings, PROFILE_DIR_SETTINGS_KEY)
     if not isinstance(value, str) or not value.strip():
         return None
     return Path(value).absolute()
 
 
-def save_profile_dir(settings: QSettings, path: Path) -> Path:
+def profile_dir_to_store(path: Path) -> Path | None:
+    """Return what :func:`save_profile_dir` stores for ``path``; ``None`` if it cannot be stored."""
+    stored = _resolved(path)
+    return stored if is_storable_path(stored) else None
+
+
+def save_profile_dir(settings: QSettings, path: Path) -> Path | None:
     """Store ``path`` as the chosen profile directory in ``settings``; return what was stored.
 
-    The path is stored resolved (absolute when it cannot be resolved). It is not checked to be
-    a profile: :func:`check_profile_setting` does that.
+    The path is stored resolved (absolute when it cannot be resolved or stored that way). It is
+    not checked to be a profile: :func:`check_profile_setting` does that. A path that cannot be
+    stored unchanged is not stored: a warning is logged, the directory stored before stays, and
+    the result is ``None``.
     """
     stored = _resolved(path)
+    if not is_storable_path(stored):
+        _log.warning(
+            "the profile directory %s is not stored (%s): its path is not valid UTF-8",
+            printable_path(stored),
+            PROFILE_DIR_SETTINGS_KEY,
+        )
+        return None
     settings.setValue(PROFILE_DIR_SETTINGS_KEY, str(stored))
-    settings.sync()
+    _sync(settings, stored)
     return stored
 
 
 def clear_profile_dir(settings: QSettings) -> None:
     """Forget the chosen profile directory in ``settings``."""
     settings.remove(PROFILE_DIR_SETTINGS_KEY)
-    settings.sync()
+    _sync(settings, None)
 
 
 def check_profile_setting(
@@ -124,13 +157,14 @@ def check_profile_setting(
             None, problem=ProfileProblem.NOT_SET, message="no profile directory is chosen"
         )
     try:
-        exists = directory.is_dir()
+        is_dir = path_is_dir(directory)
+        exists = is_dir or path_exists(directory)
     except OSError as error:  # for example no permission on a parent or an unreachable share
         return ProfileSettingCheck(
             directory, problem=ProfileProblem.MISSING_DIRECTORY, message=str(error)
         )
-    if not exists:
-        if _exists(directory):
+    if not is_dir:
+        if exists:
             return ProfileSettingCheck(
                 directory,
                 problem=ProfileProblem.NOT_A_DIRECTORY,
@@ -143,21 +177,57 @@ def check_profile_setting(
         )
     try:
         profile = load_profile(directory, public_materials_dir=public_materials_dir)
-    except (ProfileLoadError, OSError, ValueError) as error:
-        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli_profile``
+    except (ProfileLoadError, OSError, ValueError, RecursionError) as error:
+        # ValueError covers a TOML integer with more digits than Python converts and a profile
+        # data file whose name is not valid UTF-8, as in ``cli_profile``; a TOML file or a
+        # ``refs.bib`` whose content is not UTF-8 is a ProfileLoadError naming the file.
+        # RecursionError is only a safety net for a recursion elsewhere: ``mrf-core`` reports a
+        # TOML file nested too deeply as its own load error (ProfileLoadError) naming the file
         return ProfileSettingCheck(directory, problem=ProfileProblem.LOAD_ERROR, message=str(error))
     return ProfileSettingCheck(directory, profile=profile)
 
 
-def _exists(path: Path) -> bool:
-    try:
-        return path.exists()
-    except OSError:  # it cannot be told apart from a missing path, so it reads as missing
-        return False
+def _sync(settings: QSettings, stored: Path | None) -> None:
+    """Write ``settings`` to its file; log a warning when ``stored`` did not reach it.
+
+    ``stored`` is the directory just saved, or ``None`` after clearing it. The status of a
+    ``QSettings`` object keeps its first error for the life of the object, so after a
+    temporary failure (for example a full disk that is freed later) it reports the error for
+    every later write too. When it is not ``NoError``, fresh settings on the same file decide.
+    For an INI file Qt shares the unsaved changes between all ``QSettings`` objects on one
+    file, and the fresh object tries to write the ones still pending again when it is
+    created, so its status tells whether this write reached the file; reading the directory
+    back cannot tell, as it gives the shared unsaved value. Where nothing is shared (the
+    Windows registry writes each value at once), the read-back does: the warning is logged
+    when the fresh settings report an error or a different directory.
+    """
+    settings.sync()
+    if settings.status() == QSettings.Status.NoError:
+        return
+    check = QSettings(settings.fileName(), settings.format())
+    status = check.status()
+    if status == QSettings.Status.NoError and load_profile_dir(check) == stored:
+        return
+    if status == QSettings.Status.NoError:
+        status = settings.status()
+    _log.warning(
+        "the settings file %s reports %s after saving the profile directory (%s); "
+        "the change may be lost at the next start",
+        settings.fileName(),
+        status.name,
+        PROFILE_DIR_SETTINGS_KEY,
+    )
 
 
 def _resolved(path: Path) -> Path:
+    """Return ``path`` resolved, or only made absolute when it cannot be resolved or stored.
+
+    Resolving fails, for example, on a symlink loop (``OSError`` or ``RuntimeError``) and on
+    a path with a NUL character (``ValueError`` on POSIX). A symlink can resolve to a path that
+    is not valid UTF-8; its own path names the same directory and can be stored.
+    """
     try:
-        return path.resolve()
-    except (OSError, RuntimeError):  # for example a symlink loop
+        resolved = path.resolve()
+    except (OSError, RuntimeError, ValueError):
         return path.absolute()
+    return resolved if is_storable_path(resolved) else path.absolute()

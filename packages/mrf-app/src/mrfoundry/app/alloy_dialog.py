@@ -26,7 +26,8 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, QModelIndex, QObject, Qt
+from PySide6.QtGui import QKeyEvent, QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -42,6 +43,7 @@ from mrfoundry.app.alloy_choice import AlloyChoice, available_alloys
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.main_window_profile import profile_status_text
 from mrfoundry.app.profile_setting import ProfileSettingCheck
+from mrfoundry.app.side_panel import plain_tool_tip
 from mrfoundry.core.constants import TODO_SOURCE
 
 if TYPE_CHECKING:
@@ -58,6 +60,8 @@ __all__ = [
 
 _COLUMN_COUNT: Final = 6
 _LIST_MIN_HEIGHT_PX: Final = 160
+_SCREEN_MARGIN_PX: Final = 16
+"""Width of the screen left free beside a dialog as wide as the screen, for its frame."""
 
 
 class AlloyProblem(StrEnum):
@@ -82,7 +86,7 @@ class AlloyOffer:
 
 
 def alloy_offer(check: ProfileSettingCheck | None, *, has_public_materials: bool) -> AlloyOffer:
-    """The alloys of the profile check ``check`` (the window's last one), or why there are none.
+    """The alloys of the profile check ``check``, or why there are none.
 
     ``check`` is ``None`` when the window could not check the profile for lack of public
     materials; ``has_public_materials`` tells whether the public materials are there at all.
@@ -118,6 +122,7 @@ class AlloyDialog(QDialog):
         self.offer = offer
         self._profile_text = profile_text
         self._current_alloy_id = current_alloy_id
+        self._is_width_fitted = False
 
         layout = QVBoxLayout(self)
         self.profile_label = QLabel(self)
@@ -151,8 +156,12 @@ class AlloyDialog(QDialog):
 
         self.alloy_list.itemSelectionChanged.connect(self._update_ok_button)
         self.alloy_list.itemDoubleClicked.connect(lambda _item, _column: self.accept())
-        if current_alloy_id is not None:
-            self.select_alloy(current_alloy_id)
+        if current_alloy_id is None or not self.select_alloy(current_alloy_id):
+            # Left alone, focus-in makes row 0 current without selecting it, and the first
+            # Down key then selects row 1. With an explicitly empty current index the first
+            # Down selects row 0; Space, End and PageDown are handled in eventFilter.
+            self.alloy_list.setCurrentIndex(QModelIndex())
+        self.alloy_list.installEventFilter(self)
         self._update_ok_button()
         self.retranslate_ui()
 
@@ -176,6 +185,23 @@ class AlloyDialog(QDialog):
                     return True
         return False
 
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        # With no current item the view would select nothing on Space and the first row on
+        # End or PageDown. Select the first alloy on Space; start End and PageDown from it.
+        if (
+            watched is self.alloy_list
+            and isinstance(event, QKeyEvent)
+            and event.type() == QEvent.Type.KeyPress
+            and self.alloy_list.currentItem() is None
+        ):
+            first = self.alloy_list.topLevelItem(0)
+            if first is not None and event.key() == Qt.Key.Key_Space:
+                self.alloy_list.setCurrentItem(first)
+                return True
+            if first is not None and event.key() in (Qt.Key.Key_End, Qt.Key.Key_PageDown):
+                self.alloy_list.setCurrentItem(first, 0, QItemSelectionModel.SelectionFlag.NoUpdate)
+        return super().eventFilter(watched, event)
+
     def row_texts(self, index: int) -> list[str]:
         """Return the texts of the row of alloy ``index``, one per column."""
         item = self.alloy_list.topLevelItem(index)
@@ -193,6 +219,47 @@ class AlloyDialog(QDialog):
         if ok is not None:
             ok.setEnabled(self.selected_choice is not None)
 
+    # -- size --------------------------------------------------------------------------
+
+    def showEvent(self, event: QShowEvent) -> None:
+        # Only the first time: a dialog shown again keeps the size the user gave it. Before
+        # the base class, which centers the dialog on its parent by its width.
+        if not self._is_width_fitted:
+            self._is_width_fitted = True
+            self._fit_width()
+        super().showEvent(event)
+
+    def _fit_width(self) -> None:
+        """Widen the dialog to all columns of the list, but keep it within the screen.
+
+        This sets the size and no minimum for the columns, so the user can make the dialog
+        smaller again; the list then scrolls.
+        """
+        layout = self.layout()
+        assert layout is not None  # set in __init__
+        width = self.width()
+        if self.offer.choices:
+            tree = self.alloy_list
+            header = tree.header()
+            margins = self.contentsMargins() + layout.contentsMargins()
+            columns = margins.left() + margins.right()
+            columns += 2 * tree.frameWidth() + tree.verticalScrollBar().sizeHint().width()
+            for column in range(_COLUMN_COUNT):
+                tree.resizeColumnToContents(column)
+                columns += max(tree.sizeHintForColumn(column), header.sectionSizeHint(column))
+            width = max(width, columns)
+        # The dialog opens over its parent, but until it is shown Qt may still report the
+        # primary screen for it.
+        screen = (self.parentWidget() or self).screen()
+        limit = screen.availableGeometry().width() - _SCREEN_MARGIN_PX
+        if self.minimumSizeHint().width() > limit:
+            # A label cannot wrap inside a word, so a long alloy id or profile path would
+            # keep the dialog wider than the screen. Let the labels cut such a word off.
+            for label in (self.profile_label, self.notice_label, self.current_label):
+                label.setMinimumWidth(1)
+            layout.activate()
+        self.resize(min(width, limit), self.height())
+
     # -- texts -------------------------------------------------------------------------
 
     def changeEvent(self, event: QEvent) -> None:
@@ -202,7 +269,9 @@ class AlloyDialog(QDialog):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Alloy of the project"))
+        title = self.tr("Alloy of the project")
+        self.setWindowTitle(title)
+        self.alloy_list.setAccessibleName(title)
         self.profile_label.setText(self._profile_text())
         notice = self.notice_text()
         self.notice_label.setText(notice)
@@ -224,7 +293,9 @@ class AlloyDialog(QDialog):
                 continue
             for column, text in enumerate(self._row(choice)):
                 item.setText(column, text)
-            item.setToolTip(0, choice.description)
+            # An alloy's description comes from the material files, a foundry profile's too,
+            # and may look like markup (``Cu <i>max 0.05 %``): show it literally.
+            item.setToolTip(0, plain_tool_tip(choice.description))
         for column in range(_COLUMN_COUNT):
             self.alloy_list.resizeColumnToContents(column)
 
@@ -284,13 +355,24 @@ class AlloyDialog(QDialog):
 def choose_alloy_dialog(window: MainWindow) -> bool:
     """Show the alloy dialog for the open project and set the chosen alloy.
 
+    The stored profile directory is checked again first (as at start), so the dialog and the
+    status bar show the profile as it is now, not as it was at the last check.
+
     Returns whether an alloy was set: ``False`` without a project, while a background job
     runs, and when the dialog is cancelled or offers nothing.
     """
     loaded = window._loaded_project
     if loaded is None or window.is_busy:
         return False
-    offer = alloy_offer(window._profile_check, has_public_materials=public_layer() is not None)
+    # Read the profile again: its directory may have been moved, deleted or changed (or come
+    # back) since the last check, and the offer must match what `mrf set-alloy --profile`
+    # would load now. This also updates the status bar.
+    check = window.check_profile()
+    try:
+        has_public_materials = public_layer() is not None
+    except OSError:  # cannot be read: check_profile() above has logged the reason
+        has_public_materials = False
+    offer = alloy_offer(check, has_public_materials=has_public_materials)
     dialog = AlloyDialog(
         offer,
         profile_text=lambda: profile_status_text(window),

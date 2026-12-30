@@ -8,8 +8,10 @@ import itertools
 import json
 import math
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -276,3 +278,136 @@ def test_main_writes_the_results_as_json(
     assert [r["label"] for r in data["rows"]] == ["reference", "default", "ratio"]
     assert data["rows"][2]["requested_ratio"] == 1.0
     assert len(data["summary"]) == 1
+
+
+def _missing_folder(tmp_path: Path) -> tuple[Path, str]:
+    return tmp_path / "nodir" / "x.json", f"folder '{tmp_path / 'nodir'}' does not exist"
+
+
+def _folder_is_a_file(tmp_path: Path) -> tuple[Path, str]:
+    blocker = tmp_path / "file.txt"
+    blocker.write_text("not a folder", encoding="utf-8")
+    return blocker / "x.json", f"'{blocker}' is not a directory"
+
+
+def _out_is_a_directory(tmp_path: Path) -> tuple[Path, str]:
+    return tmp_path, f"'{tmp_path}' is a directory, not a file"
+
+
+@pytest.mark.parametrize(
+    "bad_out",
+    [_missing_folder, _folder_is_a_file, _out_is_a_directory],
+    ids=["missing-folder", "folder-is-a-file", "out-is-a-directory"],
+)
+def test_main_rejects_a_bad_out_before_any_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    bad_out: Callable[[Path], tuple[Path, str]],
+) -> None:
+    """A bad ``--out`` is an argparse error (exit 2) before any case runs (#1194)."""
+    tool = _load_tool()
+    runs: list[tuple[Any, ...]] = []
+
+    def run(*args: Any) -> tuple[list[Any], list[str]]:
+        runs.append(args)
+        return [], []
+
+    monkeypatch.setattr(tool, "run", run)
+    out, message = bad_out(tmp_path)
+    with pytest.raises(SystemExit) as raised:
+        tool.main(["--cases", "cube", "--ratios", "1", "--out", str(out)])
+    assert raised.value.code == 2
+    err = capsys.readouterr().err
+    assert f"argument --out: {message}" in err
+    assert runs == []
+    assert not out.is_file()
+
+
+def test_main_fails_a_run_in_which_every_case_is_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A run without a measured row ends with exit code 1 and writes no ``--out`` (#1367)."""
+    tool = _load_tool()
+    from mrfoundry.mesh import CellLimitError
+
+    def measure(name: str, ratios: list[float], work_dir: Path, factor: float = 1.0) -> object:
+        raise CellLimitError("too many cells")
+
+    monkeypatch.setattr(tool, "measure_case", measure)
+    out = tmp_path / "results.json"
+    args = ["--cases", "cube", "--ratios", "1", "--spacing-factor", "0.5", "--out", str(out)]
+    assert tool.main(args) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    err_lines = captured.err.splitlines()
+    assert len(err_lines) == 2
+    assert "cube at spacing factor 0.5 skipped: too many cells" in err_lines[0]
+    assert err_lines[1] == (
+        "error: no case was measured (every case was skipped); no results written"
+    )
+    assert not out.exists()
+
+
+def test_main_succeeds_when_only_some_cases_are_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Skipping one grid of a case still measures rows: exit code 0 (#1367)."""
+    tool = _load_tool()
+    from mrfoundry.mesh import CellLimitError
+
+    measured = tool.measure_case
+
+    def measure(name: str, ratios: list[float], work_dir: Path, factor: float = 1.0) -> object:
+        if factor < 1.0:
+            raise CellLimitError("too many cells")
+        return measured(name, ratios, work_dir, factor)
+
+    monkeypatch.setattr(tool, "measure_case", measure)
+    out = tmp_path / "results.json"
+    args = ["--cases", "cube", "--ratios", "1", "--spacing-factor", "1", "0.5", "--out", str(out)]
+    assert tool.main(args) == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert len(data["rows"]) == 3
+    assert len(data["meta"]["skipped"]) == 1
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize("bounds", [["0.005"], ["1", "0.005"]], ids=["only", "one-of-two"])
+def test_main_rejects_a_worst_up_to_below_every_ratio(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    bounds: list[str],
+) -> None:
+    """A ``--worst-up-to`` that covers no ratio is a usage error before any case (#1367)."""
+    tool = _load_tool()
+    runs: list[tuple[Any, ...]] = []
+
+    def run(*args: Any) -> tuple[list[Any], list[str]]:
+        runs.append(args)
+        return [], []
+
+    monkeypatch.setattr(tool, "run", run)
+    out = tmp_path / "results.json"
+    args = ["--cases", "cube", "--ratios", "0.01", "0.1", "--worst-up-to", *bounds]
+    with pytest.raises(SystemExit) as raised:
+        tool.main([*args, "--out", str(out)])
+    assert raised.value.code == 2
+    err = capsys.readouterr().err
+    assert "argument --worst-up-to: 0.005 is below every --ratios value" in err
+    assert "the smallest is 0.01)" in err
+    assert runs == []
+    assert not out.exists()
+
+
+def test_main_accepts_a_worst_up_to_equal_to_the_smallest_ratio(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A bound equal to the smallest ratio covers that ratio and gets its summary."""
+    tool = _load_tool()
+    assert tool.main(["--cases", "cube", "--ratios", "1", "3", "--worst-up-to", "1"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    records = [json.loads(line) for line in lines if line.startswith('{"')]
+    summaries = [r for r in records if "max_ratio" in r]
+    assert [(s["max_ratio"], s["rows"]) for s in summaries] == [(1.0, 1)]

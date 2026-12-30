@@ -18,6 +18,15 @@ its computation stack works there, and how long that takes.
   statically inside the check; the contract "Only mrfoundry.cad imports OCP" names this
   module as an allowed exception (``ignore_imports`` in ``pyproject.toml``, ADR 0008).
   The STEP reader is required: the run fails when ``mrfoundry.cad`` cannot be loaded.
+* Native module: ``mrfoundry.native`` (mrf-native, C++) is imported and called. Nothing in the
+  app uses it yet, so without this check a bundle that lacks the compiled module would go
+  unnoticed. The log line starts with ``native module:``. Only a run from source without
+  mrf-native installed skips it (``uv sync`` without ``--all-packages``), and the log says so.
+* Solidification: a small cube of a FICTITIOUS alloy freezes in fictitious sand
+  (``mrfoundry.workflow.run_solidification``, as ``mrf solidify`` runs it). The run is saved to a
+  results file and read back, which needs h5py. The bundle holds a second HDF5 library, that of
+  VTK, so two child processes use both, one with h5py loaded first and one with VTK first. The
+  log lines start with ``solidification:`` and ``HDF5 load order:``.
 * User guide: ``docs/user/README.md`` must be in the bundle, load as Markdown, and every
   link of it to another page of the guide must lead to a bundled page
   (:mod:`mrfoundry.app.help_viewer`). A missing guide fails the run. The log line starts
@@ -36,6 +45,14 @@ its computation stack works there, and how long that takes.
   ``*.dist-info``) fails the run. The log line starts with ``versions:``. The recorded build
   identity (commit and app version) must be there too; its log line starts with ``build:``.
 
+* Child process: the analysis of a small STEP project runs as the window runs it, as a job of
+  ``mrfoundry.app.child_jobs`` in a child process, and must be stored in the project file. In
+  the bundle that child is the same executable, started again, and it starts the STEP reader
+  process in turn. A second analysis is canceled as soon as the child has its temporary copy of
+  the model, which can be before that reader starts: the project file must keep its bytes. Neither
+  analysis may leave a temporary file. A child that does not start or hangs fails the run soon
+  after :data:`CHILD_PROCESS_LIMIT_S`. The log line starts with ``child process:``.
+
 * When VTK cannot get an OpenGL 3.2 context (a computer or CI runner without a GPU driver),
   the main window is built without the 3D view, the log says why, and the test still
   passes: that is the app's normal behavior on such a computer.
@@ -46,31 +63,53 @@ its computation stack works there, and how long that takes.
   process is stuck in a graphics driver. The process then exits with code 1 and the log
   holds the Python stack.
 * The log goes to the file given with ``--smoke-test-log`` (needed for the Windows GUI
-  executable, which has no console), otherwise to stderr.
+  executable, which has no console), otherwise to stderr. When that file cannot be written,
+  the run fails with one ``error:`` line on stderr (if there is one) instead of a traceback.
 
 Exit codes: 0 success, 1 failure.
 """
 
 import faulthandler
+import importlib
+import importlib.util
 import os
 import platform
 import sys
 import tempfile
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, TextIO
+from typing import TYPE_CHECKING, Any, NamedTuple, TextIO
 
 if TYPE_CHECKING:
+    from mrfoundry.app.child_jobs import ChildJob
+    from mrfoundry.app.solver_process import JobReport
+    from mrfoundry.core.materials import ResolvedMaterial
     from mrfoundry.geometry import SurfaceMesh
     from mrfoundry.workflow import CastingModelAnalysis
 
 SMOKE_TEST_TIMEOUT_S = 120.0
 """Watchdog limit for the whole smoke test (software limit, not a physical value)."""
 
+CHILD_PROCESS_LIMIT_S = 60.0
+"""How long both analyses in a child process may take together (software limit).
+
+Below :data:`SMOKE_TEST_TIMEOUT_S`, so that the log names a child that hangs. The process can
+live up to about 30 s longer than that log line, when the child hangs in the save.
+"""
+
+_CHILD_END_WAIT_S = 10.0
+"""How long the smoke test waits for a job it ended at that limit (software limit)."""
+
+_CHILD_POLL_S = 0.01
+"""The pause between two looks at a job; reading a STEP file in the child takes much longer."""
+
 _LOG_START_S = time.perf_counter()
 """Reference time of the log: when this module was imported.
 
-That is after Python, Qt and VTK are loaded; the CI job times the whole process from outside.
+That is after Python and Qt are loaded and before the main window module, which loads VTK; the CI
+job times the whole process from outside.
 """
 
 _SMOKE_TEST_LANGUAGE = "pl"
@@ -94,12 +133,29 @@ _STEP_VOLUME_REL_TOL = 1e-6
 _STEP_READER_NAME = "step"
 """Name of the STEP reader in ``ImportResult.reader``."""
 
-_STEP_ONLY_DISTRIBUTIONS: tuple[str, ...] = ()
-"""Distributions recorded only when the model was imported from a STEP file (none yet).
+_STEP_ONLY_DISTRIBUTIONS: tuple[str, ...] = ("mrf-cad", "cadquery-ocp-novtk")
+"""Distributions recorded only when the model was imported from a STEP file.
 
-:func:`_expected_distributions` adds them when the reader was :data:`_STEP_READER_NAME`; the
-STEP reader change (PR #365) extends this tuple (``mrf-cad``, ``cadquery-ocp-novtk``).
+:func:`_expected_distributions` adds them when the reader was :data:`_STEP_READER_NAME`. They
+are ``_STEP_DISTRIBUTIONS`` of :mod:`mrfoundry.workflow.model_import`, which records them in
+``tool_versions`` for a STEP import (a test checks the two tuples are equal).
 """
+
+_SOLIDIFICATION_UNITS = {
+    "density_solid_kg_per_m3": "kg/m3",
+    "latent_heat_j_per_kg": "J/kg",
+    "melting_temperature_k": "K",
+    "heat_transfer_coefficient_w_per_m2_k": "W/(m2*K)",
+    "specific_heat_j_per_kg_k": "J/(kg*K)",
+    "thermal_conductivity_w_per_m_k": "W/(m*K)",
+}
+"""Units of the properties in :func:`_fictitious_materials`."""
+
+_RESULTS_NAME = "smoke-test.h5"
+"""Name of the results file of the small solidification run."""
+
+_VTK_POINTS_M = ((0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, 1.0 / 3.0, 0.0))
+"""Corners of the triangle that VTK writes to its own HDF5 file and reads back."""
 
 
 class _DemoAnalysis(NamedTuple):
@@ -124,8 +180,17 @@ class _Log:
 def run_smoke_test(qt_argv: list[str], log_path: Path | None = None) -> int:
     """Run the smoke test and return the process exit code (0 success, 1 failure)."""
     if log_path is not None:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("w", encoding="utf-8") as stream:
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            stream = log_path.open("w", encoding="utf-8")
+        except OSError as error:
+            if sys.stderr is not None:  # the GUI executable has no stderr
+                print(
+                    f"error: cannot write the smoke test log to {log_path}: {error}",
+                    file=sys.stderr,
+                )
+            return 1
+        with stream:
             return _run_logged(qt_argv, _Log(stream))
     if sys.stderr is None:  # GUI executable without a console and without a log file
         return 1
@@ -142,9 +207,12 @@ def _run_logged(qt_argv: list[str], log: _Log) -> int:
         demo = _check_analysis(log)
         _check_hot_spots(demo, log)
         _check_step(log)
+        _check_native(log)
+        _check_solidification(log)
         _check_refs_bib(log)
         _check_user_guide(log)
         _check_report(log)
+        _check_child_process(log)
     except Exception as error:
         log(f"FAILED: {type(error).__name__}: {error}")
         return 1
@@ -190,7 +258,8 @@ def _check_app(qt_argv: list[str], log: _Log) -> None:
             raise RuntimeError("application icon missing")
         log(f"application icon: {', '.join(str(size) for size in icon_sizes)} px")
 
-        # Builds the STL and STEP readers: checks that mrfoundry.cad and OCP are bundled.
+        # Builds the STL and STEP readers. This does not load mrfoundry.cad or OCP:
+        # _check_step checks that they are bundled.
         suffixes = window.reader_registry.suffixes
         if not {".stl", ".step", ".stp"} <= suffixes:
             raise RuntimeError(f"model readers missing; found only {sorted(suffixes)}")
@@ -328,7 +397,8 @@ def _check_refs_bib(log: _Log) -> None:
 def _check_user_guide(log: _Log) -> None:
     """Check that the user guide is in the bundle and its index loads; raise on failure.
 
-    Every link of the index to another page of the guide must lead to a bundled page.
+    Every link of the index to another page of the guide must lead to a bundled page that
+    can be read.
     """
     from PySide6.QtCore import QUrl
 
@@ -353,6 +423,8 @@ def _check_user_guide(log: _Log) -> None:
         kind, resolved = classify_link(index_url, QUrl(link), guide_dir)
         if kind is LinkKind.MISSING:
             raise RuntimeError(f"user guide page missing from the bundle: {link}")
+        if kind is LinkKind.UNREADABLE:
+            raise RuntimeError(f"user guide page in the bundle cannot be read: {link}")
         if kind is LinkKind.PAGE:
             pages.add(Path(resolved.toLocalFile()))
     if not pages:
@@ -391,6 +463,213 @@ def _check_step(log: _Log) -> None:
         f"{triangles} triangles, {len(imported.warnings)} warning(s), "
         f"{time.perf_counter() - start_s:.3f} s"
     )
+
+
+def _check_native(log: _Log) -> None:
+    """Import the compiled module of mrf-native and call it; raise on failure.
+
+    Imported by name, not with an ``import`` statement: mrf-app does not depend on mrf-native
+    (no app code uses it), and a declared dependency would make every install of the app
+    compile C++. The bundle must have it; ``installer/mrfoundry.spec`` adds it.
+    """
+    frozen = bool(getattr(sys, "frozen", False))
+    if not frozen and importlib.util.find_spec("mrfoundry.native") is None:
+        log("native module SKIPPED: mrf-native is not installed (run from source)")
+        return
+    native = importlib.import_module("mrfoundry.native")
+    compiled = importlib.import_module("mrfoundry.native._native")
+    total = native.add(2, 3)
+    if total != 5:
+        raise RuntimeError(f"mrfoundry.native.add(2, 3) returned {total}")
+    log(f"native module: {Path(str(compiled.__file__)).name}, C++ {native.cpp_standard}")
+
+
+def _fictitious_materials() -> "dict[str, ResolvedMaterial]":
+    """An alloy, a sand and the contact between them for :func:`_check_solidification`.
+
+    FICTITIOUS: every value is a round number chosen for a short run. None of them is material data,
+    none may be copied into ``data/`` or a profile, and the source key names no real source.
+    """
+    from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
+
+    def material(name: str, values: dict[str, float], **fields: Any) -> ResolvedMaterial:
+        properties: list[dict[str, Any]] = []
+        tables: list[dict[str, Any]] = []
+        for prop, value in values.items():
+            entry: dict[str, Any] = {
+                "property": prop,
+                "unit": _SOLIDIFICATION_UNITS[prop],
+                "description": "FICTITIOUS value of the smoke test.",
+                "confidence": "low",
+                "origin": "literature",
+                "source": {"bibtex_key": "Fictitious2000", "page": "1"},
+            }
+            if prop in ("specific_heat_j_per_kg_k", "thermal_conductivity_w_per_m_k"):
+                tables.append({**entry, "temperature_k": [200.0, 2500.0], "values": [value] * 2})
+                continue
+            entry["valid_range"] = {"min": 0.0, "max": 1.0e9, "unit": entry["unit"]}
+            if prop == "density_solid_kg_per_m3":
+                entry["at_temperature_k"] = 300.0
+            properties.append({**entry, "value": value})
+        model = Material.model_validate(
+            {
+                "id": name,
+                "description": "FICTITIOUS material of the smoke test, not a real one.",
+                "properties": properties,
+                "tables": tables,
+                **fields,
+            }
+        )
+        entries = {
+            e.key: ResolvedEntry(e, Layer.PUBLIC, Path(f"{name}.toml")) for e in model.entries
+        }
+        return ResolvedMaterial(model, entries)
+
+    bulk = {
+        "density_solid_kg_per_m3": 1000.0,
+        "specific_heat_j_per_kg_k": 100.0,
+        "thermal_conductivity_w_per_m_k": 10.0,
+    }
+    materials = (
+        material(
+            "fictitious_alloy",
+            {**bulk, "latent_heat_j_per_kg": 5.0e4, "melting_temperature_k": 800.0},
+            kind="alloy",
+            family="cast_steel",
+            thermal_model="cp_latent",
+        ),
+        material("fictitious_sand", bulk, kind="mold"),
+        material(
+            "fictitious_contact",
+            {"heat_transfer_coefficient_w_per_m2_k": 1000.0},
+            kind="interface",
+            alloy_id="fictitious_alloy",
+            mold_id="fictitious_sand",
+        ),
+    )
+    return {item.id: item for item in materials}
+
+
+def _check_solidification(log: _Log) -> None:
+    """Simulate a small casting, write its results file and read it back; raise on failure.
+
+    Then both HDF5 libraries of the bundle, those of h5py and VTK, are used in one process, in a
+    child process for each load order: the order in this process depends on what ran before.
+    """
+    import numpy as np
+    import trimesh
+
+    from mrfoundry.app.solver_process import run_in_child_process
+    from mrfoundry.geometry import SurfaceMesh
+    from mrfoundry.solid import RunSettings, load_solidification_result
+    from mrfoundry.workflow import (
+        SolidificationInputs,
+        SourcedValue,
+        run_solidification,
+        save_solidification_run,
+    )
+
+    start_s = time.perf_counter()
+    cube = trimesh.creation.box(extents=(0.02, 0.02, 0.02))
+    run = run_solidification(
+        SurfaceMesh.from_arrays(cube.vertices, cube.faces, merge_vertices=False),
+        # FICTITIOUS values, like the materials.
+        SolidificationInputs(
+            settings=RunSettings(end_time_s=1000.0, stop_when_solid=True),
+            alloy_id="fictitious_alloy",
+            sand_material="fictitious_sand",
+            pour_temperature_k=SourcedValue(1000.0, ("Fictitious2000",)),
+            mold_temperature_k=SourcedValue(300.0, ("Fictitious2000",)),
+            sand_thickness_m=0.02,
+            materials=_fictitious_materials(),
+            spacing_m=0.005,
+        ),
+    )
+    solid_s = run.result.solidification_time_s
+    if not np.isfinite(solid_s).any():
+        raise RuntimeError("no cell of the small casting became solid")
+    with tempfile.TemporaryDirectory() as results_dir:
+        folder = Path(results_dir)
+        results = folder / _RESULTS_NAME
+        save_solidification_run(run, results)
+        size_bytes = results.stat().st_size
+        loaded = load_solidification_result(results)
+        if not np.array_equal(loaded.solidification_time_s, solid_s, equal_nan=True):
+            raise RuntimeError("the results file gives other solidification times than the run")
+        log(
+            f"solidification: {solid_s.size} cells, {run.result.time_step.step_count} steps, "
+            f"results file {size_bytes} bytes read back, {len(loaded.warnings)} warning(s), "
+            f"{time.perf_counter() - start_s:.3f} s"
+        )
+        start_s = time.perf_counter()
+        for vtk_first in (False, True):
+            run_in_child_process(_use_both_hdf5, (str(folder), vtk_first))
+    log(
+        "HDF5 load order: h5py before VTK and VTK before h5py both work, "
+        f"{time.perf_counter() - start_s:.3f} s"
+    )
+
+
+def _check_vtk_hdf5(path: Path) -> None:
+    """Write a triangle to ``path`` with the HDF5 library of VTK and read it back."""
+    from vtkmodules.vtkCommonCore import vtkPoints
+    from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+    from vtkmodules.vtkIOHDF import vtkHDFReader, vtkHDFWriter
+
+    points = vtkPoints()
+    points.SetDataTypeToDouble()
+    corners = [points.InsertNextPoint(*point) for point in _VTK_POINTS_M]
+    triangles = vtkCellArray()
+    triangles.InsertNextCell(len(corners), corners)
+    surface = vtkPolyData()
+    surface.SetPoints(points)
+    surface.SetPolys(triangles)
+    writer = vtkHDFWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputData(surface)
+    if not writer.Write():
+        raise RuntimeError("VTK could not write its HDF5 file")
+    reader = vtkHDFReader()
+    reader.SetFileName(str(path))
+    reader.Update()
+    output = reader.GetOutput()
+    read = tuple(output.GetPoint(index) for index in range(output.GetNumberOfPoints()))
+    if read != _VTK_POINTS_M:
+        raise RuntimeError(f"VTK read other points from its HDF5 file: {read}")
+
+
+def _check_results_copy(results: Path, copy: Path) -> None:
+    """Load ``results`` and save it as ``copy`` with h5py: equal results give equal bytes."""
+    from mrfoundry.solid import load_solidification_result, save_solidification_result
+
+    save_solidification_result(load_solidification_result(results), copy)
+    if copy.read_bytes() != results.read_bytes():
+        raise RuntimeError("a results file that was loaded and saved again has other bytes")
+
+
+def _use_both_hdf5(report: "JobReport", folder: str, vtk_first: bool) -> None:
+    """A child process of :func:`_check_solidification`: load the two HDF5 libraries in one order.
+
+    Each is used before the other is loaded, and the first one again after that. At module level,
+    because the child imports it by name. ``report`` is not used.
+    """
+    del report
+    place = Path(folder)
+    name = "vtk-first" if vtk_first else "h5py-first"
+
+    def use_vtk(number: int) -> None:
+        _check_vtk_hdf5(place / f"{name}-{number}.vtkhdf")
+
+    def use_h5py(number: int) -> None:
+        _check_results_copy(place / _RESULTS_NAME, place / f"{name}-{number}.h5")
+
+    first, second = (use_vtk, use_h5py) if vtk_first else (use_h5py, use_vtk)
+    later = "h5py" if vtk_first else "vtkmodules"  # several VTK modules load its HDF5
+    first(1)
+    if later in sys.modules:
+        raise RuntimeError(f"{later} was loaded too early, so the load order is not tested")
+    second(1)
+    first(2)
 
 
 def _qt_platform_name() -> str:
@@ -499,3 +778,131 @@ def _check_report(log: _Log) -> None:
         f"report: HTML {len(html_bytes)} bytes, PDF {len(pdf_bytes)} bytes "
         f"(starts with {_PDF_MAGIC.decode('ascii')}), {time.perf_counter() - start_s:.3f} s"
     )
+
+
+def _check_child_process(log: _Log) -> None:
+    """Analyze a project in the child process of the window, then cancel it; raise on failure.
+
+    The first analysis must be stored in the project file. The second one is canceled while the
+    child holds a temporary copy of the model, and must leave no trace.
+    """
+    from mrfoundry.app.analysis_resolution import AUTOMATIC
+    from mrfoundry.app.analysis_worker import project_analysis_job
+    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.app.solver_process import JobCancelledError
+
+    # Allowed edge to mrfoundry.cad (ignore_imports in pyproject.toml, ADR 0008).
+    from mrfoundry.cad import make_box_with_cylinder, write_step
+    from mrfoundry.project import load_project
+    from mrfoundry.workflow import (
+        create_project_from_import,
+        import_casting_model,
+    )
+
+    deadline_s = time.perf_counter() + CHILD_PROCESS_LIMIT_S
+    previous_tempdir = tempfile.tempdir
+    # Errors of the removal are ignored: a child that hangs can hold a file open on Windows, and
+    # the log must name the hang.
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+        folder, temporary = Path(directory) / "project", Path(directory) / "temporary"
+        folder.mkdir()
+        temporary.mkdir()
+        model = folder / "smoke-test.step"
+        write_step(make_box_with_cylinder(), model)
+        project = folder / "smoke-test.mrcast"
+        imported = import_casting_model(model, registry=build_reader_registry())
+        create_project_from_import(imported, project)
+
+        before = _folder_content(folder)
+
+        def has_model_file() -> bool:
+            return any(path.is_file() for path in temporary.rglob("*"))
+
+        try:
+            # The job hands this folder to its child, so nothing of another program is in it.
+            tempfile.tempdir = str(temporary)
+            start_s = time.perf_counter()
+            stored_job = project_analysis_job(project, load_project(project), AUTOMATIC)
+            _run_child_job(stored_job, "first", deadline_s)
+            stored_s = time.perf_counter() - start_s
+            held = load_project(project)
+            results = [analysis.results_file for analysis in held.project.analyses]
+            if len(results) != 1 or results[0] not in held.files:
+                raise RuntimeError("the analysis of the child process is not in the project file")
+
+            stored_bytes = project.read_bytes()
+            start_s = time.perf_counter()
+            canceled_job = project_analysis_job(project, held, AUTOMATIC)
+            try:
+                _run_child_job(canceled_job, "second", deadline_s, cancel_when=has_model_file)
+            except JobCancelledError:
+                canceled_s = time.perf_counter() - start_s
+            else:
+                raise RuntimeError("the second analysis in the child process was not canceled")
+        finally:
+            tempfile.tempdir = previous_tempdir
+        after = _folder_content(folder)
+        if after.get(project.name) != stored_bytes:
+            raise RuntimeError("the canceled analysis changed the project file")
+        left = sorted({*(after.keys() - before.keys()), *(p.name for p in temporary.iterdir())})
+        if left:
+            raise RuntimeError(f"temporary files are left in the folders: {', '.join(left)}")
+    log(
+        f"child process: analysis stored in {stored_s:.3f} s, second analysis canceled in "
+        f"{canceled_s:.3f} s, project file unchanged, no temporary file left"
+    )
+
+
+def _folder_content(folder: Path) -> dict[str, bytes]:
+    return {path.name: path.read_bytes() for path in folder.iterdir()}
+
+
+def _run_child_job(
+    job: "ChildJob[object]",
+    name: str,
+    deadline_s: float,
+    cancel_when: Callable[[], bool] | None = None,
+) -> None:
+    """Run ``job`` in a worker thread, as the window does, and cancel it from this thread.
+
+    The cancel comes when ``cancel_when`` is true. Raises ``JobCancelledError`` when the job was
+    canceled and ``RuntimeError`` for any other error; ``name`` says which analysis it is. A job
+    that still runs at ``deadline_s`` (of ``time.perf_counter``) is canceled and is such an error
+    too. That does not end a child that is storing its result, which ends at the exit of this
+    process, or one that is still being started. The thread is a daemon: one that is stuck in the
+    start of the child must not keep this process alive.
+    """
+    from mrfoundry.app.solver_process import JobCancelledError
+
+    errors: list[Exception] = []
+    stages: list[str] = []
+
+    def run() -> None:
+        try:
+            job(stages.append)
+        except Exception as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=run, name="smoke-test-child-job", daemon=True)
+    worker.start()
+    # Not ``worker.join(timeout)``: in Python 3.13 it can rarely block until the thread ends, and
+    # then the limit has no effect (python/cpython#161712; seen on Windows with 3.13.17, #2790).
+    while worker.is_alive() and time.perf_counter() < deadline_s:
+        if cancel_when is not None and cancel_when():
+            job.cancel()  # a refused cancel shows as a job that was not canceled
+            cancel_when = None
+        time.sleep(_CHILD_POLL_S)
+    if worker.is_alive():
+        job.cancel()
+        end_s = time.perf_counter() + _CHILD_END_WAIT_S
+        while worker.is_alive() and time.perf_counter() < end_s:
+            time.sleep(_CHILD_POLL_S)
+        reached = f"the last stage was {stages[-1]!r}" if stages else "it reported no stage"
+        raise RuntimeError(f"the {name} child process did not finish in time; {reached}")
+    if errors:
+        error = errors[0]
+        if isinstance(error, JobCancelledError):
+            raise error
+        raise RuntimeError(
+            f"the {name} analysis in the child process failed: {type(error).__name__}: {error}"
+        ) from error

@@ -31,7 +31,7 @@ PAYLOAD = "<script>alert('x')</script>\"><img src=x onerror=alert(1)> &amp; & '"
 ESCAPED_PAYLOAD = html.escape(PAYLOAD, quote=True)
 REPORT_TAGS = {
     "html", "head", "meta", "title", "style", "body", "h1", "h2", "h3", "p", "code",
-    "table", "tr", "th", "td", "span", "br", "div", "ul", "li", "strong", "details",
+    "table", "thead", "tr", "th", "td", "span", "br", "div", "ul", "li", "strong", "details",
     "summary", "pre",
 }  # fmt: skip
 
@@ -98,8 +98,10 @@ def _save(
 
 
 def test_every_user_string_is_escaped(tmp_path: Path) -> None:
-    hostile_model = "input/<b>&\"'.stl"
-    hostile_results = "results/<i>&\"'.npz"
+    # Entry names cannot carry < > or " (Windows forbids them, #623); & and ' still need escaping.
+    hostile_model = "input/&amp;b'.stl"
+    hostile_results = "results/&lt;i'.npz"
+    hostile_output = "results/out &amp;c'.npz"
     warning = AnalysisWarning(
         code=f"code {PAYLOAD}",
         message=f"msg {PAYLOAD}",
@@ -122,7 +124,7 @@ def test_every_user_string_is_escaped(tmp_path: Path) -> None:
                 name=f"step {PAYLOAD}",
                 timestamp=NOW,
                 parameters={f"key {PAYLOAD}": f"val {PAYLOAD}"},
-                outputs=[f"out {PAYLOAD}"],
+                outputs=[hostile_output],
             )
         ],
     )
@@ -137,7 +139,7 @@ def test_every_user_string_is_escaped(tmp_path: Path) -> None:
     )
     report = render_project_file(path)
     assert PAYLOAD not in report
-    for fragment in (hostile_model, hostile_results):
+    for fragment in (hostile_model, hostile_results, hostile_output):
         assert fragment not in report
         assert html.escape(fragment, quote=True) in report
     for prefix in (
@@ -152,7 +154,6 @@ def test_every_user_string_is_escaped(tmp_path: Path) -> None:
         "tool ",
         "ver ",
         "step ",
-        "out ",
     ):
         assert html.escape(prefix + PAYLOAD, quote=True) in report, prefix
     # Parameters are shown through repr(), then escaped.

@@ -212,7 +212,7 @@ def test_walk_through_the_implemented_steps(
     reason=(
         "no orientation proposals: the Orientation menu lists only the six axis choices "
         "and Reset view "
-        "(packages/mrf-app/src/mrfoundry/app/main_window.py, MainWindow.__init__, "
+        "(packages/mrf-app/src/mrfoundry/app/main_window_menus.py, _add_orientation_menu, "
         "TODO(orientation-proposal))"
     ),
 )
@@ -262,7 +262,7 @@ def test_window_offers_an_alloy_selection(window: "MainWindow") -> None:
     raises=AssertionError,
     reason=(
         "no riser action: the window only computes feeding routes for riser zones the user "
-        "selects (packages/mrf-app/src/mrfoundry/app/main_window.py, MainWindow.__init__ menu bar; "
+        "selects (packages/mrf-app/src/mrfoundry/app/main_window_menus.py, build_menus; "
         "packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py, FeedingZonePanel.risers_text)"
     ),
 )

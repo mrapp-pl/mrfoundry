@@ -1,4 +1,4 @@
-"""Check that every distribution in the Windows bundle has an entry in THIRD-PARTY-NOTICES.
+"""Check that every distribution in the Windows (or Linux) bundle has a THIRD-PARTY-NOTICES entry.
 
 Refs #245 (coverage gaps, point 1). The build step that greps the notices file checks seven
 names only; ``tools/third_party_licenses.py --check`` checks the runtime closure of ``mrf-app``
@@ -10,7 +10,12 @@ packages), so the folder list alone is not enough. Two places hold the code, as 
 
 - ``_internal``: top-level folders and top-level ``*.pyd`` files (a ``*.dist-info`` folder
   counts as its distribution name);
-- the PYZ archive in ``mrfoundry.exe`` and ``mrf.exe`` (top-level module names).
+- the PYZ archive in ``mrfoundry.exe`` and ``mrf.exe`` (top-level module names); in a Linux
+  bundle the executables are ``mrfoundry`` and ``mrf``, found the same way as in
+  ``check_bundle_packages.py`` (``find_executables``).
+
+In a Linux bundle only the PYZ half is complete: ``_internal`` is read for folders and Windows
+``*.pyd`` files, not for Linux extension modules (``*.so``) at its top level.
 
 Each top-level name is mapped to its distribution(s) with
 ``importlib.metadata.packages_distributions()`` of the build environment, and every distribution
@@ -28,13 +33,19 @@ Exceptions, all printed (never silent):
   extension modules of the interpreter, ``base_library.zip``, ...). They are listed as
   "no distribution" and do not fail the check: they cannot have a notice line by distribution.
 
+One line per distribution does not cover the libraries inside its wheel. For h5py they are
+checked as well: every library in ``_internal/h5py`` and ``_internal/h5py.libs`` must have an
+entry in ``tools/notices_h5py.py``, and that entry must be in the notices file.
+
 Usage (from the repository root, in the build environment)::
 
     uv run --no-sync python tools/check_bundle_notices.py dist/mrfoundry
 
-Exit code 1 when a distribution has no notice line, when the notices file is missing, or when
-the same sanity checks as in ``check_bundle_packages.py`` fail (no ``_internal``, missing
-executable, no PYZ, no ``mrfoundry`` module in a PYZ).
+Exit code 1 when a distribution or a library of the h5py wheel has no notice line, when the
+notices file is missing, or when the same sanity checks as in
+``check_bundle_packages.py`` fail (no ``_internal``, missing or unreadable executable,
+no PYZ, no ``mrfoundry`` module in a PYZ). The modules of an unreadable executable
+are not known, so the coverage line then says that it is incomplete.
 """
 
 from __future__ import annotations
@@ -53,6 +64,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # Loaded by name (tools/ is not a package); typed Any on purpose.
 packages_tool: Any = importlib.import_module("check_bundle_packages")
 licenses_tool: Any = importlib.import_module("third_party_licenses")
+notices_h5py: Any = importlib.import_module("notices_h5py")
 
 NOTICES_RELATIVE = Path("licenses") / "THIRD-PARTY-NOTICES.txt"
 
@@ -185,6 +197,30 @@ def check_coverage(
     return result
 
 
+def h5py_problems(internal: Path, notices_text: str) -> list[str]:
+    """Problems with the libraries of the h5py wheel in ``internal``; none without h5py."""
+    paths = sorted(
+        file.relative_to(internal).as_posix()
+        for folder in notices_h5py.FOLDERS
+        for file in (internal / folder).rglob("*")
+        if file.is_file()
+    )
+    problems = [
+        f"{path} is a library of the h5py wheel without an entry in tools/notices_h5py.py"
+        for path in notices_h5py.unmapped_libraries(paths)
+    ]
+    lines = set(notices_text.splitlines())
+    libraries = notices_h5py.libraries_in(paths)
+    problems += [
+        f"{lib.name} {lib.version} is in the bundle but has no line in {NOTICES_RELATIVE}"
+        for lib in libraries
+        if f"{lib.name} {lib.version}" not in lines
+    ]
+    if paths:
+        print(f"libraries of the h5py wheel: {', '.join(lib.name for lib in libraries) or 'none'}")
+    return problems
+
+
 def check_bundle(bundle: Path) -> list[str]:
     """Check ``bundle`` (``dist/mrfoundry``); print what was checked, return the problems."""
     internal = bundle / "_internal"
@@ -195,12 +231,17 @@ def check_bundle(bundle: Path) -> list[str]:
         return [f"{notices} does not exist"]
     problems: list[str] = []
     imports, dist_names = internal_top_levels(p.name for p in internal.iterdir())
-    for exe_name in packages_tool.EXECUTABLES:
-        exe = bundle / exe_name
-        if not exe.is_file():
-            problems.append(f"{exe} does not exist")
+    executables, missing = packages_tool.find_executables(bundle)
+    problems.extend(missing)
+    unreadable: list[str] = []
+    for exe in executables:
+        exe_name = exe.name
+        try:
+            archives = packages_tool.pyz_modules(exe)
+        except packages_tool.UnreadableExecutableError as error:
+            problems.append(str(error))
+            unreadable.append(exe_name)
             continue
-        archives = packages_tool.pyz_modules(exe)
         if not archives:
             problems.append(f"{exe_name}: no PYZ archive found")
         for archive, modules in archives.items():
@@ -208,12 +249,13 @@ def check_bundle(bundle: Path) -> list[str]:
             if packages_tool.EXPECTED_TOP_LEVEL not in tops:
                 problems.append(f"{exe_name} {archive}: no mrfoundry module in the PYZ")
             imports |= tops
-    result = check_coverage(
-        imports, dist_names, installed_distributions(), notices.read_text(encoding="utf-8")
-    )
-    print(f"notices coverage: {result.summary()}")
+    notices_text = notices.read_text(encoding="utf-8")
+    result = check_coverage(imports, dist_names, installed_distributions(), notices_text)
+    note = f" (incomplete, modules not known: {', '.join(unreadable)})" if unreadable else ""
+    print(f"notices coverage{note}: {result.summary()}")
     for name, version in result.missing:
         problems.append(f"{name} {version} is in the bundle but has no line in {NOTICES_RELATIVE}")
+    problems.extend(h5py_problems(internal, notices_text))
     return problems
 
 

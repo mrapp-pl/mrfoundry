@@ -7,7 +7,7 @@ while a Polish window is open in the same process.
 import io
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -15,11 +15,16 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
+from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
+    MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
 )
 from mrfoundry.app.field_analysis import ShownAnalysis
@@ -31,6 +36,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import (
     AnalysisInputRef,
@@ -64,7 +70,7 @@ _MODULUS = ModulusRecord(
 
 def _warning(
     quantity: str,
-    value: float,
+    value: float | None,
     valid_min: float | None = None,
     valid_max: float | None = None,
 ) -> AnalysisWarning:
@@ -87,8 +93,14 @@ _WARNINGS = [
     _warning(UNRESOLVED_GAP_QUANTITY, 0.125),
     _warning(THIN_SECTION_QUANTITY, 0.125),
     _warning(HIDDEN_SECTION_QUANTITY, 0.0125),
+    _warning(NARROW_PLACE_QUANTITY, 0.0125),
+    _warning(BODY_GAP_QUANTITY, None, valid_min=0.0125),
     _warning(MODULUS_VOLUME_DEVIATION_QUANTITY, 0.125, valid_max=0.025),
     _warning(MODULUS_UNATTRIBUTED_SURFACE_QUANTITY, 0.125),
+    _warning(MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY, 0.125),
+    _warning(MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY, 0.125),
+    _warning(MODULUS_CLOSED_GAPS_QUANTITY, 0.0125, valid_max=0.0105),
+    _warning(MODULUS_CONTACT_GAPS_QUANTITY, 0.0105, valid_min=0.0125),
 ]
 
 
@@ -138,7 +150,11 @@ def _write_cube_stl(path: Path, edge: float) -> Path:
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -152,8 +168,7 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
     # Translators are installed application-wide: leave the next test in English.
     main_window.set_language("en")
     main_window.project_panel.set_project(None, None)
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 def _wait_for_analysis(qapp: "QApplication", window: "MainWindow") -> None:
@@ -300,7 +315,7 @@ def test_an_imported_and_analyzed_model_shows_polish_decimals(
 def test_the_cli_output_keeps_the_dot_while_a_polish_window_is_open(
     window: "MainWindow",
 ) -> None:
-    from mrfoundry.app.cli import _print_analysis
+    from mrfoundry.app.cli_analysis import _print_analysis
     from mrfoundry.app.field_panel import format_mm, format_spacing_mm
     from mrfoundry.app.modulus_text import modulus_texts
     from mrfoundry.app.wall_text import format_with_uncertainty_mm

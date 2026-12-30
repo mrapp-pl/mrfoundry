@@ -10,7 +10,7 @@ window opens it as these File menu actions do (:mod:`mrfoundry.app.main_window_d
 
 Casting models are read through ``mrfoundry.workflow`` with the reader registry of
 :mod:`mrfoundry.app.model_readers` (ADR 0008). Analyze runs the workflow's analysis in a
-background thread (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
+child process (:mod:`mrfoundry.app.analysis_worker`): with a project open the function
 behind ``mrf analyze``, which stores the entry and the results file in the project, so the
 window and the command show the same numbers; without a project the same analysis without
 persistence. The project panel lists the stored analyses; selecting one shows its stored
@@ -25,34 +25,68 @@ The parting plane panel places a flat parting plane perpendicular to the mold to
 and it is drawn as a semi-transparent plane in the 3D view. Choosing another mold top
 removes the parting plane, because its position is measured along the mold top.
 
+View > Standard views and View > Move the view move the camera of the 3D view, also with keys
+(:mod:`mrfoundry.app.main_window_camera`).
+
 Material > Alloy sets the alloy of the project (workflow step 4) from the alloys of the
 foundry profile (:mod:`mrfoundry.app.alloy_dialog`). Like the mold top it is kept in the open
 project until File > Save.
 
-The analysis, the model import, opening, creating and saving a project, and the report
-export run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a time, so
-the window stays responsive; the actions that would conflict are disabled meanwhile.
+Analysis > Computation settings chooses a number of threads
+(:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``. The
+distance field of the analysis and of the convergence check and the solidification simulation run
+on that many threads.
+
+The menus, the tool bar and the keyboard shortcuts are built in
+:mod:`mrfoundry.app.main_window_menus`.
+
+The long operations run as background jobs (:mod:`mrfoundry.app.background_jobs`), one at a
+time, so the window stays responsive; the actions that would conflict are disabled
+meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts it:
+
+- :mod:`mrfoundry.app.main_window_project`: the model import, and creating, opening and
+  saving a project;
+- :mod:`mrfoundry.app.main_window_save_as`: Save as;
+- :mod:`mrfoundry.app.main_window_analysis`: the analysis;
+- :mod:`mrfoundry.app.main_window_zones`: Find hot spots, the convergence check of the hot
+  spots, and the feeding routes;
+- :mod:`mrfoundry.app.main_window_gating`: the gating calculation;
+- :mod:`mrfoundry.app.main_window_report`: the report export;
+- :mod:`mrfoundry.app.main_window_step`: the STEP export.
+
+What only the window holds, and the project file lacks, is in
+:mod:`mrfoundry.app.main_window_unsaved`.
+
+The solidification simulation has a window and jobs of its own
+(:mod:`mrfoundry.app.main_window_solidification`); while one runs or a results file is read, this
+window counts as busy.
+
+Starting a job and handling its progress, its result and its end is in
+:mod:`mrfoundry.app.main_window_jobs`.
 """
 
 import logging
-from collections.abc import Callable
+import sys
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import partial
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Final
+from typing import Any
 
 import pyvista as pv
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction,
     QActionGroup,
     QCloseEvent,
-    QDesktopServices,
     QDragEnterEvent,
     QDropEvent,
-    QKeySequence,
+    QKeyEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
+    QDockWidget,
     QFileDialog,
     QInputDialog,
     QLabel,
@@ -61,6 +95,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QToolBar,
+    QToolButton,
     QWidget,
 )
 from pyvistaqt import QtInteractor
@@ -68,28 +103,48 @@ from vtkmodules.vtkRenderingCore import vtkTextActor
 
 from mrfoundry.app import (
     alloy_dialog,
-    background_jobs,
+    compute_settings_dialog,
     main_window_analysis,
+    main_window_camera,
+    main_window_display,
     main_window_drop,
+    main_window_gating,
+    main_window_gating_page,
+    main_window_help,
+    main_window_jobs,
+    main_window_menus,
     main_window_mold,
     main_window_profile,
+    main_window_project,
+    main_window_recent,
     main_window_report,
     main_window_save_as,
+    main_window_solidification,
     main_window_step,
+    main_window_texts,
+    main_window_unsaved,
     main_window_zones,
+    side_panel,
 )
 from mrfoundry.app.alloy_choice import AlloyChoice
 from mrfoundry.app.analysis_resolution import (
     AUTOMATIC,
     AnalysisResolution,
 )
-from mrfoundry.app.background_jobs import Job, JobWorker, StepSchema
+from mrfoundry.app.background_jobs import (
+    Job,
+    JobWorker,
+    ProgressJob,
+    StepSchema,
+)
 from mrfoundry.app.demo_model import DEMO_COLOR
 from mrfoundry.app.demo_model import demo_solid as demo_solid
-from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
-from mrfoundry.app.feeding_zone_extras_job import (
-    STAGE_FEEDING_ROUTES,
-    STAGE_HOT_SPOT_CONVERGENCE,
+from mrfoundry.app.error_texts import (
+    describe_error,
+    describe_write_error,
+    log_error,
+    plain_box_text,
+    show_error_dialog,
 )
 from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
 from mrfoundry.app.feeding_zone_view import ZoneMarkerView
@@ -98,18 +153,26 @@ from mrfoundry.app.field_analysis import (
     polydata_from_surface_mesh,
     surface_mesh_from_polydata,
 )
-from mrfoundry.app.field_panel import FieldPanel, format_spacing_mm
-from mrfoundry.app.help_viewer import USER_GUIDE_INDEX_NAME, HelpViewer, user_guide_dir
+from mrfoundry.app.field_panel import FieldPanel
+from mrfoundry.app.file_suffix import file_stem
+from mrfoundry.app.gating_input_panel import GatingInputPanel
+from mrfoundry.app.gating_result_panel import GatingResultPanel
+from mrfoundry.app.help_viewer import HelpViewer
+from mrfoundry.app.help_viewer import user_guide_dir as user_guide_dir
 from mrfoundry.app.languages import (
     LANGUAGE_NAMES,
-    SUPPORTED_LANGUAGES,
     LanguageSwitcher,
     language_decimal_point,
     save_language,
 )
-from mrfoundry.app.logging_setup import current_log_file
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS as JOB_ANALYSIS
+from mrfoundry.app.main_window_gating import JOB_GATING as JOB_GATING
+from mrfoundry.app.main_window_left_panels import LeftPanelHeights
 from mrfoundry.app.main_window_mold import oblique_view_vector as oblique_view_vector
+from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT as JOB_CREATE_PROJECT
+from mrfoundry.app.main_window_project import JOB_IMPORT as JOB_IMPORT
+from mrfoundry.app.main_window_project import JOB_OPEN_PROJECT as JOB_OPEN_PROJECT
+from mrfoundry.app.main_window_project import JOB_SAVE_PROJECT as JOB_SAVE_PROJECT
 from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT as JOB_EXPORT_REPORT
 from mrfoundry.app.main_window_report import REPORT_HTM_SUFFIX as REPORT_HTM_SUFFIX
 from mrfoundry.app.main_window_report import REPORT_PDF_SUFFIX as REPORT_PDF_SUFFIX
@@ -123,17 +186,15 @@ from mrfoundry.app.main_window_zones import JOB_HOT_SPOT_CONVERGENCE as JOB_HOT_
 from mrfoundry.app.main_window_zones import JOB_HOT_SPOTS as JOB_HOT_SPOTS
 from mrfoundry.app.model_panel import ModelPanel
 from mrfoundry.app.model_readers import ReaderRegistryProvider, model_format_for
-from mrfoundry.app.notices import notices_file
-from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
+from mrfoundry.app.notices import notices_file as notices_file
 from mrfoundry.app.parting_plane_panel import PartingPlanePanel
+from mrfoundry.app.path_checks import path_exists, path_is_dir
 from mrfoundry.app.profile_setting import ProfileSettingCheck
-from mrfoundry.app.project_panel import DATE_TIME_FORMAT, MOLD_TOP_LABELS, ProjectPanel
-from mrfoundry.app.recent_projects import (
-    add_recent_project,
-    clear_recent_projects,
-    load_recent_projects,
-    remove_recent_project,
-)
+from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
+from mrfoundry.app.project_file_name import project_output_path
+from mrfoundry.app.project_panel import MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
+from mrfoundry.app.version import app_version as app_version
 from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
 from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
 from mrfoundry.core.units import LENGTH_UNITS
@@ -145,21 +206,18 @@ from mrfoundry.project import (
     MoldUpAxis,
     PartingPlane,
 )
-from mrfoundry.workflow import (
-    STAGE_DISTANCE_FIELD,
-    STAGE_GRID_GENERATION,
-    STAGE_HOT_SPOTS,
-    STAGE_MODEL_IMPORT,
-    STAGE_MODULUS,
-    STAGE_RESULTS_FILE,
-    STAGE_ZONE_MODULI,
-    ImportResult,
-)
+from mrfoundry.workflow import ImportResult
 
 _log = logging.getLogger(__name__)
 
 APP_NAME = "mrFOUNDRY Cast Design"
 """Product name; not translated."""
+
+LICENSE_NAME = "PolyForm Noncommercial License 1.0.0"
+"""License of mrFOUNDRY (LICENSE, ADR 0002), shown in the About dialog; not translated."""
+
+LICENSE_CONTACT = "kontakt@mrapp.pl"
+"""Contact for a commercial license (README.md), shown in the About dialog."""
 
 STL_UNITS: tuple[str, ...] = LENGTH_UNITS
 """Length units offered for STL files, in the order of :meth:`MainWindow.stl_unit_names`.
@@ -167,47 +225,97 @@ The same units as the command line (:data:`mrfoundry.core.units.LENGTH_UNITS`). 
 carry no unit, so the user states it when opening one; the first, millimeters, is
 preselected."""
 
-PROJECT_SUFFIX: Final = ".mrcast"
-"""File name suffix of a project."""
-
-"""Analysis > Analyze: the distance-field analysis."""
-JOB_IMPORT: Final = "import"
-"""File > Open model: import a casting model without a project."""
-JOB_CREATE_PROJECT: Final = "create_project"
-"""File > New project from model: import a casting model and create a project."""
-JOB_OPEN_PROJECT: Final = "open_project"
-"""File > Open project."""
-JOB_SAVE_PROJECT: Final = "save_project"
-"""File > Save."""
-
 _DEFAULT_WINDOW_SIZE_PX = (1280, 800)
 _PROGRESS_BAR_WIDTH_PX = 160
+_ELAPSED_TICK_MS = 1000
+"""How often the elapsed time of a running job is refreshed in the status bar."""
+_SECONDS_PER_MINUTE = 60
+_SECONDS_PER_HOUR = 3600
 
 
-def save_as_shortcuts() -> list[QKeySequence]:
-    """Return the keys of File > Save as: the platform's standard Save As keys.
+def format_elapsed(elapsed_s: float) -> str:
+    """Return ``elapsed_s`` as ``mm:ss``, or ``h:mm:ss`` from one hour on.
 
-    Qt defines no standard Save As key on Windows, so there the common Ctrl+Shift+S is used.
+    Fractions of a second are dropped and a negative value counts as zero.
     """
-    keys = QKeySequence.keyBindings(QKeySequence.StandardKey.SaveAs)
-    return keys if keys else [QKeySequence("Ctrl+Shift+S")]
+    total_s = max(0, int(elapsed_s))
+    hours, rest_s = divmod(total_s, _SECONDS_PER_HOUR)
+    minutes, seconds = divmod(rest_s, _SECONDS_PER_MINUTE)
+    if hours:
+        return f"{hours}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes:02d}:{seconds:02d}"
 
 
-def quit_shortcuts() -> list[QKeySequence]:
-    """Return the keys of File > Quit: the platform's standard Quit keys.
+def bring_to_front(window: QWidget) -> None:
+    """Show ``window`` un-minimized, raise it and give it the focus.
 
-    Qt defines no standard Quit key on Windows, so there the common Ctrl+Q is used.
+    Only the minimized bit is cleared, so a maximized window comes back maximized.
     """
-    keys = QKeySequence.keyBindings(QKeySequence.StandardKey.Quit)
-    return keys if keys else [QKeySequence("Ctrl+Q")]
+    window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+    window.show()
+    window.raise_()
+    window.activateWindow()
 
 
-def app_version() -> str:
-    """Return the installed version of the ``mrf-app`` distribution."""
+def language_menu_text(name: str) -> str:
+    """Return the Language menu text of a language ``name``, with a mnemonic on its start.
+
+    The names stay plain in :data:`~mrfoundry.app.languages.LANGUAGE_NAMES` (the docs quote
+    them), so the ``&`` is added here; a literal ``&`` in a name is escaped as ``&&``.
+    """
+    return "&" + name.replace("&", "&&")
+
+
+class View3D(QtInteractor):
+    """The 3D view: a ``QtInteractor`` that passes no keys to pyvista or VTK.
+
+    By default pyvista binds keys in its render window (for example ``v`` for an isometric
+    view, the Up and Down arrows for zoom, ``q`` to close) and the VTK interactor style
+    binds more (``w`` wireframe, ``s`` surface, ``3`` stereo, ``p`` pick, ``f`` fly to,
+    ``r`` reset camera, ``j``/``t`` joystick or trackball). With the view focused they
+    changed the rendering silently, without a menu entry or undo (#766). Here the view
+    ignores key presses and releases, so Qt hands them to the parent widgets and the app's
+    own shortcuts (:mod:`mrfoundry.app.shortcuts`) are the only keys, among them the camera
+    keys that act only here (:mod:`mrfoundry.app.main_window_camera`); pyvista's key table is
+    emptied as well. Mouse rotate, pan and zoom are unchanged.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.iren.clear_key_event_callbacks()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Ignore the key: VTK never sees it (pyvista's and VTK's default keys are off)."""
+        event.ignore()
+
+    def keyReleaseEvent(self, event: QKeyEvent) -> None:
+        """Ignore the key release, as :meth:`keyPressEvent` ignores the press."""
+        event.ignore()
+
+
+@contextmanager
+def _reported_text_errors(widgets: list[QWidget]) -> Iterator[None]:
+    """Report an error in ``retranslate_ui`` of ``widgets`` to ``sys.excepthook`` at once.
+
+    An exception that leaves a ``changeEvent`` while Python code sends the event stays pending
+    while Qt goes on to the next widget, which ends the process or loses the error.
+    """
+
+    def report_errors(set_texts: Callable[[], None]) -> None:
+        try:
+            set_texts()
+        except Exception as error:  # any error: the other widgets still get their texts
+            sys.excepthook(type(error), error, error.__traceback__)
+
+    translated: list[Any] = [widget for widget in widgets if hasattr(widget, "retranslate_ui")]
+    for widget in translated:
+        # An attribute of the object, which its changeEvent finds before the method.
+        widget.retranslate_ui = partial(report_errors, widget.retranslate_ui)
     try:
-        return version("mrf-app")
-    except PackageNotFoundError:
-        return "0.0.0"
+        yield
+    finally:
+        for widget in translated:
+            del widget.retranslate_ui
 
 
 class MainWindow(QMainWindow):
@@ -218,6 +326,9 @@ class MainWindow(QMainWindow):
 
     With ``view_3d=False`` (no usable OpenGL, see :mod:`mrfoundry.app.opengl`) the window
     shows a message in place of the 3D view, and :attr:`plotter` is ``None``.
+
+    ``clock`` returns seconds from an arbitrary start, like :func:`time.monotonic`; the
+    status bar measures the elapsed time of a running job with it.
     """
 
     analysis_finished = Signal(bool)
@@ -225,7 +336,61 @@ class MainWindow(QMainWindow):
     job_finished = Signal(str, bool)
     """A background job ended: its kind (a ``JOB_*`` constant) and whether it succeeded.
 
-    Emitted after the window has shown the result or the error and enabled its actions."""
+    Emitted after the window has shown the result or the error and enabled its actions. A save
+    that runs again after the user answered a question about it is one job here."""
+
+    # Created by main_window_gating.add_gating_panels.
+    gating_input_panel: GatingInputPanel
+    gating_result_panel: GatingResultPanel
+    gating_inputs_action: QAction
+    calculate_gating_action: QAction
+    export_gating_action: QAction
+    # Created by main_window_solidification.add_actions.
+    solidification_action: QAction
+    open_solidification_results_action: QAction
+    # Created by main_window_menus.build_menus, in the order of the menus.
+    file_menu: QMenu
+    new_project_action: QAction
+    open_project_action: QAction
+    recent_menu: QMenu
+    recent_project_actions: list[QAction]
+    clear_recent_action: QAction
+    save_project_action: QAction
+    save_project_as_action: QAction
+    export_report_action: QAction
+    export_step_action: QAction
+    open_model_action: QAction
+    profile_menu: QMenu
+    choose_profile_action: QAction
+    forget_profile_action: QAction
+    quit_action: QAction
+    analysis_menu: QMenu
+    analyze_action: QAction
+    compute_settings_action: QAction
+    tool_bar: QToolBar
+    orientation_menu: QMenu
+    _mold_top_group: QActionGroup
+    mold_top_actions: dict[MoldUpAxis, QAction]
+    reset_view_action: QAction
+    material_menu: QMenu
+    choose_alloy_action: QAction
+    view_menu: QMenu
+    panel_view_actions: dict[QDockWidget, QAction]
+    standard_views_menu: QMenu
+    move_view_menu: QMenu
+    display_actions: dict[str, QAction]
+    camera_actions: dict[str, QAction]
+    language_menu: QMenu
+    _language_group: QActionGroup
+    language_actions: dict[str, QAction]
+    help_menu: QMenu
+    user_guide_action: QAction
+    help_viewer: HelpViewer | None
+    keyboard_shortcuts_action: QAction
+    shortcuts_dialog: ShortcutsDialog | None
+    about_action: QAction
+    licenses_action: QAction
+    about_qt_action: QAction
 
     def __init__(
         self,
@@ -234,15 +399,18 @@ class MainWindow(QMainWindow):
         parent: QWidget | None = None,
         *,
         view_3d: bool = True,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(parent)
         self._switcher = switcher
         self._settings = settings
         self._import_result: ImportResult | None = None
         self._surface_mesh: SurfaceMesh | None = None
-        # Built by the first job that reads a model, in its thread (it loads OCP).
+        self._project_panels_appeared = False
+        # Built by the first job that reads a model, in its thread (a STEP read loads OCP).
         self._reader_registry = ReaderRegistryProvider()
         self._model_actor: pv.Actor | None = None
+        self._outline_actor: pv.Actor | None = None
         self._slice_actor: pv.Actor | None = None
         self._legend_label_actors: list[vtkTextActor] = []
         self._shown: ShownAnalysis | None = None
@@ -253,6 +421,8 @@ class MainWindow(QMainWindow):
         self._worker_kind: str | None = None
         self._job_status_kind: str | None = None
         self._job_stage: str | None = None
+        self._job_canceling = False  # the job accepted a cancel and is about to end
+        self._job_cancel_refused = False  # a cancel of the job came too late
         self._job_succeeded = False
         self._job_handler_failed = False  # the success handler reported a failure
         self._job_success_handler: Callable[[object], None] | None = None
@@ -263,14 +433,39 @@ class MainWindow(QMainWindow):
         # end of the thread is handled after it returns.
         self._in_job_handler = False
         self._finish_pending = False
+        # The elapsed time of the running job: its start on ``clock``, and a timer that
+        # refreshes the status bar once a second (see _on_elapsed_tick).
+        self._clock = clock
+        self._job_started_s: float | None = None
+        self._elapsed_timer = QTimer(self)
+        # Precise: a coarse timer may fire a little early and show the same second twice.
+        self._elapsed_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._elapsed_timer.setInterval(_ELAPSED_TICK_MS)
+        self._elapsed_timer.timeout.connect(self._on_elapsed_tick)
         self._closed = False
         self._legend_refit_pending = False
-        self._analysis_failed = False
+        self._analysis_failure: main_window_analysis.AnalysisFailure | None = None
         self._project_path: Path | None = None
         self._loaded_project: LoadedProject | None = None
+        # The open project as the window last read it from its file or wrote it, without the
+        # unsaved changes. Saving compares both with the file to see who changed a setting.
+        self._saved_project: LoadedProject | None = None
         self._modified = False
+        # The file may lack analyses that the window lists: the project was not read back after an
+        # analysis (see main_window_analysis.on_analysis_failed), or a job found that the file
+        # lacks them (see main_window_unsaved). Unlike _analysis_failure, only reading, saving or
+        # replacing the project clears it.
+        self._file_may_lack_analyses = False
+        # A job found that the file holds another casting model, or that it cannot be read as a
+        # project, so File > Save is refused (main_window_unsaved.save_is_refused).
+        self._file_holds_another_model = False
+        self._file_is_no_project = False
         # Called after the running save job has succeeded (see save_current_project).
         self._after_save: Callable[[], object] | None = None
+        # Starts the failed job again, with the user's answer to a question its failure handler
+        # asked, or the save that the user chose before a project is opened again; called when the
+        # job has ended (see main_window_jobs.finish_job).
+        self._retry_job: Callable[[], bool] | None = None
         self._mold_top_actor: pv.Actor | None = None
         self._parting_plane_actor: pv.Actor | None = None
 
@@ -300,6 +495,10 @@ class MainWindow(QMainWindow):
         self.feeding_zone_panel.convergence_requested.connect(self.check_hot_spot_convergence)
         self.feeding_zone_panel.routes_requested.connect(self.find_feeding_routes)
         self._zone_markers: ZoneMarkerView | None = None
+        self._gating = main_window_gating.GatingState()
+        main_window_gating.add_gating_panels(self)
+        self._solidification = main_window_solidification.SolidificationWindows()
+        main_window_solidification.add_actions(self)
         self.find_hot_spots_action = QAction(self)
         self.field_panel.slice_changed.connect(self._on_slice_changed)
         self.field_panel.import_warning_text = self.model_panel.message_for_code
@@ -314,10 +513,20 @@ class MainWindow(QMainWindow):
         self.parting_plane_panel.set_ui_language(switcher.language)
 
         self.progress_bar = QProgressBar(self)
-        self.progress_bar.setRange(0, 0)  # busy indicator: the stages report no fraction
+        # A busy indicator, until a job reports a fraction (see _on_job_progress).
+        self.progress_bar.setRange(0, 0)
         self.progress_bar.setMaximumWidth(_PROGRESS_BAR_WIDTH_PX)
         self.progress_bar.hide()
         self.statusBar().addPermanentWidget(self.progress_bar)
+        # Cancels the running job; there only while a job runs that can be canceled. Like the
+        # entry in the Analysis menu, which has the same action.
+        self.cancel_job_action = QAction(self)
+        self.cancel_job_action.setVisible(False)
+        self.cancel_job_button = QToolButton(self)
+        self.cancel_job_button.setObjectName("cancelJobButton")
+        self.cancel_job_button.setDefaultAction(self.cancel_job_action)
+        self.cancel_job_button.hide()
+        self.statusBar().addPermanentWidget(self.cancel_job_button)
         # The foundry profile in use (File > Foundry profile): a permanent label, so the
         # messages of the status bar do not hide it.
         self._profile_check: ProfileSettingCheck | None = None
@@ -328,15 +537,17 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.profile_label)
 
         self.plotter: QtInteractor | None = None
+        self._fitted_camera: main_window_camera.FittedCamera | None = None
         self.view_unavailable_label: QLabel | None = None
         if view_3d:
-            self.plotter = QtInteractor(self)
+            self.plotter = View3D(self)
             self.plotter.installEventFilter(self)
             # pyvistaqt's own drop handler would add any dropped mesh file to the scene;
             # drops go to the window instead (see dropEvent).
             self.plotter.setAcceptDrops(False)
             self.setCentralWidget(self.plotter)
             self.plotter.renderer.add_axes()
+            self._fitted_camera = main_window_camera.FittedCamera(self.plotter.renderer)
         else:
             self.view_unavailable_label = QLabel(self)
             self.view_unavailable_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -346,134 +557,15 @@ class MainWindow(QMainWindow):
             self.field_panel.set_slice_controls_visible(False)
         self.show_surface(surface_mesh_from_polydata(demo_solid()))
 
-        menu_bar = self.menuBar()
-        self.file_menu = menu_bar.addMenu("")
-        self.new_project_action = QAction(self)
-        self.new_project_action.setShortcut(QKeySequence.StandardKey.New)
-        self.new_project_action.triggered.connect(self.new_project_dialog)
-        self.file_menu.addAction(self.new_project_action)
-        self.open_project_action = QAction(self)
-        self.open_project_action.setShortcut(QKeySequence.StandardKey.Open)
-        self.open_project_action.triggered.connect(self.open_project_dialog)
-        self.file_menu.addAction(self.open_project_action)
-        self.recent_menu = QMenu(self)
-        self.file_menu.addMenu(self.recent_menu)
-        self.recent_project_actions: list[QAction] = []
-        self.clear_recent_action = QAction(self)
-        self.clear_recent_action.triggered.connect(self.clear_recent_projects)
-        self.save_project_action = QAction(self)
-        self.save_project_action.setShortcut(QKeySequence.StandardKey.Save)
-        self.save_project_action.triggered.connect(
-            lambda _checked=False: self.save_current_project()
-        )
-        self.file_menu.addAction(self.save_project_action)
-        self.save_project_as_action = QAction(self)
-        self.save_project_as_action.setShortcuts(save_as_shortcuts())
-        self.save_project_as_action.triggered.connect(self.save_as_dialog)
-        self.file_menu.addAction(self.save_project_as_action)
-        self.export_report_action = QAction(self)
-        self.export_report_action.triggered.connect(self.export_report_dialog)
-        self.file_menu.addAction(self.export_report_action)
-        self.export_step_action = QAction(self)
-        self.export_step_action.triggered.connect(self.export_step_dialog)
-        self.file_menu.addAction(self.export_step_action)
-        self.file_menu.addSeparator()
-        self.open_model_action = QAction(self)
-        self.open_model_action.triggered.connect(self.open_model_dialog)
-        self.file_menu.addAction(self.open_model_action)
-        self.file_menu.addSeparator()
-        # The foundry profile is a data source opened from a directory, like a project or a
-        # model, and is kept for the next start like Open recent; the app has no settings menu.
-        self.profile_menu = QMenu(self)
-        self.choose_profile_action = QAction(self)
-        self.choose_profile_action.triggered.connect(self.choose_profile_dialog)
-        self.profile_menu.addAction(self.choose_profile_action)
-        self.forget_profile_action = QAction(self)
-        self.forget_profile_action.triggered.connect(self.forget_profile_dir)
-        self.profile_menu.addAction(self.forget_profile_action)
-        self.file_menu.addMenu(self.profile_menu)
-        self.file_menu.addSeparator()
-        self.quit_action = QAction(self)
-        self.quit_action.setShortcuts(quit_shortcuts())
-        self.quit_action.triggered.connect(self.close)
-        self.file_menu.addAction(self.quit_action)
-
-        self.analysis_menu = menu_bar.addMenu("")
-        self.analyze_action = QAction(self)
-        self.analyze_action.triggered.connect(self._analyze_with_chosen_resolution)
-        self.analysis_menu.addAction(self.analyze_action)
-        self.find_hot_spots_action.triggered.connect(self.find_hot_spots)
-        self.analysis_menu.addAction(self.find_hot_spots_action)
-        self.tool_bar = QToolBar(self)
-        self.tool_bar.setObjectName("mainToolBar")
-        self.tool_bar.setMovable(False)
-        self.tool_bar.addAction(self.analyze_action)
-        self.addToolBar(self.tool_bar)
-
-        # TODO(orientation-proposal): workflow step 2 also has the program propose 2-3
-        # orientations. That analysis belongs to mrfoundry.analysis (partner A); when it
-        # exists, list its proposals in this menu above the axis choices.
-        self.orientation_menu = menu_bar.addMenu("")
-        self.orientation_menu.setToolTipsVisible(True)
-        self._mold_top_group = QActionGroup(self)
-        self._mold_top_group.setExclusive(True)
-        self.mold_top_actions: dict[MoldUpAxis, QAction] = {}
-        for axis in MOLD_TOP_LABELS:
-            action = QAction(self)
-            action.setCheckable(True)
-            action.triggered.connect(lambda _checked=False, up=axis: self.set_mold_top(up))
-            self._mold_top_group.addAction(action)
-            self.orientation_menu.addAction(action)
-            self.mold_top_actions[axis] = action
-        self.orientation_menu.addSeparator()
-        self.reset_view_action = QAction(self)
-        self.reset_view_action.triggered.connect(self.reset_view)
-        self.orientation_menu.addAction(self.reset_view_action)
-
-        # Workflow step 4 (alloy and mold) gets a menu of its own, right after the menu of
-        # steps 2 and 3: the alloy is a property of the project, not of the profile it comes
-        # from (File > Foundry profile), and the mold material of the same step belongs here
-        # too once the project stores it.
-        self.material_menu = menu_bar.addMenu("")
-        self.choose_alloy_action = QAction(self)
-        self.choose_alloy_action.triggered.connect(self.choose_alloy_dialog)
-        self.material_menu.addAction(self.choose_alloy_action)
-
-        self.language_menu = menu_bar.addMenu("")
-        self._language_group = QActionGroup(self)
-        self._language_group.setExclusive(True)
-        self.language_actions: dict[str, QAction] = {}
-        for language in SUPPORTED_LANGUAGES:
-            action = QAction(LANGUAGE_NAMES[language], self)
-            action.setCheckable(True)
-            action.setData(language)
-            action.triggered.connect(lambda _checked=False, lang=language: self.set_language(lang))
-            self._language_group.addAction(action)
-            self.language_menu.addAction(action)
-            self.language_actions[language] = action
-        self.language_actions[switcher.language].setChecked(True)
-
-        self.help_menu = menu_bar.addMenu("")
-        # Never disabled by _update_actions: the guide can be read while a job runs.
-        self.user_guide_action = QAction(self)
-        self.user_guide_action.setShortcut(QKeySequence.StandardKey.HelpContents)
-        self.user_guide_action.triggered.connect(self.show_user_guide)
-        self.help_menu.addAction(self.user_guide_action)
-        self.help_viewer: HelpViewer | None = None
-        self.about_action = QAction(self)
-        self.about_action.triggered.connect(self.show_about)
-        self.help_menu.addAction(self.about_action)
-        self.licenses_action = QAction(self)
-        self.licenses_action.triggered.connect(self.show_third_party_notices)
-        self.help_menu.addAction(self.licenses_action)
-        self.about_qt_action = QAction(self)
-        self.about_qt_action.triggered.connect(self.show_about_qt)
-        self.help_menu.addAction(self.about_qt_action)
+        main_window_menus.build_menus(self)
+        self._set_shortcuts()
 
         self.setAcceptDrops(True)
         main_window_drop.forward_floating_dock_drops(self)
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
         restore_window_layout(settings, self)  # after the default size and all docks
+        main_window_gating.place_panels_after_restore(self, settings)
+        self._left_panel_heights = LeftPanelHeights(self, settings)
         self._update_recent_menu()
         self._update_actions()
         self.check_profile()
@@ -483,23 +575,52 @@ class MainWindow(QMainWindow):
 
     def set_language(self, language: str) -> None:
         """Switch the UI language at runtime and remember the choice."""
+        # First: setting the texts of the panel puts the last confirmed height into the field.
+        self.parting_plane_panel.commit_pending_input()
         try:
             self._switcher.set_language(language)
         except FileNotFoundError as error:
-            # A missing compiled translation: keep the current language and its menu mark.
+            # A missing compiled translation: keep the current language and its menu mark,
+            # and tell the user (the windowed build has no console for the log line).
             _log.warning("cannot switch to the language %r: %s", language, error)
             self.language_actions[self._switcher.language].setChecked(True)
+            QMessageBox.warning(
+                self,
+                self.tr("Language"),
+                plain_box_text(
+                    self.tr("The language {language} could not be loaded: {error}").format(
+                        language=LANGUAGE_NAMES.get(language, language), error=error
+                    )
+                ),
+            )
             return
         save_language(self._settings, language)
         self.language_actions[language].setChecked(True)
-        # Qt also posts a LanguageChange event; retranslate now so the switch is immediate.
-        self.retranslate_ui()
-        self.model_panel.retranslate_ui()
-        self.field_panel.retranslate_ui()
-        self.feeding_zone_panel.retranslate_ui()
-        self.project_panel.retranslate_ui()
-        self.workflow_steps_panel.retranslate_ui()
         self.parting_plane_panel.set_ui_language(language)
+        self._deliver_language_change()
+        # Last, because longer texts make the panels wider and the 3D view narrower.
+        main_window_camera.refit_untouched_view(self)
+
+    def _deliver_language_change(self) -> None:
+        """Set the texts of the window and of everything in it now, and only once.
+
+        Installing a translator posts a ``LanguageChange`` event to every top-level widget, or
+        to its native window once it has one. A widget passes the event on to its child widgets,
+        also to those that are windows of their own (a floating panel, an open dialog), so these
+        would set their texts twice. The window therefore sends the event itself and withdraws
+        the posted ones.
+        """
+        for widget in QApplication.topLevelWidgets():
+            ancestor: QWidget | None = widget
+            while ancestor is not None and ancestor is not self:
+                ancestor = ancestor.parentWidget()
+            if ancestor is None:
+                continue  # not in this window: it still gets its own event
+            for receiver in (widget, widget.windowHandle()):
+                if receiver is not None:
+                    QCoreApplication.removePostedEvents(receiver, QEvent.Type.LanguageChange.value)
+        with _reported_text_errors([self, *self.findChildren(QWidget)]):
+            QCoreApplication.sendEvent(self, QEvent(QEvent.Type.LanguageChange))
 
     def decimal_point(self) -> str:
         """Return the decimal separator of the current UI language (``","`` for Polish)."""
@@ -509,6 +630,10 @@ class MainWindow(QMainWindow):
         if event.type() == QEvent.Type.LanguageChange:
             self.retranslate_ui()
         super().changeEvent(event)
+
+    def _set_shortcuts(self) -> None:
+        """Give the actions of :data:`~mrfoundry.app.shortcuts.WINDOW_SHORTCUTS` their keys."""
+        main_window_menus.set_shortcuts(self)
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
@@ -561,6 +686,7 @@ class MainWindow(QMainWindow):
         )
         main_window_profile.update_profile_status(self)
         self.quit_action.setText(self.tr("&Quit"))
+        self.quit_action.setStatusTip(self.tr("Quit the application"))
         self.analysis_menu.setTitle(self.tr("A&nalysis"))
         self.analyze_action.setText(self.tr("&Analyze"))
         self.analyze_action.setStatusTip(
@@ -573,11 +699,33 @@ class MainWindow(QMainWindow):
                 "the result is not saved in the project"
             )
         )
+        self.cancel_job_action.setText(self.tr("Cancel the &running operation"))
+        self.cancel_job_action.setIconText(self.tr("Cancel"))  # the text of the button
+        cancel_tip = self.tr("Stop the running operation; the results shown stay as they are")
+        self.cancel_job_action.setStatusTip(cancel_tip)
+        self.cancel_job_action.setToolTip(cancel_tip)
+        main_window_gating.retranslate_gating_actions(self)
+        main_window_solidification.retranslate_actions(self)
+        self.compute_settings_action.setText(self.tr("&Computation settings..."))
+        self.compute_settings_action.setStatusTip(
+            self.tr(
+                "Choose how many processor threads the distance field, the narrow gap checks and "
+                "the solidification simulation use"
+            )
+        )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
+        if self.plotter is not None:
+            self.plotter.setAccessibleName(self.tr("3D view"))
+        self.progress_bar.setAccessibleName(self.tr("Job progress"))
+        self._update_progress_bar_texts()  # the running job's message in the new language
         self.orientation_menu.setTitle(self.tr("&Orientation"))
-        for axis, action in self.mold_top_actions.items():
+        # A number mnemonic (&1 ... &6, in the order of MOLD_TOP_LABELS) picks an entry in the
+        # open menu: the entries share their first letters (+X and -X) in both languages. The
+        # prefix stays outside tr(), as in File > Open recent, so the translation is unchanged.
+        for number, (axis, action) in enumerate(self.mold_top_actions.items(), start=1):
             label = MOLD_TOP_LABELS[axis]
-            action.setText(self.tr("Mold top: {direction}").format(direction=label))
+            text = self.tr("Mold top: {direction}").format(direction=label)
+            action.setText(f"&{number} {text}")
             action.setStatusTip(
                 self.tr("The mold top is in the {direction} direction of the model").format(
                     direction=label
@@ -590,14 +738,40 @@ class MainWindow(QMainWindow):
         self.choose_alloy_action.setStatusTip(
             self.tr("Choose the alloy of the open project from the alloys of the foundry profile")
         )
+        self.view_menu.setTitle(self.tr("&View"))
+        main_window_display.retranslate_display_actions(self)
+        main_window_camera.retranslate_camera_actions(self)
+        for dock in self.panel_view_actions:
+            side_panel.retranslate_title_bar_buttons(dock)
         self.language_menu.setTitle(self.tr("&Language"))
+        for language, action in self.language_actions.items():
+            # The language name stays in that language, as in the menu entry itself.
+            action.setStatusTip(
+                self.tr("Switch the application to {language}").format(
+                    language=LANGUAGE_NAMES[language]
+                )
+            )
         self.help_menu.setTitle(self.tr("&Help"))
         self.user_guide_action.setText(self.tr("&User guide"))
         self.user_guide_action.setStatusTip(self.tr("Read the user guide (works offline)"))
+        self.keyboard_shortcuts_action.setText(self.tr("&Keyboard shortcuts"))
+        self.keyboard_shortcuts_action.setStatusTip(
+            self.tr("List the keyboard shortcuts of the window")
+        )
         self.about_action.setText(self.tr("&About"))
+        self.about_action.setStatusTip(
+            self.tr("Show the version of the application and its log file")
+        )
         self.licenses_action.setText(self.tr("&Third-party licenses"))
+        self.licenses_action.setStatusTip(
+            self.tr("Show the licenses of the third-party software used by the application")
+        )
         self.about_qt_action.setText(self.tr("About &Qt"))
-        self._update_actions()  # the tool tips of the mold-top actions
+        self.about_qt_action.setStatusTip(self.tr("Show the version and license of Qt"))
+        # Of _update_actions() only what sets texts: the state is the same, and the parting
+        # plane panel would set its texts once more.
+        self._set_mold_top_tool_tips()
+        self._update_gating()
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(self.view_unavailable_text())
         self.statusBar().showMessage(self.status_text())
@@ -610,172 +784,69 @@ class MainWindow(QMainWindow):
 
         The file name starts with ``*`` while the project has unsaved changes.
         """
-        if self._project_path is None:
-            return APP_NAME
-        marker = "*" if self._modified else ""
-        return f"{marker}{self._project_path.name} - {APP_NAME}"
+        return main_window_texts.window_title(self)
 
     def stage_text(self, stage: str) -> str:
         """Return the status bar message of an analysis stage (a workflow ``STAGE_*`` key)."""
-        texts = {
-            STAGE_MODEL_IMPORT: self.tr("Analyzing: reading the casting model of the project..."),
-            STAGE_GRID_GENERATION: self.tr("Analyzing: generating the voxel grid..."),
-            STAGE_DISTANCE_FIELD: self.tr("Analyzing: computing the distance field..."),
-            STAGE_MODULUS: self.tr("Analyzing: computing the solidification modulus..."),
-            STAGE_RESULTS_FILE: self.tr("Analyzing: saving the results in the project..."),
-            STAGE_HOT_SPOTS: self.tr("Finding hot spots..."),
-            STAGE_ZONE_MODULI: self.tr("Computing the moduli of the feeding zones..."),
-            STAGE_HOT_SPOT_CONVERGENCE: self.tr(
-                "Checking convergence: finding the hot spots at h and h/2..."
-            ),
-            STAGE_FEEDING_ROUTES: self.tr("Finding the feeding routes..."),
-        }
-        return texts.get(stage, self.tr("Analyzing..."))
+        return main_window_texts.stage_text(self, stage)
 
     def job_text(self, kind: str) -> str:
         """Return the status bar message while a background job of ``kind`` runs."""
-        texts = {
-            JOB_IMPORT: self.tr("Opening the casting model..."),
-            JOB_CREATE_PROJECT: self.tr("Creating the project..."),
-            JOB_OPEN_PROJECT: self.tr("Opening the project..."),
-            JOB_SAVE_PROJECT: self.tr("Saving the project..."),
-            JOB_SAVE_PROJECT_AS: self.tr("Saving the project..."),
-            JOB_EXPORT_REPORT: self.tr("Exporting the report..."),
-            JOB_EXPORT_STEP: self.tr("Exporting the STEP file..."),
-        }
-        return texts.get(kind, self.tr("Working..."))
+        return main_window_texts.job_text(self, kind)
+
+    def job_canceled_text(self, kind: str) -> str:
+        """Return the status bar message after a background job of ``kind`` was canceled."""
+        return main_window_texts.job_canceled_text(self, kind)
+
+    def _job_message(self) -> str | None:
+        """Return the message of the running job without its elapsed time, if a job runs."""
+        return main_window_texts.job_message(self)
 
     def status_text(self) -> str:
         """Return the status bar message for the current state."""
-        if self._job_status_kind in (
-            JOB_ANALYSIS,
-            JOB_HOT_SPOTS,
-            JOB_HOT_SPOT_CONVERGENCE,
-            JOB_FEEDING_ROUTES,
-        ):
-            return self.stage_text(self._job_stage or "")
-        if self._job_status_kind is not None:
-            return self.job_text(self._job_status_kind)
-        parts: list[str] = []
-        shown = self._shown
-        result = self._import_result
-        if self._analysis_failed:
-            parts.append(self.tr("The analysis failed."))
-        if shown is not None:
-            spacing = format_spacing_mm(shown.spacing_m, decimal_point=self.decimal_point())
-            count = len(shown.warnings)
-            created_at = shown.created_at
-            if self._shown_is_stored and created_at is not None:
-                parts.append(
-                    self.tr(
-                        "Stored analysis of {date}. Voxel spacing {spacing} mm, warnings: {count}."
-                    ).format(
-                        date=created_at.astimezone().strftime(DATE_TIME_FORMAT),
-                        spacing=spacing,
-                        count=count,
-                    )
-                )
-            else:
-                parts.append(
-                    self.tr(
-                        "Distance field ready. Voxel spacing {spacing} mm, warnings: {count}."
-                    ).format(spacing=spacing, count=count)
-                )
-            if self.plotter is None:
-                parts.append(self.tr("The 3D view is not available, so no slice is shown."))
-        elif self._loaded_project is not None:
-            parts.append(self.tr("Project: {name}.").format(name=self._loaded_project.project.name))
-        elif result is not None:
-            parts.append(self.tr("Casting model: {name}.").format(name=result.source_path.name))
-        else:
-            parts.append(self.tr("Ready. Showing a demo solid."))
-            return " ".join(parts)
-        if shown is None and result is not None and result.warnings:
-            parts.append(
-                self.tr("Import warnings: {count}, see the Casting model panel.").format(
-                    count=len(result.warnings)
-                )
-            )
-        if self._loaded_project is None:
-            parts.append(self.tr("Without a project, analysis results are not saved."))
-        return " ".join(parts)
+        return main_window_texts.status_text(self)
+
+    def _with_elapsed_time(self, message: str) -> str:
+        """Return ``message`` of the running job followed by its elapsed time."""
+        return main_window_texts.with_elapsed_time(self, message)
 
     def legend_title(self) -> str:
         """Return the title of the color legend; its unit is millimeters."""
-        return self.tr("Distance to the surface [mm]")
+        return main_window_texts.legend_title(self)
 
     def view_unavailable_text(self) -> str:
         """Return the message shown in place of the 3D view when OpenGL is not usable."""
-        return self.tr(
-            "The 3D view is not available: this computer does not support OpenGL {version}. "
-            "Install or update the graphics card driver."
-        ).format(version=REQUIRED_OPENGL_VERSION)
+        return main_window_texts.view_unavailable_text(self)
 
     # -- dialogs -----------------------------------------------------------------------
 
     def about_title(self) -> str:
         """Return the title of the About dialog."""
-        return self.tr("About {app}").format(app=APP_NAME)
+        return main_window_help.about_title(self)
 
     def about_text(self) -> str:
         """Return the text of the About dialog."""
-        text = self.tr(
-            "{app}, version {version}.\n\n"
-            "Design of risers and gating systems for castings, "
-            "with a source for every number."
-        ).format(app=APP_NAME, version=app_version())
-        log_file = current_log_file()
-        if log_file is not None:
-            text += "\n\n" + self.tr("Log file: {path}").format(path=log_file)
-        return text
+        return main_window_help.about_text(self)
 
     def show_about(self) -> None:
         """Show the About dialog."""
-        QMessageBox.about(self, self.about_title(), self.about_text())
+        main_window_help.show_about(self)
 
     def show_user_guide(self) -> None:
         """Open the offline user guide at its first page, or say that it is missing."""
-        guide_dir = user_guide_dir()
-        if self.help_viewer is None or self.help_viewer.guide_dir != guide_dir:
-            if not (guide_dir / USER_GUIDE_INDEX_NAME).is_file():
-                QMessageBox.warning(
-                    self,
-                    self.tr("User guide"),
-                    self.tr("The user guide is missing: {path}").format(path=guide_dir),
-                )
-                return
-            if self.help_viewer is not None:  # the guide moved: drop the old window
-                self.help_viewer.close()
-                self.help_viewer.deleteLater()
-            self.help_viewer = HelpViewer(guide_dir, self)
-            self.help_viewer.show_index()
-        self.help_viewer.show()
-        self.help_viewer.raise_()
-        self.help_viewer.activateWindow()
+        main_window_help.show_user_guide(self)
+
+    def show_keyboard_shortcuts(self) -> None:
+        """Show the list of the window's keyboard shortcuts (Help > Keyboard shortcuts)."""
+        main_window_help.show_keyboard_shortcuts(self)
 
     def show_third_party_notices(self) -> None:
         """Open the installed third-party notices file, or say that this run has none."""
-        path = notices_file()
-        if path is None:
-            QMessageBox.information(
-                self,
-                self.tr("Third-party licenses"),
-                self.tr(
-                    "The third-party license notices are installed with the {app} setup "
-                    "(the licenses folder next to the program). They are not available "
-                    "in this run."
-                ).format(app=APP_NAME),
-            )
-        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-            QMessageBox.warning(
-                self,
-                self.tr("Third-party licenses"),
-                self.tr("The file could not be opened: {path}").format(path=path),
-            )
+        main_window_help.show_third_party_notices(self)
 
     def show_about_qt(self) -> None:
         """Show the standard "About Qt" dialog."""
-        QMessageBox.aboutQt(self)
+        main_window_help.show_about_qt(self)
 
     def open_model_dialog(self) -> None:
         """Ask for a casting model file (and the unit of an STL file), then import it."""
@@ -845,21 +916,24 @@ class MainWindow(QMainWindow):
         """Ask where to save the new project of ``model``; return the path or ``None``.
 
         ``.mrcast`` is added to a name without it (:meth:`project_output_path`), and the user
-        is asked before an existing file is replaced.
+        is asked before an existing file is replaced. ``None`` as for :meth:`_ask_save_path`.
         """
         return self._ask_save_path(
             self.tr("Save the new project"),
-            model.with_suffix(PROJECT_SUFFIX),
+            model.with_name(file_stem(model) + PROJECT_SUFFIX),
             self.project_file_filters(),
             lambda chosen, _selected_filter: self.project_output_path(chosen),
+            partial(self._show_project_error, saving=True),
         )
 
     @staticmethod
     def project_output_path(target: Path) -> Path:
-        """Return ``target`` with ``.mrcast`` added unless it already has that suffix."""
-        if target.suffix.lower() == PROJECT_SUFFIX:
-            return target
-        return target.with_name(target.name + PROJECT_SUFFIX)
+        """Return ``target`` with ``.mrcast`` added unless it already has that suffix.
+
+        The rule is :func:`mrfoundry.app.project_file_name.project_output_path`, shared with
+        ``mrf import -o``.
+        """
+        return project_output_path(target)
 
     def open_project_dialog(self) -> None:
         """Ask for a project file and open it (:meth:`open_project`)."""
@@ -872,64 +946,26 @@ class MainWindow(QMainWindow):
     @property
     def recent_projects(self) -> list[Path]:
         """The projects listed in File > Open recent, newest first."""
-        return load_recent_projects(self._settings)
+        return main_window_recent.recent_projects(self)
 
     def open_recent_project(self, path: Path) -> bool:
-        """Open the recent project ``path`` as File > Open project opens a chosen file.
-
-        Unsaved changes of the open project are offered for saving first. When ``path`` no
-        longer exists, a message says so and it is removed from the list instead. Returns
-        whether the opening goes on (as :meth:`maybe_save_changes`); ``False`` also while
-        another job runs.
-        """
-        if self.is_busy:
-            return False
-        if not path.exists():
-            remove_recent_project(self._settings, path)
-            self._update_recent_menu()
-            QMessageBox.warning(
-                self,
-                self.tr("Project not found"),
-                self.tr(
-                    "The project {name} no longer exists at {path}. It was removed from the "
-                    "list of recent projects."
-                ).format(name=path.name, path=path),
-            )
-            return False
-        return self.maybe_save_changes(partial(self.open_project, path))
+        """Open the recent project ``path`` as File > Open project opens a chosen file."""
+        return main_window_recent.open_recent_project(self, path)
 
     def clear_recent_projects(self) -> None:
         """Empty the list of File > Open recent."""
-        clear_recent_projects(self._settings)
-        self._update_recent_menu()
+        main_window_recent.clear_recent_projects(self)
 
     def _remember_project(self, path: Path) -> None:
         """Put ``path`` at the top of File > Open recent (it was opened or saved)."""
-        add_recent_project(self._settings, path)
-        self._update_recent_menu()
+        main_window_recent.remember_project(self, path)
 
     def _update_recent_menu(self) -> None:
         """Fill File > Open recent from the stored list and enable it when it fits."""
-        self.recent_menu.clear()  # the entry actions are owned by the window: delete them
-        for action in self.recent_project_actions:
-            action.deleteLater()
-        self.recent_project_actions = []
-        paths = self.recent_projects
-        for number, path in enumerate(paths, start=1):
-            # The number is the keyboard mnemonic; a "&" in the name is shown as it is.
-            label = path.name.replace("&", "&&")
-            action = QAction(f"&{number} {label}" if number < 10 else label, self)
-            action.setStatusTip(str(path))
-            action.setToolTip(str(path))
-            action.triggered.connect(partial(self._open_recent_entry, path))
-            self.recent_menu.addAction(action)
-            self.recent_project_actions.append(action)
-        self.recent_menu.addSeparator()
-        self.recent_menu.addAction(self.clear_recent_action)
-        self.recent_menu.menuAction().setEnabled(not self.is_busy and bool(paths))
+        main_window_recent.update_recent_menu(self)
 
     def _open_recent_entry(self, path: Path, _checked: bool = False) -> None:
-        self.open_recent_project(path)
+        main_window_recent.open_recent_entry(self, path, _checked)
 
     def model_file_filters(self) -> list[str]:
         """Return the file dialog filters: all casting models first, then each format."""
@@ -956,10 +992,14 @@ class MainWindow(QMainWindow):
     def ask_stl_unit(self, name: str) -> str | None:
         """Ask for the length unit of an STL file; return its symbol (e.g. ``"mm"``) or ``None``."""
         names = self.stl_unit_names()
+        # The label belongs to the input field, so Qt reads a single "&" as a shortcut mark.
+        shown_name = name.replace("&", "&&")
         choice, accepted = QInputDialog.getItem(
             self,
             self.tr("STL unit"),
-            self.tr("Length unit of the coordinates in {name}:").format(name=name),
+            plain_box_text(
+                self.tr("Length unit of the coordinates in {name}:").format(name=shown_name)
+            ),
             names,
             0,
             False,
@@ -974,8 +1014,9 @@ class MainWindow(QMainWindow):
     def reader_registry(self) -> ReaderRegistry:
         """The readers of the model import (STL and STEP), built on first use.
 
-        Building it loads OCP, which takes about a second, so the window itself never asks
-        for it on the GUI thread: its jobs get the provider and build it in their thread.
+        Building it does not load OCP, but the first read of a STEP file does, which takes
+        about a second, so the window itself never reads a model on the GUI thread: its jobs
+        get the provider and read in their thread.
         """
         return self._reader_registry()
 
@@ -996,153 +1037,64 @@ class MainWindow(QMainWindow):
 
     @property
     def loaded_project(self) -> LoadedProject | None:
-        """The open project as last read or saved, or ``None`` without a project."""
+        """The open project with its unsaved changes, or ``None`` without a project."""
         return self._loaded_project
 
     def load_model(self, path: Path, source_unit: str | None = None) -> bool:
-        """Import the casting model at ``path`` and show it without a project.
-
-        The file goes through ``mrfoundry.workflow.import_casting_model``, the same import as
-        the ``mrf`` CLI: STL needs ``source_unit``, STEP declares its own unit. Import
-        warnings are listed in the Casting model panel and counted in the status bar. An
-        open project is closed; analysis results of the model are not saved, as the status
-        bar says.
-
-        The import runs as a background job; the model is shown when it ends, and
-        :attr:`job_finished` is emitted. When the file cannot be imported, a warning dialog
-        tells the user and the view keeps its current content. Returns whether the job
-        started: ``False`` while another job runs.
-        """
-        if self.is_busy:
-            return False
-        return self._start_job(
-            JOB_IMPORT,
-            partial(background_jobs.import_model, path, source_unit, self._reader_registry),
-            on_success=self._on_model_imported,
-            on_failure=partial(self._show_import_error, path),
-        )
+        """Import the casting model at ``path`` and show it without a project."""
+        return main_window_project.load_model(self, path, source_unit)
 
     def _on_model_imported(self, result: object) -> None:
-        assert isinstance(result, ImportResult)
-        self._set_project(None, None)
-        self._show_import(result)
+        main_window_project.on_model_imported(self, result)
 
     def create_project(
         self, model: Path, source_unit: str | None, project: Path, *, overwrite: bool = False
     ) -> bool:
-        """Import the casting model ``model`` and create the project ``project`` from it.
-
-        The model is imported as by :meth:`load_model` and stored in a new ``.mrcast`` file
-        by ``mrfoundry.workflow.create_project_from_import``. The suffix ``.mrcast`` is added
-        when missing. An existing file is replaced only when ``overwrite`` is true, which the
-        caller may set only for a path the user confirmed (the save dialog's own overwrite
-        question). Adding the suffix drops that confirmation, as it was given for another
-        name, so then an existing file is never replaced. The new project is then open.
-
-        Both steps run as one background job. A warning dialog tells when the model cannot
-        be imported or the project cannot be written (also when the file exists and is not
-        to be replaced). Returns whether the job started: ``False`` while another job runs.
-        """
-        if self.is_busy:
-            return False
-        if project.suffix.lower() != PROJECT_SUFFIX:
-            project = project.with_name(project.name + PROJECT_SUFFIX)
-            overwrite = False
-        return self._start_job(
-            JOB_CREATE_PROJECT,
-            partial(
-                background_jobs.create_project,
-                model,
-                source_unit,
-                project,
-                self._reader_registry,
-                overwrite=overwrite,
-            ),
-            on_success=self._on_project_created,
-            on_failure=partial(self._on_create_project_failed, model, project),
+        """Import the casting model ``model`` and create the project ``project`` from it."""
+        return main_window_project.create_project(
+            self, model, source_unit, project, overwrite=overwrite
         )
 
     def _on_project_created(self, opened: object) -> None:
-        assert isinstance(opened, background_jobs.OpenedProject)
-        self._on_project_opened(opened)
-        not_stored = opened.solid_not_stored
-        if not_stored is not None:
-            # The project is usable; only STEP export is missing. Tell the user, as
-            # ``mrf import`` prints a warning.
-            QMessageBox.warning(
-                self,
-                self.tr("Solid not stored"),
-                self.tr(
-                    "The project {name} was created, but the solid of the STEP model could "
-                    "not be stored in it, so the project cannot be exported to a STEP "
-                    "file:\n{reason}"
-                ).format(name=opened.path.name, reason=describe_error(not_stored.error)),
-            )
+        main_window_project.on_project_created(self, opened)
 
     def _on_create_project_failed(self, model: Path, project: Path, error: BaseException) -> None:
-        # The last stage the job reported tells which step failed: writing the new project
-        # is a save (for example the file exists and was not to be replaced).
-        if self._job_stage == background_jobs.STAGE_PROJECT_FILE:
-            self._show_project_error(project, error, saving=True)
-        else:
-            self._show_import_error(model, error)
+        main_window_project.on_create_project_failed(self, model, project, error)
 
     def open_project(self, path: Path) -> bool:
-        """Open the project ``path``: show its casting model and list its analyses.
+        """Open the project ``path``: show its casting model and list its analyses."""
+        return main_window_project.open_project(self, path)
 
-        The stored model is imported again through
-        ``mrfoundry.workflow.import_casting_model_from_project``, as ``mrf info`` does, in a
-        background job. A warning dialog tells when the project cannot be opened. Returns
-        whether the job started: ``False`` while another job runs.
-        """
-        if self.is_busy:
-            return False
-        return self._start_job(
-            JOB_OPEN_PROJECT,
-            partial(background_jobs.open_project, path, self._reader_registry),
-            on_success=self._on_project_opened,
-            on_failure=partial(self._show_project_error, path),
-        )
+    def _on_open_project_failed(self, path: Path, error: BaseException) -> None:
+        main_window_project.on_open_project_failed(self, path, error)
+
+    def _on_open_project_read(self, ask: bool, opened: object) -> None:
+        main_window_project.on_open_project_read(self, ask, opened)
 
     def _on_project_opened(self, opened: object) -> None:
-        assert isinstance(opened, background_jobs.OpenedProject)
-        self._set_project(opened.path, opened.loaded)
-        self._show_import(opened.result)
-        self._remember_project(opened.path)
+        main_window_project.on_project_opened(self, opened)
 
     def save_current_project(self, then: Callable[[], object] | None = None) -> bool:
-        """Write the open project to its file in a background job; return whether it started.
-
-        Analyses are stored when they finish, so the file is normally up to date already.
-        Another program (for example ``mrf analyze``) may have added analyses to the file
-        since the window read it, so saving reads the file again and merges with
-        ``mrfoundry.workflow.merge_stored_analyses``: every analysis in the file is kept,
-        and one the window holds but the file lacks is added back. When the file is gone
-        (for example moved away), the state the window holds is written. The project panel
-        then lists the saved analyses. A warning dialog tells when the file cannot be read,
-        holds another casting model, or cannot be written. Returns ``False`` without a
-        project or while another job runs.
-
-        ``then``, if given, is called on the GUI thread once the save has succeeded and the
-        job has ended (so it may start another job); not when the save fails.
-        """
-        self.parting_plane_panel.commit_pending_input()
-        loaded, path = self._loaded_project, self._project_path
-        if loaded is None or path is None or self.is_busy:
-            return False
-        started = self._start_job(
-            JOB_SAVE_PROJECT,
-            partial(background_jobs.save_project, path, loaded),
-            on_success=partial(self._on_project_saved, path),
-            on_failure=partial(self._show_project_error, path, saving=True),
-        )
-        if started:
-            self._after_save = then
-        return started
+        """Write the open project to its file; call ``then`` once the save has succeeded."""
+        return main_window_project.save_current_project(self, then)
 
     def save_as_dialog(self) -> bool:
         """Ask for a new project file and save the project or the opened model to it."""
         return main_window_save_as.save_as_dialog(self)
+
+    def _save_as_then(self, then: Callable[[], object]) -> bool:
+        """Ask for a new project file, save to it and call ``then`` once that has succeeded."""
+        return main_window_save_as.save_as_dialog(self, then)
+
+    def _save_to_go_on(self, then: Callable[[], object]) -> bool:
+        """Save as the question "Unsaved changes" offers, and call ``then`` once that succeeded.
+
+        A file that holds another casting model, or that cannot be read as a project, is not
+        overwritten: then this is File > Save as.
+        """
+        if main_window_unsaved.save_is_refused(self):
+            return self._save_as_then(then)
+        return self.save_current_project(then=then)
 
     def save_project_as(self, target: Path) -> bool:
         """Save the open project, or the model opened without a project, to ``target``."""
@@ -1177,51 +1129,72 @@ class MainWindow(QMainWindow):
         return alloy_dialog.set_alloy(self, choice)
 
     def _on_project_saved(self, path: Path, loaded: object) -> None:
-        assert isinstance(loaded, LoadedProject)
-        self._refresh_project(loaded)
-        self._set_modified(False)
-        self._remember_project(path)
-        self._job_done_message = self.tr("Project saved: {file}").format(file=path.name)
+        main_window_project.on_project_saved(self, path, loaded)
 
     def _refresh_project(self, loaded: LoadedProject) -> None:
         """Hold ``loaded`` as the open project and list its analyses, keeping the selection."""
-        self._loaded_project = loaded
-        self.project_panel.set_project(loaded.project, self._project_path)
-        self.workflow_steps_panel.set_project(loaded)
-        record = self._shown.record if self._shown is not None else None
-        analyses = loaded.project.analyses
-        index = analyses.index(record) if record is not None and record in analyses else None
-        self.project_panel.select(index, notify=False)
+        main_window_project.refresh_project(self, loaded)
 
     @property
     def is_modified(self) -> bool:
         """Whether the open project has changes that are not saved in its file."""
         return self._modified
 
+    @property
+    def _could_lose_changes(self) -> bool:
+        """Whether dropping the open project could lose something that its file does not hold.
+
+        That is an unsaved change, or earlier analyses that the file may lack.
+        """
+        return self._modified or self._file_may_lack_analyses
+
     def maybe_save_changes(self, then: Callable[[], object]) -> bool:
         """Offer to save unsaved changes of the open project, then call ``then``.
 
-        Without unsaved changes nothing is asked and ``then`` is called at once. Otherwise
-        the user saves, discards the changes, or cancels. Saving runs as a background job
-        (:meth:`save_current_project`) and ``then`` is called only after it has succeeded;
-        when it fails, the error dialog shows and nothing goes on. Discard calls ``then`` at
-        once. Returns whether ``then`` was called or will be after the save: ``False`` when
-        the user cancels or the save cannot start.
+        Earlier analyses that the file may lack count as such. Without any, nothing is asked and
+        ``then`` is called at once. Otherwise the user saves, discards the changes, or cancels.
+        Saving runs as a background job (:meth:`save_current_project`) and ``then`` is called only
+        after it has succeeded; when it fails, the error dialog shows and nothing goes on. Discard
+        calls ``then`` at once. Returns whether ``then`` was called or will be after the save:
+        ``False`` when the user cancels or the save cannot start. When the file holds another
+        casting model or cannot be read as a project, the save is File > Save as; cancelling its
+        file dialog cancels here too.
+
+        Unsaved gating inputs, which are in no project, are offered for saving before that. The
+        first question is about the sheet of a simulation whose results file was not written: a user
+        who goes back to save it must not have saved or discarded anything yet.
         """
+        if not main_window_solidification.may_drop_result(self):
+            return False
+        if not self.gating_input_panel.maybe_save_changes():
+            return False
         self.parting_plane_panel.commit_pending_input()
-        if not self._modified or self._project_path is None:
+        if not self._could_lose_changes or self._project_path is None:
             then()
             return True
         answer = self._ask_save_changes(self._project_path)
         if answer == QMessageBox.StandardButton.Save:
-            return self.save_current_project(then=then)
+            return self._save_to_go_on(then)
         if answer == QMessageBox.StandardButton.Discard:
             then()
             return True
         return False
 
     def _ask_save_changes(self, path: Path) -> QMessageBox.StandardButton:
-        """Ask whether to save the unsaved changes of the project ``path``."""
+        """Ask whether to save what the file of the project ``path`` does not, or may not, hold.
+
+        That is the unsaved changes, earlier analyses that the file may lack, or both.
+        """
+        if main_window_unsaved.save_is_refused(self):
+            return main_window_unsaved.ask_save_as(self, path)
+        if not main_window_unsaved.only_analyses_in_doubt(self):
+            text = self.tr("The project {name} has unsaved changes. Save them?")
+        else:
+            text = self.tr(
+                "The project file {name} may no longer hold all earlier analyses listed in this "
+                "window. Save the project to keep them?"
+            )
+        text = main_window_unsaved.with_earlier_analyses_note(self, text.format(name=path.name))
         buttons = (
             QMessageBox.StandardButton.Save
             | QMessageBox.StandardButton.Discard
@@ -1230,7 +1203,7 @@ class MainWindow(QMainWindow):
         return QMessageBox.question(
             self,
             self.tr("Unsaved changes"),
-            self.tr("The project {name} has unsaved changes. Save them?").format(name=path.name),
+            plain_box_text(text),
             buttons,
             QMessageBox.StandardButton.Save,
         )
@@ -1240,6 +1213,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(self.window_title())
         # Every change of the open project ends here (mold top, parting plane, alloy).
         self.workflow_steps_panel.set_project(self._loaded_project)
+        self._update_gating()
+        main_window_solidification.update_state(self)
 
     @property
     def mold_orientation(self) -> MoldOrientation | None:
@@ -1283,15 +1258,19 @@ class MainWindow(QMainWindow):
         start: Path,
         filters: list[str],
         finalize: Callable[[Path, str], Path],
+        show_error: Callable[[Path, OSError], None],
     ) -> Path | None:
         """Ask for a file to write and return the path that will really be written.
 
-        This is the one save dialog of the window (new project, Save as, report and STEP
-        export).
+        This is the one save dialog of the window (new project, Save as, and the exports of the
+        report, the STEP solid and the gating calculation).
         ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
-        is cancelled or the user declines to replace an existing file that the added suffix
-        led to (see :meth:`_confirm_added_suffix_overwrite`).
+        is cancelled, the final path is an existing folder, or the user declines to replace
+        an existing file that the added suffix led to (see
+        :meth:`_confirm_added_suffix_overwrite`). Also when the system cannot tell whether
+        the final path exists, for example in a folder without access: then
+        ``show_error(final, error)`` tells the user that the file was not written.
         """
         target, selected_filter = QFileDialog.getSaveFileName(
             self, title, str(start), ";;".join(filters)
@@ -1300,21 +1279,41 @@ class MainWindow(QMainWindow):
             return None
         chosen = Path(target)
         final = finalize(chosen, selected_filter)
-        return final if self._confirm_added_suffix_overwrite(chosen, final) else None
+        try:
+            confirmed = self._confirm_added_suffix_overwrite(chosen, final)
+        except OSError as error:
+            show_error(final, error)
+            return None
+        return final if confirmed else None
 
     def _confirm_added_suffix_overwrite(self, chosen: Path, final: Path) -> bool:
         """Return whether writing ``final`` may go on after the file dialog returned ``chosen``.
 
         The dialog confirms overwriting only the name the user typed. When a suffix was added
         afterwards (``final`` differs from ``chosen``) and that file exists, the user is asked
-        here; a name that was not changed needs no second question.
+        here; a name that was not changed needs no second question. When ``final`` is an
+        existing folder, nothing is offered for replacement: the user is told and the save
+        does not start. Raises ``OSError`` when ``final`` cannot be checked.
         """
-        if final == chosen or not final.exists():
+        if path_is_dir(final):
+            QMessageBox.warning(
+                self,
+                self.tr("Folder exists"),
+                plain_box_text(
+                    self.tr("A folder named {name} already exists. Choose another name.").format(
+                        name=final.name
+                    )
+                ),
+            )
+            return False
+        if final == chosen or not path_exists(final):
             return True
         answer = QMessageBox.question(
             self,
             self.tr("Replace file"),
-            self.tr("{name} already exists. Do you want to replace it?").format(name=final.name),
+            plain_box_text(
+                self.tr("{name} already exists. Do you want to replace it?").format(name=final.name)
+            ),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1358,9 +1357,17 @@ class MainWindow(QMainWindow):
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
         self._project_path = path
         self._loaded_project = loaded
+        self._saved_project = loaded
         self._modified = False
+        self._file_may_lack_analyses = False
+        self._file_holds_another_model = False
+        self._file_is_no_project = False
+        # _show_import sets their heights, once the model of the project is known.
+        self._project_panels_appeared = loaded is not None and self._left_panel_heights.any_hidden()
         self.project_panel.set_project(loaded.project if loaded is not None else None, path)
+        main_window_analysis.update_current_analysis(self)
         self.project_panel.setVisible(loaded is not None)
+        self.parting_plane_panel.forget_controls_range()
         self.parting_plane_panel.setVisible(loaded is not None)
         self.workflow_steps_panel.set_project(loaded)
         self.workflow_steps_panel.setVisible(loaded is not None)
@@ -1368,14 +1375,38 @@ class MainWindow(QMainWindow):
         self._update_actions()
 
     def _show_import(self, result: ImportResult) -> None:
+        if self._project_panels_appeared:
+            # The note of the Parting plane panel must be about this model, not the one before.
+            # All three panels must be shown: model_replaced may close the Workflow steps.
+            self._project_panels_appeared = False
+            self._surface_mesh = result.mesh
+            self._update_parting_plane_panel()
+            self._left_panel_heights.panels_shown()
+        main_window_gating.model_replaced(self, result)
         self.show_surface(result.mesh)
         self._import_result = result
-        self.model_panel.set_result(result)
+        main_window_analysis.update_current_analysis(self)  # compares the sizes with the model
+        self.project_panel.set_import_warnings(result.warnings)
+        self.model_panel.set_result(result, self._loaded_project)
         self.model_panel.show()
         self._update_actions()
-        main_window_mold.show_mold_top(self, turn_view=True)
+        main_window_mold.show_mold_top(self, turn_view=False)
         main_window_mold.show_parting_plane(self)
+        self._show_whole_scene()
         self.statusBar().showMessage(self.status_text())
+
+    def _show_whole_scene(self) -> None:
+        """Fit the isometric view of an opened model to everything drawn with it.
+
+        Call it when the panels are shown or hidden and the mold top and the parting plane are
+        drawn. Qt gives the 3D view the width a hidden panel leaves only in a later pass of the
+        event loop, so the dock layout is brought up to date first: the camera is then fitted
+        to the final size, and no later resize has to move it (issue #1970).
+        """
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
+        main_window_camera.show_standard_view(self, main_window_camera.StandardView.ISOMETRIC)
 
     def _show_project_error(
         self, path: Path, error: BaseException, *, saving: bool = False
@@ -1383,13 +1414,17 @@ class MainWindow(QMainWindow):
         if saving:
             title = self.tr("Cannot save project")
             text = self.tr("The project {name} could not be saved:\n{reason}")
+            reason = describe_write_error(
+                error,
+                path,
+                window_holds_analyses=main_window_unsaved.holds_earlier_analyses(self),
+            )
         else:
             title = self.tr("Cannot open project")
             text = self.tr("The project {name} could not be opened:\n{reason}")
+            reason = describe_error(error, opening_project=True)
         log_error(_log, f"project {path.name}", error)
-        show_error_dialog(
-            self, title, text.format(name=path.name, reason=describe_error(error)), error
-        )
+        show_error_dialog(self, title, text.format(name=path.name, reason=reason), error)
 
     def _show_import_error(self, path: Path, error: BaseException) -> None:
         log_error(_log, f"opening model {path.name}", error)
@@ -1408,11 +1443,16 @@ class MainWindow(QMainWindow):
         """Make ``surface`` (in meters) the analyzed model and show it in the 3D view.
 
         A distance field of the previous model is discarded. Without a 3D view the model
-        is still kept, so it can be analyzed; only the drawing is skipped.
+        is still kept, so it can be analyzed; only the drawing is skipped. The model is
+        drawn like the one before it: as a wireframe or a surface, with or without its outline.
+        The viewing direction of the model before is not kept: every model is shown in the
+        isometric view, with the mold top of the open project up, or +Z without one.
         """
+        display = main_window_display.model_display(self)
         self._clear_field()
         self._surface_mesh = surface
         self._model_actor = None
+        self._outline_actor = None
         self._mold_top_actor = None
         self._parting_plane_actor = None
         if self.plotter is None:
@@ -1425,7 +1465,8 @@ class MainWindow(QMainWindow):
             smooth_shading=True,
             split_sharp_edges=True,
         )
-        self.reset_view()
+        main_window_display.apply_model_display(self, display)
+        main_window_camera.show_standard_view(self, main_window_camera.StandardView.ISOMETRIC)
 
     @property
     def has_shown_model(self) -> bool:
@@ -1435,7 +1476,8 @@ class MainWindow(QMainWindow):
     def reset_view(self) -> None:
         """Move the 3D view camera so that the whole model is shown, as after loading it.
 
-        The viewing direction is kept. Without a shown model nothing happens.
+        The viewing direction is kept, unlike after loading a model. Without a shown model
+        nothing happens.
         """
         if self.plotter is None or self._model_actor is None:
             return
@@ -1445,8 +1487,12 @@ class MainWindow(QMainWindow):
 
     @property
     def is_busy(self) -> bool:
-        """Whether a background job (analysis, import, open, save or export) is running."""
-        return self._worker is not None
+        """Whether a background job (analysis, import, open, save or export) is running.
+
+        Also while a solidification simulation is estimated or run in its own window, and while
+        a results window reads a file.
+        """
+        return self._worker is not None or main_window_solidification.is_busy(self)
 
     @property
     def is_analysis_running(self) -> bool:
@@ -1481,11 +1527,23 @@ class MainWindow(QMainWindow):
         main_window_analysis.analyze_with_chosen_resolution(self)
 
     def start_analysis(self, resolution: AnalysisResolution = AUTOMATIC) -> bool:
-        """Start the distance-field analysis of the shown model in a background thread.
+        """Start the distance-field analysis of the shown model in a child process.
 
         See :func:`mrfoundry.app.main_window_analysis.start_analysis`.
         """
         return main_window_analysis.start_analysis(self, resolution)
+
+    def choose_compute_settings_dialog(self) -> bool:
+        """Show the computation settings and store the choice for the next calculations."""
+        return compute_settings_dialog.choose_compute_settings_dialog(self)
+
+    def show_solidification_dialog(self) -> None:
+        """Show the window that estimates and starts a solidification simulation."""
+        main_window_solidification.show_dialog(self)
+
+    def open_solidification_results_dialog(self) -> None:
+        """Ask for the results file of a solidification simulation and play it."""
+        main_window_solidification.open_results_dialog(self)
 
     # -- hot spots and feeding zones ---------------------------------------------------
 
@@ -1519,127 +1577,121 @@ class MainWindow(QMainWindow):
     def _on_markers_visible(self, visible: bool) -> None:
         main_window_zones.on_markers_visible(self, visible)
 
+    # -- gating calculation ------------------------------------------------------------
+
+    def show_gating_inputs(self) -> None:
+        """Show the panel for the inputs of the gating calculation."""
+        main_window_gating.open_gating_inputs(self)
+
+    def calculate_gating(self) -> bool:
+        """Calculate the gating system with the inputs of the panel, in the background."""
+        return main_window_gating.calculate(self)
+
+    def export_gating_page_dialog(self) -> bool:
+        """Ask for an HTML or PDF file and write the shown gating calculation to it."""
+        return main_window_gating_page.export_gating_page_dialog(self)
+
+    def export_gating_page(self, output: Path) -> bool:
+        """Write the shown gating calculation to ``output``, as HTML or PDF."""
+        return main_window_gating_page.export_gating_page(self, output)
+
+    def _update_gating(self) -> None:
+        main_window_gating.update_gating(self)
+
+    def _place_ingates(self, on: bool) -> None:
+        main_window_gating.place_ingates(self, on)
+
+    def _on_ingate_placed(self, number: int, point_m: object) -> None:
+        main_window_gating.on_ingate_placed(self, number, point_m)
+
+    def _on_gating_inputs_toggled(self, shown: bool) -> None:
+        if shown:
+            main_window_gating.open_gating_inputs(self)
+
+    def _on_gating_result_toggled(self, shown: bool) -> None:
+        if shown:
+            main_window_gating.show_gating_result(self)
+
+    def _stop_placing_without_panel(self) -> None:
+        main_window_gating.stop_placing_without_panel(self)
+
+    def _on_placing_changed(self, _active: bool) -> None:
+        main_window_gating.on_placing_changed(self)
+
     # -- background jobs ---------------------------------------------------------------
 
     def _start_job(
         self,
         kind: str,
-        job: Job,
+        job: Job | ProgressJob,
         *,
         on_success: Callable[[object], None],
         on_failure: Callable[[BaseException], None],
         first_stage: str | None = None,
     ) -> bool:
-        """Run ``job`` in the background thread; return ``False`` when a job already runs.
+        """Run ``job`` in the background thread; return ``False`` when a job already runs."""
+        return main_window_jobs.start_job(
+            self,
+            kind,
+            job,
+            on_success=on_success,
+            on_failure=on_failure,
+            first_stage=first_stage,
+        )
 
-        ``job`` gets everything it needs as arguments, read here on the GUI thread; it must
-        not touch the window. While it runs the conflicting actions are disabled, the
-        progress bar is shown and the status bar tells what is going on. ``on_success`` gets
-        the job's result and ``on_failure`` the exception it raised, both on the GUI thread;
-        then the actions are enabled again and :attr:`job_finished` is emitted.
-        """
-        if self.is_busy:
-            return False
-        worker = JobWorker(job)
-        # Bound methods of the window: the signals come from the worker thread and must be
-        # queued to the GUI thread.
-        worker.stage_changed.connect(self._on_job_stage)
-        worker.succeeded.connect(self._on_job_succeeded)
-        worker.failed.connect(self._on_job_failed)
-        worker.finished.connect(self._on_worker_finished)
-        self._worker = worker
-        self._worker_kind = kind
-        self._job_status_kind = kind
-        self._job_stage = first_stage
-        self._job_succeeded = False
-        self._job_handler_failed = False
-        self._job_done_message = None
-        self._finish_pending = False
-        self._job_success_handler = on_success
-        self._job_failure_handler = on_failure
-        self._update_actions()
-        self.progress_bar.show()
-        self.statusBar().showMessage(self.status_text())
-        worker.start()
-        return True
+    def cancel_job(self) -> bool:
+        """Cancel the running job; ``False`` when it is too late or it cannot be canceled."""
+        return main_window_jobs.cancel_job(self)
 
     def _job_is_current(self) -> bool:
-        """Whether a signal of the job worker should still be handled.
-
-        Not after the window has closed (the 3D view is gone by then). A window never
-        closes while a job runs, so this is only a guard.
-        """
-        return not self._closed and self._worker is not None
+        """Whether a signal of the job worker should still be handled."""
+        return main_window_jobs.job_is_current(self)
 
     def _on_job_stage(self, stage: str) -> None:
-        if not self._job_is_current() or self._job_status_kind is None:
-            return
-        self._job_stage = stage
-        self.statusBar().showMessage(self.status_text())
+        main_window_jobs.on_job_stage(self, stage)
+
+    def _on_elapsed_tick(self) -> None:
+        """Show the job's message with its new elapsed time (the timer of _start_job)."""
+        main_window_jobs.on_elapsed_tick(self)
+
+    def _drop_elapsed_time(self) -> None:
+        """Show the job's message without its elapsed time: the job's result has arrived."""
+        main_window_jobs.drop_elapsed_time(self)
+
+    def _on_job_progress(self, done: int, total: int) -> None:
+        """Show ``done`` of ``total`` in the progress bar; ignore a report that is no fraction."""
+        main_window_jobs.on_job_progress(self, done, total)
+
+    def _update_progress_bar_texts(self) -> None:
+        """Give the progress bar the running job's message as tool tip and description."""
+        main_window_jobs.update_progress_bar_texts(self)
+
+    def _show_busy_progress(self) -> None:
+        """Turn the progress bar back into a busy indicator (no fraction)."""
+        main_window_jobs.show_busy_progress(self)
 
     def _on_job_succeeded(self, result: object) -> None:
-        if not self._job_is_current():
-            return
-        self._job_status_kind = None
-        handler, self._job_success_handler = self._job_success_handler, None
-        self._in_job_handler = True
-        try:
-            if handler is not None:
-                handler(result)
-            self._job_succeeded = not self._job_handler_failed
-        finally:
-            self._after_job_handler()
+        main_window_jobs.on_job_succeeded(self, result)
 
     def _on_job_failed(self, error: BaseException) -> None:
-        if not self._job_is_current():
-            return
-        self._job_status_kind = None
-        handler, self._job_failure_handler = self._job_failure_handler, None
-        self._in_job_handler = True
-        try:
-            if handler is not None:
-                handler(error)  # may show a modal dialog with its own event loop
-        finally:
-            self._after_job_handler()
+        main_window_jobs.on_job_failed(self, error)
+
+    def _on_job_canceled(self) -> None:
+        main_window_jobs.on_job_canceled(self)
 
     def _after_job_handler(self) -> None:
-        # The thread may have ended while the handler ran (for example while its error
-        # dialog was open): the job is finished only now, after the user saw the result.
-        self._in_job_handler = False
-        if self._finish_pending:
-            self._finish_pending = False
-            self._finish_job()
+        main_window_jobs.after_job_handler(self)
 
     def _on_worker_finished(self) -> None:
-        if not self._job_is_current():
-            return
-        if self._in_job_handler:
-            self._finish_pending = True
-            return
-        self._finish_job()
+        main_window_jobs.on_worker_finished(self)
 
     def _finish_job(self) -> None:
         """Enable the actions again and emit :attr:`job_finished`; the job's thread ended."""
-        worker, kind = self._worker, self._worker_kind
-        self._worker = None
-        self._worker_kind = None
-        self._job_status_kind = None
-        self._job_stage = None
-        self._job_success_handler = None
-        self._job_failure_handler = None
-        message, self._job_done_message = self._job_done_message, None
-        self._update_actions()
-        self.progress_bar.hide()
-        self.statusBar().showMessage(message if message is not None else self.status_text())
-        if worker is not None:
-            worker.deleteLater()
-        then, self._after_save = self._after_save, None
-        if kind == JOB_ANALYSIS:
-            self.analysis_finished.emit(self._job_succeeded)
-        if kind is not None:
-            self.job_finished.emit(kind, self._job_succeeded)
-        if then is not None and kind == JOB_SAVE_PROJECT and self._job_succeeded:
-            then()
+        main_window_jobs.finish_job(self)
+
+    def _alert_if_inactive(self) -> None:
+        """Flash the taskbar entry when a job ended while the window is not active."""
+        main_window_jobs.alert_if_inactive(self)
 
     # -- analysis results --------------------------------------------------------------
 
@@ -1669,6 +1721,9 @@ class MainWindow(QMainWindow):
         idle = not self.is_busy
         self.analyze_action.setEnabled(idle and self._surface_mesh is not None)
         self._update_hot_spot_action()
+        # A running analysis, convergence check or solidification simulation keeps the threads it
+        # started with: with the entry disabled, a new choice cannot look as if it changed that job.
+        self.compute_settings_action.setEnabled(idle)
         for action in (
             self.new_project_action,
             self.open_project_action,
@@ -1683,27 +1738,83 @@ class MainWindow(QMainWindow):
         self.export_step_action.setEnabled(idle and self.has_step_solid)
         self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
         self.profile_menu.menuAction().setEnabled(idle)
-        # Only the camera moves, so the view can be reset while a job runs.
-        self.reset_view_action.setEnabled(self.has_shown_model)
+        # Only the camera moves, so these actions stay available while a job runs.
+        for action in (self.reset_view_action, *self.camera_actions.values()):
+            action.setEnabled(self.has_shown_model)
+        main_window_display.update_display_actions(self)
         self.project_panel.analyses_list.setEnabled(idle)
-        has_model = self._loaded_project is not None and (
-            self._loaded_project.project.casting_model is not None
-        )
+        has_model = self._has_project_model()
         orientation = self.mold_orientation
         current = orientation.axis if orientation is not None else None
         for axis, action in self.mold_top_actions.items():
             action.setEnabled(idle and has_model)
             action.setChecked(axis == current)
+        self._set_mold_top_tool_tips()
+        self._update_view_actions()
+        self._update_parting_plane_panel()
+        self._update_gating()
+        main_window_solidification.update_state(self)
+
+    def _has_project_model(self) -> bool:
+        """Return whether a project with a casting model is open."""
+        loaded = self._loaded_project
+        return loaded is not None and loaded.project.casting_model is not None
+
+    def _set_mold_top_tool_tips(self) -> None:
+        """Set the tool tips of the mold-top actions in the current language."""
+        has_model = self._has_project_model()
+        for axis, action in self.mold_top_actions.items():
+            # the menu text without its number mnemonic: a tool tip shows "&" as it is
             action.setToolTip(
-                action.text() if has_model else self.tr("Open a project to choose the mold top.")
+                self.tr("Mold top: {direction}").format(direction=MOLD_TOP_LABELS[axis])
+                if has_model
+                else self.tr("Open a project to choose the mold top.")
             )
+
+    def _update_parting_plane_panel(self) -> None:
         plane = self.parting_plane
         self.parting_plane_panel.set_state(
             self.parting_plane_range_m(),
             plane.offset_m if plane is not None else None,
-            has_orientation=orientation is not None,
-            editable=idle,
+            has_orientation=self.mold_orientation is not None,
+            editable=not self.is_busy,
         )
+
+    def _panel_has_content(self, panel: QDockWidget) -> bool:
+        """Return whether ``panel`` has something to show (see :meth:`_update_view_actions`)."""
+        if panel is self.model_panel:
+            return self._import_result is not None
+        if panel is self.field_panel:
+            return self._shown is not None
+        if panel is self.feeding_zone_panel:
+            return self.feeding_zone_panel.analysis is not None
+        if panel is self.gating_input_panel:
+            return self._import_result is not None
+        if panel is self.gating_result_panel:
+            return self.gating_result_panel.result is not None
+        # The project, parting plane and workflow steps panels.
+        return self._loaded_project is not None
+
+    def _update_view_actions(self) -> None:
+        """Enable a View menu entry only while its panel has something to show.
+
+        The panels hide themselves while they are empty; the menu would otherwise show an
+        empty panel. A shown panel can always be closed from the menu.
+        """
+        for panel, action in self.panel_view_actions.items():
+            action.setEnabled(not panel.isHidden() or self._panel_has_content(panel))
+
+    def _on_panel_visibility_changed(self, _visible: bool) -> None:
+        self._update_view_actions()
+        QTimer.singleShot(0, self, self._stop_placing_without_panel)
+
+    def createPopupMenu(self) -> QMenu | None:
+        """Return the right-click menu of the panels and the tool bar.
+
+        It holds the same panel entries as the View menu, so they are updated first.
+        """
+        self._update_view_actions()
+        return super().createPopupMenu()
 
     def _on_slice_changed(self, _axis: int, _index: int) -> None:
         main_window_analysis.on_slice_changed(self, _axis, _index)
@@ -1752,30 +1863,48 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         """Close the window, but not while any job runs (Save included).
 
-        A job cannot be interrupted. Quit is disabled while one runs; closing the window
-        otherwise (its close button) is refused with a message in the status bar, so the
-        window does not freeze until the job ends. A running save is not waited for
-        either: it may still fail, and the window must stay open then so the unsaved
-        changes are not lost.
+        Closing cancels no job, also not one that can be canceled (:meth:`cancel_job`). Quit
+        is disabled while one runs; closing the window otherwise (its close button) is
+        refused with a message in the status bar, so the window does not freeze until the
+        job ends. A running save is not waited for either: it may still fail, and the window
+        must stay open then so the unsaved changes are not lost.
 
-        Without a job, unsaved changes of the project are offered for saving first. When
-        the user saves, the window closes once the save has succeeded; when it fails, the
-        window stays open.
+        Without a job, unsaved changes of the project (or earlier analyses that its file may
+        lack) are offered for saving first. When the user saves, the window closes once the save
+        has succeeded; when it fails, the window stays open. Unsaved gating inputs, the sheet of a
+        solidification simulation whose results file was not written, and unsaved inputs of the
+        simulation are asked about last, so that closing again after the save does not ask twice.
+
+        The windows of the solidification simulation are children of this one. Qt does not ask
+        them when their parent closes, so a job of theirs is asked about here.
         """
         if self._worker is not None:
             event.ignore()
             self.statusBar().showMessage(self.close_refused_text())
             return
+        refused = main_window_solidification.close_refused_text(self)
+        if refused:
+            event.ignore()
+            self.statusBar().showMessage(refused)
+            return
         self.parting_plane_panel.commit_pending_input()
-        if self._modified and self._project_path is not None:
+        if self._could_lose_changes and self._project_path is not None:
             answer = self._ask_save_changes(self._project_path)
             if answer == QMessageBox.StandardButton.Save:
                 event.ignore()
-                self.save_current_project(then=self.close)
+                self._save_to_go_on(self.close)
                 return
             if answer != QMessageBox.StandardButton.Discard:
                 event.ignore()
                 return
+        if not self.gating_input_panel.maybe_save_changes():
+            event.ignore()
+            return
+        if not main_window_solidification.close_input_form(self):
+            event.ignore()
+            return
+        main_window_gating.close_gating(self)
+        main_window_solidification.close_windows(self)
         save_window_layout(self._settings, self)
         self._closed = True
         self._job_success_handler = None

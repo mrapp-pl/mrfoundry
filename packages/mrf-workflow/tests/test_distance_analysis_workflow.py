@@ -2,10 +2,13 @@
 
 import zipfile
 from datetime import UTC, datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_NAME,
@@ -16,12 +19,18 @@ from mrfoundry.analysis.distance_analysis import (
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
+    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
 )
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh import VolumeFallback, generate_voxel_grid
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE
+from mrfoundry.mesh.generate import _NO_FINER_ONE, CELL_LIMIT_QUANTITY
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.volume_attribution import count_volume
 from mrfoundry.project import (
     CURRENT_SCHEMA_VERSION,
     AnalysisRecord,
@@ -34,12 +43,15 @@ from mrfoundry.project import (
 from mrfoundry.workflow import (
     ANALYSIS_STEP_NAME,
     DISTANCE_FIELD_ARRAYS,
+    DISTANCE_REFERENCE_ARRAY,
     STAGE_MODEL_IMPORT,
     STAGE_MODULUS,
     STAGE_RESULTS_FILE,
     AnalysisTooLargeToStoreError,
     analyze_casting_model,
+    analyze_hot_spots,
     create_project_from_import,
+    distance_analysis,
     format_megabytes,
     import_casting_model,
     import_casting_model_from_project,
@@ -141,12 +153,31 @@ def test_the_modulus_of_the_whole_casting_is_stored(tmp_path: Path) -> None:
     assert modulus.unattributed_area_m2 == 0.0
 
 
-def test_an_unreliable_modulus_is_stored_with_a_warning(tmp_path: Path) -> None:
-    # A 20 mm sphere on 8 mm voxels (reduced to 6.7 mm by the alignment): the voxel volume
-    # is 35 % above the sphere's, beyond the modulus tolerance, so the modulus is stored
-    # with a warning (rule 11), not silently.
+def test_an_unreliable_modulus_is_stored_with_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A 20 mm sphere on 8 mm voxels (reduced to 6.7 mm by the alignment), with the volume
+    # counted in voxels: the voxel volume is 35 % above the sphere's, beyond the modulus
+    # tolerance, so the modulus is stored with a warning (rule 11), not silently.
     project_path = _plate_project(tmp_path, t0.sphere(0.01), "sphere")
+    exact = run_distance_analysis(project_path, 0.008, store_field=False, registry=STL_ONLY)
+    assert exact.record.modulus is not None
+    assert exact.record.modulus.volume_m3 == pytest.approx(
+        exact.import_result.mesh.volume_m3, rel=1e-6
+    )
+    assert MODULUS_VOLUME_DEVIATION_QUANTITY not in {w.quantity for w in exact.record.warnings}
+    parameters = load_project(project_path).provenance.steps[-1].parameters
+    assert parameters["modulus_volume_method"] == "cut_cell_fractions"
+    assert parameters["modulus_volume_fallback"] is None
+
+    monkeypatch.setattr(
+        "mrfoundry.workflow.distance_analysis.attribute_volume",
+        lambda grid, labels, _: count_volume(grid, labels, VolumeFallback.UNDETERMINED_CELLS),
+    )
     run = run_distance_analysis(project_path, 0.008, store_field=False, registry=STL_ONLY)
+    parameters = load_project(project_path).provenance.steps[-1].parameters
+    assert parameters["modulus_volume_method"] == "voxel_count"
+    assert parameters["modulus_volume_fallback"] == "undetermined_cells"
 
     modulus_warnings = [
         w for w in run.record.warnings if w.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY
@@ -167,7 +198,8 @@ def test_results_file_holds_the_distance_field_in_meters(tmp_path: Path) -> None
     loaded = load_project(project_path)
     arrays = read_distance_field(loaded, loaded.project.analyses[0])
 
-    assert tuple(sorted(arrays)) == tuple(sorted(DISTANCE_FIELD_ARRAYS))
+    assert sorted(arrays) == sorted([*DISTANCE_FIELD_ARRAYS, DISTANCE_REFERENCE_ARRAY])
+    assert arrays[DISTANCE_REFERENCE_ARRAY].item() == "surface"
     assert arrays["distance_m"].shape == run.analysis.grid.shape
     np.testing.assert_array_equal(arrays["distance_m"], run.analysis.field.values_m)
     np.testing.assert_array_equal(arrays["spacing_m"], run.analysis.grid.spacing_m)
@@ -361,3 +393,69 @@ def test_stored_field_must_exist_and_match_the_record(tmp_path: Path) -> None:
     wrong_shape = stored.model_copy(update={"grid": {**stored.grid, "shape": [1, 1, 1]}})
     with pytest.raises(ValueError, match="shape"):
         load_distance_field(loaded, wrong_shape)
+
+
+def test_the_modulus_does_not_advise_a_finer_spacing_at_the_cell_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #2681: a block with a fin of 0.2 mm, which the grid cannot hold within the limit."""
+    boxes = [((0.0, 0.0, 0.0), (0.06, 0.04, 0.03)), ((0.06, 0.0, 0.01), (0.1, 0.04, 0.0102))]
+    fin = t0.boxes_union_mesh(boxes)
+    mesh = SurfaceMesh.from_arrays(fin.vertices, fin.faces)
+    limited = partial(generate_voxel_grid, max_cells=30_000)
+    monkeypatch.setattr(distance_analysis, "generate_voxel_grid", limited)
+    for spacing_m, possible in ((None, False), (0.004, True)):
+        warnings = {w.quantity: w for w in analyze_casting_model(mesh, spacing_m).warnings}
+        assert (CELL_LIMIT_QUANTITY in warnings) != possible
+        message = warnings[MODULUS_UNATTRIBUTED_SURFACE_QUANTITY].message
+        assert message.endswith("; give a finer voxel spacing") == possible
+        assert message.endswith(f"; {FINER_NOT_POSSIBLE}") != possible
+
+
+FIN = [((0.0, 0.0, 0.0), (0.06, 0.04, 0.03)), ((0.06, 0.0, 0.01), (0.1, 0.04, 0.0102))]
+OVERLAP = [((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)), ((0.0291, -0.03, 0.0), (0.0303, 0.07, 0.06))]
+
+
+@pytest.mark.parametrize("name", ["fin", "overlap"])
+def test_the_zones_of_a_grid_at_the_cell_limit_repeat_no_warning_with_other_advice(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #2681: the zone moduli have the warning of the whole casting, in the same words, also
+    from a stored analysis. No warning at all advises a finer grid."""
+    if name == "fin":
+        solid: Any = t0.boxes_union_mesh(FIN)
+    else:  # two bodies that overlap
+        solid = trimesh.util.concatenate([trimesh.creation.box(bounds=box) for box in OVERLAP])
+    solid.vertices = solid.vertices * MM_PER_M
+    stl = tmp_path / "limit.stl"
+    solid.export(stl)
+    monkeypatch.setattr(
+        distance_analysis, "generate_voxel_grid", partial(generate_voxel_grid, max_cells=30_000)
+    )
+    project = tmp_path / "limit.mrcast"
+    create_project_from_import(
+        import_casting_model(stl, "mm", registry=STL_ONLY, now=NOW), project, now=NOW
+    )
+    run_distance_analysis(project, registry=STL_ONLY)
+    loaded = load_project(project)
+    record = loaded.project.analyses[-1]
+    field = load_distance_field(loaded, record)
+    assert not field.finer_possible
+    mesh = import_casting_model_from_project(loaded, STL_ONLY).mesh
+    zones = analyze_hot_spots(field, mesh)
+    of_zones = [w.message for zone in zones.zones for w in zone.warnings]
+    messages = [w.message for w in (*record.warnings, *zones.warnings)] + of_zones
+    advising = [m for m in messages if "finer" in m.replace(FINER_NOT_POSSIBLE, "")]
+    assert [m for m in advising if "a finer one is not possible for this model" not in m] == []
+    quantity = {
+        "fin": MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        "overlap": MODULUS_VOLUME_DEVIATION_QUANTITY,
+    }[name]
+    (stored,) = [w.message for w in record.warnings if w.quantity == quantity]
+    assert stored.endswith(FINER_NOT_POSSIBLE)
+    # A stored analysis of an earlier version keeps its advice, and the zones repeat it.
+    old = [
+        w.model_copy(update={"message": w.message.removesuffix("; " + _NO_FINER_ONE)})
+        for w in record.warnings
+    ]
+    assert load_distance_field(loaded, record.model_copy(update={"warnings": old})).finer_possible

@@ -1,63 +1,83 @@
 """STEP import and export.
 
 Shapes inside mrFOUNDRY are in meters (SI, AGENTS.md rule 1). STEP files are written in
-millimeters, the unit CAD programs expect. The conversion happens only here, at the
-import/export boundary:
+millimeters, the unit CAD programs expect. The conversion happens only at the import/export
+boundary, in this module and the ones it uses:
 
 - :func:`read_step` tells the OCCT reader to return the shape in meters, whatever length
   unit the file declares. :func:`read_step_with_unit` also reports that unit.
 - :func:`write_step` tells the OCCT writer that the shape is in meters and that the file
   must be written in millimeters.
+
+OCCT reads a STEP file in a separate process with a time limit (:data:`STEP_READ_TIMEOUT_S`):
+on some damaged files OCCT's parser hangs or crashes the process (#830), and neither must
+take the caller down.
+
+This module holds the public functions and the writing. The reading is in modules of its own:
+
+- :mod:`~mrfoundry.cad.step_read_process`: the reader process and the pipe to it;
+- :mod:`~mrfoundry.cad.step_read`: one read in that process, with the order of the checks;
+- :mod:`~mrfoundry.cad.step_damage` and :mod:`~mrfoundry.cad.step_placements`: the checks before
+  OCCT reads the file;
+- :mod:`~mrfoundry.cad.step_dropped_solids`, :mod:`~mrfoundry.cad.step_shape_graph` and
+  :mod:`~mrfoundry.cad.step_missing_bodies`: the checks for bodies OCCT left out;
+- :mod:`~mrfoundry.cad.step_repeated_shapes`: parts stored in two representations;
+- :mod:`~mrfoundry.cad.step_hidden_bodies`: the bodies that are hidden in CAD;
+- :mod:`~mrfoundry.cad.step_units`: the length unit of the file.
+
+:mod:`~mrfoundry.cad.step_errors`, :mod:`~mrfoundry.cad.step_occt` and
+:mod:`~mrfoundry.cad.step_entities` hold what several of them share.
 """
 
 from __future__ import annotations
 
 import contextlib
+import datetime
+import errno
+import io
 import math
+import numbers
 import os
 import re
 import threading
-from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from OCP.APIHeaderSection import APIHeaderSection_MakeHeader
 from OCP.Bnd import Bnd_Box
 from OCP.BRepBndLib import BRepBndLib
-from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
-from OCP.BRepGProp import BRepGProp
-from OCP.gp import gp_Pnt, gp_Trsf
-from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
 from OCP.Interface import Interface_Static
-from OCP.Message import Message, Message_Gravity
-from OCP.STEPConstruct import STEPConstruct_UnitContext
-from OCP.STEPControl import STEPControl_AsIs, STEPControl_Reader, STEPControl_Writer
-from OCP.StepGeom import (
-    StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
-    StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
-)
-from OCP.StepRepr import StepRepr_RepresentationContext
-from OCP.StepShape import StepShape_ShapeRepresentation
+from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
 from OCP.TCollection import TCollection_HAsciiString
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Shape
 
-from mrfoundry.cad.solids import ShapeSignature, is_valid, shape_signature, volume_m3
-from mrfoundry.core.tempfiles import create_temp_file
-from mrfoundry.core.units import (
-    LENGTH_UNITS,
-    format_significant,
-    length_unit_scale_to_m,
-    m_to_mm,
-    mm_to_m,
+from mrfoundry.cad.solids import ShapeSignature, center_and_inertia, is_valid, shape_signature
+from mrfoundry.cad.step_errors import (
+    InvalidShapeError,
+    StepError,
+    StepReadCrashError,
+    StepReadTimeoutError,
+    StepVerificationError,
 )
+from mrfoundry.cad.step_occt import _occt_messages_silenced
+from mrfoundry.cad.step_read import StepFindings, _existing_step_file
+from mrfoundry.cad.step_read_process import _return_step_reader, _shape_from_brep, _take_step_reader
+from mrfoundry.cad.step_units import _SHAPE_UNIT_MM, StepLengthUnit
+from mrfoundry.core.tempfiles import create_temp_file
+from mrfoundry.core.units import format_significant
+from mrfoundry.project.archive import existing_regular_file, keep_owner_and_mode
 
 __all__ = [
+    "STEP_READ_TIMEOUT_S",
     "STEP_VERIFY_RTOL",
     "InvalidShapeError",
     "StepError",
     "StepLengthUnit",
+    "StepReadCrashError",
+    "StepReadTimeoutError",
     "StepSchema",
     "StepVerificationError",
     "read_step",
@@ -82,37 +102,43 @@ STEP_DEFAULT_TIMESTAMP = "1970-01-01T00:00:00"
 """FILE_NAME time stamp written by :func:`write_step` unless the caller passes another."""
 
 # STEP Part 21 time stamp: ISO 8601 date and time, no time zone (ISO 10303-21, FILE_NAME).
-_TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
-
-# OCCT expresses the length unit of a shape as the size of that unit in millimeters; the
-# shapes inside mrFOUNDRY are in meters, so their unit is one meter in millimeters.
-_SHAPE_UNIT_MM = m_to_mm(1.0)
+_TIMESTAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}")
 _FILE_LENGTH_UNIT = "MM"
-# Relative tolerance for recognizing a declared unit as one of the known length units.
-_UNIT_MATCH_RTOL = 1e-9
 
-# The OCCT classes of a geometric context that assigns units: with an uncertainty block
-# (``GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT``, as OCCT itself writes) and without one.
-type _UnitContext = (
-    StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx
-    | StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext
-)
-_UNIT_CONTEXT_TYPES = (
-    StepGeom_GeomRepContextAndGlobUnitAssCtxAndGlobUncertaintyAssCtx,
-    StepGeom_GeometricRepresentationContextAndGlobalUnitAssignedContext,
-)
+# Most file systems limit one name to 255 bytes (ext4, APFS, XFS) or 255 UTF-16 units (NTFS);
+# a name never has fewer UTF-8 bytes than UTF-16 units, so 255 UTF-8 bytes fits both.
+_MAX_NAME_BYTES = 255
+_TEMP_RANDOM_BYTES = 16  # ``create_temp_file`` puts 16 hex digits between prefix and suffix
+_PRIVATE_MODE = 0o600  # of the temporary file while it replaces an existing file
+_TEMP_SUFFIX = ".tmp"
 
 
-class StepError(RuntimeError):
-    """A STEP file could not be read or written."""
+def _temp_prefix(target_name: str) -> str:
+    """Return the prefix of the temporary file for ``target_name``, cut to fit one name.
+
+    The temporary name is ``"." + name + "." + 16 hex digits + ".tmp"``, 22 bytes longer
+    than ``target_name``, so a target name near the limit would make it too long (#893).
+    The copied name is cut at whole characters until the full temporary name is at most
+    255 bytes in the file-system encoding; the random part and the suffix stay.
+    """
+    budget = _MAX_NAME_BYTES - _TEMP_RANDOM_BYTES - len(_TEMP_SUFFIX) - len("..")
+    name = target_name
+    while len(os.fsencode(name)) > budget:
+        name = name[:-1]
+    return f".{name}."
 
 
-class InvalidShapeError(StepError):
-    """The shape failed OCCT's validity check and was not exported."""
+STEP_READ_TIMEOUT_S = 300.0
+"""Default time limit, in seconds, of :func:`read_step` and :func:`read_step_with_unit`.
 
-
-class StepVerificationError(StepError):
-    """The STEP file just written, read back, differs from the shape that was written."""
+On some damaged files OCCT's STEP parser never returns (#830: a box file mutated by the fuzz
+of ``test_step_fuzz.py`` hung in about half of the processes that read it). The file is
+therefore read in a separate process, which is stopped once this limit has passed; the
+caller gets a :class:`StepReadTimeoutError` instead of a frozen program. A software setting,
+not a physical constant: the limit only has to be far above the time a real file needs. The
+test fixtures take about 10 ms; large assemblies can take minutes, so the default is
+generous, and a caller can pass its own ``timeout_s``. The limit includes starting the
+reader process (seconds, see :func:`read_step_with_unit`)."""
 
 
 STEP_VERIFY_RTOL = 1e-6
@@ -124,30 +150,16 @@ there: at most 5e-14 relative). A numerical tolerance, not a physical constant.
 
 The same value is used for position and orientation, scaled to the size of the shape: the
 center of mass may differ by ``STEP_VERIFY_RTOL`` times the diagonal of the bounding box, and
-each entry of the inertia matrix (about the origin) by ``STEP_VERIFY_RTOL`` times volume times
-diagonal squared. The repository has no separate bound for these quantities."""
+each entry of the inertia matrix (about the center of mass) by ``STEP_VERIFY_RTOL`` times
+volume times diagonal squared. The box is that of the faces: an edge outside any face, such as
+an infinite construction line, does not count. The repository has no separate bound for these
+quantities.
 
-
-@contextlib.contextmanager
-def _occt_messages_silenced() -> Iterator[None]:
-    """Keep OCCT's transfer statistics and warnings off stdout while the block runs.
-
-    The default OCCT messenger (``Message::DefaultMessenger``) has a stream printer that
-    writes to the C++ standard output with its own ANSI colors and the path of the file; the
-    CLI would print it in the middle of its own output. ``Message_Printer.SetTraceLevel``
-    (OCCT "Message" module) sets the lowest gravity a printer prints; ``Message_Fail`` is the
-    highest, so the printers stay quiet and the trace levels are restored afterwards. Errors
-    are reported by the return statuses of the reader and writer, which this module checks.
-    """
-    printers = list(Message.DefaultMessenger_s().Printers())
-    saved = [printer.GetTraceLevel() for printer in printers]
-    try:
-        for printer in printers:
-            printer.SetTraceLevel(Message_Gravity.Message_Fail)
-        yield
-    finally:
-        for printer, level in zip(printers, saved, strict=True):
-            printer.SetTraceLevel(level)
+A shape without solids whose volume is at most ``STEP_VERIFY_RTOL`` times area times diagonal
+(for example a flat open shell) counts as a shape without volume: its volume in OCCT is zero or
+rounding noise. Its center of mass and inertia matrix are those of its surface, the inertia
+tolerance uses the area instead of the volume, and the volume read back must be within that same
+bound of the volume written."""
 
 
 _BS = "\\"  # one backslash, the Part 21 escape character
@@ -160,11 +172,15 @@ def _part21_ascii(text: str) -> str:
     hex digits (UTF-16 code unit) per character plus ``\X0\``, or ``\X4\`` plus eight hex
     digits (ISO 10646 code point) for characters above U+FFFF. OCCT writes such escapes
     through unchanged and decodes them when it reads the header (checked with OCCT 8.0).
-    Backslashes and apostrophes in ``text`` are escaped by OCCT itself.
+    Backslashes and apostrophes in ``text`` are escaped by OCCT itself. A lone surrogate
+    (a byte of a file name that is not valid UTF-8) is no ISO 10646 character; it is written
+    as U+FFFD, the replacement character.
     """
     out: list[str] = []
     for char in text:
         code = ord(char)
+        if 0xD800 <= code <= 0xDFFF:
+            code = 0xFFFD
         if code < 0x80:
             out.append(char)
         elif code <= 0xFFFF:
@@ -178,52 +194,66 @@ def _part21_ascii(text: str) -> str:
 _WRITER_LOCK = threading.Lock()
 
 
-@dataclass(frozen=True)
-class StepLengthUnit:
-    """The length unit declared in a STEP file.
-
-    Attributes:
-        name: ``"mm"``, ``"cm"``, ``"m"`` or ``"in"`` when the unit is one of those,
-            otherwise the lower-case name from the file, e.g. ``"foot"``.
-        scale_to_m: Length of one file unit in meters.
-        declared: ``False`` when no context used by a shape representation declares a
-            usable length unit. The coordinates are then taken in an assumed unit:
-            millimeters, or the ``assumed_unit`` given to :func:`read_step_with_unit`;
-            ``name`` and ``scale_to_m`` describe that assumed unit.
-        consistent: ``False`` when representations in the file declare different units.
-            OCCT converts each representation with its own unit; ``name`` and
-            ``scale_to_m`` describe the first one.
-        partly_declared: ``True`` when some shape representations reference a context
-            with a usable length unit and others reference one without. OCCT then scales
-            only the former; the latter keep their coordinates, read as millimeters.
-            ``name`` and ``scale_to_m`` describe the declared unit.
-    """
-
-    name: str
-    scale_to_m: float
-    declared: bool = True
-    consistent: bool = True
-    partly_declared: bool = False
-
-
-def read_step(path: str | Path) -> TopoDS_Shape:
+def read_step(path: str | Path, *, timeout_s: float = STEP_READ_TIMEOUT_S) -> TopoDS_Shape:
     """Read a STEP file and return its geometry as one OCCT shape in meters.
 
     The length unit declared in the file (for example millimeters or meters) is converted
-    to meters by the OCCT reader.
+    to meters by the OCCT reader. OCCT reads the file in a separate process with the time
+    limit ``timeout_s``; see :func:`read_step_with_unit`.
 
     Raises:
         FileNotFoundError: the file does not exist.
-        StepError: the file cannot be parsed, has syntax errors in an entity, or contains
-            no transferable shape.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
+        PermissionError: the file cannot be opened for reading, or a folder on the way to
+            it may not be searched; its ``filename`` is ``path``. Checked before OCCT reads
+            the file.
+        OSError: any other error of the operating system when checking or opening the
+            file (for example a file name that is too long), unchanged.
+        StepError: ``path`` exists but is not a regular file (a device, a named pipe or a
+            socket); checked before OCCT reads the file. Also when the file cannot be parsed,
+            has syntax errors in an entity, has geometry OCCT cannot read (for example a
+            reference cycle) or reports as left out of the shape (a solid or a face it
+            failed to build), has a solid of a type OCCT does not translate (for example a
+            ``BLOCK`` or an ``EXTRUDED_AREA_SOLID``), has a solid behind an entity OCCT does not
+            follow (for example an ``ELEMENTARY_BREP_SHAPE_REPRESENTATION`` or a component
+            without a placement), or contains no transferable shape, or its
+            length unit has a conversion factor that is zero, negative or not finite. Also when a
+            ``MAPPED_ITEM`` or an assembly placement
+            (``REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION``) places a shape with a
+            ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that scales or whose axes form a
+            left-handed frame (a mirror), or with an operator OCCT does not resolve (for
+            example one written as a complex entity): OCCT would build the shape with the
+            wrong size, orientation or position (#1335, #1866). :class:`StepReadTimeoutError`
+            when OCCT did not finish within ``timeout_s``, :class:`StepReadCrashError` when the
+            reader process could not start or crashed.
+        ValueError: ``timeout_s`` is not a positive finite number (an ``int`` too large to
+            convert to ``float`` included). Any positive finite limit is honored: a limit
+            longer than one wait of the platform allows is waited for in several waits.
     """
-    return read_step_with_unit(path)[0]
+    return read_step_with_unit(path, timeout_s=timeout_s)[0]
 
 
 def read_step_with_unit(
-    path: str | Path, *, assumed_unit: str | None = None
+    path: str | Path,
+    *,
+    assumed_unit: str | None = None,
+    timeout_s: float = STEP_READ_TIMEOUT_S,
 ) -> tuple[TopoDS_Shape, StepLengthUnit]:
     """Read a STEP file; return its shape in meters and the length unit the file declares.
+
+    OCCT reads the file in a separate process (#830): on some damaged files its parser hangs
+    or crashes. The process is stopped when it has not answered within ``timeout_s``. The
+    shape comes back in OCCT's binary BRep format (``BinTools``), which keeps the geometry,
+    tolerances and embedded triangulations. One reader process is kept running for the next
+    read; the first read in a program, and a read after a stopped one, also starts a new
+    process (about 1.3 s measured in a cloud container), which counts towards ``timeout_s``.
+
+    The reader process is started with :mod:`multiprocessing` (``spawn``). A script that
+    calls this function at module level must therefore guard its main code with
+    ``if __name__ == "__main__":``, and a frozen program must call
+    :func:`multiprocessing.freeze_support` first (the PyInstaller entry scripts in
+    ``installer/`` do).
 
     Args:
         path: the STEP file.
@@ -231,154 +261,81 @@ def read_step_with_unit(
             :data:`mrfoundry.core.units.LENGTH_UNITS`) the coordinates are taken in when
             the file declares no length unit; ``None`` means millimeters. Not used when the
             file declares a unit.
+        timeout_s: the time limit of the read in seconds; :data:`STEP_READ_TIMEOUT_S` by
+            default.
 
     Raises:
         FileNotFoundError: the file does not exist.
-        StepError: the file cannot be parsed, has syntax errors in an entity, or contains
-            no transferable shape.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one; its
+            ``filename`` is ``path``.
+        PermissionError: the file cannot be opened for reading, or a folder on the way to
+            it may not be searched; its ``filename`` is ``path``. Checked before OCCT reads
+            the file.
+        OSError: any other error of the operating system when checking or opening the
+            file (for example a file name that is too long), unchanged.
+        StepError: ``path`` exists but is not a regular file (a device, a named pipe or a
+            socket); checked before OCCT reads the file. Also when the file cannot be parsed,
+            has syntax errors in an entity, has geometry OCCT cannot read (for example a
+            reference cycle) or reports as left out of the shape (a solid or a face it
+            failed to build), has a solid of a type OCCT does not translate (for example a
+            ``BLOCK`` or an ``EXTRUDED_AREA_SOLID``), has a solid behind an entity OCCT does not
+            follow (for example an ``ELEMENTARY_BREP_SHAPE_REPRESENTATION`` or a component
+            without a placement), or contains no transferable shape, or its
+            length unit has a conversion factor that is zero, negative or not finite, or a
+            ``MAPPED_ITEM`` places a shape with a ``CARTESIAN_TRANSFORMATION_OPERATOR_3D`` that
+            scales or whose axes form a left-handed frame (a mirror), which OCCT would build with
+            the wrong size or orientation (#1335). :class:`StepReadTimeoutError` when OCCT did
+            not finish within ``timeout_s``, :class:`StepReadCrashError` when the reader
+            process could not start or crashed. Each names the file.
         ValueError: the file declares no length unit and ``assumed_unit`` is not a known
-            length unit.
+            length unit, or ``timeout_s`` is not a positive finite number (an ``int`` too
+            large to convert to ``float`` included). Any positive finite limit is honored: a
+            limit longer than one wait of the platform allows is waited for in several waits.
     """
-    file_path = Path(path)
-    if not file_path.is_file():
-        raise FileNotFoundError(f"STEP file not found: {file_path}")
-
-    reader = STEPControl_Reader()
-    with _occt_messages_silenced():
-        read_status = reader.ReadFile(str(file_path))
-    if read_status != IFSelect_RetDone:
-        raise StepError(f"cannot parse STEP file: {file_path}")
-    unit = _declared_length_unit(reader)
-    # Must be set after ReadFile: the reader then scales the file units to meters.
-    reader.SetSystemLengthUnit(_SHAPE_UNIT_MM)
-    with _occt_messages_silenced():
-        transferred = reader.TransferRoots()
-    if transferred == 0 or reader.NbShapes() == 0:
-        raise StepError(f"STEP file contains no transferable shape: {file_path}")
-    shape = reader.OneShape()
-    if shape.IsNull():
-        raise StepError(f"STEP file produced an empty shape: {file_path}")
-    # After the checks above, so a file with no geometry at all keeps its own message.
-    _reject_syntax_errors(reader, file_path)
-    if not unit.declared:
-        if assumed_unit is not None:
-            unit = StepLengthUnit(
-                name=assumed_unit,
-                scale_to_m=length_unit_scale_to_m(assumed_unit),
-                declared=False,
-            )
-        # OCCT scales only declared units, so the coordinates come back unchanged: they are
-        # in the assumed unit and must be converted to meters here.
-        shape = _scaled(shape, unit.scale_to_m)
-    return shape, unit
+    return _read_step_with_findings(path, assumed_unit, timeout_s)[:2]
 
 
-def _scaled(shape: TopoDS_Shape, factor: float) -> TopoDS_Shape:
-    """Return a copy of ``shape`` scaled by ``factor`` about the origin."""
-    transformation = gp_Trsf()
-    transformation.SetScale(gp_Pnt(0.0, 0.0, 0.0), factor)
-    return BRepBuilderAPI_Transform(shape, transformation, True).Shape()
-
-
-def _reject_syntax_errors(reader: STEPControl_Reader, file_path: Path) -> None:
-    """Reject a file in which the OCCT parser reported syntax errors.
-
-    ``ReadFile`` returns ``IFSelect_RetDone`` even when an entity has a syntax error (for
-    example ``NaN`` as a coordinate); OCCT then drops the entity and the shape comes out
-    wrong without a warning (#240). The parser records such errors as fails in the model's
-    global check (``Interface_InterfaceModel::GlobalCheck``), each with the line number.
-    Entity-level fails (``IsErrorEntity``) are not used: OCCT also sets them for entities
-    that parse correctly but are incomplete in meaning (observed for a unit without
-    ``LENGTH_UNIT()``, which the reader handles by reporting the unit as undeclared).
-    """
-    check = reader.StepModel().GlobalCheck()
-    messages = [check.CFail(number, True) for number in range(1, check.NbFails() + 1)]
-    if messages:
-        raise StepError(
-            f"STEP file has syntax errors ({len(messages)} reported by the parser, "
-            f"first: {messages[0]}); the geometry would be incomplete: {file_path}"
-        )
-
-
-def _shape_contexts(reader: STEPControl_Reader) -> list[StepRepr_RepresentationContext | None]:
-    """Distinct contexts referenced by the shape representations of the file.
-
-    OCCT converts the coordinates of each shape representation with the unit of the context
-    it references; a context no shape representation references does not affect the shape.
-    """
-    model = reader.StepModel()
-    contexts: list[StepRepr_RepresentationContext | None] = []
-    for index in range(1, model.NbEntities() + 1):
-        entity = model.Value(index)
-        if not isinstance(entity, StepShape_ShapeRepresentation):
-            continue
-        context = entity.ContextOfItems()
-        # OCP returns the same Python object for the same OCCT entity while it is alive (the
-        # list keeps it alive). ``model.Number`` cannot be used: it returned 0 for every
-        # entity with the OCP build in uv.lock.
-        # A shape representation whose context OCCT could not resolve (``None``, e.g. a
-        # complex entity of an unregistered combination) has no usable unit either.
-        if context is None or not any(context is seen for seen in contexts):
-            contexts.append(context)
-    return contexts
-
-
-def _declared_length_unit(reader: STEPControl_Reader) -> StepLengthUnit:
-    """Find the length unit of the geometric contexts the shapes in a parsed STEP file use.
-
-    A context assigns a unit with or without an uncertainty block; OCCT parses the two forms
-    as different classes (:data:`_UNIT_CONTEXT_TYPES`) and applies the unit in both. OCCT
-    computes the conversion factor of each context's unit (SI units with a prefix and
-    conversion-based units such as the inch) as millimeters per file unit.
-    """
-    factors_mm: list[float] = []
-    undeclared = 0
-    for entity in _shape_contexts(reader):
-        if not isinstance(entity, _UNIT_CONTEXT_TYPES):
-            undeclared += 1
-            continue
-        context = STEPConstruct_UnitContext()
-        # The status is ignored on purpose: it is not 0 when the context also assigns a unit
-        # other than a length or an angle (e.g. a mass), yet OCCT applies LengthFactor() then.
-        context.ComputeFactors(entity.GlobalUnitAssignedContext())
-        factor_mm = context.LengthFactor()
-        if context.LengthDone() and math.isfinite(factor_mm) and factor_mm > 0:
-            factors_mm.append(factor_mm)
-        else:
-            undeclared += 1
-    if not factors_mm:
-        return StepLengthUnit(name="mm", scale_to_m=mm_to_m(1.0), declared=False)
-    scale_to_m = mm_to_m(factors_mm[0])
-    consistent = all(
-        math.isclose(factor, factors_mm[0], rel_tol=_UNIT_MATCH_RTOL) for factor in factors_mm
-    )
-    return StepLengthUnit(
-        name=_unit_name(scale_to_m, reader),
-        scale_to_m=scale_to_m,
-        consistent=consistent,
-        partly_declared=undeclared > 0,
-    )
-
-
-def _unit_name(scale_to_m: float, reader: STEPControl_Reader) -> str:
-    """Short name of a known unit, else the name the file uses, else the scale itself."""
-    for unit in LENGTH_UNITS:
-        if math.isclose(scale_to_m, length_unit_scale_to_m(unit), rel_tol=_UNIT_MATCH_RTOL):
-            return unit
-    names = _file_length_unit_names(reader)
-    if len(names) == 1:
-        return names[0].lower()
-    return f"{scale_to_m:.12g} m"
-
-
-def _file_length_unit_names(reader: STEPControl_Reader) -> list[str]:
+def _read_step_with_findings(
+    path: str | Path, assumed_unit: str | None = None, timeout_s: float = STEP_READ_TIMEOUT_S
+) -> tuple[TopoDS_Shape, StepLengthUnit, StepFindings]:
+    """:func:`read_step_with_unit`, and what the user should know about the file."""
+    limit_s = _checked_timeout_s(timeout_s)
+    file_path = _existing_step_file(path)
+    reader = _take_step_reader()
     try:
-        from OCP.collections import Sequence_TCollection_AsciiString as Sequence
-    except ImportError:  # the sequence type lives elsewhere in older OCP builds
-        return []
-    lengths, angles, solid_angles = Sequence(), Sequence(), Sequence()
-    reader.FileUnits(lengths, angles, solid_angles)
-    return sorted({lengths.Value(i).ToCString() for i in range(1, lengths.Length() + 1)})
+        reply = reader.read(file_path, assumed_unit, limit_s)
+    except BaseException:
+        # A reader that timed out, crashed or was interrupted is in an unknown state.
+        reader.close()
+        raise
+    _return_step_reader(reader)
+    if isinstance(reply, BaseException):
+        raise reply
+    brep, unit, findings = reply
+    return _shape_from_brep(brep, file_path), unit, findings
+
+
+def _checked_timeout_s(timeout_s: float) -> float:
+    """``timeout_s`` as a ``float``; ``ValueError`` unless it is a positive finite number.
+
+    Raises:
+        TypeError: ``timeout_s`` is not a real number (a string, for example).
+        ValueError: ``timeout_s`` is not a positive finite number.
+    """
+    if not isinstance(timeout_s, numbers.Real):
+        raise TypeError(f"timeout_s must be a real number, got {type(timeout_s).__name__}")
+    message = "timeout_s must be a positive finite number, got "
+    # ``bool`` is an ``int`` subclass, so ``True`` would pass as one second.
+    if isinstance(timeout_s, bool):
+        raise ValueError(f"{message}{timeout_s!r}")
+    try:
+        limit_s = float(timeout_s)
+    except OverflowError:
+        # A number beyond the range of ``float`` (#1199); its repr can be thousands of digits.
+        raise ValueError(f"{message}a number beyond the float range") from None
+    if not (math.isfinite(limit_s) and limit_s > 0.0):
+        raise ValueError(f"{message}{timeout_s!r}")
+    return limit_s
 
 
 def write_step(
@@ -388,28 +345,41 @@ def write_step(
     timestamp: str = STEP_DEFAULT_TIMESTAMP,
     *,
     verify: bool = False,
+    header_file_name: str | None = None,
 ) -> None:
     """Write ``shape`` (in meters) to a STEP file in millimeters.
 
     Args:
         shape: the shape to export, in meters.
-        path: the output file; its parent directory must exist.
+        path: the output file; its parent directory must exist (otherwise
+            :class:`FileNotFoundError` or :class:`NotADirectoryError`, see Raises).
         schema: ``"AP214"`` or ``"AP242"``. The OCCT ``write.step.schema`` value is
             ``AP214IS`` for AP214 and ``AP242DIS`` for AP242, the Draft International
             Standard version of AP242 (OCCT user guide, "Setting the translation
             parameters"). The header does not contain the token ``AP242DIS``.
         timestamp: the FILE_NAME time stamp, ``YYYY-MM-DDThh:mm:ss`` (ISO 8601, no time
-            zone, as STEP Part 21 requires). The default is a fixed value, not the current
-            time, so exporting the same shape twice gives identical bytes.
+            zone, as STEP Part 21 requires). It must be a real date and time: year 0001 to
+            9999, month 01 to 12, a day that exists in that month, hour 00 to 23, minute
+            and second 00 to 59.
+            The default is a fixed value, not the current time, so exporting the same shape
+            twice gives identical bytes.
         verify: read the written file back (before it is moved into place) and compare it
             with ``shape`` with :func:`verify_step_file`: valid, same number of solids, shells and
             faces, volume and area within :data:`STEP_VERIFY_RTOL`, and the center of
             mass and inertia matrix (position and orientation) within the tolerances described at
-            :data:`STEP_VERIFY_RTOL`. On a mismatch, or when the file cannot be read back,
-            :class:`StepVerificationError` is raised and the target is left untouched.
+            :data:`STEP_VERIFY_RTOL` (for a shape without volume, those of its surface; see
+            :func:`verify_step_file` for what is not checked). On a mismatch, or when the file
+            cannot be read back, :class:`StepVerificationError` is raised and the target is
+            left untouched. A
+            shape with a face outside any shell is rejected with :class:`ValueError` before
+            anything is written, because the read-back wraps that face in a shell.
+        header_file_name: the file name written to the FILE_NAME header; ``None`` means
+            the final name of ``path``. Use it when ``path`` is a temporary file and the
+            bytes are stored under another name, e.g. a member of a ``.mrcast`` archive.
 
     The header is deterministic: the FILE_NAME time stamp is ``timestamp``, the file name
-    in FILE_NAME is the final name of ``path`` (not the temporary file), and the
+    in FILE_NAME is ``header_file_name`` or else the final name of ``path`` (not the
+    temporary file), and the
     process-wide product counter OCCT appends to PRODUCT names is renumbered from 1.
 
     The FILE_SCHEMA header, as observed with OCCT, reads for AP242::
@@ -423,64 +393,287 @@ def write_step(
     The shape is checked with :func:`mrfoundry.cad.solids.is_valid` first. The file is
     written to a temporary file in the target directory and moved into place with
     :func:`os.replace`, so a failure never leaves a partial file and never touches an
-    existing target.
+    existing target. If ``path`` is a symbolic link, the link is kept and the file it
+    points to is written (a dangling link gets its target created); the temporary file
+    then goes in that file's directory. The FILE_NAME header still holds the final name
+    of ``path`` (the link), unless ``header_file_name`` is given.
+
+    The temporary file is ``fsync``-ed before it is moved into place, as ``save_project``
+    does, so a crash right after the rename cannot leave ``path`` empty or truncated. The
+    folder itself is not synced, so after a power loss the rename may be lost and ``path``
+    may keep its old contents.
+
+    An existing regular file that is replaced (through a symbolic link, the link target)
+    keeps its permission bits (not set-user-ID, set-group-ID or sticky), owner and group as
+    far as the process may set them, as ``save_project`` does (see
+    :func:`~mrfoundry.project.archive.keep_owner_and_mode`). If the group is not kept, the new
+    group gets no more than the old bits for others (``0o660`` becomes ``0o600``). A read-only
+    file is replaced and stays read-only. A process that may not keep the owner and replaces
+    another user's ``0o600`` file leaves a ``0o600`` file of its own, which the original owner
+    cannot read. The temporary file is set to ``0o600`` right after it is created, where the
+    file system allows it, and gets its final mode just before it is moved into place. A new
+    file follows the umask. On Windows nothing is copied.
 
     The OCCT writer is configured through process-wide parameters. They are restored
     after the call; access to them is serialized with a module-level lock.
 
     Raises:
-        ValueError: unsupported schema, malformed time stamp or empty shape.
+        ValueError: unsupported schema, a malformed time stamp or one that is not a real
+            date and time, a shape that is null or has no geometry at all (for example
+            an empty compound), or, with ``verify``, a shape with a face that is not in a
+            shell (a free face, alone or next to a solid; the read-back could never match).
+            Nothing is written.
         InvalidShapeError: the shape fails the OCCT validity check.
         StepError: OCCT fails to translate or write the shape.
         StepVerificationError: ``verify`` is true and the file cannot be read back or differs
             from ``shape``.
+        IsADirectoryError: ``path`` is an existing directory. Nothing is written.
+        FileNotFoundError: the parent directory of ``path`` does not exist, or ``path`` is
+            a symbolic link whose target's folder does not exist (the error names
+            ``path``). Nothing is written.
+        NotADirectoryError: the parent of ``path`` exists but is not a directory, or
+            ``path`` is a symbolic link whose target's parent is not a directory (the error
+            names ``path``). Nothing is written.
+        OSError: ``path`` is a symbolic link that loops (``errno.ELOOP``) or a device, a named
+            pipe or a socket, which is never replaced (``errno.EINVAL``), the status of the
+            file to replace cannot be read, or the temporary file cannot be created, written,
+            given the mode of the replaced file, synced or moved into place (for example no
+            permission or a full disk). The class and ``errno`` are those of the operating
+            system's error, and ``filename`` is ``path``, never the temporary file. An error
+            without ``errno`` has ``path`` in its text only.
     """
     if schema not in _OCCT_SCHEMA:
         raise ValueError(f"unsupported STEP schema {schema!r}; use one of {sorted(_OCCT_SCHEMA)}")
-    if _TIMESTAMP_RE.fullmatch(timestamp) is None:
-        raise ValueError(f"timestamp {timestamp!r} is not of the form YYYY-MM-DDThh:mm:ss")
+    _check_timestamp(timestamp)
     if shape.IsNull():
         raise ValueError("cannot write an empty shape")
+    if not _has_geometry(shape):
+        raise ValueError(
+            "cannot write a shape with no geometry (its bounding box is void), for example "
+            "an empty compound or a compound with only empty shells or solids"
+        )
     if not is_valid(shape):
         raise InvalidShapeError(
             "refusing to export an invalid shape to STEP (BRepCheck_Analyzer found errors); "
             "repair the geometry first"
         )
+    if verify and _has_free_face(shape):
+        raise ValueError(
+            "cannot verify a STEP export of a shape with faces that are not in a shell or "
+            "solid: the STEP reader wraps such faces in a shell, so the read-back cannot "
+            "match; put the faces in a shell or write with verify=False"
+        )
 
     file_path = Path(path)
-    fd, temp_name = create_temp_file(file_path.parent, prefix=f".{file_path.name}.", suffix=".tmp")
-    os.close(fd)
+    _check_target_path(file_path)
+    target = _resolve_write_target(file_path)
+    name = file_path.name if header_file_name is None else header_file_name
+    # Created before the translation, which can take seconds: a folder that cannot be written
+    # is reported at once.
     try:
-        _write_step_file(shape, Path(temp_name), schema, timestamp, file_path.name)
+        existing = existing_regular_file(target)
+        fd, temp_name = create_temp_file(
+            target.parent, prefix=_temp_prefix(target.name), suffix=_TEMP_SUFFIX
+        )
+    except OSError as error:
+        raise _write_error(error, file_path) from error
+    try:
+        try:
+            if existing is not None:
+                # The final mode comes last, because it may stop the owner from reading the
+                # file back. Until then the file is private, because the replaced one can be.
+                # Best effort: ``keep_owner_and_mode`` reports an error that must stop the export.
+                with contextlib.suppress(OSError):
+                    os.fchmod(fd, _PRIVATE_MODE)
+        finally:
+            os.close(fd)
+        content = _step_file_bytes(shape, file_path, schema, timestamp, name)
+        Path(temp_name).write_bytes(content)
         if verify:
             verify_step_file(shape, temp_name)
-        os.replace(temp_name, file_path)
-    except BaseException:
+        if existing is not None:
+            # Read again: the user may have changed the mode during the translation.
+            existing = existing_regular_file(target) or existing
+        # Open for writing, because Windows does not sync a read-only descriptor. "ab" keeps
+        # the content and, unlike "r+b", works when the umask removes the owner's read bit.
+        with open(temp_name, "ab") as file:
+            if existing is not None:
+                keep_owner_and_mode(file.fileno(), existing)
+            # The bytes must be on disk before the rename makes them the STEP file.
+            os.fsync(file.fileno())
+        os.replace(temp_name, target)
+    except BaseException as error:
         with contextlib.suppress(OSError):
             os.unlink(temp_name)
+        if isinstance(error, StepVerificationError):
+            message = str(error).replace(temp_name, str(file_path))
+            raise StepVerificationError(message) from error
+        if isinstance(error, OSError):
+            raise _write_error(error, file_path, temp_name) from error
         raise
 
 
-def _mass_properties(shape: TopoDS_Shape) -> tuple[tuple[float, float, float], list[float], float]:
-    """Center of mass, inertia matrix about the origin (row-major) and bounding-box diagonal."""
-    properties = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shape, properties)
-    center = properties.CentreOfMass()
-    inertia = properties.MatrixOfInertia()
+def _write_error(error: OSError, file_path: Path, temp_name: str | None = None) -> OSError:
+    """An error like ``error`` that names ``file_path`` instead of the temporary file."""
+    reason = error.strerror or str(error)  # some errors have only a text
+    if temp_name is not None:
+        reason = reason.replace(temp_name, str(file_path))
+    if error.errno is None:
+        # Only a text: with a ``filename``, ``OSError`` would print "[Errno None]" before it.
+        return type(error)(f"cannot write the STEP file {file_path}: {reason}")
+    return type(error)(error.errno, f"cannot write the STEP file: {reason}", str(file_path))
+
+
+def _resolve_write_target(file_path: Path) -> Path:
+    """Return the file a write to ``file_path`` must replace, following symbolic links.
+
+    ``os.replace`` replaces a symbolic link itself, so a write through a link would turn
+    the link into a regular file and leave the linked file unchanged. Writing to the
+    link's target instead keeps the link and updates the file it points to; a dangling
+    link gets its target created. The temporary file then goes in the target's
+    directory, so the rename stays on one file system and atomic. This is the rule
+    ``save_project`` in ``mrfoundry.project.archive`` follows.
+
+    The folder of the link's target is checked too, so a dangling link into a missing
+    folder raises an error naming ``file_path`` instead of the temporary file.
+
+    Raises:
+        OSError: ``file_path`` is a symbolic link that loops (``errno.ELOOP``).
+        FileNotFoundError: the folder of the link's target does not exist.
+        NotADirectoryError: the parent of the link's target exists but is not a directory.
+    """
+    target = Path(os.path.realpath(file_path))
+    if target.is_symlink():
+        # ``realpath`` stops at a link loop and returns a path that is still a link.
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), os.fspath(file_path))
+    parent = target.parent
+    if not parent.exists():
+        raise FileNotFoundError(
+            errno.ENOENT,
+            f"cannot write a STEP file: the folder {str(parent)!r} of its link target "
+            "does not exist",
+            str(file_path),
+        )
+    if not parent.is_dir():
+        raise NotADirectoryError(
+            errno.ENOTDIR,
+            f"cannot write a STEP file: the parent {str(parent)!r} of its link target "
+            "is not a directory",
+            str(file_path),
+        )
+    return target
+
+
+def _check_target_path(file_path: Path) -> None:
+    """Reject a STEP target that cannot be written, before any temporary file is created.
+
+    The error says what is wrong with ``file_path`` itself. The check is not atomic: if the
+    file system changes between it and the write, :func:`write_step` reports the later error
+    of the operating system.
+
+    Raises:
+        IsADirectoryError: ``file_path`` is an existing directory.
+        FileNotFoundError: the parent directory of ``file_path`` does not exist.
+        NotADirectoryError: the parent of ``file_path`` exists but is not a directory.
+    """
+    if file_path.is_dir():
+        raise IsADirectoryError(
+            errno.EISDIR, "cannot write a STEP file: the target is a directory", str(file_path)
+        )
+    parent = file_path.parent
+    if not parent.exists():
+        raise FileNotFoundError(
+            errno.ENOENT,
+            f"cannot write a STEP file: its folder {str(parent)!r} does not exist",
+            str(file_path),
+        )
+    if not parent.is_dir():
+        raise NotADirectoryError(
+            errno.ENOTDIR,
+            f"cannot write a STEP file: its parent {str(parent)!r} is not a directory",
+            str(file_path),
+        )
+
+
+def _has_free_face(shape: TopoDS_Shape) -> bool:
+    """Whether ``shape`` has a face that is not inside a shell (a free face).
+
+    OCCT reads such a face back from STEP wrapped in a shell, so the shell and face counts of
+    the read-back never match ``shape``. A face inside a shell or solid is not free.
+    """
+    return bool(TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SHELL).More())
+
+
+def _has_geometry(shape: TopoDS_Shape) -> bool:
+    """Whether ``shape`` has any geometry, i.e. a bounding box that is not void.
+
+    The box is void for an empty compound (also a nested one) and for an empty shell or
+    solid. OCCT writes such a shape as a STEP file without geometry, and the bounding box of
+    the read-back check raises ``Standard_ConstructionError: Bnd_Box is void`` on it, so
+    :func:`write_step` and :func:`verify_step_file` reject it first. An unbounded face or
+    edge has an open, not a void, box and is not rejected here.
+    """
     box = Bnd_Box()
     BRepBndLib.Add_s(shape, box)
-    low, high = box.CornerMin(), box.CornerMax()
-    return (
-        (center.X(), center.Y(), center.Z()),
-        [inertia.Value(row, column) for row in (1, 2, 3) for column in (1, 2, 3)],
-        low.Distance(high),
-    )
+    return not box.IsVoid()
 
 
-def _placement_problems(shape: TopoDS_Shape, restored: TopoDS_Shape) -> list[str]:
-    """Differences in position and orientation: center of mass and inertia matrix."""
-    want_center, want_inertia, diagonal = _mass_properties(shape)
-    got_center, got_inertia, _ = _mass_properties(restored)
+def _mass_properties(
+    shape: TopoDS_Shape, *, of_surface: bool = False
+) -> tuple[tuple[float, float, float], list[float], float]:
+    """Center of mass, inertia matrix (row-major) and bounding-box diagonal.
+
+    The first two are those of the volume of ``shape``, or of its faces with ``of_surface``.
+
+    See :func:`mrfoundry.cad.solids.center_and_inertia` for how they are integrated.
+    """
+    center, inertia = center_and_inertia(shape, of_surface=of_surface)
+    return center, inertia, _bounding_box_diagonal_m(shape)
+
+
+def _bounding_box_diagonal_m(shape: TopoDS_Shape) -> float:
+    """The diagonal of the bounding box of the faces of ``shape`` in meters.
+
+    Only the faces have the volume, area, center of mass and inertia matrix that the
+    tolerances scaled with this size are for, so only they are measured: an infinite
+    construction line next to a solid would open the box, and OCCT puts the corners of an open
+    box at its own "infinite" value, which made the tolerances too large to fail (#1866). A
+    shape without faces is measured whole.
+    """
+    box = Bnd_Box()
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    while faces.More():
+        BRepBndLib.Add_s(faces.Current(), box)
+        faces.Next()
+    if box.IsVoid():
+        BRepBndLib.Add_s(shape, box)
+    return float(box.CornerMin().Distance(box.CornerMax()))
+
+
+def _no_volume_bound_m3(shape: TopoDS_Shape, signature: ShapeSignature) -> float | None:
+    """Volume bound of a shape without volume, or ``None`` when ``shape`` has a volume.
+
+    OCCT gives a flat open shell a volume of zero or of rounding noise, depending on its
+    position and orientation, so the volume is compared with area times diagonal and not
+    with zero. A shape with a solid always counts as having a volume, however thin it is.
+    """
+    if signature.solids:
+        return None
+    bound_m3 = STEP_VERIFY_RTOL * signature.area_m2 * _bounding_box_diagonal_m(shape)
+    return bound_m3 if abs(signature.volume_m3) <= bound_m3 else None
+
+
+def _placement_problems(
+    shape: TopoDS_Shape, restored: TopoDS_Shape, signature: ShapeSignature, *, of_surface: bool
+) -> list[str]:
+    """Differences in position and orientation: center of mass and inertia matrix.
+
+    ``signature`` is that of ``shape``. With ``of_surface`` they are those of the faces, for a
+    shape without volume: OCCT returns a center of mass at the origin and a zero inertia matrix
+    for a volume of zero, wherever the shape is.
+    """
+    want_center, want_inertia, diagonal = _mass_properties(shape, of_surface=of_surface)
+    got_center, got_inertia, _ = _mass_properties(restored, of_surface=of_surface)
     problems: list[str] = []
     center_tolerance = STEP_VERIFY_RTOL * diagonal
     shift = math.dist(got_center, want_center)
@@ -489,7 +682,8 @@ def _placement_problems(shape: TopoDS_Shape, restored: TopoDS_Shape) -> list[str
             f"center of mass moved by {format_significant(shift, 3)} m "
             f"(tolerance {format_significant(center_tolerance, 3)} m)"
         )
-    inertia_tolerance = STEP_VERIFY_RTOL * abs(volume_m3(shape)) * diagonal**2
+    mass = signature.area_m2 if of_surface else abs(signature.volume_m3)
+    inertia_tolerance = STEP_VERIFY_RTOL * mass * diagonal**2
     if any(
         abs(got - want) > inertia_tolerance
         for got, want in zip(got_inertia, want_inertia, strict=True)
@@ -504,24 +698,50 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
     The file must be readable, pass :func:`mrfoundry.cad.solids.is_valid`, have the same
     number of solids, shells and faces as ``shape``, and agree in volume and area within
     :data:`STEP_VERIFY_RTOL`. Position and orientation are checked through the center of
-    mass and the inertia matrix about the origin, within the tolerances described at
-    :data:`STEP_VERIFY_RTOL`, so a moved, mirrored or shell-only result fails. Not checked:
-    the numbers of edges and vertices, the surface types, and the geometry between these
-    integral quantities (a mirror through a plane that leaves the center of mass and all
-    second moments unchanged is not seen); ``passed`` does not mean the geometry is identical.
+    mass and the inertia matrix about it, within the tolerances described at
+    :data:`STEP_VERIFY_RTOL`, so a moved, mirrored or shell-only result fails. For a shape
+    without volume, such as a flat open shell, they are those of its surface.
+
+    Not checked: the numbers of edges and vertices, the surface types, and the geometry between
+    these integral quantities (a mirror through a plane that leaves the center of mass and all
+    second moments unchanged is not seen, nor is a flat open shell with its normal reversed);
+    ``passed`` does not mean the geometry is identical. Not reliably checked: the position of
+    edges and vertices outside any face (a shape with no faces passes wherever it is), and the
+    position of a flat open shell in a shape that also has a volume, because the shell may add
+    nothing to the volume properties. The tolerances scale with the box of all faces, so a small
+    move of one part passes when another face is far away.
 
     Returns:
         The signature of the shape read back.
 
     Raises:
+        ValueError: ``shape`` is null or has no geometry at all (for example an empty
+            compound), so there is nothing to compare the file with. The file is not read.
         FileNotFoundError: ``path`` does not exist (not wrapped, unlike other read errors).
-        StepVerificationError: the file differs from ``shape``; the message lists every
-            difference.
+        IsADirectoryError: ``path`` is a directory, or a symbolic link to one (not wrapped
+            either).
+        PermissionError: ``path`` cannot be opened for reading (not wrapped either); other
+            :class:`OSError` subclasses from checking or opening ``path`` are not wrapped
+            either.
+        StepVerificationError: the file cannot be read back, the shape read back has no
+            geometry (the message names the file), or the file differs from ``shape`` (the
+            message lists every difference).
     """
+    if shape.IsNull():
+        raise ValueError("cannot verify a STEP file against an empty shape")
+    if not _has_geometry(shape):
+        raise ValueError(
+            "cannot verify a STEP file against a shape with no geometry (its bounding box is "
+            "void), for example an empty compound or a compound with only empty shells or solids"
+        )
     try:
         restored = read_step(path)
     except StepError as exc:
         raise StepVerificationError(f"the STEP file written cannot be read back: {exc}") from exc
+    if not _has_geometry(restored):
+        raise StepVerificationError(
+            f"the STEP file read back has no geometry (its bounding box is void): {Path(path)}"
+        )
     problems: list[str] = []
     if not is_valid(restored):
         problems.append("the shape read back fails the OCCT validity check (BRepCheck_Analyzer)")
@@ -533,18 +753,21 @@ def verify_step_file(shape: TopoDS_Shape, path: str | Path) -> ShapeSignature:
     ):
         if got_count != want_count:
             problems.append(f"{label} {got_count}, expected {want_count}")
-    for label, got, want, unit in (
-        ("volume", actual.volume_m3, expected.volume_m3, "m3"),
-        ("area", actual.area_m2, expected.area_m2, "m2"),
+    no_volume_bound_m3 = _no_volume_bound_m3(shape, expected)
+    for label, got, want, unit, abs_tol in (
+        ("volume", actual.volume_m3, expected.volume_m3, "m3", no_volume_bound_m3 or 0.0),
+        ("area", actual.area_m2, expected.area_m2, "m2", 0.0),
     ):
-        if not math.isclose(got, want, rel_tol=STEP_VERIFY_RTOL):
+        if not math.isclose(got, want, rel_tol=STEP_VERIFY_RTOL, abs_tol=abs_tol):
             relative = abs(got - want) / abs(want) if want else math.inf
             problems.append(
                 f"{label} {format_significant(got, 9)} {unit}, "
                 f"expected {format_significant(want, 9)} {unit} "
                 f"(relative difference {format_significant(relative, 3)})"
             )
-    problems.extend(_placement_problems(shape, restored))
+    problems.extend(
+        _placement_problems(shape, restored, expected, of_surface=no_volume_bound_m3 is not None)
+    )
     if problems:
         raise StepVerificationError(
             "the STEP file written does not match the solid: "
@@ -568,6 +791,21 @@ def _set_writer_parameter(name: str, value: str) -> None:
             f"OCCT did not accept {name}={value!r} (SetCVal_s returned {accepted}, "
             f"current value {actual!r}); nothing was written"
         )
+
+
+def _check_timestamp(timestamp: str) -> None:
+    """Raise ``ValueError`` unless ``timestamp`` is a real ``YYYY-MM-DDThh:mm:ss`` date and time.
+
+    The regular expression checks the shape of the text; :meth:`datetime.datetime.fromisoformat`
+    then rejects values that do not exist, such as year 0000, month 13, February 30, hour 24
+    or second 60.
+    """
+    if _TIMESTAMP_RE.fullmatch(timestamp) is None:
+        raise ValueError(f"timestamp {timestamp!r} is not of the form YYYY-MM-DDThh:mm:ss")
+    try:
+        datetime.datetime.fromisoformat(timestamp)
+    except ValueError as exc:
+        raise ValueError(f"timestamp {timestamp!r} is not a valid date and time: {exc}") from None
 
 
 def _set_header(writer: STEPControl_Writer, timestamp: str, file_name: str) -> None:
@@ -597,7 +835,7 @@ def _renumber_products(text: str, base: str) -> str:
     return pattern.sub(replace, text)
 
 
-def _normalize_product_index(file_path: Path) -> None:
+def _normalize_product_index(content: bytes) -> bytes:
     """Make the product counters in PRODUCT names independent of earlier exports.
 
     OCCT appends a counter (``Open CASCADE STEP translator 8.0 7``) to the product name
@@ -605,17 +843,22 @@ def _normalize_product_index(file_path: Path) -> None:
     (``STEPConstruct_ContextTool::NextIndex``); the public API has no way to reset it.
     Without this step the second export in a process differs from the first. The leading
     counters are renumbered 1..n in order of first appearance (see
-    :func:`_renumber_products`). The file is read and written as Latin-1, so every other
-    byte is preserved exactly.
+    :func:`_renumber_products`). The content is decoded and encoded as Latin-1, so every
+    other byte is preserved exactly.
     """
     base = Interface_Static.CVal_s("write.step.product.name")
-    text = file_path.read_text(encoding="latin-1")
-    file_path.write_text(_renumber_products(text, base), encoding="latin-1", newline="")
+    return _renumber_products(content.decode("latin-1"), base).encode("latin-1")
 
 
-def _write_step_file(
+def _step_file_bytes(
     shape: TopoDS_Shape, file_path: Path, schema: StepSchema, timestamp: str, file_name: str
-) -> None:
+) -> bytes:
+    """The content of the STEP file of ``shape``; ``file_path`` only names it in errors.
+
+    OCCT writes to memory and not to the file: when OCCT cannot write a file it returns a
+    status without the reason (a full disk, for example), while Python's own write raises
+    the error of the operating system (#1873).
+    """
     with _WRITER_LOCK:
         writer = STEPControl_Writer()
         saved = {
@@ -631,11 +874,12 @@ def _write_step_file(
             if transfer_status != IFSelect_RetDone:
                 raise StepError(f"cannot translate shape to STEP {schema}")
             _set_header(writer, timestamp, file_name)
+            stream = io.BytesIO()
             with _occt_messages_silenced():
-                write_status = writer.Write(str(file_path))
+                write_status = writer.WriteStream(stream)
             if write_status != IFSelect_RetDone:
                 raise StepError(f"cannot write STEP file: {file_path}")
-            _normalize_product_index(file_path)
+            return _normalize_product_index(stream.getvalue())
         finally:
             for name, value in saved.items():
                 Interface_Static.SetCVal_s(name, value)
