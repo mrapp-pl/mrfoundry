@@ -147,6 +147,16 @@ def test_threads_and_the_way_of_asking_do_not_change_the_result() -> None:
     np.testing.assert_array_equal(one.triangle[grid.mask], nearest)
 
 
+def test_the_order_of_the_mask_in_memory_does_not_change_the_result() -> None:
+    mesh = t0.sphere(0.02, subdivisions=3).mesh
+    generated, expected = _distance(mesh, 0.0037)
+    turned = dataclasses.replace(generated.grid, mask=np.asfortranarray(generated.grid.mask))
+    assert not turned.mask.flags.c_contiguous
+    result = surface_distance(turned, mesh)
+    np.testing.assert_array_equal(result.distance_m, expected.distance_m)
+    np.testing.assert_array_equal(result.triangle, expected.triangle)
+
+
 def test_a_center_on_the_surface_is_positive() -> None:
     """The voxel fill counts a center on a lower face as inside; its distance is 0."""
     mesh = t0.cube(0.02).mesh

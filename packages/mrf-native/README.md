@@ -77,7 +77,9 @@ for the voxel centers of a grid, as float32 distances and rows of `faces` for ev
 - **The same bits as `nearest`**, for every number of threads. Tiles of 8 x 8 x 8 voxels share the
   search for the triangles near them; what a tile leaves out is proven to be farther away, or the
   voxel goes through the whole tree. Where many triangles are near, as in a finely meshed round
-  part, every voxel does, and the time is that of `nearest`.
+  part, or few voxels are asked for, every voxel does. The time is then close to that of
+  `nearest`; measured cases took from about 10 % less to about 50 % more (few voxels, thin parts
+  along z).
 - **Memory:** 8 bytes per cell for the result, and little else.
 
 ## The conduction step

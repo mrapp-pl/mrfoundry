@@ -62,8 +62,8 @@ constexpr double kMinLengthSq = 0x1p-1000;
 // Settings of the tree and of the work split. They change the speed, never the result.
 constexpr std::size_t kMaxLeafTriangles = 4;
 constexpr std::size_t kBlockPoints = 1024;
-constexpr std::size_t kTileCells = 8;    // of a tile, along each axis
-constexpr std::size_t kRowCells = 64;   // along z, of the tiles that one thread takes at once
+constexpr std::size_t kTileCells = 8;           // of a tile, along each axis
+constexpr std::size_t kRowCells = 64;           // along z, of the tiles that one thread takes at once
 constexpr std::size_t kFewestVoxels = 32;       // in a tile with a list
 constexpr std::size_t kMostNearTriangles = 64;  // in a list
 
@@ -662,7 +662,8 @@ bool TriangleBvh::nearest_in_tile(const GridView& grid, const Cells& cells, floa
                     search.visit(triangles_[near.position], near.position);
                 }
                 if (search.best + slack > tile.beyond) {
-                    search_tree(search);  // rounding at most: the reach has room for every voxel
+                    // Only where squares underflow: the reach has room for every voxel.
+                    search_tree(search);
                 }
                 tile.start = search.position;
                 distance[row + k] = std::max(static_cast<float>(search.best), least_m);
