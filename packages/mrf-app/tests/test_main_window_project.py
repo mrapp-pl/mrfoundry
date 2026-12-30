@@ -61,6 +61,7 @@ def _then() -> None:
             {},
         ),
         ("open_project", "open_project", (_PROJECT,), {}),
+        ("_on_open_project_read", "on_open_project_read", (True, "a project"), {}),
         ("_on_project_opened", "on_project_opened", ("a project",), {}),
         ("save_current_project", "save_current_project", (_then,), {}),
         ("_on_project_saved", "on_project_saved", (_PROJECT, "a project"), {}),
@@ -99,7 +100,17 @@ def _handler(handler: Any) -> tuple[object, ...]:
 
 
 @pytest.mark.parametrize(
-    ("start", "kind", "job", "job_args", "job_kwargs", "success", "failure", "failure_args"),
+    (
+        "start",
+        "kind",
+        "job",
+        "job_args",
+        "job_kwargs",
+        "success",
+        "success_args",
+        "failure",
+        "failure_args",
+    ),
     [
         (
             lambda window: window.load_model(_MODEL, "mm"),
@@ -108,6 +119,7 @@ def _handler(handler: Any) -> tuple[object, ...]:
             (_MODEL, "mm"),
             {},
             "_on_model_imported",
+            (),
             "_show_import_error",
             (_MODEL,),
         ),
@@ -118,6 +130,7 @@ def _handler(handler: Any) -> tuple[object, ...]:
             (_MODEL, "mm", _PROJECT),
             {"overwrite": True},
             "_on_project_created",
+            (),
             "_on_create_project_failed",
             (_MODEL, _PROJECT),
         ),
@@ -129,6 +142,7 @@ def _handler(handler: Any) -> tuple[object, ...]:
             (_MODEL, "mm", _PROJECT),
             {"overwrite": False},
             "_on_project_created",
+            (),
             "_on_create_project_failed",
             (_MODEL, _PROJECT),
         ),
@@ -138,7 +152,8 @@ def _handler(handler: Any) -> tuple[object, ...]:
             "open_project",
             (_PROJECT,),
             {},
-            "_on_project_opened",
+            "_on_open_project_read",
+            (True,),
             "_on_open_project_failed",
             (_PROJECT,),
         ),
@@ -154,6 +169,7 @@ def test_an_operation_starts_its_background_job_through_the_window(
     job_args: tuple[object, ...],
     job_kwargs: dict[str, object],
     success: str,
+    success_args: tuple[object, ...],
     failure: str,
     failure_args: tuple[object, ...],
 ) -> None:
@@ -173,7 +189,7 @@ def test_an_operation_starts_its_background_job_through_the_window(
     assert started_job.func is getattr(background_jobs, job)
     assert started_job.args == (*job_args, window._reader_registry)
     assert started_job.keywords == job_kwargs
-    assert _handler(on_success) == (getattr(window, success), (), {})
+    assert _handler(on_success) == (getattr(window, success), success_args, {})
     assert _handler(on_failure) == (getattr(window, failure), failure_args, {})
 
 
