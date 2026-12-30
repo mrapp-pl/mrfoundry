@@ -1057,6 +1057,7 @@ def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
         dialog.project_edit,
         dialog.inputs_edit,
         dialog.inputs_button,
+        dialog.new_inputs_button,
         dialog.profile_edit,
         dialog.profile_button,
         dialog.results_edit,
@@ -1503,4 +1504,4 @@ def test_the_buttons_have_different_mnemonics(
     switcher.set_language(language)
     texts = [button.text() for button in dialog.findChildren(QPushButton) if button.text()]
     keys = [found[1].casefold() for text in texts if (found := re.search("&(.)", text))]
-    assert len(texts) == len(keys) == len(set(keys)) == 8
+    assert len(texts) == len(keys) == len(set(keys)) == 10

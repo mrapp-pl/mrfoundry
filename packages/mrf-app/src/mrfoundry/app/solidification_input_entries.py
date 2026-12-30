@@ -1,6 +1,6 @@
 """The fields of the form for the inputs of a solidification run.
 
-They build on the fields of :mod:`mrfoundry.app.gating_input_panel`: a label, the widget to enter
+They build on the fields of :mod:`mrfoundry.app.input_entries`: a label, the widget to enter
 the value, and below it a problem or a note, all of which a screen reader gets. Added here are a
 text, source keys and a file that give back exactly what was loaded, a list of numbers, a check
 box, and the rows of a list whose fields are of different kinds.
@@ -21,17 +21,15 @@ from typing import Final
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from mrfoundry.app.gating_input_panel import (
-    _GROUPED_RE,
-    _SHOWN_DIGITS,
-    _Allowed,
-    _ChoiceEntry,
-    _Entry,
-    _LineEdit,
-    _NumberEntry,
-    _SourceEntry,
-    _TextEntry,
-)
+from mrfoundry.app.input_entries import GROUPED_RE as _GROUPED_RE
+from mrfoundry.app.input_entries import SHOWN_DIGITS as _SHOWN_DIGITS
+from mrfoundry.app.input_entries import Allowed as _Allowed
+from mrfoundry.app.input_entries import ChoiceEntry as _ChoiceEntry
+from mrfoundry.app.input_entries import Entry as _Entry
+from mrfoundry.app.input_entries import LineEdit as _LineEdit
+from mrfoundry.app.input_entries import NumberEntry as _NumberEntry
+from mrfoundry.app.input_entries import SourceEntry as _SourceEntry
+from mrfoundry.app.input_entries import TextEntry as _TextEntry
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.core.constants import TODO_SOURCE

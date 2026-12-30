@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from mrfoundry.app.gating_input_panel import _Entry
+from mrfoundry.app.input_entries import Entry
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.app.solidification_input_file import (
     SolidificationInputFile,
@@ -856,7 +856,7 @@ def test_every_field_has_a_name_of_its_own(shown: _Window, tmp_path: Path, langu
     shown.set_language(language)
     panel = shown.panel
     assert panel.open_file(_write(tmp_path / "in.toml", FULL))
-    entries = [entry for entry in panel.form.findChildren(_Entry)]
+    entries = [entry for entry in panel.form.findChildren(Entry)]
     names = [entry.editor.accessibleName() for entry in entries]
     assert all(names)
     assert len(set(names)) == len(names)
