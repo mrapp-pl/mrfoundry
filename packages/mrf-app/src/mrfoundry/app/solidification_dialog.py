@@ -47,7 +47,8 @@ job read and not with what the main window held then: another program can have c
 **The sheet of a run** can only be made right after it, because a results file does not hold all
 that the sheet shows. So the outcome has it, and it can be saved as long as the window shows the
 result; the message says that it cannot be made later. The window asks about an unsaved sheet only
-when the results file of its run was not written: the sheet is then all that is left of the run. It
+when the results file of its run was not written, or is gone or changed since: the sheet is then all
+that is left of the run. The file is looked at only when something would drop the sheet. The window
 asks before the result goes for something that the user does here, but not when only this window
 closes, which keeps the result. :meth:`SolidificationDialog.set_state` cannot ask: the other project
 or profile is there by then. So the owner calls :meth:`SolidificationDialog.may_drop_result`
@@ -98,7 +99,7 @@ from mrfoundry.app.error_texts import log_error, plain_box_text, show_error_dial
 from mrfoundry.app.file_suffix import file_stem, file_suffix
 from mrfoundry.app.input_file_replacement import is_same_file
 from mrfoundry.app.number_text import C_DECIMAL_POINT
-from mrfoundry.app.path_checks import path_is_dir, path_is_file
+from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.report_export import ProjectReplacedError
 from mrfoundry.app.side_panel import SelectableLabel
 from mrfoundry.app.solidification_dialog_texts import (
@@ -627,9 +628,7 @@ class SolidificationDialog(QWidget):
         Closes the form, after a question about unsaved inputs. Before that comes the one about the
         sheet: a user who goes back to save it must not have discarded the inputs already.
         """
-        if self._sheet_is_all_that_is_left():
-            _bring_to_front(self)  # so that the user sees what the question is about
-        return self._may_drop_sheet() and self._close_form()
+        return self._may_drop_sheet(in_front=True) and self._close_form()
 
     def _close_form(self) -> bool:
         """Close the form, after a question about unsaved inputs; return whether it is closed."""
@@ -1074,26 +1073,44 @@ class SolidificationDialog(QWidget):
         return ""
 
     def _sheet_is_all_that_is_left(self) -> bool:
-        """Whether the last run has an unsaved sheet and no results file."""
+        """Whether the last run has an unsaved sheet and no results file, or not its own any more.
+
+        Looks at the results file, so it is only for a moment when the sheet would go.
+        """
         outcome = self._outcome
         return (
             outcome is not None
-            and outcome.results is None
             and self._has_sheet()
             and self._sheet_file is None
+            and (outcome.results is None or _is_lost(outcome.results, outcome.mark))
         )
 
-    def _may_drop_sheet(self) -> bool:
-        """Whether the result can go; asks only when the run would then leave nothing behind."""
+    def _may_drop_sheet(self, *, in_front: bool = False) -> bool:
+        """Whether the result can go; asks only when the run would then leave nothing behind.
+
+        ``in_front`` brings this window to the front before the question, so that the user sees
+        what it is about.
+        """
         if not self._sheet_is_all_that_is_left():
             return True
+        assert self._outcome is not None  # it has the sheet
+        results = self._outcome.results
+        if in_front:
+            _bring_to_front(self)
+        if results is None:
+            text = self.tr(
+                "The results file of the last simulation was not written, and its sheet is not "
+                "saved. The sheet cannot be made later. Go on without it?"
+            )
+        else:
+            text = self.tr(
+                "The results file {name} was changed, moved or deleted after the last simulation, "
+                "and its sheet is not saved. The sheet cannot be made later. Go on without it?"
+            ).format(name=results.name)
         answer = QMessageBox.question(
             self,
             self.tr("Sheet not saved"),
-            self.tr(
-                "The results file of the last simulation was not written, and its sheet is not "
-                "saved. The sheet cannot be made later. Go on without it?"
-            ),
+            plain_box_text(text),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1106,11 +1123,8 @@ class SolidificationDialog(QWidget):
         user sees what the question is about and can save the sheet after No. After Yes a window
         that was closed or minimized is so again. The result itself stays until :meth:`set_state`.
         """
-        if not self._sheet_is_all_that_is_left():
-            return True
         was_closed, was_minimized = self.isHidden(), self.isMinimized()
-        _bring_to_front(self)
-        if not self._may_drop_sheet():
+        if not self._may_drop_sheet(in_front=True):
             return False
         if was_closed:
             self.hide()
@@ -1275,7 +1289,11 @@ class SolidificationDialog(QWidget):
         if self._was_refused:
             texts.append(self.tr("Too late to cancel: the result is being saved or is ready."))
         elif self._close_refused:
-            texts.append(self.tr("Stop or cancel the calculation before you close this window."))
+            texts.append(
+                self.tr("Stop or cancel the calculation before you close this window.")
+                if self.is_running
+                else self.tr("Cancel the estimate before you close this window.")
+            )
         return "\n".join(texts)
 
     def _has_sheet(self) -> bool:
@@ -1297,16 +1315,17 @@ class SolidificationDialog(QWidget):
         )
 
     def _saved_text(self) -> str:
-        written = self._written
+        assert self._outcome is not None  # called for the result of a run
+        written, requested = self._written, self._outcome.requested_results
         assert written is not None  # an outcome without a file comes with an error
         text = self.tr("The results file {file} was written.").format(file=written.name)
-        if self._results is not None and written.name != self._results.name:
+        if written.name != requested.name:
             text = " ".join(
                 (
                     text,
                     self.tr(
                         "Another program made {file} during the run, and that file was kept."
-                    ).format(file=self._results.name),
+                    ).format(file=requested.name),
                 )
             )
         return text
@@ -1340,7 +1359,7 @@ class SolidificationDialog(QWidget):
         self.notes_label.setText(
             self.tr(
                 "Simulation of the heat flow, not compared with measured castings. Nothing is "
-                "stored in the project: the result is only in the results file."
+                "stored in the project: save the results file or the sheet to keep the result."
             )
         )
         for label, edit, text in (
@@ -1451,6 +1470,22 @@ def _was_changed(path: Path, mark: FileMark | None) -> bool:
     """Whether ``path`` has another mark than ``mark``; ``False`` when one cannot be read."""
     now = file_mark(path)
     return mark is not None and now is not None and now != mark
+
+
+def _is_lost(results: Path, mark: FileMark | None) -> bool:
+    """Whether the file that a run wrote is gone or has another mark than ``mark``.
+
+    ``False`` when that is not known, as without access to the file. Windows also says "not found"
+    for a network share that does not answer; then the root of the path is not found either. A
+    volume that was mounted in a folder and is no longer there cannot be told from a deleted file.
+    """
+    try:
+        if path_exists(results):
+            return _was_changed(results, mark)
+        root = Path(os.path.realpath(results)).anchor  # of the target, when ``results`` is a link
+        return path_exists(Path(root))
+    except OSError:
+        return False
 
 
 def _bring_to_front(window: QWidget) -> None:

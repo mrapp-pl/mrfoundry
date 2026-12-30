@@ -148,6 +148,17 @@ stops with a message. It stops as early as it can, so the message can name a par
 reach nearly twice the limit, and the program itself needs up to about 0.4 GB on top, most of it when
 the model is a STEP file. The line `estimate memory` leaves out the program itself, too.
 
+**Many triangles need much more than that**, in the casting or in the file of a riser or another body.
+Neither the limit nor the line `estimate memory` counts the memory for reading and checking the surfaces,
+and a run that the limit refuses can already have used it. We measured the whole command with
+`--estimate-only` on invented castings from STL files. A plate with about 12,000 triangles took 0.19 GB,
+and the same plate with about 194,000 took 0.46 GB; the line said 27.8 MB both times. A larger plate with
+about 1.3 million triangles took 2.2 GB, and the line said 102.3 MB. Your model can need more.
+
+If the memory is not enough, export the STL file with fewer triangles. For the casting, import that file
+again with `mrf import`; the project keeps the old model until then. A larger voxel size helps less: with
+voxels of 10 mm instead of 5 mm the plate with 1.3 million triangles still took 1.5 GB.
+
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
 
@@ -289,6 +300,7 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    `casting volume on the voxel grid:` of that step. Without `spacing_m`, the line "Voxel size" says whether
    the size comes from the thinnest wall, the cell budget or the cell limit. With an open top, check the line
    "Direction that is up" too: it says whether the direction comes from the input file or is the mold top of the project.
+   The window writes a unit as "W/(m²·K)", which is `W/(m2*K)` in the material files and in the output of the command.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
    begins. This time is not in the duration of the estimate and comes on top of it; the line below the duration
    says about how long it takes. For a model with many triangles it can be most of the wait: in one measurement
