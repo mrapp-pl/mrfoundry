@@ -290,8 +290,10 @@ def test_the_estimate_shows_the_memory_the_warnings_the_inputs_and_the_materials
     assert preview is not None
     assert preview.estimate.estimate is not None
     assert f"Voxels: {preview.estimate.estimate.cells}," in text
-    assert "The program needs several hundred MB more." in text
+    assert "The program needs several hundred MB more, and much more for a model with" in text
+    assert "more than 3 GB for 1.3 million triangles" in text
     assert "Duration on this computer: at most about" in text
+    assert "Before the simulation, the model is prepared again." in text
     assert len(preview.estimate.warnings) > 1
     for warning in preview.estimate.warnings:
         assert warning.message.replace(" (TODO(source))", "") in text
@@ -1852,7 +1854,8 @@ def test_the_window_follows_the_language(
     assert "Temperatura zalewania: 1000 K (726,85 °C), źródła: FakePour2000" in text
     assert "Strona x_min: brak przepływu ciepła" in text
     assert "ciepło utajone 50000 J/kg" in text
-    assert "Program potrzebuje kilkuset MB więcej." in text
+    assert "Program potrzebuje kilkuset MB więcej, a dla modelu z wieloma" in text
+    assert "Przed symulacją model jest przygotowywany ponownie." in text
     assert "zachowaj" in dialog.end_button.text()
     assert "bez wyniku" in dialog.cancel_button.text()
 
