@@ -10,22 +10,26 @@ Usage::
 as :func:`mrfoundry.core.profile.profile_content_hash` computes it now, and the number of entries
 in every section (``materials/`` counts files: one material per file). A draft profile gets a
 warning on stderr, and so does a released profile whose content no longer matches the stored
-``content_hash``. ``show`` validates the manifest and the section files only; the materials are
-only read for the hash, and every other check is left to ``check``.
+``content_hash`` (``check`` reports that as an error). ``show`` validates the manifest and the
+section files only; the materials are only parsed for the hash, so a ``materials/*.toml`` that is
+not valid UTF-8 or not valid TOML is an error, but their content is not validated. Every other
+check is left to ``check``.
 
 ``check`` runs :func:`mrfoundry.core.profile_check.check_profile`, the logic behind
 ``tools/check_profile.py``, with the public layer (``data/materials`` and ``data/constants``)
 passed explicitly. Run from a source checkout, the public layer of that checkout is the default;
 a checkout is recognized by its ``packages/mrf-app/pyproject.toml``. A directory given with
-``--public-materials`` or ``--constants-dir`` must exist. The Windows bundle does not include
-``data/`` (``installer/mrfoundry.spec``), so there both directories must be given with
-``--public-materials`` and ``--constants-dir``; without them the command reports that the public
-layer is not bundled and fails. No other path is tried. The public bibliography is
+``--public-materials`` or ``--constants-dir`` must be an existing directory. The Windows bundle
+does not include ``data/`` (``installer/mrfoundry.spec``), so there both directories must be
+given with ``--public-materials`` and ``--constants-dir``; without them the command reports that
+the public layer is not bundled and fails. No other path is tried. The public bibliography is
 ``docs/theory/refs.bib``, which the bundle does include
 (:func:`mrfoundry.app.source_keys.refs_bib_path`).
 
-Warnings and errors go to stderr, one ``warning:`` or ``error:`` line each, the result lines to
-stdout. Exit codes as for the other commands: 0 success (warnings allowed), 1 error. A
+Notes, warnings and errors go to stderr, one ``note:``, ``warning:`` or ``error:`` line each, the
+result lines to stdout. A note (:attr:`mrfoundry.core.profile_check.CheckReport.notes`) is neither
+a warning nor an error; only ``check`` prints notes, and its result line counts them when there
+are any. Exit codes as for the other commands: 0 success (notes and warnings allowed), 1 error. A
 release (``tools/check_profile.py --release``) writes into the profile and stays in the tool.
 ``cli.py`` registers the command. The module imports neither Qt nor VTK.
 """
@@ -38,6 +42,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, TextIO
 
+from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK
+from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.source_keys import refs_bib_path
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import material_files
@@ -60,10 +66,6 @@ from mrfoundry.core.profile_check import (
 
 __all__ = ["NOT_BUNDLED_MESSAGE", "PublicLayer", "public_layer", "register", "run_profile"]
 
-EXIT_OK: Final = 0
-EXIT_ERROR: Final = 1
-"""Exit codes of ``cli.main``."""
-
 _REPO_ROOT_PARENT_INDEX: Final = 5
 """This module is in ``packages/mrf-app/src/mrfoundry/app``; its fifth parent is the root."""
 
@@ -83,6 +85,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         help="show or check a foundry profile directory",
         description="Show or check a foundry profile directory (ADR 0017).",
     )
+    parser.set_defaults(handler=run_profile)
     actions = parser.add_subparsers(dest="profile_command", required=True, metavar="ACTION")
     show = actions.add_parser(
         "show",
@@ -140,15 +143,16 @@ def public_layer() -> PublicLayer | None:
     """The public layer of the source checkout, or ``None`` when it is not there.
 
     A frozen bundle has no ``data/`` (``installer/mrfoundry.spec``), and an installed wheel has
-    no checkout around it; both give ``None``, never a guessed path.
+    no checkout around it; both give ``None``, never a guessed path. Raises ``OSError`` when the
+    system cannot tell whether it is there, for example without access to ``data/``.
     """
     if getattr(sys, "frozen", False):
         return None
     root = Path(__file__).resolve().parents[_REPO_ROOT_PARENT_INDEX]
-    if not (root / _CHECKOUT_MARKER).is_file():
+    if not path_is_file(root / _CHECKOUT_MARKER):
         return None
     layer = PublicLayer(root / MATERIALS_DIR_RELATIVE, root / CONSTANTS_DIR_RELATIVE)
-    if layer.materials_dir.is_dir() and layer.constants_dir.is_dir():
+    if path_is_dir(layer.materials_dir) and path_is_dir(layer.constants_dir):
         return layer
     return None
 
@@ -159,8 +163,17 @@ def run_profile(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         if args.profile_command == "show":
             return _show(args.directory, out, err)
         return _check(args, out, err)
-    except (ProfileLoadError, OSError, ValueError) as error:
-        # ValueError covers a file that is not UTF-8 (UnicodeDecodeError), as in ``cli.main``
+    except BrokenPipeError:
+        raise  # a closed stdout is not a profile error; ``cli.main`` exits quietly
+    except (ProfileLoadError, OSError, ValueError, RecursionError) as error:
+        # ValueError covers what ``mrf-core`` lets through without naming the file: a TOML integer
+        # with more digits than Python converts (``sys.set_int_max_str_digits``), in the profile
+        # or in the public layer, and a profile data file whose name is not valid UTF-8
+        # (UnicodeEncodeError from the content hash). A TOML file or a ``refs.bib`` whose content
+        # is not UTF-8 does not get here as a ValueError: ``mrf-core`` reports it naming the file.
+        # RecursionError is only a safety net for a recursion elsewhere, as in
+        # ``profile_setting``: ``mrf-core`` reports a TOML file nested too deeply, in the profile
+        # or in the public layer, as its own load error naming the file
         print(f"error: {error}", file=err)
         return EXIT_ERROR
 
@@ -193,7 +206,7 @@ def _section_counts(directory: Path) -> dict[str, tuple[int, int]]:
             entries = sum(len(read_profile_file(path, section).entries) for path in paths)
             counts[section] = (entries, len(paths))
     materials = directory / MATERIALS_DIR
-    if materials.is_dir():
+    if path_is_dir(materials):
         count = len(material_files(materials))
         if count:
             counts[MATERIALS_DIR] = (count, count)
@@ -235,8 +248,11 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         ("--public-materials", materials_dir),
         ("--constants-dir", constants_dir),
     ):
-        if not directory.is_dir():
+        if not path_exists(directory):
             print(f"error: {option}: {directory}: directory does not exist", file=err)
+            return EXIT_ERROR
+        if not path_is_dir(directory):
+            print(f"error: {option}: {directory}: not a directory", file=err)
             return EXIT_ERROR
     bib: Path = refs_bib_path() if args.bib is None else args.bib
     report = check_profile(
@@ -251,6 +267,8 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
 
 def _print_report(report: CheckReport, out: TextIO, err: TextIO) -> None:
+    for note in report.notes:
+        print(f"note: {note}", file=err)
     for warning in report.warnings:
         print(f"warning: {warning}", file=err)
     for error in report.errors:
@@ -262,10 +280,11 @@ def _print_report(report: CheckReport, out: TextIO, err: TextIO) -> None:
         else "profile"
     )
     status = "OK" if report.ok else "FAILED"
+    notes = f", {len(report.notes)} note(s)" if report.notes else ""
     print(
         f"check: {status}: {profile}, {report.entry_count} entr{_y_ies(report.entry_count)} "
         f"in {report.file_count} file(s), {len(report.errors)} error(s), "
-        f"{len(report.warnings)} warning(s)",
+        f"{len(report.warnings)} warning(s){notes}",
         file=out,
     )
 

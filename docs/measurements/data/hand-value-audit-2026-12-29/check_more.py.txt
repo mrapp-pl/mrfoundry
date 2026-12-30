@@ -1,0 +1,155 @@
+"""Hot spots, necks and thinnest wall against own values.
+
+check_more.py CAD_DIR MORE_DIR HALF_DIR HOT_SPOTS.csv, with the folders of run_more.py and
+run_walls.py. It stops with an error when it compares fewer values than it should.
+
+The radius of a hot spot is that of the largest sphere that fits into the metal there. Here it
+comes from the exact distance to the triangles of the STL file, climbed to its nearest peak.
+``at_point`` is that distance at the printed position. Models with overlapping, touching or
+damaged bodies are left out, because some of their triangles are not a surface of the metal.
+"""
+
+import csv
+import json
+import math
+import re
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import trimesh
+
+CAD, OUT, HALF = (Path(p) for p in sys.argv[1:4])
+WALLS, NECKS, HOT_SPOTS = 68, 48, 81  # how many values there must be
+LEFT_OUT = re.compile(r"O1[1-6]|O1[78]b|N01|N02|N03|N04|N06|N09")
+PER_UNIT_MM = {"mm": 1.0, "in": 25.4}
+
+
+def distance(points, a, b, c):
+    """Smallest distance of each point to the triangles a, b, c."""
+    result = []
+    ab, ac, normal = b - a, c - a, np.cross(b - a, c - a)
+    square = np.einsum("ij,ij->i", normal, normal)
+    for p in points:
+        ap = p - a
+        w = np.einsum("ij,ij->i", np.cross(ab, ap), normal) / square
+        v = np.einsum("ij,ij->i", np.cross(ap, ac), normal) / square
+        flat = np.abs(np.einsum("ij,ij->i", ap, normal)) / np.sqrt(square)
+        best = np.min(flat, where=(v >= 0) & (w >= 0) & (v + w <= 1), initial=np.inf)
+        for start, edge in ((a, ab), (a, ac), (b, c - b)):
+            along = np.einsum("ij,ij->i", p - start, edge) / np.einsum("ij,ij->i", edge, edge)
+            off = p - start - np.clip(along, 0, 1)[:, None] * edge
+            best = min(best, np.sqrt(np.einsum("ij,ij->i", off, off).min()))
+        result.append(best)
+    return np.array(result)
+
+
+def climb(point, triangles, reach):
+    """The peak of the distance near a point, by a random search with shrinking steps."""
+    random = np.random.default_rng(0)
+    best, step = distance([point], *triangles)[0], reach
+    while step > 1e-4:
+        trial = point + random.normal(size=(60, 3)) * step
+        value = distance(trial, *triangles)
+        if value.max() > best + 1e-9:
+            point, best = trial[value.argmax()], value.max()
+        else:
+            step /= 1.5
+    return best
+
+
+def hot_spots(log: Path) -> list[dict]:
+    """The hot spots of one run."""
+    text, (name, _) = log.read_text(), log.stem.rsplit(".", 1)
+    unit = {row["name"]: row["unit"] for row in json.loads((CAD / "castings.json").read_text())}
+    points = trimesh.load(CAD / f"{name}.stl").triangles * PER_UNIT_MM[unit[name]]
+    normals = np.cross(points[:, 1] - points[:, 0], points[:, 2] - points[:, 0])
+    points = points[np.linalg.norm(normals, axis=1) > 0]
+    triangles = points[:, 0], points[:, 1], points[:, 2]
+    edges = [float(e) for e in re.search(r"^spacing: (.*) mm", text, re.M)[1].split(" x ")]
+    diagonal = float(np.linalg.norm(edges if len(edges) == 3 else edges * 3))
+    zone = r"^zone (\d+): position \((\S+), (\S+), (\S+)\) mm, r = (\S+) mm"
+    rows = []
+    for number, *position, radius in re.findall(zone, text, re.M):
+        place, radius = np.array([float(q) for q in position]), float(radius)
+        here = distance([place], *triangles)[0]
+        peak = climb(place, triangles, diagonal / 2)
+        rows.append(
+            {
+                "model": log.stem,
+                "zone": number,
+                "r_mm": radius,
+                "at_point_mm": round(here, 3),
+                "peak_mm": round(peak, 3),
+                "low_by_diagonals": round((peak - radius) / diagonal, 3),
+            }
+        )
+    return rows
+
+
+# Thinnest wall by hand. N15 is left out: a cone has no single wall. O17b and O18b are left out: their
+# void is filled. In the others it is the
+# thickness of a plate or bar, the diameter of a round part or the metal between two surfaces.
+WALLS_MM = {
+    "O01": 40, "O02": 40, "O03": 8, "O04": 8, "O05": 8, "O06": 8, "O07": 8, "O08": 8, "O09": 6,
+    "O10": 6, "O11": 20, "O12": 60, "O13a": 40, "O13b": 40, "O14a": 30, "O14b": 30, "O15": 30, "O16": 40, "O17a": 10,
+    "O18a": 10, "O19": 38.1, "O20": 20, "O21": 10, "O22": 30, "O23": 60, "O24": 30, "N01": 60,
+    "N02": 40, "N03": 60, "N04": 10, "N05": 9, "N06": 40, "N07": 8, "N08": 30, "N10": 30,
+    "N11": 60, "N12": 40, "N13": 100, "N14": 40,
+}  # fmt: skip
+# Radius of the neck by hand. In N04 it lies in the middle of an edge of the cube, where a sphere
+# touches two faces and two voids: (40 - r)^2 + (50 - r)^2 = (30 + r)^2 in mm. In N05 it lies in the
+# middle of a face, where it touches that face and both voids: 22.5^2 + (50 - r)^2 = (18 + r)^2.
+# Necks across the middle are left out.
+NECKS_MM = {
+    "N04": 120 - math.sqrt(11200), "N05": 2682.25 / 136, "N10": 15, "O09": 3, "O10": 3,
+    "O17a": 10, "O18a": 10, "O20": 20, "O21": 5, "O23": 30,
+}  # fmt: skip
+ACROSS_THE_MIDDLE = {("N04", "1-4"), ("N04", "2-3"), ("N05", "1-4"), ("N05", "2-3")}
+
+
+def main() -> None:
+    walls, half_walls, necks = [], [], []
+    for log in [*sorted(OUT.glob("*.log")), *sorted(HALF.glob("*.log"))]:
+        name, text = log.name.split("_")[0], log.read_text()
+        wall = re.search(r"^thinnest wall: (\S+) mm ± (\S+) mm", text, re.M)
+        if name in WALLS_MM and wall:
+            value, band = float(wall[1]), float(wall[2])
+            # The printed digits are rounded, so half of the last one is allowed.
+            last = 0.5 * 10.0 ** -len(wall[1].partition(".")[2])
+            right = abs(value - WALLS_MM[name]) <= band + last
+            found = half_walls if log.parent == HALF else walls
+            found.append((log.stem, WALLS_MM[name], value, band, right))
+        line = (
+            r"^neck match: zones (\S+) at h.*?true radius (\S+) to (\S+) mm by .*?, "
+            r"(\S+) to (\S+) mm at"
+        )
+        for pair, low, high, fine_low, fine_high in re.findall(line, text, re.M):
+            if name in NECKS_MM and (name, pair) not in ACROSS_THE_MIDDLE:
+                r = NECKS_MM[name]
+                inside = float(low) <= r <= float(high), float(fine_low) <= r <= float(fine_high)
+                necks.append((log.stem, pair, round(r, 2), low, high, fine_low, fine_high, *inside))
+    for label, found in (("h", walls), ("h/2", half_walls)):
+        print(f"thinnest wall at {label}: {sum(w[-1] for w in found)} of {len(found)} in range")
+        print(*[w for w in found if not w[-1]], sep="\n")
+    at_h, at_half = sum(n[-2] for n in necks), sum(n[-1] for n in necks)
+    print(f"necks in range: {at_h} at h and {at_half} at h/2 of {len(necks)}")
+    print(*[n for n in necks if not (n[-1] and n[-2])], sep="\n")
+
+    logs = [log for log in sorted(OUT.glob("*.log")) if not LEFT_OUT.match(log.name)]
+    with ProcessPoolExecutor(4) as pool:
+        rows = [row for part in pool.map(hot_spots, logs) for row in part]
+    with open(sys.argv[4], "w", newline="") as file:
+        writer = csv.DictWriter(file, rows[0], lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    low = [row["low_by_diagonals"] for row in rows]
+    print(f"{len(rows)} hot spots, {min(low)} to {max(low)} voxel diagonals too small")
+    compared = len(walls), len(half_walls), len(necks), len(rows)
+    if compared != (WALLS, WALLS, NECKS, HOT_SPOTS):
+        sys.exit(f"values are missing: {compared}")
+
+
+if __name__ == "__main__":
+    main()

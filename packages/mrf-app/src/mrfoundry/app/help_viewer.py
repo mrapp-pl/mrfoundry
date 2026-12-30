@@ -8,14 +8,16 @@ instead. The guide folder is ``docs/user`` in the repository; the Windows bundle
 at the same relative path under its resource root (``installer/mrfoundry.spec``, ``datas``).
 """
 
+import logging
 import re
 import sys
+from collections.abc import Callable
 from enum import Enum
 from pathlib import Path
 from typing import Final
 
-from PySide6.QtCore import QEvent, Qt, QUrl
-from PySide6.QtGui import QTextCharFormat, QTextCursor, QTextDocument
+from PySide6.QtCore import QEvent, Qt, QUrl, Signal
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCharFormat, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -24,6 +26,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from mrfoundry.app.path_checks import path_is_file
+from mrfoundry.app.window_placement import fit_to_screen
 
 __all__ = [
     "USER_GUIDE_INDEX_NAME",
@@ -39,6 +44,8 @@ __all__ = [
     "user_guide_index",
 ]
 
+_log = logging.getLogger(__name__)
+
 USER_GUIDE_RELATIVE_PATH: Final = Path("docs/user")
 """Location of the guide below the repository root or the bundle's resource root."""
 
@@ -53,6 +60,9 @@ _DEFAULT_SIZE_PX: Final = (820, 640)
 # Heading anchors as GitHub makes them: lower case, punctuation dropped, spaces to hyphens.
 _SLUG_DROP_RE: Final = re.compile(r"[^\w\- ]")
 _FENCE_RE: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_FENCE_CLOSE_RE: Final = re.compile(r"^ {0,3}(`{3,}|~{3,})[ \t]*$")
+# A ``<`` after an even number of backslashes (none included) is not escaped yet.
+_UNESCAPED_LT_RE: Final = re.compile(r"(?<!\\)((?:\\\\)*)<")
 _BACKTICKS_RE: Final = re.compile(r"`+")
 
 
@@ -79,21 +89,46 @@ class LinkKind(Enum):
     """A local file outside the guide folder: not available offline."""
     MISSING = "missing"
     """A page of the guide folder that does not exist."""
+    UNREADABLE = "unreadable"
+    """A page of the guide folder that cannot be read (no access, not UTF-8 ...)."""
     EXTERNAL = "external"
     """An address on the network (``https:``, ``mailto:`` ...): never opened."""
 
 
 def classify_link(current: QUrl, link: QUrl, guide_dir: Path) -> tuple[LinkKind, QUrl]:
-    """Classify ``link`` of the page ``current``; return the kind and the resolved URL."""
+    """Classify ``link`` of the page ``current``; return the kind and the resolved URL.
+
+    A page of the guide is read to check that it can be shown. When it cannot be read, the
+    reason goes to the log.
+    """
     resolved = current.resolved(link)
     if resolved.scheme() not in _LOCAL_SCHEMES or not resolved.isLocalFile():
         return LinkKind.EXTERNAL, link
-    target = Path(resolved.toLocalFile()).resolve()
-    if not target.is_relative_to(guide_dir.resolve()):
-        return LinkKind.OUTSIDE, resolved
-    if target.suffix.lower() != _PAGE_SUFFIX or not target.is_file():
+    # A path that cannot be passed to the system (one with an embedded NUL) is a page the guide
+    # does not have: the viewer shows the usual notice instead of raising.
+    try:
+        target = Path(resolved.toLocalFile()).resolve()
+        if not target.is_relative_to(guide_dir.resolve()):
+            return LinkKind.OUTSIDE, resolved
+    except (OSError, ValueError):
         return LinkKind.MISSING, resolved
+    try:
+        if target.suffix.lower() != _PAGE_SUFFIX or not path_is_file(target):
+            return LinkKind.MISSING, resolved
+        _read_page(target)
+    except (OSError, ValueError) as error:  # the system refuses the page, or not UTF-8
+        _log_unreadable(target, error)
+        return LinkKind.UNREADABLE, resolved
     return LinkKind.PAGE, resolved
+
+
+def _read_page(path: Path) -> str:
+    """Return the Markdown text of a guide page; raise ``OSError`` or ``ValueError``."""
+    return path.read_text(encoding="utf-8")
+
+
+def _log_unreadable(path: Path, error: Exception) -> None:
+    _log.warning("the user guide page %s cannot be read: %s", path, error)
 
 
 def escape_angle_brackets(markdown: str) -> str:
@@ -102,7 +137,9 @@ def escape_angle_brackets(markdown: str) -> str:
     The guide writes placeholders such as ``"Log file: <path>"`` in running text. Qt's
     Markdown import reads them as HTML tags and drops the rest of the page, so the viewer
     escapes them. Fenced code blocks and code spans (which may wrap to the next line of a
-    paragraph) are left as they are: a backslash would show there.
+    paragraph) are left as they are: a backslash would show there. A ``<`` that is already
+    escaped stays as it is, and a fence closes only on a line that holds nothing but the
+    fence characters and optional whitespace, as in CommonMark.
     """
     out: list[str] = []
     prose: list[str] = []  # lines of the current run outside fenced code
@@ -120,7 +157,8 @@ def escape_angle_brackets(markdown: str) -> str:
             out.append(line)
         elif fence is not None:
             out.append(line)
-            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence):
+            closing = _FENCE_CLOSE_RE.match(line.rstrip("\r\n"))
+            if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
                 fence = None
         else:
             prose.append(line)
@@ -130,6 +168,8 @@ def escape_angle_brackets(markdown: str) -> str:
 
 def _escape_outside_code_spans(text: str) -> str:
     """Escape ``<`` in ``text`` except inside code spans (a backtick run closed by an equal one).
+
+    A ``<`` that a backslash already escapes is left alone.
 
     A run with no equal closing run before the end of its paragraph is literal text, as in
     CommonMark.
@@ -148,26 +188,79 @@ def _escape_outside_code_spans(text: str) -> str:
                 closing = candidate
                 break
         if closing is None:
-            pieces.append(text[position : opening.end()].replace("<", "\\<"))
+            pieces.append(_escape_lt(text[position : opening.end()]))
             position = opening.end()
             continue
-        pieces.append(text[position : opening.start()].replace("<", "\\<"))
+        pieces.append(_escape_lt(text[position : opening.start()]))
         pieces.append(text[opening.start() : closing.end()])
         position = closing.end()
-    pieces.append(text[position:].replace("<", "\\<"))
+    pieces.append(_escape_lt(text[position:]))
     return "".join(pieces)
 
 
+def _escape_lt(text: str) -> str:
+    """Escape every ``<`` in ``text`` that no backslash escapes yet."""
+    return _UNESCAPED_LT_RE.sub(r"\1\\<", text)
+
+
 class _GuideBrowser(QTextBrowser):
-    """A ``QTextBrowser`` that loads guide pages through :func:`escape_angle_brackets`."""
+    """A ``QTextBrowser`` that loads guide pages through :func:`escape_angle_brackets`.
+
+    It also opens no page file that is gone or cannot be read. Only a clicked link is checked
+    before the viewer calls ``setSource``; a page file can disappear or be damaged while the
+    window is open (the install folder was updated, the guide folder renamed). ``setSource``
+    and ``home`` pass through ``doSetSource``, which ``backward`` and ``forward`` skip, so
+    those two are checked as well. A page that is refused keeps the page shown and emits
+    :attr:`page_refused` instead of showing an empty page.
+    """
+
+    page_refused = Signal(object, QUrl)
+    """A page to be shown is gone or cannot be read: its :class:`LinkKind`, URL."""
+
+    def __init__(self, guide_dir: Path) -> None:
+        super().__init__()
+        self.guide_dir = guide_dir
+
+    def _refuse_page(self, url: QUrl) -> bool:
+        """Emit :attr:`page_refused` and return ``True`` when ``url`` cannot be shown."""
+        if not url.isLocalFile():
+            return False
+        kind, _resolved = classify_link(QUrl(), url, self.guide_dir)
+        if kind is LinkKind.PAGE:
+            return False
+        self.page_refused.emit(kind, url)
+        return True
+
+    def doSetSource(
+        self,
+        name: QUrl | str,
+        resource_type: QTextDocument.ResourceType = QTextDocument.ResourceType.UnknownResource,
+    ) -> None:
+        """Show ``name`` unless :meth:`_refuse_page` refuses it (``setSource``, ``home``)."""
+        if not self._refuse_page(QUrl(name)):
+            super().doSetSource(name, resource_type)
+
+    def backward(self) -> None:
+        """Show the previous page unless its file is gone or cannot be read."""
+        if self.isBackwardAvailable() and self._refuse_page(self.historyUrl(-1)):
+            return
+        super().backward()
+
+    def forward(self) -> None:
+        """Show the next page unless its file is gone or cannot be read."""
+        if self.isForwardAvailable() and self._refuse_page(self.historyUrl(1)):
+            return
+        super().forward()
 
     def loadResource(self, resource_type: int, name: QUrl | str) -> object:
         """Return a Markdown page with its placeholders escaped; other resources as Qt does."""
         url = QUrl(name)
         if resource_type == QTextDocument.ResourceType.MarkdownResource.value and url.isLocalFile():
+            path = Path(url.toLocalFile())
             try:
-                text = Path(url.toLocalFile()).read_text(encoding="utf-8")
-            except OSError:
+                text = _read_page(path)
+            except (OSError, ValueError) as error:  # ValueError: not UTF-8, or a NUL in the path
+                _log_unreadable(path, error)
                 return None
             return escape_angle_brackets(text)
         return super().loadResource(resource_type, name)
@@ -185,7 +278,12 @@ def add_heading_anchors(document: QTextDocument) -> None:
     ``troubleshooting.md#analysis`` would otherwise open the page at its top. A repeated
     heading gets ``-1``, ``-2`` ... as on GitHub. ``QTextBrowser`` reuses one document for
     every page, so this runs on every page change.
+
+    The whole page is laid out first. Qt lays out a long page in steps, and a format change
+    that comes before the last step leaves paragraphs below it with a height of 0: they are
+    not drawn until the window is resized.
     """
+    document.documentLayout().documentSize()  # asking for the size finishes the layout
     seen: dict[str, int] = {}
     block = document.begin()
     while block.isValid():
@@ -227,16 +325,22 @@ class HelpViewer(QWidget):
 
     def __init__(self, guide_dir: Path, parent: QWidget | None = None) -> None:
         super().__init__(parent, Qt.WindowType.Window)
-        self.guide_dir = guide_dir
         self.back_button = QPushButton()
         self.forward_button = QPushButton()
         self.home_button = QPushButton()
-        self.browser = _GuideBrowser()
+        self.browser = _GuideBrowser(guide_dir)
         self.browser.setOpenLinks(False)  # every link goes through open_link
         self.browser.setOpenExternalLinks(False)
         self.link_notice = QLabel()
         self.link_notice.setWordWrap(True)
-        self.link_notice.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        # Selectable by keyboard as well, so that a keyboard-only user can copy the address
+        # the notice asks them to copy. Qt gives such a label click focus only, so the notice
+        # takes Tab focus while it shows something (see _show_notice) and none while empty.
+        self.link_notice.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        self.link_notice.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         self.back_button.setEnabled(False)
         self.forward_button.setEnabled(False)
@@ -247,6 +351,16 @@ class HelpViewer(QWidget):
         self.browser.forwardAvailable.connect(self.forward_button.setEnabled)
         self.browser.anchorClicked.connect(self.open_link)
         self.browser.sourceChanged.connect(self._page_shown)
+        self.browser.page_refused.connect(self._page_refused)
+        # Window-wide keys: they work whichever widget of the window has the focus (a button,
+        # the notice), not only the text browser. Backspace is deliberately not bound.
+        self.close_shortcut = self._window_shortcut(QKeySequence(Qt.Key.Key_Escape), self.close)
+        self.back_shortcut = self._window_shortcut(
+            QKeySequence(Qt.KeyboardModifier.AltModifier | Qt.Key.Key_Left), self._go_back
+        )
+        self.forward_shortcut = self._window_shortcut(
+            QKeySequence(Qt.KeyboardModifier.AltModifier | Qt.Key.Key_Right), self._go_forward
+        )
         self._notice: tuple[LinkKind, QUrl] | None = None
 
         buttons = QHBoxLayout()
@@ -258,8 +372,29 @@ class HelpViewer(QWidget):
         layout.addLayout(buttons)
         layout.addWidget(self.browser, 1)
         layout.addWidget(self.link_notice)
-        self.resize(*_DEFAULT_SIZE_PX)
+        fit_to_screen(self, _DEFAULT_SIZE_PX)
         self.retranslate_ui()
+
+    def _window_shortcut(self, keys: QKeySequence, slot: Callable[[], object]) -> QShortcut:
+        shortcut = QShortcut(keys, self)
+        shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+        shortcut.activated.connect(slot)
+        return shortcut
+
+    def _go_back(self) -> None:
+        """Show the previous page; do nothing on the first page of the history."""
+        if self.browser.isBackwardAvailable():
+            self.browser.backward()
+
+    def _go_forward(self) -> None:
+        """Show the next page; do nothing on the last page of the history."""
+        if self.browser.isForwardAvailable():
+            self.browser.forward()
+
+    @property
+    def guide_dir(self) -> Path:
+        """The guide folder."""
+        return self.browser.guide_dir
 
     @property
     def index_path(self) -> Path:
@@ -285,10 +420,16 @@ class HelpViewer(QWidget):
         self._notice = (kind, link)
         self._show_notice()
 
+    def _page_refused(self, kind: LinkKind, url: QUrl) -> None:
+        """Say why the page ``url`` (Contents, Back or Forward) is not shown; keep the page."""
+        self._notice = (kind, url)
+        self._show_notice()
+
     def _page_shown(self, url: QUrl) -> None:
         """Anchor the headings of the new page, go to the place in ``url``, drop the notice."""
         self._notice = None
         self.link_notice.clear()
+        self.link_notice.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._scroll_to_fragment(url)
 
     def _scroll_to_fragment(self, url: QUrl) -> None:
@@ -297,7 +438,7 @@ class HelpViewer(QWidget):
             self.browser.scrollToAnchor(url.fragment())
 
     def _show_notice(self) -> None:
-        """Show why the last link was not followed, in the current language."""
+        """Show why the last link or page was not shown, in the current language."""
         if self._notice is None:
             return
         kind, link = self._notice
@@ -311,16 +452,20 @@ class HelpViewer(QWidget):
                 "This link leads to {address}, a page outside the user guide. It is not "
                 "available offline."
             )
+        elif kind is LinkKind.UNREADABLE:
+            text = self.tr("This page of the user guide cannot be read: {address}")
         else:
             text = self.tr("This page of the user guide is missing: {address}")
         self.link_notice.setText(text.format(address=link.toString()))
+        self.link_notice.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def retranslate_ui(self) -> None:
         """Set every visible text in the current language."""
         self.setWindowTitle(self.tr("User guide"))
-        self.back_button.setText(self.tr("Back"))
-        self.forward_button.setText(self.tr("Forward"))
-        self.home_button.setText(self.tr("Contents"))
+        # The mnemonics must not repeat a letter within this window in any language.
+        self.back_button.setText(self.tr("&Back"))
+        self.forward_button.setText(self.tr("&Forward"))
+        self.home_button.setText(self.tr("&Contents"))
         self._show_notice()
 
     def changeEvent(self, event: QEvent) -> None:

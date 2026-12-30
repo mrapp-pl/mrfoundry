@@ -20,6 +20,7 @@ from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape, TopoDS_Solid
 
 from mrfoundry.cad.solids import (
     Vector3,
+    _occt_errors,
     fuse_with_casting,
     is_valid,
     make_cylindrical_riser,
@@ -49,7 +50,7 @@ class CylinderRiserGeometry:
         neck_d_m: neck diameter.
         neck_h_m: neck height; ``0`` means no neck.
         position_m: center of the neck base, the point where the riser meets the casting.
-        axis: direction from the casting into the riser; any non-zero length.
+        axis: direction from the casting into the riser; any non-zero finite length.
     """
 
     d_m: float
@@ -70,37 +71,44 @@ def _has_solid(shape: TopoDS_Shape) -> bool:
     return bool(TopExp_Explorer(shape, TopAbs_SOLID).More())
 
 
-def _index_labels(count: int) -> list[str]:
-    """Name risers by their index in the sequence: ``riser 0``, ``riser 1``, ..."""
-    return [f"riser {index}" for index in range(count)]
+def _index_names(count: int) -> list[str]:
+    """Name risers by their index in the sequence: ``0``, ``1``, ..."""
+    return [str(index) for index in range(count)]
 
 
 def _build_and_check_overlaps(
-    risers: Sequence[CylinderRiserGeometry], labels: Sequence[str]
+    risers: Sequence[CylinderRiserGeometry], names: Sequence[str]
 ) -> list[TopoDS_Solid]:
     """Build every riser; raise ``ValueError`` naming both risers when two overlap.
 
-    ``labels[i]`` names ``risers[i]`` in the error messages.
+    ``names[i]`` names ``risers[i]`` in the error messages, after the word "riser".
 
     Two risers overlap when the boolean intersection of the whole riser solids contains a
     solid, also when that part lies inside the casting. Risers that only touch (share a
-    face, an edge or a point) do not overlap.
+    face, an edge or a point) do not overlap. A ``ValueError`` or ``RuntimeError`` from
+    building a riser is raised again, chained, with the riser name in front. An OCCT
+    failure in the intersection raises a ``RuntimeError`` naming both risers.
     """
     solids: list[TopoDS_Solid] = []
-    for label, riser in zip(labels, risers, strict=True):
+    for name, riser in zip(names, risers, strict=True):
         try:
             solids.append(riser.solid())
         except ValueError as error:
-            raise ValueError(f"{label}: {error}") from error
+            raise ValueError(f"riser {name}: {error}") from error
+        except RuntimeError as error:
+            raise RuntimeError(f"riser {name}: {error}") from error
     for first in range(len(solids)):
         for second in range(first + 1, len(solids)):
-            common = BRepAlgoAPI_Common(solids[first], solids[second])
-            if not common.IsDone():
-                raise RuntimeError(
-                    f"OCCT boolean intersection failed for {labels[first]} and {labels[second]}"
-                )
-            if _has_solid(common.Shape()):
-                raise ValueError(f"{labels[first]} and {labels[second]} overlap")
+            pair = f"risers {names[first]} and {names[second]}"
+            with _occt_errors(f"build the boolean intersection of {pair}"):
+                common = BRepAlgoAPI_Common(solids[first], solids[second])
+                done = common.IsDone()
+            if not done:
+                raise RuntimeError(f"OCCT boolean intersection failed for {pair}")
+            with _occt_errors(f"read the boolean intersection of {pair}"):
+                overlap = _has_solid(common.Shape())
+            if overlap:
+                raise ValueError(f"riser {names[first]} and riser {names[second]} overlap")
     return solids
 
 
@@ -122,9 +130,10 @@ def riser_solids(risers: Sequence[CylinderRiserGeometry]) -> TopoDS_Compound:
     Raises:
         ValueError: a riser has invalid dimensions, or two risers overlap; the message
             names the riser indices.
-        RuntimeError: an OCCT boolean operation fails.
+        RuntimeError: OCCT built a riser invalid or with the wrong volume, or an OCCT
+            boolean operation fails; the message names the riser indices.
     """
-    return _compound_of(_build_and_check_overlaps(risers, _index_labels(len(risers))))
+    return _compound_of(_build_and_check_overlaps(risers, _index_names(len(risers))))
 
 
 def casting_with_risers(
@@ -142,35 +151,42 @@ def casting_with_risers(
         ValueError: ``casting`` is not one valid solid, ``risers`` is empty, a riser has
             invalid dimensions, two risers overlap, a riser does not touch the casting,
             or a union is not one valid solid; the message names the riser index.
-        RuntimeError: an OCCT boolean operation fails.
+        RuntimeError: OCCT built a riser invalid or with the wrong volume, or an OCCT
+            boolean operation fails; the message names the riser indices.
     """
-    return _fuse_risers(casting, risers, _index_labels(len(risers)))
+    return _fuse_risers(casting, risers, _index_names(len(risers)))
 
 
 def _fuse_risers(
-    casting: TopoDS_Shape, risers: Sequence[CylinderRiserGeometry], labels: Sequence[str]
+    casting: TopoDS_Shape, risers: Sequence[CylinderRiserGeometry], names: Sequence[str]
 ) -> TopoDS_Solid:
-    """The body of :func:`casting_with_risers`; ``labels[i]`` names ``risers[i]``."""
+    """The body of :func:`casting_with_risers`; ``names[i]`` names ``risers[i]``."""
     if not is_valid(casting) or shape_signature(casting).solids != 1:
         raise ValueError("the casting must be one valid solid")
     if not risers:
         raise ValueError("risers must contain at least one riser")
-    solids = _build_and_check_overlaps(risers, labels)
-    for label, riser in zip(labels, solids, strict=True):
+    solids = _build_and_check_overlaps(risers, names)
+    for name, riser in zip(names, solids, strict=True):
         try:
             fuse_with_casting(casting, riser)
         except ValueError as error:
-            raise ValueError(f"{label} does not touch the casting: {error}") from error
+            raise ValueError(f"riser {name} does not touch the casting: {error}") from error
+        except RuntimeError as error:
+            raise RuntimeError(
+                f"fusing riser {name} with the casting to check that it touches it: {error}"
+            ) from error
 
     # ``risers`` is not empty, so the loop assigns ``fused`` at least once.
     shape: TopoDS_Shape = casting
-    for label, riser in zip(labels, solids, strict=True):
+    for name, riser in zip(names, solids, strict=True):
         try:
             fused: TopoDS_Solid = fuse_with_casting(shape, riser)
         except ValueError as error:
-            raise ValueError(f"fusing {label} with the casting: {error}") from error
+            raise ValueError(f"fusing riser {name} with the casting: {error}") from error
+        except RuntimeError as error:
+            raise RuntimeError(f"fusing riser {name} with the casting: {error}") from error
         if not is_valid(fused) or shape_signature(fused).solids != 1:
-            raise ValueError(f"fusing {label} with the casting gave an invalid solid")
+            raise ValueError(f"fusing riser {name} with the casting gave an invalid solid")
         shape = fused
     return fused
 
@@ -197,7 +213,7 @@ def geometry_from_spec(spec: RiserSpec) -> CylinderRiserGeometry:
     )
 
 
-def _geometries_and_labels(
+def _geometries_and_names(
     specs: Sequence[RiserSpec],
 ) -> tuple[list[CylinderRiserGeometry], list[str]]:
     """Map the specs and name each riser by its ``id``; reject duplicate ids."""
@@ -206,7 +222,7 @@ def _geometries_and_labels(
         if spec.id in seen:
             raise ValueError(f"duplicate riser id {spec.id!r}")
         seen.add(spec.id)
-    return [geometry_from_spec(spec) for spec in specs], [f"riser {spec.id!r}" for spec in specs]
+    return [geometry_from_spec(spec) for spec in specs], [repr(spec.id) for spec in specs]
 
 
 def build_risers(casting: TopoDS_Shape, specs: Sequence[RiserSpec]) -> TopoDS_Solid:
@@ -222,10 +238,11 @@ def build_risers(casting: TopoDS_Shape, specs: Sequence[RiserSpec]) -> TopoDS_So
             ``specs`` is empty, a riser has invalid dimensions, two risers overlap, a
             riser does not touch the casting, or a union is not one valid solid; the
             message names the riser by its ``id``.
-        RuntimeError: an OCCT boolean operation fails.
+        RuntimeError: OCCT built a riser invalid or with the wrong volume, or an OCCT
+            boolean operation fails; the message names the riser by its ``id``.
     """
-    geometries, labels = _geometries_and_labels(specs)
-    return _fuse_risers(casting, geometries, labels)
+    geometries, names = _geometries_and_names(specs)
+    return _fuse_risers(casting, geometries, names)
 
 
 def riser_solids_from_specs(specs: Sequence[RiserSpec]) -> TopoDS_Compound:
@@ -240,7 +257,8 @@ def riser_solids_from_specs(specs: Sequence[RiserSpec]) -> TopoDS_Compound:
     Raises:
         ValueError: two specs have the same ``id``, a riser has invalid dimensions, or two
             risers overlap; the message names the riser by its ``id``.
-        RuntimeError: an OCCT boolean operation fails.
+        RuntimeError: OCCT built a riser invalid or with the wrong volume, or an OCCT
+            boolean operation fails; the message names the riser by its ``id``.
     """
-    geometries, labels = _geometries_and_labels(specs)
-    return _compound_of(_build_and_check_overlaps(geometries, labels))
+    geometries, names = _geometries_and_names(specs)
+    return _compound_of(_build_and_check_overlaps(geometries, names))

@@ -5,27 +5,37 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import json
+import math
+from typing import Any
 
 import numpy as np
 import pytest
+import trimesh
+from scipy.spatial.transform import Rotation
 
-from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis import feeding as feeding_module
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.feeding import (
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_METHOD,
     FEEDING_METHOD_VERSION,
     FEEDING_RISER_POSITION,
     FEEDING_UNFED_ZONE_QUANTITY,
-    FeedingAnalysis,
     FeedingRoute,
     NeckCheck,
     feeding_routes,
 )
-from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots
+from mrfoundry.analysis.hot_spots import (
+    HotSpotAnalysis,
+    ZoneConnection,
+    _neck_uncertainties_m,
+    find_hot_spots,
+)
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
-from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh import Alignment, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.alignment import AXES, PlanePlacement, ReferencePlane
 
 H = 0.0025
 """Grid spacing of the tests, in meters."""
@@ -368,6 +378,237 @@ def test_routes_are_deterministic_and_serializable() -> None:
     assert record["riser_zones"] == [1]
     assert record["riser_position"] == FEEDING_RISER_POSITION
     assert [route["status"] for route in record["routes"]] == ["fed", "fed"]
+    # The warnings are recorded with the shape of the hot spot provenance (rule 11):
+    # code, quantity, value and message.
+    expected = [
+        {
+            "code": WarningCode.OUT_OF_RANGE.value,
+            "quantity": FEEDING_HEUVERS_DEFICIT_QUANTITY,
+            "value": warning.value,
+            "message": warning.message,
+        }
+        for warning in first.warnings
+    ]
+    assert len(expected) == 2
+    assert record["warnings"] == expected
+    for route, route_record in zip(first.routes, record["routes"], strict=True):
+        (warning,) = route.warnings
+        assert route_record["warnings"] == [expected[first.warnings.index(warning)]]
+
+
+def test_unfed_zone_warnings_are_recorded_in_the_provenance() -> None:
+    feeding = feeding_routes(_analyze(TWO_BODIES), {1})
+
+    record = feeding.to_provenance()
+    (warning,) = record["warnings"]
+    assert warning == {
+        "code": WarningCode.OUT_OF_RANGE.value,
+        "quantity": FEEDING_UNFED_ZONE_QUANTITY,
+        "value": feeding.warnings[0].value,
+        "message": feeding.warnings[0].message,
+    }
+    (route,) = record["routes"]
+    assert route["status"] == "unfed"
+    assert route["warnings"] == [warning]
+    assert json.loads(json.dumps(record)) == record
+
+
+def _reference_route_records(
+    analysis: HotSpotAnalysis, riser_zones: tuple[int, ...]
+) -> list[dict[str, Any]]:
+    """The route records of the first version of :func:`feeding_routes`, which built every
+    neck check of every route on its own, without the warnings: the reference that the
+    routes must still match.
+
+    Only the per-route neck construction, which #714 changed, is written out here. The
+    riser labels, the feeding forest, the neck voxels and the inversion come from the
+    module's own helpers, which #714 left unchanged, so this reference does not guard a
+    later change to those helpers."""
+    risers = feeding_module._riser_zone_labels(riser_zones, len(analysis.hot_spots))
+    radius = {spot.zone: spot.inscribed_radius_m for spot in analysis.hot_spots}
+    parent, tree = feeding_module._feeding_forest(analysis, risers)
+    grid = analysis.field.grid
+    origin = np.asarray(grid.origin_m, dtype=np.float64)
+    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
+
+    def center(index: tuple[int, int, int]) -> np.ndarray:
+        return np.asarray(origin + (np.asarray(index, dtype=np.float64) + 0.5) * spacing)
+
+    def triple(flat: int) -> tuple[int, int, int]:
+        i, j, k = np.unravel_index(flat, grid.shape)
+        return (int(i), int(j), int(k))
+
+    connections = {(c.zone_a, c.zone_b): c for c in analysis.connections}
+    records: list[dict[str, Any]] = []
+    for zone in range(1, len(analysis.hot_spots) + 1):
+        if zone in risers:
+            continue
+        if zone not in parent:
+            records.append(
+                {
+                    "zone": zone,
+                    "status": "unfed",
+                    "riser_zone": None,
+                    "zones": [zone],
+                    "bottleneck_radius_m": None,
+                    "bottleneck_radius_uncertainty_m": None,
+                    "bottleneck_radius_uncertainty_above_m": None,
+                    "max_deficit_m": 0.0,
+                    "max_deficit_error_m": None,
+                    "inversion": None,
+                    "inversion_m": 0.0,
+                    "undecided_inversion": None,
+                    "undecided_inversion_m": 0.0,
+                    "gaps": [],
+                    "kept_apart": None,
+                    "necks": [],
+                }
+            )
+            continue
+        path = [zone]
+        while path[-1] not in risers:
+            path.append(parent[path[-1]])
+        necks: list[dict[str, Any]] = []
+        peak = path[0]
+        for far, near in itertools.pairwise(path):
+            if radius[far] > radius[peak] or (radius[far] == radius[peak] and far < peak):
+                peak = far
+            edge = (min(far, near), max(far, near))
+            (first, second) = feeding_module._neck_voxels(analysis, {edge: tree[edge]})[edge]
+            far_flat, near_flat = (first, second) if far < near else (second, first)
+            far_index, near_index = triple(far_flat), triple(near_flat)
+            midpoint = (center(far_index) + center(near_index)) / 2
+            necks.append(
+                {
+                    "near_zone": near,
+                    "far_zone": far,
+                    "neck_radius_m": tree[edge],
+                    "near_index": list(near_index),
+                    "far_index": list(far_index),
+                    "position_m": [float(v) for v in midpoint],
+                    "far_peak_zone": peak,
+                    "far_peak_radius_m": radius[peak],
+                    "deficit_m": max(0.0, radius[peak] - tree[edge]),
+                    "deficit_error_m": feeding_module._deficit_error_m(analysis, connections[edge]),
+                    "neck_radius_uncertainty_m": connections[edge].neck_radius_uncertainty_m,
+                    "neck_radius_uncertainty_above_m": connections[
+                        edge
+                    ].neck_radius_uncertainty_above_m,
+                    "connection_shown": connections[edge].connection_shown,
+                }
+            )
+        excess, excess_m = feeding_module._largest_excess(tuple(path), radius)
+        real = excess_m > feeding_module._inversion_tolerance_m(analysis)
+        narrowest = min(necks, key=lambda n: n["neck_radius_m"])
+        records.append(
+            {
+                "zone": zone,
+                "status": "fed",
+                "riser_zone": path[-1],
+                "zones": path,
+                "bottleneck_radius_m": narrowest["neck_radius_m"],
+                "bottleneck_radius_uncertainty_m": narrowest["neck_radius_uncertainty_m"],
+                "bottleneck_radius_uncertainty_above_m": narrowest[
+                    "neck_radius_uncertainty_above_m"
+                ],
+                "max_deficit_m": max(n["deficit_m"] for n in necks),
+                "max_deficit_error_m": _route_error(necks),
+                "inversion": list(excess) if excess and real else None,
+                "inversion_m": excess_m if real else 0.0,
+                "undecided_inversion": list(excess) if excess and not real else None,
+                "undecided_inversion_m": 0.0 if real else excess_m,
+                "gaps": [],
+                "kept_apart": None,
+                "necks": necks,
+            }
+        )
+    return records
+
+
+def _route_error(necks: list[dict[str, Any]]) -> float | None:
+    if necks[0]["deficit_error_m"] is None:
+        return None
+    worst: float = max(n["deficit_m"] for n in necks)
+    return float(max(n["deficit_m"] + n["deficit_error_m"] for n in necks) - worst)
+
+
+def _without_warnings(record: dict[str, Any]) -> dict[str, Any]:
+    routes = [{k: v for k, v in route.items() if k != "warnings"} for route in record["routes"]]
+    return {k: v for k, v in record.items() if k != "warnings"} | {"routes": routes}
+
+
+@pytest.mark.parametrize("mesh", [DUMBBELL, TWO_BODIES, CHAIN, TWO_WAYS, RING])
+def test_the_routes_match_the_reference_for_every_set_of_risers(mesh: SurfaceMesh) -> None:
+    """Sharing the neck checks between routes (#714) leaves every route record as it was:
+    only the warnings were added to the provenance."""
+    analysis = _analyze(mesh)
+    labels = range(1, len(analysis.hot_spots) + 1)
+    for size in range(len(labels) + 1):
+        for risers in itertools.combinations(labels, size):
+            record = _without_warnings(feeding_routes(analysis, risers).to_provenance())
+            assert record["routes"] == _reference_route_records(analysis, risers)
+            assert set(record) == {
+                "method",
+                "version",
+                "hot_spot_method",
+                "hot_spot_method_version",
+                "min_prominence_m",
+                "inversion_tolerance_m",
+                "riser_zones",
+                "riser_position",
+                "routes",
+                "riser_gaps",
+            }
+
+
+CUBE_VOXELS = 5
+"""Edge of the cubes of :func:`_cube_chain`, in voxels."""
+
+
+def _cube_chain(cubes: int) -> HotSpotAnalysis:
+    """A row of ``cubes`` equal cubes joined by bars of one voxel section: one zone per
+    cube, numbered from the cube at ``x = 0``."""
+    bar = 2
+    mask = np.zeros(
+        (cubes * (CUBE_VOXELS + bar) - bar + 2, CUBE_VOXELS + 2, CUBE_VOXELS + 2), dtype=bool
+    )
+    middle = 1 + CUBE_VOXELS // 2
+    for cube in range(cubes):
+        start = 1 + cube * (CUBE_VOXELS + bar)
+        mask[start : start + CUBE_VOXELS, 1:-1, 1:-1] = True
+        mask[start + CUBE_VOXELS : start + CUBE_VOXELS + bar, middle, middle] = cube < cubes - 1
+    grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=(H, H, H))
+    analysis = find_hot_spots(distance_field_m(grid))
+    assert len(analysis.hot_spots) == cubes
+    assert analysis.zones[middle, middle, middle] == 1
+    return analysis
+
+
+def test_routes_along_a_long_chain_share_their_neck_checks() -> None:
+    """#714: every route of a chain of zones passes the necks of all the shorter ones. The
+    routes share one neck check per neck and far peak, and the voxels and the position of
+    every neck are found once, so the work per neck does not grow with the routes through
+    it."""
+    cubes = 300
+    analysis = _cube_chain(cubes)
+    assert len({spot.inscribed_radius_m for spot in analysis.hot_spots}) == 1
+
+    # The riser on zone 1: the far peak of every neck is its far zone (ties go to the
+    # smaller label), so every neck has a single check shared by all the routes through it.
+    feeding = feeding_routes(analysis, {1})
+    necks = [neck for route in feeding.routes for neck in route.necks]
+    assert len(necks) == cubes * (cubes - 1) // 2
+    assert len({id(neck) for neck in necks}) == cubes - 1
+    for shorter, route in itertools.pairwise(feeding.routes):
+        assert all(a is b for a, b in zip(route.necks[1:], shorter.necks, strict=True))
+
+    # The riser on the last zone: the far peak is the fed zone of each route, so the checks
+    # differ, but they share the voxels and the position of their neck.
+    feeding = feeding_routes(analysis, {cubes})
+    necks = [neck for route in feeding.routes for neck in route.necks]
+    assert len({(n.far_zone, n.near_zone, n.far_peak_zone) for n in necks}) == len(necks)
+    for attribute in ("near_index", "far_index", "position_m"):
+        assert len({id(getattr(neck, attribute)) for neck in necks}) == cubes - 1
 
 
 @pytest.mark.parametrize(
@@ -416,34 +657,96 @@ def test_a_neck_as_thick_as_the_hot_spot_behind_it_gives_no_warning() -> None:
     assert not feeding.has_warnings
 
 
-def test_the_inversion_tolerance_is_the_hot_spot_threshold() -> None:
-    analysis = _analyze(DUMBBELL, min_prominence_m=2 * H)
+HALF_DIAGONAL = math.hypot(H, H, H) / 2
+
+
+@pytest.mark.parametrize("threshold_m", [0.5 * H, 2 * H, 6 * H])
+def test_the_inversion_tolerance_is_the_error_of_a_radius_not_the_threshold(
+    threshold_m: float,
+) -> None:
+    """Issue #2524: a larger threshold hid an inversion that the grid can tell."""
+    field = distance_field_m(generate_voxel_grid(DUMBBELL, H))
+    analysis = find_hot_spots(field, min_prominence_m=threshold_m)
     big = _zone_at(analysis, 0.0, 0.1)
     small = _zone_at(analysis, 0.2, 0.26)
     small_m = _radius(analysis, small)
+    assert feeding_routes(analysis, {small}).inversion_tolerance_m == HALF_DIAGONAL
 
-    feeding = feeding_routes(analysis, {small})
-    assert isinstance(feeding, FeedingAnalysis)
-    assert feeding.inversion_tolerance_m == 2 * H
-    assert feeding.to_provenance()["inversion_tolerance_m"] == 2 * H
-    (route,) = feeding.routes
+    # Thicker by just more than the tolerance: an inversion.
+    beyond = feeding_routes(_with_radius(analysis, big, small_m + 1.01 * HALF_DIAGONAL), {small})
+    (route,) = beyond.routes
     assert route.inversion == (big, small)
+    assert route.inversion_m == pytest.approx(1.01 * HALF_DIAGONAL)
+    assert route.undecided_inversion is None
+    assert route.undecided_inversion_m == 0.0
+    assert "is thicker than zone" in route.warnings[0].message
 
-    # The big cube thicker than the riser zone by exactly the tolerance: no inversion.
-    within = feeding_routes(_with_radius(analysis, big, small_m + 2 * H), {small})
+    # By just less: undecided, recorded and named.
+    within = feeding_routes(_with_radius(analysis, big, small_m + 0.99 * HALF_DIAGONAL), {small})
     (route,) = within.routes
     assert route.monotone
     assert route.inversion_m == 0.0
-    # The zone is still an isolated hot spot.
+    assert route.undecided_inversion == (big, small)
+    assert route.undecided_inversion_m == pytest.approx(0.99 * HALF_DIAGONAL)
+    record = route.to_provenance()
+    assert record["undecided_inversion"] == [big, small]
+    assert record["undecided_inversion_m"] == route.undecided_inversion_m
     _single_warning(route, FEEDING_HEUVERS_DEFICIT_QUANTITY)
+    message = route.warnings[0].message
+    assert "is thicker than zone" not in message
+    assert f"measures {0.99 * HALF_DIAGONAL * 1e3:.2f} mm thicker than zone {small}" in message
+    assert f"(limit {HALF_DIAGONAL * 1e3:.2f} mm)" in message
+
+
+@pytest.mark.parametrize("excess_m", [-H, 0.0, 1e-9])
+def test_no_undecided_inversion_is_named_without_a_readable_difference(excess_m: float) -> None:
+    analysis = _analyze(DUMBBELL)
+    big = _zone_at(analysis, 0.0, 0.1)
+    small = _zone_at(analysis, 0.2, 0.26)
+    equal = _with_radius(analysis, big, _radius(analysis, small) + excess_m)
+    (route,) = feeding_routes(equal, {small}).routes
+    assert route.monotone
+    assert (route.undecided_inversion is None) == (excess_m <= 0.0)
     assert "thicker" not in route.warnings[0].message
 
-    # Thicker by more than the tolerance: an inversion, named in the warning.
-    beyond = feeding_routes(_with_radius(analysis, big, small_m + 3 * H), {small})
-    (route,) = beyond.routes
-    assert route.inversion == (big, small)
-    assert route.inversion_m == pytest.approx(3 * H)
-    assert "thicker" in route.warnings[0].message
+
+@pytest.mark.parametrize("threshold_m", [H, 6 * H])
+def test_on_a_bare_grid_the_inversion_tolerance_is_at_most_a_voxel_diagonal(
+    threshold_m: float,
+) -> None:
+    """A larger threshold must not call a difference of several voxels too small to tell."""
+    analysis = _analyze(DUMBBELL, min_prominence_m=threshold_m)
+    big = _zone_at(analysis, 0.0, 0.1)
+    small = _zone_at(analysis, 0.2, 0.26)
+    small_m = _radius(analysis, small)
+    assert analysis.field.reference is not DistanceReference.SURFACE
+    limit_m = min(threshold_m, math.hypot(H, H, H))
+
+    within = feeding_routes(_with_radius(analysis, big, small_m + 0.9 * limit_m), {small})
+    assert within.inversion_tolerance_m == pytest.approx(limit_m)
+    assert within.routes[0].inversion is None
+    assert within.routes[0].undecided_inversion == (big, small)
+    beyond = feeding_routes(_with_radius(analysis, big, small_m + 1.1 * limit_m), {small})
+    assert beyond.routes[0].inversion == (big, small)
+    assert beyond.routes[0].undecided_inversion is None
+
+
+def test_a_pin_thinner_than_the_journal_behind_it_is_an_inversion_on_a_coarse_grid() -> None:
+    """Issue #2524: a journal fed through a pin 5 mm thinner in radius. At 3 mm spacing the
+    difference is below the voxel diagonal (5.2 mm), and it was not reported."""
+    crank = _boxes(
+        ((0.0, 0.0, 0.0), (0.06, 0.05, 0.05)),
+        ((0.06, 0.02, 0.02), (0.1, 0.03, 0.03)),
+        ((0.1, 0.005, 0.005), (0.15, 0.045, 0.045)),
+    )
+    spacing_m = 0.003
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(crank, spacing_m)))
+    journal = _zone_at(analysis, 0.0, 0.06)
+    pin = _zone_at(analysis, 0.1, 0.15)
+    (route,) = feeding_routes(analysis, {pin}).routes
+    assert route.inversion == (journal, pin)
+    assert route.inversion_m < analysis.min_prominence_m
+    assert abs(route.inversion_m - 0.005) <= math.hypot(*(3 * [spacing_m])) / 2
 
 
 def test_a_riser_zone_is_fed_at_its_hot_spot() -> None:
@@ -492,3 +795,107 @@ def test_a_neck_radius_that_is_not_on_the_zone_boundary_is_refused() -> None:
     broken = dataclasses.replace(analysis, connections=(wrong,))
     with pytest.raises(ValueError, match="is not the smaller distance of any voxel pair"):
         feeding_routes(broken, {big})
+
+
+def _two_spheres(neck_m: float, sphere_m: float, axis: tuple[float, float, float]) -> SurfaceMesh:
+    """Two spheres that meet in a circle of radius ``neck_m`` around the origin."""
+    half = math.sqrt(sphere_m**2 - neck_m**2)
+    angles = np.linspace(math.asin(neck_m / sphere_m), math.pi, 60)
+    profile = [(sphere_m * math.sin(a), half - sphere_m * math.cos(a)) for a in angles]
+    profile[-1] = (0.0, half + sphere_m)
+    below = [(r, -z) for r, z in reversed(profile)]
+    # In millimeters: trimesh merges vertices closer than 1e-8.
+    line = np.array(below + profile[1:]) * 1e3
+    solid = trimesh.creation.revolve(line, sections=128)
+    solid.merge_vertices()
+    solid.update_faces(solid.nondegenerate_faces())
+    solid.remove_unreferenced_vertices()
+    if solid.volume < 0:
+        solid.invert()
+    rotation, _ = Rotation.align_vectors([axis], [[0.0, 0.0, 1.0]])
+    vertices = rotation.apply(np.asarray(solid.vertices) / 1e3)
+    return SurfaceMesh.from_arrays(vertices, np.asarray(solid.faces), merge_vertices=False)
+
+
+@pytest.mark.parametrize("axis", [(0.0, 0.0, 1.0), (0.0, 1.0, 1.0), (1.0, 1.0, 1.0)])
+@pytest.mark.parametrize("placement", list(PlanePlacement))
+def test_the_true_deficit_is_within_the_grid_error(
+    axis: tuple[float, float, float], placement: PlanePlacement
+) -> None:
+    # The neck has no length, and with voxel faces at the origin two voxel centers straddle it
+    # along (1, 1, 1): the reported neck is 9 % too large, so the reported deficit is too small.
+    neck_m, sphere_m, h = 0.002, 0.006, 0.001
+    planes = tuple(ReferencePlane(a, a, 0.0, placement) for a in AXES)
+    grid = generate_voxel_grid(
+        _two_spheres(neck_m, sphere_m, axis), h, alignment=Alignment(planes=planes)
+    )
+    analysis = find_hot_spots(distance_field_m(grid))
+    assert analysis.field.reference is DistanceReference.SURFACE
+    (route,) = feeding_routes(analysis, [1]).routes
+    (neck,) = route.necks
+    if placement is PlanePlacement.VOXEL_FACES and axis == (1.0, 1.0, 1.0):
+        assert neck.neck_radius_m > 1.08 * neck_m
+
+    assert neck.deficit_error_m is not None
+    assert route.max_deficit_error_m == pytest.approx(neck.deficit_error_m)
+    true_deficit_m = sphere_m - neck_m
+    assert neck.deficit_m <= true_deficit_m * (1 + 1e-6)
+    assert true_deficit_m <= neck.deficit_m + neck.deficit_error_m
+    half_diagonal_m = math.sqrt(3) / 2 * h
+    # The part of the neck alone, without that of the hot spot.
+    assert neck.neck_radius_m - neck_m <= neck.deficit_error_m - half_diagonal_m
+    assert half_diagonal_m < neck.deficit_error_m < 2 * half_diagonal_m
+    (warning,) = route.warnings
+    assert warning.value == neck.deficit_m
+    error_text = warning.message.split("by at most ")[1].removesuffix(" mm)")
+    assert 0.0 <= float(error_text) - neck.deficit_error_m * 1e3 < 0.01 + 1e-9
+
+
+def test_a_bare_grid_names_no_grid_error() -> None:
+    generated = generate_voxel_grid(DUMBBELL, H)
+    analysis = find_hot_spots(distance_field_m(generated.grid))
+    (route,) = feeding_routes(analysis, [1]).routes
+    assert route.max_deficit_error_m is None
+    assert route.necks[0].deficit_error_m is None
+    assert "at most" not in route.warnings[0].message
+
+
+def test_the_grid_error_on_voxels_of_unequal_edges() -> None:
+    # Edges of 2, 3 and 6 mm: a diagonal of 7 mm. Neck radius 12.5 mm: sqrt(12.5^2 - 3.5^2) = 12.
+    grid = VoxelGrid(
+        mask=np.ones((3, 3, 3), dtype=bool),
+        origin_m=(0.0, 0.0, 0.0),
+        spacing_m=(0.002, 0.003, 0.006),
+    )
+    field = DistanceField(
+        grid=grid, values_m=np.full((3, 3, 3), 0.0125), reference=DistanceReference.SURFACE
+    )
+    analysis = find_hot_spots(field)
+    neck = ZoneConnection(1, 2, 0.0125, *_neck_uncertainties_m(field, 0.0125, 0.0125))
+    assert feeding_module._deficit_error_m(analysis, neck) == pytest.approx(0.0035 + 0.0005)
+
+
+def test_the_grid_error_of_a_neck_thinner_than_half_a_diagonal() -> None:
+    generated = generate_voxel_grid(DUMBBELL, H)
+    analysis = find_hot_spots(distance_field_m(generated))
+    half_diagonal_m = math.hypot(*generated.grid.spacing_m) / 2
+    radius_m = half_diagonal_m / 2
+    neck = ZoneConnection(
+        1, 2, radius_m, *_neck_uncertainties_m(analysis.field, radius_m, radius_m)
+    )
+    error_m = feeding_module._deficit_error_m(analysis, neck)
+    assert error_m == pytest.approx(1.5 * half_diagonal_m)
+
+
+def test_the_error_of_a_route_covers_all_its_necks() -> None:
+    analysis = find_hot_spots(distance_field_m(generate_voxel_grid(CHAIN, H)))
+    route = feeding_routes(analysis, [_zone_at(analysis, 0.0, 0.1)]).routes[-1]
+    assert len(route.necks) == 2
+    errors = [neck.deficit_error_m for neck in route.necks]
+    assert route.max_deficit_error_m is not None
+    for neck, error_m in zip(route.necks, errors, strict=True):
+        assert error_m is not None
+        covered_m = route.max_deficit_m + route.max_deficit_error_m
+        assert neck.deficit_m + error_m <= covered_m * (1 + 1e-12)
+    # The true deficits, 10 mm and 15 mm.
+    assert route.max_deficit_m + route.max_deficit_error_m >= 0.015

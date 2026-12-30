@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mrfoundry.analysis.modulus import MODULUS_METHOD, MODULUS_METHOD_VERSION
-from mrfoundry.app import cli
+from mrfoundry.app import cli_analysis
 from mrfoundry.app.modulus_text import current_modulus_version, outdated_modulus_version
 from mrfoundry.app.report_export import render_loaded_report_html
 from mrfoundry.project import (
@@ -85,7 +85,7 @@ def test_helper_reports_an_older_version_only() -> None:
 
 def _printed(record: AnalysisRecord) -> str:
     out = io.StringIO()
-    cli._print_analysis(record, out, "  ")
+    cli_analysis._print_analysis(record, out, "  ")
     return out.getvalue()
 
 

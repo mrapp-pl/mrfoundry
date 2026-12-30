@@ -6,12 +6,13 @@ it checks a user/foundry directory on the user's own computer, layered on top of
 
 The check fails (exit code 1) when:
 
-- the directory or the BibTeX file is missing,
+- the directory or the BibTeX file is missing, or the directory or one below it cannot be listed,
 - an entry of the BibTeX file is never closed (it hides every entry after it),
-- a file is not valid TOML or fails the schema in :mod:`mrfoundry.core.materials` (unknown
-  property, non-SI or wrong unit, missing qualifier, value outside its validity range, table
-  temperatures not strictly increasing, both thermal models, missing provenance metadata,
-  confidence above the ceiling of its origin, ...),
+- a file is not valid UTF-8, starts with a UTF-8 byte order mark, is not valid TOML or fails
+  the schema in :mod:`mrfoundry.core.materials` (unknown property, non-SI or wrong unit,
+  missing qualifier, value outside its validity range, table temperatures not strictly
+  increasing, both thermal models, missing provenance metadata, confidence above the ceiling
+  of its origin, ...),
 - a file is not named ``<id>.toml``, or a material id is defined twice,
 - a file or subdirectory looks like material data but would not be loaded (``STEEL.TOML``,
   ``sub/steel.toml``): the loader reads only ``*.toml`` directly in the directory,
@@ -19,18 +20,26 @@ The check fails (exit code 1) when:
   without its enthalpy table, ...), or an interface names an alloy or mold that is not loaded,
 - a ``bibtex_key`` is not in ``docs/theory/refs.bib``,
 - an entry still has ``source = "TODO(source)"``, unless ``--allow-todo`` is given,
-- in the public layer: an entry has no source, is a foundry or laboratory measurement or comes
-  from a vendor document, or declares a data license. Measurements and vendor documents belong
-  to a foundry and stay in its user layer or foundry profile (rule 7).
-  Values derived from licensed databases (for example ODbL) stay out of the public repo until
-  the license question is settled (ADR 0002, ADR 0010).
+- in the public layer: an entry has no source, is a foundry or laboratory measurement, comes
+  from a vendor document or a CALPHAD calculation, or declares a data license. Measurements and
+  vendor documents belong to a foundry and stay in its user layer or foundry profile (rule 7).
+  CALPHAD values and values derived from licensed databases (for example ODbL) stay out of the
+  public repo until the license question is settled (ADR 0002, ADR 0010, issue #720).
+
+A composition whose mass fractions sum above 1 is reported as a warning with the sum, never as
+an error (issue #720); for a user layer, also after merging with the public layer.
+
+An alloy with ``thermal_model = "cp_latent"`` that has neither ``melting_temperature_k`` nor a
+``solid_fraction`` table is reported as a warning: it does not say where its latent heat is
+released, so it cannot be simulated yet (ADR 0014). It still loads, since a file may hold part
+of the data. A user layer is checked after merging with the public layer.
 
 Exit code 0 means every material passed. Exit code 2 means wrong command-line arguments.
 """
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
@@ -44,14 +53,19 @@ from mrfoundry.core.bibtex import (
 from mrfoundry.core.constants import TODO_SOURCE
 from mrfoundry.core.materials import (
     UNLOADED_PATH_MESSAGE,
+    Layer,
     MaterialLoadError,
     Origin,
+    ResolvedMaterial,
+    ThermalModel,
+    composition_sum_warning,
     load_material_file,
     load_materials,
     material_file_name,
     material_files,
     unloaded_layer_paths,
 )
+from mrfoundry.core.path_checks import PathReadError, directory_problem
 
 __all__ = [
     "PUBLIC_LAYER_LICENSES",
@@ -66,13 +80,12 @@ MATERIALS_DIR_RELATIVE = Path("data") / "materials"
 BIBTEX_FILE_RELATIVE = Path("docs") / "theory" / "refs.bib"
 
 PUBLIC_LAYER_LICENSES: frozenset[str] = frozenset()
-"""Data licenses accepted in the public layer: none until the lawyer decides (ADR 0002)."""
+"""Data licenses accepted in the public layer: none (ADR 0010, issue #720)."""
 
-PUBLIC_LAYER_ORIGINS: frozenset[Origin] = frozenset(
-    {Origin.CALPHAD, Origin.LITERATURE, Origin.DEFAULT}
-)
+PUBLIC_LAYER_ORIGINS: frozenset[Origin] = frozenset({Origin.LITERATURE, Origin.DEFAULT})
 """Origins accepted in the public layer: measurements and vendor documents belong to a foundry's
-user layer."""
+user layer, and CALPHAD values stay in user layers until the license question is settled
+(issue #720)."""
 
 _MEASUREMENT_ORIGINS: frozenset[Origin] = frozenset(
     {Origin.FOUNDRY_MEASUREMENT, Origin.LAB_MEASUREMENT}
@@ -117,8 +130,9 @@ def check_materials(
         extra_bibtex_keys: further keys a source may cite, e.g. those of a foundry profile's
             own ``refs.bib`` (ADR 0017).
     """
-    if not materials_dir.is_dir():
-        return _missing_directory_report(materials_dir)
+    problem = directory_problem(materials_dir, "materials")
+    if problem is not None:
+        return CheckReport(errors=[f"{materials_dir}: {problem}"])
     errors: list[str] = []
     bibtex_keys: frozenset[str] | None = None
     try:
@@ -166,13 +180,19 @@ def check_materials_with_keys(
         public_dir: as in :func:`check_materials`.
         extra_bibtex_keys: as in :func:`check_materials`.
     """
-    if not materials_dir.is_dir():
-        return _missing_directory_report(materials_dir)
+    problem = directory_problem(materials_dir, "materials")
+    if problem is not None:
+        return CheckReport(errors=[f"{materials_dir}: {problem}"])
     report = CheckReport()
-    for path in unloaded_layer_paths(materials_dir):
+
+    def add_unread(error: PathReadError) -> None:
+        if str(error) not in report.errors:  # the directory is listed twice below
+            report.errors.append(str(error))
+
+    for path in unloaded_layer_paths(materials_dir, on_error=add_unread):
         report.errors.append(f"{path}: {UNLOADED_PATH_MESSAGE}")
     origins: dict[str, Path] = {}
-    for path in material_files(materials_dir):
+    for path in material_files(materials_dir, on_error=add_unread):
         report.file_count += 1
         try:
             material = load_material_file(path)
@@ -191,6 +211,9 @@ def check_materials_with_keys(
             )
         else:
             origins[material.id] = path
+        composition_sum = composition_sum_warning(material)
+        if composition_sum is not None:
+            report.warnings.append(f"{path}: {composition_sum.message}")
         for entry in material.entries:
             report.entry_count += 1
             where = f"{path}: {material.id}: {' '.join(entry.key)}"
@@ -200,10 +223,9 @@ def check_materials_with_keys(
             elif entry.source is None and public_layer:
                 report.errors.append(f"{where}: the public layer needs a source on every entry")
             if public_layer and entry.origin not in PUBLIC_LAYER_ORIGINS:
-                what = "a measurement" if entry.origin in _MEASUREMENT_ORIGINS else "foundry data"
                 report.errors.append(
-                    f"{where}: origin {entry.origin.value!r} is {what}; it belongs in a "
-                    "user layer, not the public layer"
+                    f"{where}: origin {entry.origin.value!r} is {_origin_kind(entry.origin)}; "
+                    "it belongs in a user layer, not the public layer"
                 )
             if bibtex_keys is not None:
                 for key in entry.source_keys:
@@ -223,8 +245,13 @@ def check_materials_with_keys(
     return report
 
 
-def _missing_directory_report(materials_dir: Path) -> CheckReport:
-    return CheckReport(errors=[f"{materials_dir}: materials directory does not exist"])
+def _origin_kind(origin: Origin) -> str:
+    """What an origin that the public layer rejects is, for the error message."""
+    if origin in _MEASUREMENT_ORIGINS:
+        return "a measurement"
+    if origin is Origin.CALPHAD:
+        return "a CALPHAD calculation, kept out until the license question is settled"
+    return "foundry data"
 
 
 def _check_layering(
@@ -233,9 +260,11 @@ def _check_layering(
     """Merge the layers as the loader does: identity, reference temperature, interface pairs."""
     try:
         if public_layer:
-            load_materials(materials_dir)
+            _warn_latent_heat_release(report, load_materials(materials_dir), Layer.PUBLIC)
         elif public_dir is not None:
-            load_materials(public_dir, materials_dir)
+            registry = load_materials(public_dir, materials_dir)
+            _warn_merged_composition(report, registry, public_dir)
+            _warn_latent_heat_release(report, registry, Layer.USER)
         else:
             report.warnings.append(
                 f"{materials_dir}: checked without a public layer; layering and interface pairs "
@@ -243,6 +272,46 @@ def _check_layering(
             )
     except MaterialLoadError as error:
         report.errors.append(str(error))
+
+
+def _warn_merged_composition(
+    report: CheckReport, registry: Mapping[str, ResolvedMaterial], public_dir: Path
+) -> None:
+    """Warn about compositions above 1 that only the merge of both layers produces.
+
+    A composition taken from one layer alone was already checked with its file.
+    """
+    for material_id, resolved in registry.items():
+        layers = {
+            item.layer for item in resolved.entries.values() if item.entry.prop == "composition"
+        }
+        if layers != {Layer.PUBLIC, Layer.USER}:
+            continue
+        warning = composition_sum_warning(resolved.material)
+        if warning is not None:
+            report.warnings.append(
+                f"{material_id} merged with the public layer ({public_dir}): {warning.message}"
+            )
+
+
+def _warn_latent_heat_release(
+    report: CheckReport, registry: Mapping[str, ResolvedMaterial], layer: Layer
+) -> None:
+    """Warn about ``cp_latent`` alloys that do not say where their latent heat is released.
+
+    Only materials with an entry from ``layer``, the one being checked, are reported.
+    """
+    for material_id, resolved in registry.items():
+        if resolved.material.thermal_model is not ThermalModel.CP_LATENT:
+            continue
+        if all(item.layer is not layer for item in resolved.entries.values()):
+            continue
+        names = {item.entry.prop for item in resolved.entries.values()}
+        if names.isdisjoint({"melting_temperature_k", "solid_fraction"}):
+            report.warnings.append(
+                f"{material_id}: thermal_model 'cp_latent' has neither melting_temperature_k nor "
+                "a solid_fraction table, so it does not say where the latent heat is released"
+            )
 
 
 def _print_report(report: CheckReport, out: TextIO) -> None:

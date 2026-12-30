@@ -13,7 +13,9 @@ Usage (from the repository root, no dependencies, Python 3.11 or newer)::
     python tools/check_release_version.py v0.1.0 [PYPROJECT]
 
 Exit code 0 when the tag version equals the version in ``PYPROJECT`` (default
-``packages/mrf-app/pyproject.toml``), 1 otherwise, 2 for a malformed tag name.
+``packages/mrf-app/pyproject.toml``), 1 otherwise, 2 for a malformed tag name. A
+``PYPROJECT`` that cannot be read, is not valid TOML, or has no static ``[project] version``
+gives one ``error: <path>: ...`` line and exit code 1.
 """
 
 import re
@@ -36,14 +38,8 @@ def tag_version(tag: str) -> str | None:
     return match.group(1) if match else None
 
 
-def package_version(pyproject: Path) -> str:
-    """Return the ``[project] version`` of ``pyproject``."""
-    with pyproject.open("rb") as handle:
-        data = tomllib.load(handle)
-    version = data.get("project", {}).get("version")
-    if not isinstance(version, str):
-        raise ValueError(f"{pyproject}: no static [project] version")
-    return version
+class PyprojectError(ValueError):
+    """``pyproject`` cannot be read, is not valid TOML, or has no static version."""
 
 
 def _display(path: Path) -> str:
@@ -51,6 +47,32 @@ def _display(path: Path) -> str:
         return path.resolve().relative_to(REPO_ROOT).as_posix()
     except ValueError:
         return str(path)
+
+
+def package_version(pyproject: Path) -> str:
+    """Return the ``[project] version`` of ``pyproject``.
+
+    Raises ``PyprojectError`` with a ``<path>: ...`` message when the file cannot be read,
+    is not valid UTF-8 TOML, or has no static ``[project] version``.
+    """
+    where = _display(pyproject)
+    try:
+        with pyproject.open("rb") as handle:
+            data = tomllib.load(handle)
+    except OSError as error:
+        reason = error.strerror or type(error).__name__
+        raise PyprojectError(f"{where}: cannot read the file ({reason})") from error
+    except UnicodeDecodeError as error:
+        raise PyprojectError(f"{where}: not valid TOML (not UTF-8: {error.reason})") from error
+    except tomllib.TOMLDecodeError as error:
+        raise PyprojectError(f"{where}: not valid TOML ({error})") from error
+    project = data.get("project")
+    version = project.get("version") if isinstance(project, dict) else None
+    if not isinstance(version, str):
+        raise PyprojectError(
+            f"{where}: no static [project] version (the build reads the app version from it)"
+        )
+    return version
 
 
 def check(tag: str, pyproject: Path = APP_PYPROJECT) -> list[str]:
@@ -61,7 +83,10 @@ def check(tag: str, pyproject: Path = APP_PYPROJECT) -> list[str]:
             f"tag '{tag}' is not of the form vX.Y.Z (digits only, no leading zeros, "
             f"for example v0.1.0)"
         ]
-    actual = package_version(pyproject)
+    try:
+        actual = package_version(pyproject)
+    except PyprojectError as error:
+        return [str(error)]
     if VERSION_PATTERN.fullmatch(actual) is None:
         return [
             f"the version '{actual}' in {_display(pyproject)} is not a canonical X.Y.Z (digits "
@@ -90,7 +115,7 @@ def main(argv: list[str]) -> int:
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if not problems:
-        print(f"OK: tag {argv[0]} matches the app version {package_version(pyproject)}")
+        print(f"OK: tag {argv[0]} matches the app version {tag_version(argv[0])}")
     return 1 if problems else 0
 
 

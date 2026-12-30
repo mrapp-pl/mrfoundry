@@ -1,4 +1,4 @@
-"""How the thinnest wall is shown: estimate with uncertainty, given, not determined.
+"""How the thinnest wall is shown: estimate with uncertainty, given, not determined, not found.
 
 The ``mrf`` command and the desktop app format the figures with the same functions
 (:mod:`mrfoundry.app.wall_text`), so they show the same digits.
@@ -16,6 +16,7 @@ from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.wall_text import (
     format_length_mm,
     format_with_uncertainty_mm,
+    wall_hidden_by_near_bodies,
     wall_not_determined,
 )
 from mrfoundry.core.units import format_significant, m_to_mm
@@ -25,12 +26,16 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.generate import WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 from mrfoundry.project import AnalysisInputRef, AnalysisRecord, AnalysisWarning
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
 
 _NOT_DETERMINED = "Thinnest wall: not determined (part of the solid is not resolved)"
+_NEARLY_TOUCH = "Thinnest wall: not determined (separate bodies nearly touch)"
+_NOT_FOUND = "Thinnest wall: not found"
 _ESTIMATE = "Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm"
 _VOXELS_ACROSS = "Voxels across the thinnest wall"
 
@@ -63,6 +68,39 @@ def test_an_estimate_is_rounded_to_its_uncertainty(
 def test_an_invalid_uncertainty_is_rejected(uncertainty_m: float) -> None:
     with pytest.raises(ValueError, match="uncertainty"):
         format_with_uncertainty_mm(0.04, uncertainty_m)
+
+
+@pytest.mark.parametrize("value_m", [float("inf"), float("-inf"), float("nan")])
+def test_a_non_finite_value_is_rejected(value_m: float) -> None:
+    # NaN used to give ("NaN", "1.0") and infinity a decimal.InvalidOperation.
+    with pytest.raises(ValueError, match="value must be finite"):
+        format_with_uncertainty_mm(value_m, 0.001)
+
+
+@pytest.mark.parametrize(("value_m", "uncertainty_m"), [(1e306, 0.001), (0.01, 1e306)])
+def test_a_length_too_large_for_millimeters_is_rejected(
+    value_m: float, uncertainty_m: float
+) -> None:
+    # Finite in meters, infinite in millimeters.
+    with pytest.raises(ValueError, match="too large"):
+        format_with_uncertainty_mm(value_m, uncertainty_m)
+
+
+def test_a_very_large_value_keeps_all_its_digits() -> None:
+    # More digits than the default decimal precision (28): was a decimal.InvalidOperation.
+    value, plus_minus = format_with_uncertainty_mm(1e30, 0.001)
+    # 1e30 m is 1.0000000000000001e+33 mm in floating point, written out in full.
+    assert (value, plus_minus) == ("1000000000000000100000000000000000.0", "1.0")
+
+
+@pytest.mark.parametrize("uncertainty_m", [1e-300, 5e-324])
+def test_a_very_small_uncertainty_gives_all_its_decimals(uncertainty_m: float) -> None:
+    # Hundreds of decimals: was a decimal.InvalidOperation; 5e-324 is the smallest float.
+    value, plus_minus = format_with_uncertainty_mm(0.01, uncertainty_m)
+    decimals = len(plus_minus.split(".")[1])
+    assert decimals > 290
+    assert value == "10." + "0" * decimals
+    assert float(plus_minus) == pytest.approx(m_to_mm(uncertainty_m), rel=0.06)
 
 
 @pytest.mark.parametrize(
@@ -106,6 +144,11 @@ def test_only_an_estimate_on_an_unresolved_grid_is_not_determined() -> None:
     assert wall_not_determined(None, "estimated", closed_gap)
     assert wall_not_determined(0.09, "estimated", closed_gap)
     assert not wall_not_determined(0.006, "given", closed_gap)
+    # The gap between two bodies: only an estimate that the generator left out is not determined.
+    near = [_warning(NEAR_BODIES_QUANTITY)]
+    assert wall_not_determined(None, "estimated", near)
+    assert not wall_not_determined(0.09, "estimated", near)
+    assert not wall_not_determined(None, None, near)
     assert not wall_not_determined(0.09, "estimated", [_warning("spacing_m")])
     assert not wall_not_determined(None, None, lost)
 
@@ -220,6 +263,9 @@ def test_a_wall_on_an_unresolved_grid_is_not_determined(
         ([UNRESOLVED_SURFACE_QUANTITY, UNRESOLVED_GAP_QUANTITY], True),
         ([UNRESOLVED_SURFACE_QUANTITY], False),
         ([VOLUME_DEVIATION_QUANTITY], False),
+        ([NEAR_BODIES_QUANTITY], True),
+        # Issue #2681: with an unreliable estimate the hint named the thinnest wall.
+        ([NEAR_BODIES_QUANTITY, WALL_ESTIMATE_QUANTITY], True),
     ],
 )
 def test_the_cli_hint_for_a_closed_gap_names_only_the_spacing(
@@ -227,7 +273,7 @@ def test_the_cli_hint_for_a_closed_gap_names_only_the_spacing(
 ) -> None:
     import io
 
-    from mrfoundry.app.cli import _print_analysis_notes
+    from mrfoundry.app.cli_analysis import _print_analysis_notes
 
     record = _record(thinnest_wall_m=None, warnings=[_warning(q) for q in quantities])
     err = io.StringIO()
@@ -238,20 +284,97 @@ def test_the_cli_hint_for_a_closed_gap_names_only_the_spacing(
     assert ("--thinnest-wall-mm" not in hints[0]) is spacing_only
 
 
+def test_the_reason_names_near_bodies_only_when_the_solid_is_resolved() -> None:
+    near = _warning(NEAR_BODIES_QUANTITY)
+    assert wall_hidden_by_near_bodies([near])
+    assert wall_hidden_by_near_bodies([_warning("spacing_m"), near])
+    assert not wall_hidden_by_near_bodies([])
+    for quantity in (
+        VOLUME_DEVIATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+    ):
+        assert not wall_hidden_by_near_bodies([near, _warning(quantity)])
+        assert not wall_hidden_by_near_bodies([_warning(quantity)])
+
+
 @pytest.mark.gui
-def test_a_closed_gap_makes_the_wall_not_determined(qapp: "QApplication") -> None:
+@pytest.mark.parametrize(
+    ("quantities", "line"),
+    [
+        ([UNRESOLVED_GAP_QUANTITY], _NOT_DETERMINED),
+        ([NEAR_BODIES_QUANTITY], _NEARLY_TOUCH),
+        ([NEAR_BODIES_QUANTITY, UNRESOLVED_GAP_QUANTITY], _NOT_DETERMINED),
+    ],
+)
+def test_a_closed_gap_makes_the_wall_not_determined(
+    qapp: "QApplication", quantities: list[str], line: str
+) -> None:
     from mrfoundry.app.field_panel import FieldPanel
     from mrfoundry.app.project_panel import ProjectPanel
 
     record = _record(
         thinnest_wall_m=None,
         voxels_across_thinnest_wall=None,
-        warnings=[_warning(UNRESOLVED_GAP_QUANTITY)],
+        warnings=[_warning(quantity) for quantity in quantities],
     )
     panel, table = FieldPanel(), ProjectPanel()
     panel.set_result(_shown(record))
-    assert _NOT_DETERMINED in panel.info_text()
+    assert line in panel.info_text().splitlines()
     assert table.wall_cell_text(record) == "not determined"
+
+
+def _l_of_two_plates_without_an_inside_voxel() -> ShownAnalysis:
+    """Analyze an L of two 2 mm plates on 100 mm voxels: no voxel center lies inside it."""
+    from mrfoundry.app.analysis_resolution import AnalysisResolution
+    from mrfoundry.app.analysis_worker import analyze_model
+    from mrfoundry.geometry import SurfaceMesh
+
+    # The L in the xz plane, counterclockwise seen from -y, extruded along y.
+    section_m = [(0.0, 0.0), (0.1, 0.0), (0.1, 0.002), (0.002, 0.002), (0.002, 0.1), (0.0, 0.1)]
+    corners = len(section_m)
+    vertices_m = [(x, y, z) for y in (0.0, 0.1) for x, z in section_m]
+    front = [(3, 4, 5), (3, 5, 0), (3, 0, 1), (3, 1, 2)]
+    back = [(a + corners, c + corners, b + corners) for a, b, c in front]
+    sides = []
+    for i in range(corners):
+        j = (i + 1) % corners
+        sides += [(i, i + corners, j), (j, i + corners, j + corners)]
+    mesh = SurfaceMesh.from_arrays(np.array(vertices_m), np.array(front + back + sides))
+    analysis = analyze_model(mesh, AnalysisResolution(spacing_mm=100.0), lambda _stage: None)
+    return ShownAnalysis.from_model_analysis(analysis.result)
+
+
+@pytest.mark.gui
+def test_a_wall_that_was_not_found_is_said_so(qapp: "QApplication") -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    shown = _l_of_two_plates_without_an_inside_voxel()
+    assert shown.thinnest_wall_m is None
+    panel = FieldPanel()
+    panel.set_result(shown)
+    lines = panel.info_text().splitlines()
+    # The wall line stands where it always does; there is no voxel count without a wall.
+    start = lines.index("Voxels inside the solid: 0")
+    assert lines[start + 1 : start + 3] == [_NOT_FOUND, "Maximum distance: 0 mm"]
+
+
+@pytest.mark.gui
+def test_the_not_found_wall_is_translated_as_in_the_project_panel(
+    qapp: "QApplication", polish: None
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+    from mrfoundry.app.project_panel import ProjectPanel
+
+    record = _record(
+        thinnest_wall_m=None, thinnest_wall_source=None, voxels_across_thinnest_wall=None
+    )
+    panel, table = FieldPanel(), ProjectPanel()
+    panel.set_result(_shown(record))
+    text = _translated("FieldPanel", _NOT_FOUND)
+    assert text in panel.info_text().splitlines()
+    assert text.endswith(f": {table.wall_cell_text(record)}")
+    assert table.wall_cell_text(record) == _translated("ProjectPanel", "not found")
 
 
 @pytest.mark.gui
@@ -281,8 +404,9 @@ def test_an_absurd_length_keeps_the_exponent_instead_of_hundreds_of_digits(
 
 def test_the_report_mirrors_the_unresolved_quantities() -> None:
     from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
-    from mrfoundry.report.html import _UNRESOLVED_SOLID_QUANTITIES
+    from mrfoundry.report.html import _NEAR_BODIES_QUANTITY, _UNRESOLVED_SOLID_QUANTITIES
 
+    assert _NEAR_BODIES_QUANTITY == NEAR_BODIES_QUANTITY
     assert {
         VOLUME_DEVIATION_QUANTITY,
         UNRESOLVED_SURFACE_QUANTITY,
