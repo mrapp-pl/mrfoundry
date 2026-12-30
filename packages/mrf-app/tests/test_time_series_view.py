@@ -355,6 +355,17 @@ def shown_player(
     dispose_window(qapp, view)
 
 
+def _activate_at_once(view: TimeSeriesView) -> None:
+    """Make ``view`` the active window for Qt, until Qt processes events again.
+
+    The player asks its controls ``hasFocus()``, which is false while another window is active.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(view)
+
+
 def _read(widget: QWidget) -> tuple[str, str, str]:
     """The name, value and description a screen reader gets for a control."""
     from PySide6.QtGui import QAccessible
@@ -472,6 +483,7 @@ def test_playing_takes_the_focus_from_the_slider(
     # The value of a slider with the focus would be read out for every frame.
     # That includes the step from the last frame back to the first.
     view.set_frame(4)
+    _activate_at_once(view)
     view.slider.setFocus()
     focused: list[bool] = []
     view.frame_changed.connect(lambda _index: focused.append(view.slider.hasFocus()))
@@ -493,7 +505,7 @@ def test_tab_reaches_the_color_range(qapp: QApplication, shown_player: TimeSerie
     view = shown_player
     view.speed_combo.setFocus()
     QTest.keyClick(view.speed_combo, Qt.Key.Key_Tab)
-    assert view.range_label.hasFocus()
+    assert view.focusWidget() is view.range_label  # also when another window is active
     assert _read(view.range_label)[0] == "Color range over all frames: 0\u20134 1"
 
 
@@ -641,7 +653,7 @@ def test_tab_reaches_the_values_of_the_frame(
     view.set_frame(3)
     view.slider.setFocus()
     QTest.keyClick(view.slider, Qt.Key.Key_Tab)
-    assert view.frame_values_label.hasFocus()
+    assert view.focusWidget() is view.frame_values_label  # also when another window is active
     assert _read(view.frame_values_label)[0] == (
         "Metal voxels in this frame: lowest 3 1, highest 3 1"
     )
@@ -653,6 +665,7 @@ def test_playing_takes_the_focus_from_the_values_of_the_frame(
     view = shown_player
     # Its text would be read out for every frame, also for the step back to the first one.
     view.set_frame(4)
+    _activate_at_once(view)
     view.frame_values_label.setFocus()
     focused: list[bool] = []
     view.frame_changed.connect(lambda _index: focused.append(view.frame_values_label.hasFocus()))
