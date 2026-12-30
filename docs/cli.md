@@ -846,7 +846,8 @@ has about eight times as many voxels, so the check runs only when asked. `--rise
 given more than once and has no default: it prints the feeding route of every other zone to the
 riser zones, with the Heuvers check at each neck (the radius of the neck, the largest hot spot
 behind it and the padding the neck would need, the deficit; the warning says by how much the voxel
-grid can make it too small). A number outside the zone list (1 to
+grid can make it too small). Zones with the same worst neck get one warning together, which names all
+of them and gives the largest deficit; each `route:` line gives that of its own zone. A number outside the zone list (1 to
 the number of zones) is an invalid command line: exit code 2, nothing printed on stdout. The
 verdict is the one of the feeding zone panel (`HotSpotComparison.agrees`): every hot spot has a
 counterpart on the other grid and, for every match, the offset (the distance from the position at

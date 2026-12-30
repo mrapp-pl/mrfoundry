@@ -31,7 +31,7 @@ from mrfoundry.analysis.hot_spots import (
     _neck_uncertainties_m,
     find_hot_spots,
 )
-from mrfoundry.core.validity import WarningCode
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import Alignment, VoxelGrid, generate_voxel_grid
@@ -247,8 +247,12 @@ def test_chain_of_decreasing_blocks_is_monotone_with_deficits_at_each_neck() -> 
     assert route_2.necks == (near,)
     for neck in route_3.necks:
         _assert_neck_voxels(analysis, neck)
-    assert len(feeding.warnings) == 2
-    assert {w.quantity for w in feeding.warnings} == {FEEDING_HEUVERS_DEFICIT_QUANTITY}
+    # Both routes have the neck at the riser as their worst one: one warning for both.
+    for route in feeding.routes:
+        _single_warning(route, FEEDING_HEUVERS_DEFICIT_QUANTITY)
+    (warning,) = feeding.warnings
+    assert warning.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY
+    assert warning.value == near.deficit_m
 
 
 def test_chain_with_the_riser_on_the_smallest_block_is_not_monotone() -> None:
@@ -378,22 +382,25 @@ def test_routes_are_deterministic_and_serializable() -> None:
     assert record["riser_zones"] == [1]
     assert record["riser_position"] == FEEDING_RISER_POSITION
     assert [route["status"] for route in record["routes"]] == ["fed", "fed"]
+
     # The warnings are recorded with the shape of the hot spot provenance (rule 11):
     # code, quantity, value and message.
-    expected = [
-        {
-            "code": WarningCode.OUT_OF_RANGE.value,
-            "quantity": FEEDING_HEUVERS_DEFICIT_QUANTITY,
-            "value": warning.value,
-            "message": warning.message,
-        }
-        for warning in first.warnings
-    ]
-    assert len(expected) == 2
-    assert record["warnings"] == expected
+    def recorded(warnings: tuple[RuleWarning, ...]) -> list[dict[str, Any]]:
+        return [
+            {
+                "code": WarningCode.OUT_OF_RANGE.value,
+                "quantity": FEEDING_HEUVERS_DEFICIT_QUANTITY,
+                "value": warning.value,
+                "message": warning.message,
+            }
+            for warning in warnings
+        ]
+
+    assert len(first.warnings) == 1  # both zones have the same worst neck
+    assert record["warnings"] == recorded(first.warnings)
     for route, route_record in zip(first.routes, record["routes"], strict=True):
-        (warning,) = route.warnings
-        assert route_record["warnings"] == [expected[first.warnings.index(warning)]]
+        assert len(route.warnings) == 1
+        assert route_record["warnings"] == recorded(route.warnings)
 
 
 def test_unfed_zone_warnings_are_recorded_in_the_provenance() -> None:
@@ -630,7 +637,59 @@ def test_every_fed_zone_is_an_isolated_hot_spot(mesh: SurfaceMesh, zone_count: i
                 assert route.necks[0].deficit_m > analysis.min_prominence_m
                 _single_warning(route, FEEDING_HEUVERS_DEFICIT_QUANTITY)
                 assert route.warnings[0].value == route.max_deficit_m
-            assert len(feeding.warnings) == zone_count - size
+            # One warning for each worst neck, its value the largest deficit there.
+            deficits: dict[tuple[int, int], float] = {}
+            for route in feeding.routes:
+                neck = max(route.necks, key=lambda check: check.deficit_m)
+                key = (neck.far_zone, neck.near_zone)
+                deficits[key] = max(deficits.get(key, 0.0), route.max_deficit_m)
+            assert [w.value for w in feeding.warnings] == list(deficits.values())
+
+
+def test_zones_behind_the_same_worst_neck_get_one_warning() -> None:
+    # Issue #3204. With the riser on the smallest block, both others are fed through its neck of
+    # 10 mm radius: 40 mm too thin for the first block, 20 mm for the second.
+    analysis = _analyze(CHAIN)
+    feeding = feeding_routes(analysis, {3})
+    first, second = feeding.routes
+    for route in feeding.routes:  # every route keeps its own
+        _single_warning(route, FEEDING_HEUVERS_DEFICIT_QUANTITY)
+        assert route.warnings[0].message.startswith(f"zone {route.zone} has no riser of its own")
+
+    (warning,) = feeding.warnings
+    assert warning.quantity == FEEDING_HEUVERS_DEFICIT_QUANTITY
+    assert warning.value == first.max_deficit_m > second.max_deficit_m
+    message = warning.message
+    assert message.startswith("zones 1, 2 have no riser of their own and are isolated hot spots")
+    assert "from the riser on zone 3" in message
+    assert "the same for all of them, between zones 2 and 3 at voxel" in message
+    assert f"against up to {_radius(analysis, 1) * 1e3:.2f} mm of hot spot 1" in message
+    # Only the route of the first block has another neck. Both lead to a thinner riser zone.
+    assert "; on the route of zone 1 other necks are too thin as well" in message
+    excess_mm = (_radius(analysis, 1) - _radius(analysis, 3)) * 1e3
+    assert (
+        "; on all of these routes a zone farther from the riser is thicker than a nearer one, at "
+        f"most zone 1 than zone 3 by {excess_mm:.2f} mm, so padding the necks alone is not enough"
+        in message
+    )
+    assert "measures thicker" not in message
+    assert f"pad the necks on their routes by up to {first.max_deficit_m * 1e3:.2f} mm" in message
+    assert "can be larger" not in message  # the field of a bare grid has no bound
+
+
+def test_the_warning_for_a_neck_names_the_routes_with_an_undecided_inversion() -> None:
+    # As above, but the first two blocks measure only a little thicker than the riser zone.
+    analysis = _analyze(CHAIN)
+    riser_m = _radius(analysis, 3)
+    analysis = _with_radius(analysis, 1, riser_m + 0.0004)
+    analysis = _with_radius(analysis, 2, riser_m + 0.0002)
+    (warning,) = feeding_routes(analysis, {3}).warnings
+    assert (
+        "; on all of these routes a zone farther from the riser measures thicker than a nearer "
+        "one, at most zone 1 than zone 3 by 0.40 mm, too little for this voxel grid"
+        in warning.message
+    )
+    assert "is thicker than a nearer one" not in warning.message
 
 
 def _with_radius(analysis: HotSpotAnalysis, zone: int, radius_m: float) -> HotSpotAnalysis:

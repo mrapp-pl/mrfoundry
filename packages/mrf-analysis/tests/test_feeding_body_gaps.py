@@ -34,6 +34,7 @@ from mrfoundry.analysis.feeding import (
     FeedingAnalysis,
     _across_gap_text,
     _gaps_along,
+    deficit_error_mm,
     feeding_routes,
 )
 from mrfoundry.analysis.feeding_convergence import (
@@ -59,6 +60,14 @@ DUMBBELL: tuple[Box, ...] = (
     ((0.0, 0.0, 0.0), (0.1, 0.1, 0.1)),
     ((0.1, 0.04, 0.04), (0.2, 0.06, 0.06)),
     ((0.2, 0.02, 0.02), (0.26, 0.08, 0.08)),
+)
+
+
+# The same with a cube of 40 mm behind the second one, on a thinner bar of 12 mm x 12 mm.
+CHAIN: tuple[Box, ...] = (
+    *DUMBBELL,
+    ((0.26, 0.044, 0.044), (0.32, 0.056, 0.056)),
+    ((0.32, 0.03, 0.03), (0.36, 0.07, 0.07)),
 )
 
 
@@ -944,3 +953,37 @@ def test_a_face_on_a_plane_of_voxel_centers_does_not_put_its_voxels_in_another_b
         known = boxed >= 0
         assert known.any()
         np.testing.assert_array_equal(boxed[known], exact[known])
+
+
+def test_the_warning_for_a_neck_states_the_largest_deficit_the_grid_allows() -> None:
+    """The riser on the small cube feeds both others through the same neck (issue #3204)."""
+    analysis = _analyze(CHAIN)
+    feeding = feeding_routes(analysis, [_zone_near(analysis, (0.34, 0.05, 0.05))])
+    assert len(feeding.routes) == 2
+    (warning,) = feeding.warnings
+    assert warning.value == max(route.max_deficit_m for route in feeding.routes)
+    bounds = []
+    for route in feeding.routes:
+        assert route.max_deficit_error_m is not None
+        bounds.append(route.max_deficit_m + route.max_deficit_error_m)
+    assert warning.message.endswith(
+        "(because of the voxel grid the deficit on these routes can be larger, by at most "
+        f"{deficit_error_mm(max(bounds) - warning.value):.2f} mm)"
+    )
+
+
+def test_the_warning_for_a_neck_leaves_out_a_zone_next_to_a_riser_that_does_not_touch() -> None:
+    """When a riser stands 5 mm above the large cube, the advice for that zone is another one."""
+    analysis = _analyze(CHAIN, (((0.0, 0.0, 0.105), (0.1, 0.1, 0.205)),))
+    large = _zone_near(analysis, (0.05, 0.05, 0.05))
+    middle = _zone_near(analysis, (0.23, 0.05, 0.05))
+    small = _zone_near(analysis, (0.34, 0.05, 0.05))
+    above = _zone_near(analysis, (0.05, 0.05, 0.155))
+
+    alone = feeding_routes(analysis, [small])
+    assert [w.quantity for w in alone.warnings].count(FEEDING_HEUVERS_DEFICIT_QUANTITY) == 1
+
+    both = feeding_routes(analysis, [small, above])
+    assert [route.zone for route in both.routes] == sorted((large, middle))
+    assert [route.zone for route in both.routes if route.kept_apart is not None] == [large]
+    assert both.warnings == tuple(w for route in both.routes for w in route.warnings)
