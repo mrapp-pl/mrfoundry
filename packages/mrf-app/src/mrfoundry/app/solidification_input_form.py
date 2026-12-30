@@ -655,7 +655,8 @@ class SolidificationInputForm(QWidget):
         if self.sand_sides[0].is_blank:  # no other side is given then, or this is a problem
             yield self.sand_sides[0], needed
         yield from self._no_sand_notes(refused)
-        if self.up.choice == _OTHER and all(entry.value == 0.0 for entry in self.up_vector):
+        # Without an open top a run does not use the direction, so it accepts any.
+        if self._has_open_top() and self._direction() == (0.0, 0.0, 0.0):
             yield self.up_vector[0], self.tr("A run refuses a direction of length 0.")
         yield from self._open_top_notes()
         yield from self._closed_top_notes()

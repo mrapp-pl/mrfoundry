@@ -664,13 +664,14 @@ def test_what_only_a_run_refuses_is_a_note(shown: _Window, tmp_path: Path) -> No
         form.pour_temperature.number,
         form.sand_thickness,
         form.spacing,
-        form.up_vector[0],
         form.mold_above,
     )
     assert form.problems() == {}
     for entry in refused:
         assert entry.note.startswith("A run refuses"), entry.name
         assert entry.editor.accessibleDescription() == entry.note
+    # The direction has length 0 too, but without an open top a run does not use it.
+    assert form.up_vector[0].note == ""
     assert form.pour_temperature.number.edit.text() == "-278.15"
     # With an end time the reader checks the settings, so they keep the file from being saved.
     form.end_time.edit.setText("10")
@@ -1489,18 +1490,28 @@ _NO_AXIS = {
 }
 
 
+_NO_LENGTH = {
+    "en": "A run refuses a direction of length 0.",
+    "pl": "Symulacja nie przyjmie kierunku o długości 0.",
+}
+
+
 def _enter_direction(form: SolidificationInputForm, *texts: str) -> None:
     form.up.set_choice("other")
     for entry, text in zip(form.up_vector, texts, strict=True):
         entry.edit.setText(text)
 
 
-def _run_refuses_the_direction(content: SolidificationInputFile, resolver: ProfileResolver) -> bool:
+def _run_refuses_the_direction(
+    content: SolidificationInputFile,
+    resolver: ProfileResolver,
+    reason: str = "up must lie along an axis",
+) -> bool:
     """Whether the run refuses the direction; it must accept everything else."""
     try:
         prepare_solidification(t0.cube(0.04).mesh, content.to_inputs(()), resolver=resolver)
     except ValueError as error:
-        if "up must lie along an axis" not in str(error):
+        if reason not in str(error):
             raise
         return True
     return False
@@ -1563,12 +1574,53 @@ def test_a_direction_along_no_axis_is_noted_only_when_it_is_complete(
         entry.edit.clear()
         assert _NO_AXIS["en"] not in first.note, number
     _enter_direction(form, "0", "0", "0")
-    assert first.note == "A run refuses a direction of length 0."
+    assert first.note == _NO_LENGTH["en"]
     _enter_direction(form, "1,500", "1", "1")
     assert first.note.startswith(_NO_AXIS["en"])
     assert "Read as 1.5. Type 1500" in first.note
     form.up.set_choice("+z")
     assert first.isHidden()
+    assert first.note == ""
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("vector", [("0", "0", "0"), ("-0", "0", "0")])
+def test_a_direction_of_length_0_is_noted_as_a_run_refuses_it(
+    shown: _Window,
+    tmp_path: Path,
+    resolver: ProfileResolver,
+    language: str,
+    vector: tuple[str, str, str],
+) -> None:
+    shown.set_language(language)
+    form = shown.panel.form
+    _enter_an_open_casting(shown.panel, tmp_path)
+    _enter_direction(form, *vector)
+
+    for is_open in (True, False, True):
+        form.open_casting_top.box.setChecked(is_open)
+        # A run refuses the condition of the open metal when nothing has an open top.
+        form.open_metal.kind.set_choice("adiabatic" if is_open else None)
+        notes = [entry.note for entry in (form.up, *form.up_vector)]
+        assert notes == ["", _NO_LENGTH[language] if is_open else "", "", ""]
+        assert form.problems() == {}
+        assert shown.panel.save()
+        saved = read_solidification_input_file(tmp_path / "in.toml")
+        assert saved.up == (0.0, 0.0, 0.0)
+        assert _run_refuses_the_direction(saved, resolver, "other than zero") is is_open
+
+
+def test_a_direction_of_length_0_is_noted_with_the_open_top_of_a_body(
+    form: SolidificationInputForm,
+) -> None:
+    first = form.up_vector[0]
+    _enter_direction(form, "0", "0", "0")
+    assert first.note == ""
+    form.bodies.add_button.click()
+    assert first.note == ""
+    form.bodies.rows[0].open_top.box.setChecked(True)
+    assert first.note == _NO_LENGTH["en"]
+    form.bodies.rows[0].open_top.box.setChecked(False)
     assert first.note == ""
 
 
