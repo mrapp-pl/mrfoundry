@@ -41,4 +41,13 @@ python3 tools/check_work_balance.py
 
 When the share is below the limit, the next task is a step of the plan, not a fix, unless the program crashes, loses data or has a security hole. A changed text, a new warning or a more accurate number is not a `feat`.
 
+### Hard stop
+
+The merge queue enforces this balance. While the share of a partner is below 40 %, only 5 of their commits that are no `feat` may land in 24 hours. The next one is thrown out of the queue. It can go in again a day later, or after enough new function has landed. Do not put it in earlier, because every try runs the whole CI. So use the 5 places for the fixes that matter most.
+
+- Reverts and commits of bots always pass.
+- A human partner can lift the limit for one pull request. Set the label `limit-lifted` only after that person said so for this pull request, and name the person in its text. Every commit counts, also one with the label.
+- Do not call a fix `feat` to get past the limit.
+- The tests and texts of a new function belong in its own pull request, so they cost no place.
+
 When no step of the plan can start because it waits for a human, say so and stop. Do not fill the time with refinement.
