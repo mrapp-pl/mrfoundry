@@ -808,7 +808,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   wrong way at import, of a model that has such triangles, gets one line for both instead: "Computed
   with an older distance analysis (v5, current v6), before the program turned triangles that face
   the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis
-  again." The line about the modulus method then does not ask for it once more. When the project
+  again." The line about the modulus method then does not ask for it once more, nor does it in the
+  tooltip, where the line about the triangles asks. When the project
   also holds a current analysis with a distance field, the panel and the tooltip name its row in the
   Project panel instead of asking for a new one. An analysis calculated with the model in another size
   gets a line with both sizes, and only that line asks for a new analysis ([Old
