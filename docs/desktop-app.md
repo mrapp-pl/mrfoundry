@@ -1176,8 +1176,8 @@ The save dialogs (new project, Save as, report, STEP export, gating inputs, gati
 [form of the simulation inputs](#the-form-of-the-input-file)) ask before they replace an existing
 file. The system dialog asks about the name you typed. When the app adds a suffix afterwards
 (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists, it asks again in a
-dialog "Replace file": "\<name> already exists. Do you want to replace it?" (preselected answer: No;
-the form of the simulation inputs has other buttons, see below). Declining writes nothing. A name that
+dialog "Replace file": "\<name> already exists. Do you want to replace it?" (preselected answer: No).
+Declining writes nothing. The form of the simulation inputs has other buttons, see below. A name that
 was not changed gets no second question, except for the gating inputs and the inputs of a simulation
 in the cases below. The results file of a solidification simulation is different: the same dialog
 "Replace file" asks once, when you press "Start simulation". For the sheet of a simulation it asks
