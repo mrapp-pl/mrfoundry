@@ -328,6 +328,6 @@ def test_several_values_of_a_cell_are_on_separate_lines_only_for_print() -> None
     ):
         assert cell in page, cell
     assert ",<br>" not in screen
-    # The header rows are repeated after a page break of the PDF.
+    # The header rows are repeated after a page break, of the PDF and of a browser's print.
     assert page.count("<thead><tr><th>") == 5  # the inputs and the four ingate tables
-    assert "<thead>" not in screen
+    assert screen.count("<thead><tr><th>") == 3  # the inputs and the two ingate tables

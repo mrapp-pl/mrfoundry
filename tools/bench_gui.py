@@ -284,6 +284,24 @@ def _wait(app: QApplication, window: MainWindow) -> None:
         time.sleep(_POLL_INTERVAL_S)
 
 
+def _delete_window(app: QApplication, window: MainWindow) -> None:
+    """Close ``window`` and delete it with its widgets; ``close()`` alone only hides it.
+
+    A window left alive still follows the application's language and holds its model. When its
+    job still runs (after a ``TimeoutError``), the window refuses to close and is left alive:
+    Qt aborts the process when a running thread is destroyed.
+    """
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    window.close()
+    app.processEvents()
+    if window.is_busy:
+        return
+    window.deleteLater()
+    # ``processEvents`` does not deliver this event outside an event loop.
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
 @contextmanager
 def _recorded_dialogs() -> Iterator[list[str]]:
     """Make every message box return at once and record its text, until the block ends.
@@ -366,6 +384,7 @@ def measure_once(
     """Run every interaction once in a fresh window; model files go to ``directory``.
 
     ``model`` is a model file to measure instead of the T0 solids; ``unit`` is the STL unit.
+    The window is deleted at the end, after the last measurement, also when one raises.
     """
     import trimesh
     from PySide6.QtCore import QSettings
@@ -447,8 +466,7 @@ def measure_once(
                 measurements, len(surface.faces), (int(shape[0]), int(shape[1]), int(shape[2]))
             )
         finally:
-            window.close()
-            app.processEvents()
+            _delete_window(app, window)
 
 
 def measure(

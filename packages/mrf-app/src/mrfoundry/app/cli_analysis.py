@@ -453,10 +453,10 @@ def _print_analysis_notes(
         doubts = quantities & (estimate_quantities | coarse_grid_quantities)
         if not _spacing_given(args):
             # These two ask for nothing, so the hint is about the others, if there are any.
-            doubts -= {
+            doubts &= {
                 w.quantity
                 for w in record.warnings
-                if w.message.endswith((SECTION_RESOLVED, PLACE_RESOLVED))
+                if not w.message.endswith((SECTION_RESOLVED, PLACE_RESOLVED))
             }
             if not doubts:
                 return
