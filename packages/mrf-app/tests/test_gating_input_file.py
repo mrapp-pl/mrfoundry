@@ -810,6 +810,28 @@ def test_a_number_is_written_with_all_its_digits(tmp_path: Path, number: float) 
     assert (back.metal_level_m, back.gate_level_m) == (number, -number)
 
 
+def test_only_the_filter_count_is_written_as_a_whole_number(tmp_path: Path) -> None:
+    ten = SourcedValue(10, ("K",))
+    content = _content(
+        tmp_path,
+        metal_level_m=2,
+        riser_volumes_m3=(0, 1),
+        gravity_m_per_s2=ten,
+        filters=FilterInput(count=3, capacity_kg_per_m2=ten),
+    )
+    write_gating_input_file(content)
+    lines = content.path.read_text(encoding="utf-8").splitlines()
+    for line in (
+        "metal_level_m = 2.0",
+        "riser_volumes_m3 = [0.0, 1.0]",
+        'gravity_m_per_s2 = { value = 10.0, source_keys = ["K"] }',
+        "count = 3",
+        'capacity_kg_per_m2 = { value = 10.0, source_keys = ["K"] }',
+    ):
+        assert line in lines
+    assert read_gating_input_file(content.path) == content
+
+
 @pytest.mark.parametrize("key", ['a"b', "a\\b", "a\x00b", "a\x7fb", "Żółć2000", "\U0001f600"])
 def test_every_valid_source_key_can_be_written(tmp_path: Path, key: str) -> None:
     content = _content(tmp_path, gravity_m_per_s2=SourcedValue(10.0, (key,)))
@@ -845,6 +867,12 @@ def test_every_valid_source_key_can_be_written(tmp_path: Path, key: str) -> None
                 )
             },
             "a value would not be read back as it is",
+        ),
+        ({"metal_level_m": 10**400}, "a value cannot be written: int too large"),
+        ({"filters": FilterInput(count=10**5000)}, "a value cannot be written: "),
+        (
+            {"filters": FilterInput(count=True, capacity_kg_per_m2=SourcedValue(1.0, ()))},
+            "filters.count: must be a whole number, not a boolean",
         ),
     ],
 )

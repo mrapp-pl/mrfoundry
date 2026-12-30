@@ -180,30 +180,30 @@ def test_the_warning_message_shows_rounded_numbers() -> None:
 
     (warning,) = result.warnings
     assert repr(level) not in warning.message
-    assert "0.3 m lies above the top" in warning.message
-    assert "[0, 0.3] m" in warning.message
+    assert "300 mm lies above the top" in warning.message
+    assert "[0, 300] mm" in warning.message
 
 
 def test_the_warning_message_places_a_level_far_from_the_origin() -> None:
-    # Six digits of the level would read 1234.54 m, and the casting is only 0.3 m high.
+    # Six digits of the level would read 1234540 mm, and the casting is only 0.3 m high.
     mesh = boxes_union_mesh([((0.0, 0.0, 1234.0), (0.1, 0.2, 1234.3))])
     far = SurfaceMesh.from_arrays(mesh.vertices, mesh.faces)
     message = casting_heights(far, UP_Z, gate_level_m=1234.5378).warnings[0].message
-    assert "the reference gate level 1234.5378 m lies above the top" in message
+    assert "the reference gate level 1234537.8 mm lies above the top" in message
     message = casting_heights(far, UP_Z, gate_level_m=-1234.5378).warnings[0].message
-    assert "the reference gate level -1234.5378 m lies below the bottom" in message
+    assert "the reference gate level -1234537.8 mm lies below the bottom" in message
 
 
 def test_the_warning_message_does_not_round_the_height_onto_the_casting_height() -> None:
     message = casting_heights(_box(), UP_Z, gate_level_m=-1e-8).warnings[0].message
-    assert "above it, 0.30000001 m, is outside [0, 0.3] m" in message
-    assert message.endswith("clamped to 0.3 m")
+    assert "above it, 300.00001 mm, is outside [0, 300] mm" in message
+    assert message.endswith("clamped to 300 mm")
 
 
 @pytest.mark.parametrize("level_m", [1.7e308, -1.7e308, -1e-16, -1e6])
 def test_the_warning_message_of_an_extreme_level(level_m: float) -> None:
     message = casting_heights(_box(), UP_Z, gate_level_m=level_m).warnings[0].message
-    assert "[0, 0.3] m (the casting height)" in message
+    assert "[0, 300] mm (the casting height)" in message
 
 
 def test_the_quantity_matches_the_gating_rules() -> None:

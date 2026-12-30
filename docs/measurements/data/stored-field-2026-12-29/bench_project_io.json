@@ -1,0 +1,307 @@
+[
+  {
+    "edge_voxels": 32,
+    "voxel_mm": 6.25,
+    "shape": [
+      34,
+      34,
+      34
+    ],
+    "voxels": 39304,
+    "npz_bytes": 17789,
+    "mrcast_bytes": 90725,
+    "phases": {
+      "analyze": {
+        "phase": "analyze",
+        "baseline_peak_bytes": 78852096,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 0.4489329600000076,
+        "peak_bytes": 161751040
+      },
+      "save": {
+        "phase": "save",
+        "baseline_peak_bytes": 78909440,
+        "load_s": 0.0021850299999925937,
+        "peak_after_load_bytes": 79540224,
+        "saved_bytes": 90725,
+        "seconds": 0.006608464999999342,
+        "peak_bytes": 79650816
+      },
+      "load": {
+        "phase": "load",
+        "baseline_peak_bytes": 78876672,
+        "seconds": 0.002216705000009256,
+        "peak_bytes": 79384576
+      },
+      "field": {
+        "phase": "field",
+        "baseline_peak_bytes": 78995456,
+        "load_s": 0.002129140999997503,
+        "seconds": 0.0009825289999980669,
+        "peak_bytes": 80072704
+      },
+      "report": {
+        "phase": "report",
+        "baseline_peak_bytes": 78868480,
+        "exit_code": 0,
+        "stderr": "",
+        "html_bytes": 15820,
+        "seconds": 0.039352305000008414,
+        "peak_bytes": 83742720
+      },
+      "info": {
+        "phase": "info",
+        "baseline_peak_bytes": 78802944,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 0.3355957349999983,
+        "peak_bytes": 152948736
+      }
+    }
+  },
+  {
+    "edge_voxels": 64,
+    "voxel_mm": 3.125,
+    "shape": [
+      66,
+      66,
+      66
+    ],
+    "voxels": 287496,
+    "npz_bytes": 178886,
+    "mrcast_bytes": 216136,
+    "phases": {
+      "analyze": {
+        "phase": "analyze",
+        "baseline_peak_bytes": 78946304,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 0.5568681820000023,
+        "peak_bytes": 179847168
+      },
+      "save": {
+        "phase": "save",
+        "baseline_peak_bytes": 78942208,
+        "load_s": 0.0029060429999958615,
+        "peak_after_load_bytes": 79798272,
+        "saved_bytes": 216136,
+        "seconds": 0.009111146000009285,
+        "peak_bytes": 80068608
+      },
+      "load": {
+        "phase": "load",
+        "baseline_peak_bytes": 78921728,
+        "seconds": 0.0033715710000024046,
+        "peak_bytes": 79564800
+      },
+      "field": {
+        "phase": "field",
+        "baseline_peak_bytes": 78884864,
+        "load_s": 0.0029436349999940603,
+        "seconds": 0.003963120999998182,
+        "peak_bytes": 83480576
+      },
+      "report": {
+        "phase": "report",
+        "baseline_peak_bytes": 79101952,
+        "exit_code": 0,
+        "stderr": "",
+        "html_bytes": 15849,
+        "seconds": 0.0370768539999915,
+        "peak_bytes": 84144128
+      },
+      "info": {
+        "phase": "info",
+        "baseline_peak_bytes": 78958592,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 0.33536855300000923,
+        "peak_bytes": 153206784
+      }
+    }
+  },
+  {
+    "edge_voxels": 128,
+    "voxel_mm": 1.5625,
+    "shape": [
+      130,
+      130,
+      130
+    ],
+    "voxels": 2197000,
+    "npz_bytes": 1947895,
+    "mrcast_bytes": 1577537,
+    "phases": {
+      "analyze": {
+        "phase": "analyze",
+        "baseline_peak_bytes": 78929920,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 1.337427008000006,
+        "peak_bytes": 236150784
+      },
+      "save": {
+        "phase": "save",
+        "baseline_peak_bytes": 78864384,
+        "load_s": 0.011967916000003243,
+        "peak_after_load_bytes": 83259392,
+        "saved_bytes": 1577537,
+        "seconds": 0.043306201999996574,
+        "peak_bytes": 84283392
+      },
+      "load": {
+        "phase": "load",
+        "baseline_peak_bytes": 78962688,
+        "seconds": 0.011582974999996054,
+        "peak_bytes": 83345408
+      },
+      "field": {
+        "phase": "field",
+        "baseline_peak_bytes": 78909440,
+        "load_s": 0.011103303999988157,
+        "seconds": 0.024916871999991486,
+        "peak_bytes": 113373184
+      },
+      "report": {
+        "phase": "report",
+        "baseline_peak_bytes": 79040512,
+        "exit_code": 0,
+        "stderr": "",
+        "html_bytes": 15826,
+        "seconds": 0.05008685299999627,
+        "peak_bytes": 88834048
+      },
+      "info": {
+        "phase": "info",
+        "baseline_peak_bytes": 78864384,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 0.34449062900000627,
+        "peak_bytes": 154533888
+      }
+    }
+  },
+  {
+    "edge_voxels": 192,
+    "voxel_mm": 1.0416666666666667,
+    "shape": [
+      194,
+      194,
+      194
+    ],
+    "voxels": 7301384,
+    "npz_bytes": 8236428,
+    "mrcast_bytes": 6406261,
+    "phases": {
+      "analyze": {
+        "phase": "analyze",
+        "baseline_peak_bytes": 78790656,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 3.234356638999998,
+        "peak_bytes": 316596224
+      },
+      "save": {
+        "phase": "save",
+        "baseline_peak_bytes": 79134720,
+        "load_s": 0.038925957000003564,
+        "peak_after_load_bytes": 98603008,
+        "saved_bytes": 6406261,
+        "seconds": 0.1576529030000131,
+        "peak_bytes": 100507648
+      },
+      "load": {
+        "phase": "load",
+        "baseline_peak_bytes": 78794752,
+        "seconds": 0.03936286700002256,
+        "peak_bytes": 98283520
+      },
+      "field": {
+        "phase": "field",
+        "baseline_peak_bytes": 78888960,
+        "load_s": 0.039370009999998956,
+        "seconds": 0.09449849099999597,
+        "peak_bytes": 191250432
+      },
+      "report": {
+        "phase": "report",
+        "baseline_peak_bytes": 78868480,
+        "exit_code": 0,
+        "stderr": "",
+        "html_bytes": 16363,
+        "seconds": 0.08959680500001355,
+        "peak_bytes": 108503040
+      },
+      "info": {
+        "phase": "info",
+        "baseline_peak_bytes": 78946304,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 0.3676464899999985,
+        "peak_bytes": 160759808
+      }
+    }
+  },
+  {
+    "edge_voxels": 256,
+    "voxel_mm": 0.78125,
+    "shape": [
+      258,
+      258,
+      258
+    ],
+    "voxels": 17173512,
+    "npz_bytes": 21100855,
+    "mrcast_bytes": 16266346,
+    "phases": {
+      "analyze": {
+        "phase": "analyze",
+        "baseline_peak_bytes": 79060992,
+        "exit_code": 0,
+        "stderr": "t most 1% is tolerated); the grid has about 250 voxels across that section (at least 4 are needed), so the grid resolves that section and only the estimate is concerned\nhint: if the section next to a thicker one matters, keep --spacing-mm and add the thickness of that section with --thinnest-wall-mm",
+        "seconds": 6.678719644999973,
+        "peak_bytes": 508633088
+      },
+      "save": {
+        "phase": "save",
+        "baseline_peak_bytes": 78917632,
+        "load_s": 0.09431034100001057,
+        "peak_after_load_bytes": 126038016,
+        "saved_bytes": 16266346,
+        "seconds": 0.39851724299998637,
+        "peak_bytes": 132956160
+      },
+      "load": {
+        "phase": "load",
+        "baseline_peak_bytes": 78970880,
+        "seconds": 0.09608044399999471,
+        "peak_bytes": 126074880
+      },
+      "field": {
+        "phase": "field",
+        "baseline_peak_bytes": 78888960,
+        "load_s": 0.0960305030000086,
+        "seconds": 0.23073961000000054,
+        "peak_bytes": 342368256
+      },
+      "report": {
+        "phase": "report",
+        "baseline_peak_bytes": 78860288,
+        "exit_code": 0,
+        "stderr": "",
+        "html_bytes": 17188,
+        "seconds": 0.1704447509999909,
+        "peak_bytes": 146022400
+      },
+      "info": {
+        "phase": "info",
+        "baseline_peak_bytes": 78909440,
+        "exit_code": 0,
+        "stderr": "",
+        "seconds": 0.43620898699998634,
+        "peak_bytes": 173817856
+      }
+    }
+  }
+]

@@ -60,10 +60,10 @@ def test_a_change_within_the_stability_limit_keeps_two_decimals(
 @pytest.mark.parametrize(
     ("used_m", "target_m", "texts"),
     [
-        (0.01, 0.005, ("0.01", "0.005")),
-        (0.0050000004, 0.005, ("0.0050000004", "0.005")),
+        (0.01, 0.005, ("10", "5")),
+        (0.0050000004, 0.005, ("5.0000004", "5")),
         # Six digits write this target above the spacing used.
-        (0.0012345691, 0.0012345678, ("0.00123457", "0.001234568")),
+        (0.0012345691, 0.0012345678, ("1.23457", "1.234568")),
     ],
 )
 def test_a_spacing_forced_by_the_cell_limit_reads_coarser_than_the_target(
@@ -71,6 +71,6 @@ def test_a_spacing_forced_by_the_cell_limit_reads_coarser_than_the_target(
 ) -> None:
     message = _cell_limit_warning(used_m, target_m, 1000).message
     assert message.endswith(
-        f"forces a voxel spacing of {texts[0]} m instead of {texts[1]} m; "
+        f"forces a voxel spacing of {texts[0]} mm instead of {texts[1]} mm; "
         "a finer one is not possible for this model"
     )

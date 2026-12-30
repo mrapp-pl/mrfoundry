@@ -31,7 +31,7 @@ PAYLOAD = "<script>alert('x')</script>\"><img src=x onerror=alert(1)> &amp; & '"
 ESCAPED_PAYLOAD = html.escape(PAYLOAD, quote=True)
 REPORT_TAGS = {
     "html", "head", "meta", "title", "style", "body", "h1", "h2", "h3", "p", "code",
-    "table", "tr", "th", "td", "span", "br", "div", "ul", "li", "strong", "details",
+    "table", "thead", "tr", "th", "td", "span", "br", "div", "ul", "li", "strong", "details",
     "summary", "pre",
 }  # fmt: skip
 

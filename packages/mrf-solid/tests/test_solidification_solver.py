@@ -577,6 +577,8 @@ def test_a_run_in_which_the_metal_cannot_become_solid_warns(
         assert found == []
         return
     [warning] = found
+    # Smaller voxels would not make the metal solid.
+    assert "heated_mold_layer_voxels" not in quantities(result)
     assert warning.code is WarningCode.OUT_OF_RANGE
     assert warning.message.startswith(f"the metal cannot {cannot}, ")
     assert f"the mold starts at {mold_k:g} K" in warning.message
@@ -1978,15 +1980,61 @@ def quantities(result: SolidificationResult) -> set[str]:
 
 def layer_warnings(
     ids: Sequence[int],
-    last_solid_s: float,
+    time_s: float,
     *materials: ResolvedMaterial,
     dx: float = 0.01,
     metal: ResolvedMaterial | None = None,
+    all_solid: bool = True,
 ) -> list[RuleWarning]:
-    """The warnings for a bar whose last metal was solid at a given time."""
+    """The warnings for a bar whose last metal was solid, or whose run ended, at a given time."""
     given = by_id(metal or alloy(), interface(1000.0), *(materials or (mold(),)))
     setup = set_up_run(bar(ids, dx), given, FILL, held())
-    return heated_layer_warnings(bar(ids, dx), setup.problem, POUR_K, last_solid_s)
+    return heated_layer_warnings(bar(ids, dx), setup.problem, POUR_K, time_s, all_solid=all_solid)
+
+
+def test_an_unfinished_run_names_the_time_from_which_its_grid_is_fine_enough() -> None:
+    # sqrt(1e-4 m2/s * t) over 0.01 m is sqrt(t) voxels, so there are 4 of them from 16 s on.
+    [warning] = layer_warnings([METAL, SAND], 6.25, all_solid=False)
+    assert warning.quantity == "heated_mold_layer_voxels"
+    assert warning.value == pytest.approx(2.5)
+    assert warning.valid_range is not None
+    assert warning.valid_range.min == MIN_HEATED_LAYER_VOXELS
+    assert warning.message.startswith("the grid may be too coarse for the heat that")
+    assert "so that the metal freezes too late" in warning.message
+    assert "about 2.5 voxels thick when the run ended, and at least 4 are needed" in warning.message
+    assert "only if it takes about 16 s or longer" in warning.message
+    assert "mostly too long" in warning.message
+    assert "a later end time alone does not help: take smaller voxels" in warning.message
+    # What was measured for the last solidification time does not hold here.
+    assert "test cases" not in warning.message
+    # The time does not depend on when the run ended, and grows with the square of the voxel size.
+    [warning] = layer_warnings([METAL, SAND], 0.04, dx=0.1, all_solid=False)
+    assert "about 1600 s or longer" in warning.message
+    assert layer_warnings([METAL, SAND], 16.01, all_solid=False) == []
+    # 4 voxels of 0.0131 m from 27.46 s on: the text never names an earlier time.
+    [warning] = layer_warnings([METAL, SAND], 27.3, dx=0.0131, all_solid=False)
+    assert "about 28 s or longer" in warning.message
+    [warning] = layer_warnings([METAL, SAND], 1e-6, all_solid=False)
+    assert "was less than 0.1 voxels thick" in warning.message
+
+
+def test_an_unfinished_run_next_to_a_chill_names_its_times_too() -> None:
+    chill = mold("fictitious_chill", k=1000.0)
+    contact = interface(1000.0, "fictitious_chill", "fictitious_chill_contact")
+    # The chill has a = 1e-2 m2/s, 5 sqrt(t) voxels: 4 from 0.64 s on. The metal has a = 1e-4 m2/s,
+    # sqrt(t) / 2 voxels: 2.5 from 25 s on.
+    warnings = layer_warnings([METAL, CHILL], 0.49, chill, contact, dx=0.02, all_solid=False)
+    assert [w.quantity for w in warnings] == [
+        "heated_mold_layer_voxels",
+        "heated_metal_layer_voxels",
+    ]
+    assert "about 0.64 s or longer" in warnings[0].message
+    assert "about 25 s or longer" in warnings[1].message
+    assert "about 0.3 voxels thick when the run ended, and at least 2.5" in warnings[1].message
+    for warning in warnings:
+        assert "too short or too long" in warning.message
+    [warning] = layer_warnings([METAL, CHILL], 1.0, chill, contact, dx=0.02, all_solid=False)
+    assert warning.quantity == "heated_metal_layer_voxels"
 
 
 def test_the_heated_layer_is_compared_with_the_voxel_size() -> None:
@@ -2176,10 +2224,38 @@ def test_the_run_warns_about_the_heated_layer_at_its_last_solidification_time() 
     assert settings["min_heated_layer_voxels"] == MIN_HEATED_LAYER_VOXELS
     assert settings["max_conductivity_over_least"] == MAX_CONDUCTIVITY_OVER_LEAST == 1.5
     assert settings["min_heated_metal_layer_voxels"] == MIN_HEATED_METAL_LAYER_VOXELS
-    # One cell is still liquid, so the last solidification time is not known.
-    result, warnings = run(0.9 * last_s)
+    # One cell is still liquid: the last solidification time is not known, and the end of the run
+    # counts. The layer has 4 voxels from 64 s on.
+    result, [warning] = run(0.9 * last_s)
     assert np.count_nonzero(~np.isnan(result.solidification_time_s)) == 1
-    assert warnings == []
+    assert warning.value == pytest.approx(math.sqrt(0.9 * last_s) / 2.0)
+    assert "about 64 s or longer" in warning.message
+
+
+def test_a_run_stopped_before_any_metal_is_solid_says_nothing_about_its_grid() -> None:
+    def stopped_after(steps: int) -> SolidificationResult:
+        calls = iter(range(10**6))
+        return small_run(
+            alloy(),
+            mold(),
+            interface(1000.0),
+            ids=[METAL, METAL, *[SAND] * 20],
+            settings=RunSettings(end_time_s=1e3, stop_when_solid=True),
+            stop_requested=lambda: next(calls) >= steps,
+        )
+
+    def warned(result: SolidificationResult) -> bool:
+        assert result.stopped_by_caller
+        return any(w.quantity == "heated_mold_layer_voxels" for w in result.warnings)
+
+    early = stopped_after(3)
+    assert np.all(np.isnan(early.solidification_time_s))
+    assert not warned(early)
+    # As soon as one cell is solid, the result holds a time that the grid makes inexact.
+    steps = 3
+    while np.all(np.isnan((later := stopped_after(steps)).solidification_time_s)):
+        steps *= 2
+    assert warned(later)
 
 
 def test_the_run_warns_about_the_layer_of_the_metal_next_to_a_chill() -> None:

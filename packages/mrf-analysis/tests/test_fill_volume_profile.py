@@ -841,17 +841,19 @@ def test_a_metal_level_close_to_the_bottom_has_the_documented_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _cross_section(mesh: SurfaceMesh, level: float) -> float:
-    """Cross-section at a level that no corner lies at: the projected faces below it."""
+def _cross_sections(mesh: SurfaceMesh, levels: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Cross-sections at levels that no corner lies at: the projected faces below each of them."""
     corners = mesh.triangles_m
     normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
     a, b, c = np.sort(corners[:, :, 2], axis=1).T
+    level = levels[:, None]
     with np.errstate(divide="ignore", invalid="ignore"):
         lower = (level - a) ** 2 / ((b - a) * (c - a))
         upper = 1.0 - (c - level) ** 2 / ((c - b) * (c - a))
     share = np.where(level < b, lower, upper)
     share = np.where(level <= a, 0.0, np.where(level >= c, 1.0, share))
-    return float(-np.sum(normals[:, 2] / 2.0 * share))
+    areas: NDArray[np.float64] = -np.sum(normals[:, 2] / 2.0 * share, axis=1)
+    return areas
 
 
 def _exact_head(mesh: SurfaceMesh, head: float, gate: float = 0.0) -> float:
@@ -867,24 +869,30 @@ def _exact_head(mesh: SurfaceMesh, head: float, gate: float = 0.0) -> float:
     if levels[0] < gate < levels[-1]:
         levels = np.union1d(levels, [gate])
     points, weights = np.polynomial.legendre.leggauss(3)
-    volume = time = 0.0
+    at: list[float] = []  # the levels, and the weight of the cross-section there in each integral
+    in_volume: list[float] = []
+    in_time: list[float] = []
     for lower, upper in itertools.pairwise(levels):
         # Below the gate the metal enters at the full head.
         if upper <= gate:
-            z = (lower + upper) / 2.0 + (upper - lower) / 2.0 * points
-            part = sum(w * _cross_section(mesh, level) for w, level in zip(weights, z, strict=True))
-            volume += part * (upper - lower) / 2.0
-            time += part * (upper - lower) / 2.0 / math.sqrt(head)
+            half = (upper - lower) / 2.0
+            for point, weight in zip(points, weights, strict=True):
+                at.append((lower + upper) / 2.0 + half * point)
+                in_volume.append(weight * half)
+                in_time.append(weight * half / math.sqrt(head))
             continue
         start, end = math.sqrt(metal - lower), math.sqrt(metal - upper)
         half = (upper - lower) / (start + end) / 2.0
         for point, weight in zip(points, weights, strict=True):
             step = half * (1.0 - point)
             root = start - step
-            area = _cross_section(mesh, lower + step * (start + root))
-            volume += weight * half * 2.0 * root * area
-            time += weight * half * 2.0 * area
-    return (volume / time) ** 2
+            at.append(lower + step * (start + root))
+            in_volume.append(weight * half * 2.0 * root)
+            in_time.append(weight * half * 2.0)
+    # In blocks: a fine pipe has 4000 levels and as many triangles.
+    blocks = np.split(np.array(at), range(128, len(at), 128))
+    areas = np.concatenate([_cross_sections(mesh, block) for block in blocks])
+    return float((areas @ np.array(in_volume)) / (areas @ np.array(in_time))) ** 2
 
 
 def _turned(mesh: SurfaceMesh, angle_deg: float) -> SurfaceMesh:
@@ -1049,7 +1057,7 @@ def test_a_bound_above_the_limit_gives_one_warning_that_names_the_metal_level() 
     (warning,) = result.warnings
     assert warning.code is WarningCode.LOW_CONFIDENCE
     assert warning.quantity == FILL_HEAD_ERROR_QUANTITY
-    assert "at the given metal level, 0.050202 m along up and 0.016902 m above the gate" in (
+    assert "at the given metal level, 50.202 mm along up and 16.902 mm above the gate" in (
         warning.message
     )
     assert "too high or too low by up to" in warning.message

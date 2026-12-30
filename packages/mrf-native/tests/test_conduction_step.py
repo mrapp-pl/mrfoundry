@@ -695,6 +695,57 @@ print("ok")
     assert (result.returncode, result.stdout) == (0, "ok\n"), result.stderr
 
 
+def test_a_tuple_counts_as_long_as_it_is_and_not_as_it_says() -> None:
+    # In a process of its own, because the fault this guards against is a crash.
+    script = """
+from mrfoundry.native import ConductionStep
+import numpy as np
+
+class Says(tuple):
+    length = 0
+    def __len__(self):
+        return self.length
+
+def says(length, entries):
+    result = Says(entries)
+    result.length = length
+    return result
+
+line = np.array([0.0, 2000.0])
+arguments = {
+    "material_ids": np.ones((2, 1, 1), np.uint8),
+    "spacing_m": (0.01, 0.01, 0.01),
+    "materials": [(1, line, line * 1e5, np.array([2e8]), np.array([0.0]), 1.0, line,
+                   np.array([10.0, 10.0]))],
+    "contact_resistance_m2_k_per_w": np.array([[np.inf, np.inf], [np.inf, 0.0]]),
+    "outer_faces": [(np.array([0]), 0, 300.0, 0.0)],
+}
+
+def build(name, entry):
+    given = arguments[name]
+    ConductionStep(**{**arguments, name: [entry] if isinstance(given, list) else entry})
+
+for name, given in arguments.items():
+    if isinstance(given, np.ndarray):
+        continue
+    entry = given[0] if isinstance(given, list) else given
+    for short in ((), entry[:-1]):
+        try:
+            build(name, says(len(entry), short))
+        except TypeError as error:
+            print(name, error)
+    build(name, says(0, entry))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120, check=False
+    )
+    expected = "".join(
+        2 * f"{name} every entry of {name} must be a tuple of {size} values\n"
+        for name, size in (("spacing_m", 3), ("materials", 8), ("outer_faces", 4))
+    )
+    assert (result.returncode, result.stdout) == (0, expected), result.stderr
+
+
 def test_an_object_without_a_problem_is_an_error_and_not_a_crash() -> None:
     script = """
 from mrfoundry.native import ConductionStep

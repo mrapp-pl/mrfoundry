@@ -202,7 +202,8 @@ def test_two_shapes_in_one_place_give_a_warning(
     warning = StepReader().read(path, None).warnings[0]
     assert warning.code is ImportWarningCode.SEVERAL_REPRESENTATIONS
     assert re.search(
-        r"^box\.step has a part with two shape representations in the same place \(1 found, first: "
+        r"^the model file has a part with two shape representations in the same place "
+        r"\(1 found, first: "
         rf"ADVANCED_BREP_SHAPE_REPRESENTATION \(entity \d+ in the file\) and {kind} "
         r"\(entity \d+ in the file\)\); .* export the part again with only one of them before",
         warning.message,

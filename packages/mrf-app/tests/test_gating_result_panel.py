@@ -122,6 +122,15 @@ def _result(**changes: Any) -> Result[GatingCalculation]:
     return calculate_gating(surface, (0.0, 0.0, 1.0), dataclasses.replace(inputs, **changes))
 
 
+def _unverified_limit() -> Result[GatingCalculation]:
+    """A velocity limit with a source that is not verified for the alloy family."""
+    return _result(
+        velocity_limit=VelocityLimitInput(
+            velocity_limit_m_per_s=SourcedValue(0.25, ("FakeLimit2000",)), verified=False
+        )
+    )
+
+
 def _without_sources() -> Result[GatingCalculation]:
     """Every parameter without a source, in a permanent mold, above an unverified limit."""
     return _result(
@@ -190,6 +199,7 @@ def _open_ingates_too_narrow() -> Result[GatingCalculation]:
 _CASES: tuple[Callable[[], Result[GatingCalculation]], ...] = (
     _result,
     _without_sources,
+    _unverified_limit,
     _low_metal,
     _chart_too_small,
     _areas_too_large,
@@ -847,11 +857,17 @@ def test_the_sentences_of_the_rules_have_the_right_names_and_numbers(
         source("ingate velocity limit, 0.25 m/s"),
         source("filter capacity, 10000 kg/m²"),
         source("ratio of the filter area to the choke area, 4"),
-        "• The ingate velocity limit of 0.25 m/s has no verified source for this alloy family, so "
-        "the velocity check has low confidence.",
     }
     assert expected - set(lines) == set()
     assert [line for line in lines if "Given without" in line and line not in expected] == []
+    # A limit without a source is not also named as unverified (issue #3044).
+    unverified = (
+        "• The ingate velocity limit of 0.25 m/s has no verified source for this alloy family, so "
+        "the velocity check has low confidence."
+    )
+    assert unverified not in lines
+    panel.set_result(_unverified_limit())
+    assert unverified in _warning_lines(panel)
     panel.set_result(_low_metal())
     text = panel.warnings_text()
     assert "above the reference gate level is 0.8, below 1.5." in text
@@ -1100,13 +1116,13 @@ def test_the_panel_follows_the_keyboard_through_a_table(shown: _Window) -> None:
     panel = shown.panel
     panel.set_result(_result())
     shown.show(640, 400)
-    # Another window may be active. The panel scrolls to the current cell only while the table
-    # has the focus, and that needs the active window.
-    shown.window.activateWindow()
-    assert QTest.qWaitForWindowActive(shown.window), "the keys need an active window"
     table = panel.value_table
+    # The panel scrolls to the current cell only while the table has the focus, and that needs the
+    # active window. Another window of the desktop can become active at any time, but Qt hears of
+    # it only when it processes events: there must be none from here to the key.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(shown.window)
     table.setFocus()
-    shown.settle()
     assert table.hasFocus()
     assert panel.scroll_area.verticalScrollBar().value() == 0
     QTest.keyClick(table, Qt.Key.Key_End, Qt.KeyboardModifier.ControlModifier)

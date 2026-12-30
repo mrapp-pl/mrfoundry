@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import math
+import re
 from types import SimpleNamespace
 from typing import Any, cast
 
 import numpy as np
 import pytest
 import trimesh
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 from scipy import ndimage
 from scipy.spatial.transform import Rotation
 
@@ -17,7 +19,7 @@ from mrfoundry.geometry.separate_bodies import gap_between_m, separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh import near_bodies as near_bodies_module
-from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE, UNRESOLVED_GAP_QUANTITY
 from mrfoundry.mesh.generate import GeneratedVoxelGrid
 from mrfoundry.mesh.near_bodies import (
     MAX_LISTED_PAIRS,
@@ -27,6 +29,8 @@ from mrfoundry.mesh.near_bodies import (
     NearBodiesText,
     near_bodies,
     near_bodies_warning,
+    nearest_bodies,
+    only_diagonal_too_long,
     read_near_bodies_message,
 )
 from mrfoundry.mesh.surface_distance import nearest_triangle
@@ -44,8 +48,8 @@ def _mesh(*solids: trimesh.Trimesh, rotation: Rotation | None = None) -> Surface
     return SurfaceMesh.from_arrays(vertices, both.faces, merge_vertices=False)
 
 
-def _box(low: tuple[float, float, float], high: tuple[float, float, float]) -> trimesh.Trimesh:
-    solid = trimesh.creation.box(bounds=[low, high])
+def _box(low: ArrayLike, high: ArrayLike) -> trimesh.Trimesh:
+    solid = trimesh.creation.box(bounds=np.array([low, high], dtype=np.float64))
     assert isinstance(solid, trimesh.Trimesh)
     return solid
 
@@ -473,6 +477,67 @@ def test_a_face_on_a_voxel_center_plane_of_an_stl_is_not_missed(
     assert "1 pair (1 joined by the grid" in message
 
 
+@pytest.mark.parametrize(
+    ("gaps_mm", "spacing_mm", "joined", "expected"),
+    [
+        ((6.0,), (4.0, 3.75, 3.75), False, True),
+        ((6.0,), (3.4, 3.3, 3.3), False, False),  # the diagonal is below the gap
+        # A diagonal of 5.957 mm: below the gap as measured, which can be 1 % too wide.
+        ((6.0,), (3.44, 3.44, 3.4394), False, True),
+        ((9.0, 6.0), (4.0, 4.0, 4.0), False, True),
+        ((6.0, 3.5), (4.0, 4.0, 4.0), False, False),  # the edges are not below the narrower gap
+        ((6.0,), (6.5, 2.0, 2.0), False, False),  # one long edge is enough
+        ((6.0,), (4.0, 4.0, 4.0), True, False),
+    ],
+)
+def test_the_advice_is_about_the_diagonal_only_when_the_edges_are_short_enough(
+    gaps_mm: tuple[float, ...],
+    spacing_mm: tuple[float, float, float],
+    joined: bool,
+    expected: bool,
+) -> None:
+    pairs = tuple(
+        NearBodies((0, i + 1), 0, (0.0, 0.0, 0.0), 1e-3 * gap_mm, joined_through_others=joined)
+        for i, gap_mm in enumerate(gaps_mm)
+    )
+    x, y, z = (1e-3 * edge_mm for edge_mm in spacing_mm)
+    assert only_diagonal_too_long(pairs, (x, y, z)) is expected
+    assert not only_diagonal_too_long((), (x, y, z))
+    warning = near_bodies_warning(pairs, (x, y, z))
+    assert warning is not None
+    assert ("a voxel spacing of at most 3.41 mm makes the voxel diagonal" in warning.message) is (
+        expected
+    )
+
+
+def test_a_grid_set_by_the_cell_limit_gets_no_advice_about_the_diagonal() -> None:
+    pair = NearBodies((0, 1), 0, (0.0, 0.0, 0.0), 0.006)
+    warning = near_bodies_warning((pair,), (0.004, 0.004, 0.004), finer_possible=False)
+    assert warning is not None
+    assert FINER_NOT_POSSIBLE in warning.message
+    assert "a voxel spacing of at most" not in warning.message
+    assert "if the gaps are meant" not in warning.message
+
+
+@pytest.mark.parametrize("gap_mm", [0.000123, 0.0999, 0.176, 0.2, 1.0, 1.76, 6.0, 17.6, 999.0])
+def test_the_spacing_advised_for_the_diagonal_is_followed_by_no_further_advice(
+    gap_mm: float,
+) -> None:
+    """Also when the gap was written up by half a digit and is 1 % too wide."""
+    pair = NearBodies((0, 1), 0, (0.0, 0.0, 0.0), 1e-3 * gap_mm)
+    edge_m = 0.8e-3 * gap_mm
+    warning = near_bodies_warning((pair,), (edge_m,) * 3)
+    assert warning is not None
+    found = re.search(r"a voxel spacing of at most ([0-9.]+) mm makes", warning.message)
+    assert found is not None
+    advised_mm = float(found[1])
+    assert 0.97 * gap_mm < math.sqrt(3.0) * advised_mm <= 0.985 * gap_mm * (1.0 + 1e-12)
+    followed = near_bodies_warning((pair,), (1e-3 * advised_mm,) * 3)
+    assert followed is not None
+    assert "distances" not in followed.message
+    assert "if the gaps are meant" not in followed.message
+
+
 def test_the_listed_pairs_can_be_read_from_the_message() -> None:
     pairs = (
         NearBodies((0, 1), 3, (-0.0125, 1.0, -1e-19), 0.000199998),
@@ -586,3 +651,120 @@ def test_the_search_finds_what_a_look_at_every_voxel_finds() -> None:
             if finer > 0.0008:
                 assert _joined(mesh, generate_voxel_grid(mesh, finer)) == ()
     assert joined > 10
+
+
+def test_the_nearest_bodies_are_those_of_all_pairs() -> None:
+    """Twelve turned boxes, up to half a meter apart, against the measurement of every pair."""
+    rng = np.random.default_rng(2681)
+    solids = []
+    for cell in rng.permutation(27)[:12]:
+        solid = _box((-0.02, -0.03, -0.04), (0.02, 0.03, 0.04))
+        turned = Rotation.random(random_state=rng).apply(solid.vertices)
+        solid.vertices = turned + 0.2 * np.array(np.unravel_index(cell, (3, 3, 3)))
+        solids.append(solid)
+    mesh = _mesh(*solids)
+    label = separate_bodies(mesh)
+    assert label.max() == 11
+    grid = generate_voxel_grid(mesh, H).grid
+    wanted = [({0, 1, 2}, set(range(3, 12))), ({11}, {4, 5}), ({7}, {3})]
+    corners_m = mesh.triangles_m
+    found = nearest_bodies(mesh, grid, label, wanted)
+    for (first, second), pair in zip(wanted, found, strict=True):
+        gaps_m = {
+            (min(a, b), max(a, b)): gap_between_m(corners_m[label == a], corners_m[label == b], 1.0)
+            for a in first
+            for b in second
+        }
+        least_m = min(gaps_m.values())
+        assert least_m * (1.0 - 1e-9) <= pair.gap_m <= 1.01 * least_m
+        assert gaps_m[pair.bodies] <= 1.01 * least_m
+        assert not pair.joined
+        # The place lies in the middle of the gap, up to half a voxel diagonal.
+        for body in pair.bodies:
+            tree = TriangleBvh(mesh.vertices_m, mesh.faces[label == body])
+            away_m = float(tree.nearest(np.array([pair.place_m]))[0][0])
+            assert away_m <= 0.5 * pair.gap_m + 0.51 * H * 3**0.5
+    assert nearest_bodies(mesh, grid, label, []) == ()
+
+
+def test_the_place_lies_in_the_middle_of_a_gap_that_stays_open() -> None:
+    """Two blocks in random places. When the grid keeps them apart, the place lies in the mold, and
+    as far from each of them as the middle of the gap, up to half a voxel diagonal."""
+    rng = np.random.default_rng(2681)
+    apart = 0
+    for _ in range(40):
+        gap_m = rng.uniform(0.2, 1.6) * H
+        low = rng.uniform(-0.2, 0.2, 3)
+        high = low + rng.uniform(0.02, 0.05, 3)
+        size = rng.uniform(0.02, 0.05, 3)
+        axis = int(rng.integers(3))
+        start = low + rng.uniform(-0.01, 0.01, 3)
+        start[axis] = high[axis] + gap_m
+        blocks_m = np.array([(low, high), (start, start + size)])
+        mesh = _mesh(*(_box(*block) for block in blocks_m))
+        grid = generate_voxel_grid(mesh, H).grid
+        label = separate_bodies(mesh)
+        (pair,) = near_bodies(mesh, grid, label)
+        if pair.joined:
+            continue
+        apart += 1
+        (same,) = nearest_bodies(mesh, grid, label, [({0}, {1})])
+        for found in (pair, same):
+            assert found.gap_m == pytest.approx(gap_m, rel=0.01)
+            place_m = np.array(found.place_m)
+            outside_m = np.maximum(blocks_m[:, 0] - place_m, place_m - blocks_m[:, 1])
+            away_m = np.linalg.norm(np.maximum(outside_m, 0.0), axis=1)
+            assert np.all(away_m > 0.0)
+            assert np.all(away_m <= 0.505 * gap_m + 0.501 * H * 3**0.5)
+    assert apart > 20
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_the_nearest_of_several_blocks_is_found_in_any_direction(seed: int) -> None:
+    """Six blocks around one, each at a distance of its own along one direction of an axis."""
+    rng = np.random.default_rng(seed)
+    middle = rng.uniform(-0.2, 0.2, 3)
+    half = rng.uniform(0.01, 0.02, 3)
+    gaps_m = rng.permutation(np.linspace(0.01, 0.035, 6))
+    solids = [_box(middle - half, middle + half)]
+    for k, gap_m in enumerate(gaps_m):
+        axis, side = k // 2, 1 - 2 * (k % 2)
+        center = middle.copy()
+        center[axis] += side * (half[axis] + gap_m + 0.005)
+        solids.append(_box(center - 0.005, center + 0.005))
+    mesh = _mesh(*solids)
+    grid = generate_voxel_grid(mesh, H).grid
+    (found,) = nearest_bodies(mesh, grid, separate_bodies(mesh), [({0}, set(range(1, 7)))])
+    assert found.bodies == (0, int(np.argmin(gaps_m)) + 1)
+    assert found.gap_m == pytest.approx(gaps_m.min(), rel=0.01)
+
+
+def test_the_gap_beside_a_cylinder_is_measured_anywhere_in_space() -> None:
+    """A block and a cylinder of long triangles, in random places. The gap is that of all pairs of
+    triangles, so no triangle that matters is left out, and the pair is found up to the limit. (Just
+    below it, a gap measured up to 1 % too large can lie above it.)"""
+    rng = np.random.default_rng(12)
+    near = 0
+    for _ in range(40):
+        low = rng.uniform(0.0, 0.1, 3)
+        size = rng.uniform(0.02, 0.05, 3)
+        radius_m, height_m = rng.uniform(0.01, 0.02), rng.uniform(0.03, 0.06)
+        cylinder = trimesh.creation.cylinder(radius_m, height_m, sections=17)
+        axis, side = int(rng.integers(3)), int(rng.choice([-1, 1]))
+        center = low + rng.uniform(0.2, 0.8, 3) * size
+        reach_m = 0.5 * height_m if axis == 2 else radius_m
+        face_m = low[axis] + size[axis] if side > 0 else low[axis]
+        center[axis] = face_m + side * (reach_m + rng.uniform(0.02, 2.5) * H)
+        mesh = _mesh(_box(low, low + size), cylinder.apply_translation(center))
+        label = separate_bodies(mesh)
+        exact_m = gap_between_m(mesh.triangles_m[label == 0], mesh.triangles_m[label == 1], 1.0)
+        grid = generate_voxel_grid(mesh, H).grid
+        limit_m = 2.0 * grid.max_spacing_m
+        found = near_bodies(mesh, grid, label)
+        if exact_m < 0.99 * limit_m:
+            near += 1
+            assert len(found) == 1
+            assert exact_m * (1.0 - 1e-9) <= found[0].gap_m <= 1.01 * exact_m
+        elif exact_m > limit_m:
+            assert found == ()
+    assert 20 < near < 40

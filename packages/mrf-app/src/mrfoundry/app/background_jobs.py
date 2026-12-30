@@ -29,7 +29,7 @@ import logging
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 from PySide6.QtCore import QThread, Signal
 
@@ -69,6 +69,7 @@ __all__ = [
     "ProgressJob",
     "ProgressReporter",
     "RegistrySource",
+    "RenderedReport",
     "SavedAs",
     "SolidNotStored",
     "StepSchema",
@@ -104,6 +105,29 @@ work without queuing one signal per unit to the GUI thread. The window sets the 
 to ``total`` (``MainWindow._on_job_progress``); a step of 0.1 % is finer than the narrow
 status bar widget shows.
 """
+
+
+_INPUT_ERRORS: Final = frozenset(
+    {
+        "mrfoundry.app.toml_table.TomlFileError",
+        "mrfoundry.core.materials.MaterialLoadError",
+        "mrfoundry.core.profile.ProfileLoadError",
+        "mrfoundry.core.profile.ProfileResolutionError",
+        "mrfoundry.solid.results_file.ResultsFileError",
+    }
+)
+"""The errors about a file or an input of the user that have no base class but ``Exception``.
+
+By name, because this module is imported at the start of the app and must load no module only for
+its error class, as it would ``toml_table``.
+"""
+
+
+def _is_input_error(error: Exception) -> bool:
+    """Whether ``error`` is of a class in :data:`_INPUT_ERRORS` or of a subclass of one."""
+    return any(
+        f"{base.__module__}.{base.__qualname__}" in _INPUT_ERRORS for base in type(error).__mro__
+    )
 
 
 @dataclass(frozen=True)
@@ -339,17 +363,30 @@ def save_shown_model_as_project(
     )
 
 
+@dataclass(frozen=True, eq=False)
+class RenderedReport:
+    """The result of :func:`export_report` and :func:`render_report_pdf_source`."""
+
+    output: Path
+    """The report file."""
+    loaded: LoadedProject
+    """The project as read from its file for the report, not as the window holds it."""
+    html: str
+    """The report, or the print HTML that the window converts to a PDF."""
+
+
 def _render_report_of_open_project(
     project: Path, held: LoadedProject, output: Path, fmt: str
-) -> str:
-    """Return the report HTML of ``project``, which must hold the model of ``held``.
+) -> RenderedReport:
+    """Return the report of ``project``, which must hold the model of ``held``.
 
     The arguments are checked first (as ``write_project_report`` does), then the file is
     read once: the same loaded project is compared with ``held`` and rendered, so a file
     replaced meanwhile cannot yield the report of another model. Raises
     :class:`ProjectReplacedError` when the file holds another model than ``held``; analyses
     another program added to the same model are not a mismatch, the report shows them, as
-    the project file is the source of the report.
+    the project file is the source of the report. Settings changed there are no mismatch either:
+    the window compares :attr:`RenderedReport.loaded` with what it shows.
     """
     check_report_arguments(project, output, overwrite=True, fmt=fmt)
     loaded, project_sha256 = read_project_once(project)
@@ -357,26 +394,27 @@ def _render_report_of_open_project(
         check_same_model(loaded, held)
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
-    return render_loaded_report_html(loaded, project_sha256, fmt)
+    html = render_loaded_report_html(loaded, project_sha256, fmt)
+    return RenderedReport(output=output, loaded=loaded, html=html)
 
 
 def export_report(
     project: Path, held: LoadedProject, output: Path, report_stage: StageReporter
-) -> Path:
+) -> RenderedReport:
     """Write the HTML report of the project file ``project`` to ``output`` (replacing it).
 
     ``held`` is the project the window shows; the file must hold the same casting model
     (:class:`ProjectReplacedError` otherwise, nothing is written).
     """
     report_stage(STAGE_PROJECT_FILE)
-    html = _render_report_of_open_project(project, held, output, "html")
-    write_report_bytes(output, html.encode("utf-8"))
-    return output
+    report = _render_report_of_open_project(project, held, output, "html")
+    write_report_bytes(output, report.html.encode("utf-8"))
+    return report
 
 
 def render_report_pdf_source(
     project: Path, held: LoadedProject, output: Path, report_stage: StageReporter
-) -> tuple[Path, str]:
+) -> RenderedReport:
     """Render the print HTML of the report for a PDF at ``output`` (no Qt, no file written).
 
     The checks are those of ``write_project_report``. The window converts the returned HTML
@@ -384,7 +422,7 @@ def render_report_pdf_source(
     (see ``main_window_report._write_report_pdf``).
     """
     report_stage(STAGE_PROJECT_FILE)
-    return output, _render_report_of_open_project(project, held, output, "pdf")
+    return _render_report_of_open_project(project, held, output, "pdf")
 
 
 def export_step(
@@ -518,7 +556,10 @@ class JobWorker(QThread):
         except Exception as error:
             # Anything else must not escape QThread.run: the window would never learn that
             # the job ended, and a windowed build would show no traceback.
-            _log.exception("background job failed unexpectedly")
+            if _is_input_error(error):
+                _log.warning("background job failed: %s: %s", type(error).__name__, error)
+            else:
+                _log.exception("background job failed unexpectedly")
             self.failed.emit(error)
             return
         self.succeeded.emit(result)

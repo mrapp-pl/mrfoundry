@@ -692,25 +692,42 @@ def test_the_result_owns_its_memory() -> None:
 
 
 def test_python_runs_while_a_query_computes() -> None:
-    """With the GIL held, this thread would get no turn between the start and the end."""
+    """With the GIL held, this thread would get no turn between the start and the end.
+
+    How many turns fit into one query depends on the computer, so they are added up over as many
+    queries as it takes.
+    """
     vertices, faces = sphere_mesh(0.05, 60, 120)
     bvh = TriangleBvh(vertices, faces)
     # Near the center of a sphere all triangles are almost equally far, so this takes a while.
     points = np.random.default_rng(8).uniform(-0.01, 0.01, (10_000, 3))
-    done = threading.Event()
+    in_query = False
 
     def query() -> None:
+        nonlocal in_query
+        in_query = True
         bvh.nearest(points)
-        done.set()
+        in_query = False
 
-    thread = threading.Thread(target=query)
-    thread.start()
     turns = 0
-    while not done.is_set():
-        time.sleep(0.001)
-        turns += 1
-    thread.join()
-    assert turns > 20
+    deadline_s = time.monotonic() + 60.0
+    switch_interval_s = sys.getswitchinterval()
+    # Python normally takes the GIL from a thread after 5 ms, also just before or after the query,
+    # while in_query is set. With this interval it does not, so a turn with in_query set means that
+    # the query itself released the GIL.
+    sys.setswitchinterval(1000.0)
+    try:
+        while turns < 20 and time.monotonic() < deadline_s:
+            thread = threading.Thread(target=query)
+            thread.start()
+            while thread.is_alive():
+                turns += in_query
+                time.sleep(0.001)
+            thread.join()
+            assert not in_query, "the query raised an error"
+    finally:
+        sys.setswitchinterval(switch_interval_s)
+    assert turns >= 20
 
 
 def test_several_python_threads_can_share_one_tree() -> None:

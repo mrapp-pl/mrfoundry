@@ -219,7 +219,10 @@ def test_step_reader_rejects_a_vertex_only_file_with_model_import_error(tmp_path
     with pytest.raises(ModelImportError, match="cannot tessellate") as caught:
         StepReader().read(path, None)
     # The message points at the size, since a unit mix-up is the likely cause.
-    assert "check the length unit" in str(caught.value)
+    assert str(caught.value).endswith(
+        " mm when read in 'mm', outside the plausible range 1 mm to 10000 mm; check the length "
+        "unit of the file)"
+    )
 
 
 def test_step_reader_rejects_geometry_collapsed_below_the_occt_tolerance(

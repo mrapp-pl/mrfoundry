@@ -14,18 +14,34 @@ the composition root is a static import that import-linter checks.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
+import numpy as np
 from OCP.Bnd import Bnd_Box
+from OCP.BRep import BRep_Builder
 from OCP.BRepBndLib import BRepBndLib
 from OCP.Precision import Precision
-from OCP.TopAbs import TopAbs_FACE
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad.step_io import StepError, _read_step_with_findings
-from mrfoundry.cad.tessellation import TessellationError, tessellate
-from mrfoundry.core.units import length_unit_scale_to_m
+from mrfoundry.cad.step_open_joints import widest_open_joint
+from mrfoundry.cad.step_units import StepLengthUnit
+from mrfoundry.cad.tessellation import (
+    TessellationError,
+    UntriangulatedFaceError,
+    tessellate,
+)
+from mrfoundry.core.units import (
+    LENGTH_ZERO_BELOW_M,
+    display_zero,
+    format_significant,
+    length_unit_scale_to_m,
+    m_to_mm,
+)
 from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
 from mrfoundry.geometry.model_readers import (
     ModelImportError,
@@ -83,6 +99,10 @@ class StepReader:
     when the file says that they are the same shape; when it does not and they are in the same
     place, both are read, with a ``several_representations`` warning.
 
+    The warnings quote no text of the file and not its name, because the assistant shows them as
+    words of the program (#2994): they say "the model file", and the name of a length unit only
+    when it is short and plain (:attr:`~mrfoundry.cad.step_units.StepLengthUnit.message_name`).
+
     The tessellation tolerance is relative to the model size. For a model so small that it
     would fall below the smallest tolerance OCCT accepts (a bounding-box diagonal below about
     0.1 mm, typically a part drawn in meters in a file that declares millimeters), OCCT's
@@ -95,6 +115,17 @@ class StepReader:
     checked for watertightness on its own (see :mod:`mrfoundry.geometry.mesh_cleanup`). Before
     that, triangles of a closed surface that face the other way than their neighbors are turned,
     with a warning (see :mod:`mrfoundry.geometry.triangle_orientation`).
+
+    Those steps see only triangles, so they cannot tell solids apart that lie in the same place
+    along all edges around a face: a solid that is stored twice, or two cylinders of different
+    height on the same base circle (issue #2258). The file does say which face belongs to which
+    solid. When the surface is not watertight after these steps, they are therefore repeated with
+    equal vertices merged within each solid only, so that no solid can make another one look open.
+    A solid that is open itself stays open.
+
+    When the surface is still not watertight and the faces of a solid miss each other by more than
+    the linear deflection, the ``not_watertight`` warning gives the width and the place of the
+    widest gap (:mod:`mrfoundry.cad.step_open_joints`).
     """
 
     name = "step"
@@ -153,12 +184,12 @@ class StepReader:
             assumed = (
                 "millimeters were assumed"
                 if source_unit is None
-                else f"the requested unit '{unit.name}' was used"
+                else f"the requested unit '{unit.message_name}' was used"
             )
             found.append(
                 ImportWarning(
                     ImportWarningCode.UNIT_UNKNOWN,
-                    f"{path.name} declares no length unit; {assumed}",
+                    f"the model file declares no length unit; {assumed}",
                 )
             )
         else:
@@ -173,16 +204,17 @@ class StepReader:
                 found.append(
                     ImportWarning(
                         ImportWarningCode.UNIT_UNKNOWN,
-                        f"{path.name} declares a length unit for some parts only; {assumed}, "
-                        f"'{unit.name}' is reported",
+                        f"the model file declares a length unit for some parts only; {assumed}, "
+                        f"'{unit.message_name}' is reported",
                     )
                 )
             if not unit.consistent:
                 found.append(
                     ImportWarning(
                         ImportWarningCode.UNIT_UNKNOWN,
-                        f"{path.name} declares different length units in different parts; "
-                        f"each part was converted with its own unit, '{unit.name}' is reported",
+                        "the model file declares different length units in different parts; "
+                        "each part was converted with its own unit, "
+                        f"'{unit.message_name}' is reported",
                     )
                 )
         if (
@@ -193,7 +225,7 @@ class StepReader:
             found.append(
                 ImportWarning(
                     ImportWarningCode.UNIT_IGNORED,
-                    f"{path.name} declares its length unit as '{unit.name}'; "
+                    f"the model file declares its length unit as '{unit.message_name}'; "
                     f"the requested unit '{source_unit}' was ignored",
                 )
             )
@@ -202,7 +234,7 @@ class StepReader:
             found.append(
                 ImportWarning(
                     ImportWarningCode.SEVERAL_REPRESENTATIONS,
-                    f"{path.name} has a part with two shape representations in the same place "
+                    "the model file has a part with two shape representations in the same place "
                     f"({len(pairs)} found, first: {pairs[0]}); both were read, so if they show the "
                     "same part, the model has it twice: export the part again with only one of "
                     "them before you repair anything in the model",
@@ -213,7 +245,7 @@ class StepReader:
             found.append(
                 ImportWarning(
                     ImportWarningCode.HIDDEN_BODIES,
-                    f"{path.name} has bodies that are hidden in CAD ({findings.hidden_bodies} "
+                    f"the model file has bodies that are hidden in CAD ({findings.hidden_bodies} "
                     "found); they were read as part of the casting, so its volume and modulus "
                     "include them; if they do not belong to it, delete them in CAD and export the "
                     "model again",
@@ -243,16 +275,44 @@ class StepReader:
                 )
             oriented = orient_triangles(mesh)
             mesh, separated = separate_touching_bodies(oriented.mesh)
+            if not mesh.is_watertight:
+                parts = _solids_and_loose_faces(shape)
+                if len(parts) > 1:
+                    mesh, collapsed = self._mesh_part_by_part(parts, linear_deflection_m, unit.name)
+                    oriented = orient_triangles(mesh)
+                    # Edges where two parts touch are not shared here, so only those where
+                    # bodies within one part touch are separated and counted.
+                    mesh, separated = separate_touching_bodies(oriented.mesh)
         except ModelImportError:
             raise  # already names the file and the cause
+        except UntriangulatedFaceError as exc:
+            raise ModelImportError(
+                f"cannot tessellate {path}: {exc}{_place_of_face(exc, unit)}; export the model "
+                "as STL instead, or repair that face in CAD and export it again"
+                f"{_size_hint(diagonal_m, unit.message_name)}"
+            ) from exc
         except (TessellationError, ValueError) as exc:
             raise ModelImportError(
-                f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.name)}"
+                f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.message_name)}"
             ) from exc
         found.extend(oriented.warnings())
-        found.extend(
-            check_surface_mesh(mesh, source_unit=unit.name, deflection_m=linear_deflection_m)
+        checked = check_surface_mesh(
+            mesh, source_unit=unit.message_name, deflection_m=linear_deflection_m
         )
+        joint = (
+            None
+            if mesh.is_watertight
+            else widest_open_joint(shape, linear_deflection_m, self.angular_deflection_rad)
+        )
+        if joint is not None:
+            text = joint.message(unit.message_name, unit.scale_to_m)
+            checked = [
+                replace(warning, message=f"{warning.message}; {text}")
+                if warning.code is ImportWarningCode.NOT_WATERTIGHT
+                else warning
+                for warning in checked
+            ]
+        found.extend(checked)
         return SurfaceMeshReadResult(
             mesh=mesh,
             source_unit=unit.name,
@@ -266,8 +326,44 @@ class StepReader:
                 "collapsed_triangles_removed": collapsed,
                 "triangles_turned": oriented.triangles_turned,
                 "touching_body_edges_separated": separated,
+                **({} if joint is None else joint.parameters()),
             },
         )
+
+    def _mesh_part_by_part(
+        self, parts: list[TopoDS_Shape], linear_deflection_m: float, unit_name: str
+    ) -> tuple[SurfaceMesh, int]:
+        """The surface of ``parts`` with equal vertices merged within each part only.
+
+        The parts were tessellated together before, with the same deflections, and OCCT keeps
+        that triangulation: the triangles are the same, only their vertices are not shared
+        between parts.
+
+        Returns:
+            The surface and the number of collapsed triangles removed.
+        """
+        vertex_blocks = []
+        face_blocks = []
+        offset = 0
+        collapsed = 0
+        for part in parts:
+            triangles = tessellate(part, linear_deflection_m, self.angular_deflection_rad)
+            mesh = SurfaceMesh.from_arrays(triangles.vertices_m, triangles.faces)
+            facets = len(mesh.faces)
+            mesh, dropped = drop_collapsed_triangles(mesh)
+            collapsed += dropped
+            if dropped == facets:
+                continue  # nothing of this part has an area
+            vertex_blocks.append(mesh.vertices_m)
+            face_blocks.append(mesh.faces + offset)
+            offset += len(mesh.vertices_m)
+        joined = SurfaceMesh.from_arrays(
+            np.concatenate(vertex_blocks),
+            np.concatenate(face_blocks),
+            merge_vertices=False,
+            source_unit=unit_name,
+        )
+        return joined, collapsed
 
 
 def register_step_reader(registry: ReaderRegistry, reader: StepReader | None = None) -> None:
@@ -279,6 +375,31 @@ def register_step_reader(registry: ReaderRegistry, reader: StepReader | None = N
     registry.register(reader if reader is not None else StepReader())
 
 
+def _solids_and_loose_faces(shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+    """The solids of ``shape``, then one compound of the faces outside every solid, if any.
+
+    The loose faces stay together, also when the file groups them into closed shells: a shell can
+    be the wall of a cavity as well as a body, so two shells that share edges stay as they were.
+    """
+    parts: list[TopoDS_Shape] = []
+    solids = TopExp_Explorer(shape, TopAbs_SOLID)
+    while solids.More():
+        # A solid without faces has nothing to tessellate.
+        if TopExp_Explorer(solids.Current(), TopAbs_FACE).More():
+            parts.append(solids.Current())
+        solids.Next()
+    faces = TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SOLID)
+    if faces.More():
+        loose = TopoDS_Compound()
+        builder = BRep_Builder()
+        builder.MakeCompound(loose)
+        while faces.More():
+            builder.Add(loose, faces.Current())
+            faces.Next()
+        parts.append(loose)
+    return parts
+
+
 def _same_unit(source_unit: str, scale_to_m: float) -> bool:
     try:
         requested_m = length_unit_scale_to_m(source_unit)
@@ -287,14 +408,38 @@ def _same_unit(source_unit: str, scale_to_m: float) -> bool:
     return math.isclose(requested_m, scale_to_m, rel_tol=_UNIT_MATCH_RTOL)
 
 
+def _place_of_face(error: UntriangulatedFaceError, unit: StepLengthUnit) -> str:
+    """Where the first face without triangles lies, in the length unit of the file, for a message.
+
+    A CAD program does not show the number of a face, but it can measure coordinates.
+    """
+    if error.corners_m is None:
+        return ""
+    low, high = (
+        "("
+        + ", ".join(
+            format_significant(display_zero(value_m, LENGTH_ZERO_BELOW_M) / unit.scale_to_m)
+            for value_m in corner_m
+        )
+        + ")"
+        for corner_m in error.corners_m
+    )
+    which = "it" if error.missing == 1 else "the first one"
+    return (
+        f"; {which} lies between the points {low} and {high} of the model, "
+        f"measured in '{unit.message_name}'"
+    )
+
+
 def _size_hint(diagonal_m: float, unit_name: str) -> str:
     """A note on the model size for an error message, empty when the size is plausible."""
     if PLAUSIBLE_DIAGONAL_RANGE_M.contains(diagonal_m):
         return ""
     limits = PLAUSIBLE_DIAGONAL_RANGE_M
     return (
-        f" (the model's bounding-box diagonal is {diagonal_m:.6g} m when read in "
-        f"'{unit_name}', outside the plausible range {limits.min:g} m to {limits.max:g} m; "
+        f" (the model's bounding-box diagonal is {format_significant(m_to_mm(diagonal_m))} mm "
+        f"when read in '{unit_name}', outside the plausible range {m_to_mm(limits.min):g} mm to "
+        f"{m_to_mm(limits.max):g} mm; "
         "check the length unit of the file)"
     )
 
