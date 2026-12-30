@@ -1179,6 +1179,9 @@ number but not a zone label gives one `error:` line without the usage text, also
 
 ## STEP and the command line
 
+If Windows does not find `mrf` after the installation, see
+[how to call it in PowerShell](getting-started.md#call-mrf-in-powershell-on-windows).
+
 Errors of `mrf` are normally one line starting with `error:` and exit code 1; a wrong command line gives
 code 2, mostly with the usage text; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
 `mrf-app/src/mrfoundry/app/cli_args.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error

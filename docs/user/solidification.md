@@ -28,6 +28,9 @@ Terms follow the [glossary](../GLOSSARY.md).
 
 ## Step 1: make the project
 
+Type the commands of this page in a terminal. In the Windows installation, first
+[make PowerShell find `mrf`](getting-started.md#call-mrf-in-powershell-on-windows).
+
 ```text
 mrf import casting.stl -o casting.mrcast --unit mm
 mrf set-alloy casting.mrcast --alloy ALLOY_ID --profile PROFILE_DIR
