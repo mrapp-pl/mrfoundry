@@ -137,6 +137,12 @@ the surface mesh at hand a hidden ridge of at least :data:`WALL_ESTIMATE_BOUNDED
 therefore counts as the thinnest wall where ``s`` is at most
 :data:`~mrfoundry.mesh.fill_check.SECTION_GROWTH_RATE`.
 
+Between two flat faces that open by a small angle ``s`` is the same all along the taper, so a hidden
+ridge can lie anywhere on it and at another place on every grid. The estimate is therefore taken at
+the narrow end: from the hidden ridge the depth is followed on the surface mesh to where the taper
+stops (:meth:`~mrfoundry.mesh.medial_growth.SurfaceContacts.taper_fall_m`), and the thickness is
+reduced by twice the fall.
+
 What this does not cover. Where ``s`` is above the limit of a wall and 1/3 or less, the ridge test
 on the grid alone decides, so a step or a false hidden ridge is kept and the automatic spacing can
 still run to the cell limit, with warnings. There are two such places:
@@ -155,12 +161,12 @@ An edge below 45 degrees is a thin section for the thin-section measure of
 limit, whatever the estimate. An estimate on a bare grid has no surface and keeps both
 artifacts.
 
-Limitations: only ridges count as walls, so the thin tip of a tapered fin or a fillet is
-not reported. On a bare grid neither is a wall shorter than about ``D + m h`` that ends in a
-thicker section (it is reported as a hidden ridge instead). A narrow place between two round
-surfaces, such as two spherical voids, is a saddle of the distance field and no ridge; the grid
-generator looks for it on the surface mesh. Walls thinner than about one voxel may not be
-seen at all.
+Limitations: only ridges count as walls, so a fillet is not reported, nor is the thin end of a
+taper whose faces open too widely for a wall ("Waists"). On a bare grid neither is a wall shorter
+than about ``D + m h`` that ends in a thicker section (it is reported as a hidden ridge instead). A
+narrow place between two round surfaces, such as two spherical voids, is a saddle of the distance
+field and no ridge; the grid generator looks for it on the surface mesh. Walls thinner than about
+one voxel may not be seen at all.
 """
 
 from __future__ import annotations
@@ -300,8 +306,9 @@ type _Field = NDArray[np.float32] | NDArray[np.float64]
 type EdgeTest = Callable[[tuple[int, int, int]], bool]
 """Tells whether the voxel at an index is the flank of an acute edge (module docstring)."""
 
-type SectionTest = Callable[[tuple[int, int, int]], bool]
-"""Tells whether the depth hardly grows from the voxel at an index on (module docstring)."""
+type TaperFall = Callable[[tuple[int, int, int]], float | None]
+"""Tells how much the depth falls, in meters, from the voxel at an index to the narrow end of the
+taper it lies on; ``None`` where the depth grows too fast for a wall (module docstring)."""
 
 WALL_ESTIMATE_UNCERTAINTY_VOXELS = 2.0
 """Stated uncertainty of a thinnest-wall estimate, in voxels of the grid it is taken on
@@ -587,10 +594,12 @@ class WallEstimate:
     """Thinnest-wall estimate from one voxel grid (see the module docstring).
 
     Attributes:
-        max_distance_m: Smallest ridge value ``D_max`` of the distance field.
+        max_distance_m: Smallest ridge value ``D_max`` of the distance field, reduced by the fall to
+            the narrow end where the wall is a taper ("Waists" in the module docstring).
         spacing_m: Largest voxel edge ``h`` of the grid the estimate comes from.
         thickness_m: Central estimate of the thinnest wall: the smallest ``D + D_1`` over
-            the ridge points (``D_1`` is the value of the neighbor across the ridge).
+            the ridge points (``D_1`` is the value of the neighbor across the ridge), reduced by
+            twice that fall.
         hidden_max_distance_m: Value ``D`` of the shallowest hidden ridge (a local maximum
             thinner than the ridge that the ridge test rejected, see the module docstring),
             or ``None`` when there is none.
@@ -811,7 +820,7 @@ def _ridges(
     field: _Field,
     grid: VoxelGrid,
     is_edge: EdgeTest | None = None,
-    is_section: SectionTest | None = None,
+    taper_fall: TaperFall | None = None,
 ) -> _Ridges:
     """Smallest ridge value and thinnest-wall estimate (see the module docstring).
 
@@ -838,9 +847,10 @@ def _ridges(
             module docstring); such a voxel is neither a ridge point nor a hidden ridge. It
             is asked only for the voxels that would decide the result, in the order in which
             they would, and never for the global maximum, which always counts.
-        is_section: Tells whether the depth hardly grows from a voxel on ("Waists" in the
-            module docstring). It is asked only for a hidden ridge that is thick enough to
-            count as the thinnest wall.
+        taper_fall: Tells how much the depth falls, in meters, from the voxel at an index to the
+            narrow end of the taper it lies on; ``None`` where the depth grows too fast, so that
+            a hidden ridge there is no wall ("Waists" in the module docstring). It is asked only for
+            a hidden ridge that is thick enough to count as the thinnest wall.
 
     Returns:
         The smallest ridge value, the thinnest-wall estimate, and the value and thickness
@@ -934,10 +944,11 @@ def _ridges(
         point = flat[hidden : hidden + 1]
         hidden_thickness = hidden_m + float(_across_ridge_values(field, point, grid.spacing_m)[0])
         enough = WALL_ESTIMATE_BOUNDED_MIN_VOXELS * h * rounded_down
-        if is_section is not None and enough <= hidden_thickness < thickness:
+        if taper_fall is not None and enough <= hidden_thickness < thickness:
             index = np.unravel_index(int(flat[hidden]), shape)
-            if is_section((int(index[0]), int(index[1]), int(index[2]))):
-                return _Ridges(hidden_m, hidden_thickness, None, None)
+            fall_m = taper_fall((int(index[0]), int(index[1]), int(index[2])))
+            if fall_m is not None:
+                return _Ridges(hidden_m - fall_m, hidden_thickness - 2.0 * fall_m, None, None)
     return _Ridges(ridge, thickness, hidden_m, hidden_thickness)
 
 
@@ -972,7 +983,7 @@ def estimate_thinnest_wall(
     distance_m: NDArray[np.float64] | None = None,
     parallel: int = 1,
     is_edge: EdgeTest | None = None,
-    is_section: SectionTest | None = None,
+    taper_fall: TaperFall | None = None,
 ) -> WallEstimate | None:
     """Estimate the thinnest wall of the solid in a voxel grid.
 
@@ -989,9 +1000,10 @@ def estimate_thinnest_wall(
             not a ridge point ("Acute edges" in the module docstring). The grid generator
             passes it, since the test needs the surface mesh; ``None`` leaves every
             candidate to the ridge test on the grid.
-        is_section: Tells whether the depth hardly grows from the voxel at an index on, so
-            that a hidden ridge there counts as a wall ("Waists" in the module docstring).
-            It needs the surface mesh as well; with ``None`` no hidden ridge counts.
+        taper_fall: Tells how much the depth falls, in meters, from the voxel at an index to the
+            narrow end of the taper it lies on; ``None`` where the depth grows too fast, so that
+            a hidden ridge there is no wall ("Waists" in the module docstring). It needs the
+            surface mesh as well; with ``None`` in place of the test no hidden ridge counts.
 
     Returns:
         The estimate, or ``None`` when the grid has no voxel inside the solid.
@@ -1018,7 +1030,7 @@ def estimate_thinnest_wall(
     if not grid.mask.any():
         return None
     field: _Field = _distance_field(grid) if given is None else given
-    ridges = _ridges(field, grid, is_edge, is_section)
+    ridges = _ridges(field, grid, is_edge, taper_fall)
     return WallEstimate(
         max_distance_m=ridges.ridge_m,
         spacing_m=grid.max_spacing_m,
