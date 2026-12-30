@@ -477,6 +477,10 @@ project: the result is only in the results file." [Solidification simulation](us
   If another program made a file with the chosen name during the run, that file is kept and the result gets a number in its name, unless you had agreed to replace a file of that name; the
   window says so. If the results file cannot be written,
   the summary and the warnings are still shown.
+  If the results file has another size or modification time than the run gave it, "View results" asks first:
+  "The results file \<file> was changed after this simulation. It may hold another simulation than the one that
+  this window shows. Open it anyway?" The summary stays. The app does not check who changed the file or what it
+  holds now.
 - **Save sheet...** writes the inputs and the result of the run to a page of its own, an HTML page or a draft
   PDF, in English ([what it shows](report.md#sheet-of-one-solidification-run)). The suggested name is that of the
   results file with `-sheet.html`, in the same folder. The file types and names work as in
@@ -570,7 +574,11 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
 
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
-several of these windows can be open to compare runs. It needs no project. A file that cannot be read gives
+several of these windows can be open to compare runs. Each shows beside the name of its file when that file
+was written, in local time, for example "File: out.h5, written 2026-12-30 14:28:59". This tells apart two
+files of one name, or two runs that were written to one file, if they were not written in the same
+second. A window does not follow its file: it keeps the run that it has read. It needs no project. A file
+that cannot be read gives
 a message in that window. The 3D view of such a window has keys that move the camera, see
 [The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
 

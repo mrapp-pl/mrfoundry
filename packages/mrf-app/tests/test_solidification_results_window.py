@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,6 +46,7 @@ from mrfoundry.app.main_window_camera import (
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS
 from mrfoundry.app.side_panel import BREAK_OPPORTUNITY
+from mrfoundry.app.solidification_job import FileMark
 from mrfoundry.app.solidification_rows import solidification_rows
 from mrfoundry.app.solidification_series import (
     SolidificationPlayback,
@@ -252,6 +254,12 @@ def make_window(
     yield make
     for window in windows:
         dispose_window(qapp, window)
+
+
+def _file_text(path: Path, text: str = "File: {file}, written {time}") -> str:
+    """The text about the file ``path``, with its time in local time."""
+    written = datetime.fromtimestamp(path.stat().st_mtime)
+    return text.format(file=path.name, time=written.strftime("%Y-%m-%d %H:%M:%S"))
 
 
 def _open(qapp: QApplication, window: SolidificationResultsWindow, path: Path) -> bool:
@@ -464,7 +472,7 @@ def test_the_window_shows_the_file_and_what_to_know_about_it(
     assert not window.quantity_combo.isEnabled()
     assert _open(qapp, window, path)
     assert window.path == path
-    assert window.file_label.text() == f"File: {path.name}"
+    assert window.file_label.text() == _file_text(path)
     assert window.windowTitle() == f"{path.name} - Solidification results"
     assert window.message_label.isHidden()
     assert window.warnings_text.toPlainText() == "• " + "\n• ".join(messages)
@@ -473,6 +481,58 @@ def test_the_window_shows_the_file_and_what_to_know_about_it(
     assert "stopped" not in window.notes_label.text()
     # Without the record of a workflow, whose warnings can then be missing.
     assert "warnings of the run can be missing" in window.notes_label.text()
+
+
+def test_windows_of_files_with_one_name_show_when_each_was_written(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "out.h5"
+    texts = []
+    windows = []
+    for source, time_s in ((results, 1_700_000_000), (stopped, 1_700_000_001)):
+        shutil.copyfile(source, path)  # the second run replaces the first one
+        os.utime(path, (time_s, time_s))
+        window = make_window()
+        assert _open(qapp, window, path)
+        assert window.file_label.text() == _file_text(path)
+        texts.append(window.file_label.text())
+        windows.append(window)
+    assert texts[0] != texts[1]
+    # The first window keeps the run that it has read, and its time.
+    windows[0].retranslate_ui()
+    assert windows[0].file_label.text() == texts[0]
+
+
+@pytest.mark.parametrize("change", ["replaced", "no time", "no date"])
+def test_a_file_without_a_known_time_is_shown_without_one(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    from mrfoundry.app import solidification_results_window
+
+    path = Path(shutil.copyfile(results, tmp_path / "run.h5"))
+
+    def read(asked: Path) -> SolidificationPlayback:
+        playback = load_playback(asked)
+        if change == "replaced":
+            os.utime(asked, (1, 1))
+        return playback
+
+    monkeypatch.setattr(solidification_results_window, "load_playback", read)
+    if change != "replaced":
+        mark = None if change == "no time" else FileMark(1, 10**30)
+        monkeypatch.setattr(solidification_results_window, "file_mark", lambda _path: mark)
+    window = make_window()
+    assert _open(qapp, window, path)
+    assert window.file_label.text() == "File: run.h5"
 
 
 def test_all_warnings_of_a_run_are_shown(
@@ -595,7 +655,7 @@ def test_the_texts_follow_the_language(
     switcher.set_language("pl")
     qapp.processEvents()
     assert window.windowTitle() == "stopped.h5 - Wyniki krzepnięcia"
-    assert window.file_label.text() == "Plik: stopped.h5"
+    assert window.file_label.text() == _file_text(stopped, "Plik: {file}, zapisany {time}")
     assert window.quantity_combo.itemText(1) == "Udział fazy stałej"
     assert window.player.legend_title() == "Temperatura [°C]"
     end = load_solidification_result(stopped).end_time_s
@@ -647,8 +707,9 @@ def test_a_long_name_does_not_make_the_window_wider(
     window = make_window()
     window.show()
     assert _open(qapp, window, results)
-    short_px, _ = _smallest(qapp, window)
+    _resize(qapp, window, 900, 760)
     assert window.file_label.y() < window.open_button.geometry().bottom()  # beside the button
+    short_px, _ = _smallest(qapp, window)
 
     # The reading goes on until the test has seen both messages, however busy the machine is.
     go_on = threading.Event()
@@ -661,6 +722,9 @@ def test_a_long_name_does_not_make_the_window_wider(
         return load_playback(results)
 
     monkeypatch.setattr("mrfoundry.app.solidification_results_window.load_playback", read)
+    # These names are not on the disk, so their time is made up.
+    mark = FileMark(1, 1_700_000_000_000_000_000)
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.file_mark", lambda _path: mark)
     long = tmp_path / ("a" * 192 + "<b>_1.h5")
     try:
         assert window.open_file(long)
@@ -676,7 +740,8 @@ def test_a_long_name_does_not_make_the_window_wider(
     assert _smallest(qapp, window)[0] <= short_px
     _assert_texts_are_whole(window)
     # The whole name is there, wrapped and in the tool tip, and is not read as markup.
-    assert window.file_label.text().replace(BREAK_OPPORTUNITY, "").endswith(f": {long.name}")
+    shown = window.file_label.text().replace(BREAK_OPPORTUNITY, "")
+    assert f": {long.name}, " in shown
     assert "&lt;b&gt;" in window.file_label.toolTip()
     assert window.file_label.y() > window.open_button.geometry().bottom()  # a row of its own
 
@@ -688,7 +753,8 @@ def test_a_long_name_does_not_make_the_window_wider(
 
     assert _open(qapp, window, results)
     assert _smallest(qapp, window)[0] == short_px
-    assert window.file_label.text().endswith(": run.h5")
+    assert ": run.h5, " in window.file_label.text()
+    _resize(qapp, window, 900, 760)
     assert window.file_label.y() < window.open_button.geometry().bottom()
 
 
@@ -704,6 +770,9 @@ def test_a_long_name_with_spaces_does_not_make_the_window_too_high(
         "mrfoundry.app.solidification_results_window.load_playback",
         lambda _path: load_playback(results),
     )
+    # These names are not on the disk, so their time is made up.
+    mark = FileMark(1, 1_700_000_000_000_000_000)
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.file_mark", lambda _path: mark)
     window = make_window()
     font = window.font()
     font.setPointSizeF(font.pointSizeF() * scale)
@@ -713,6 +782,7 @@ def test_a_long_name_with_spaces_does_not_make_the_window_too_high(
     width_px, height_px = _smallest(qapp, window)
     assert width_px >= 440  # narrower, the notes would take too many lines
     assert height_px <= 720
+    assert ".h5, written " in window.file_label.full_text()
     assert window.file_label.y() > window.open_button.geometry().bottom()
     _assert_texts_are_whole(window)
 
@@ -949,7 +1019,7 @@ def test_a_file_that_cannot_be_shown_leaves_the_open_result(
     assert window.player is player
     assert (player.frame_index, window.quantity_combo.currentIndex()) == (2, 1)
     assert window.path == results
-    assert window.file_label.text() == "File: run.h5"
+    assert window.file_label.text() == _file_text(results)
     assert window.notes_label.text() == notes
     assert window.warnings_text.toPlainText() == warnings
     assert window.open_button.isEnabled()
@@ -990,7 +1060,7 @@ def test_a_result_that_cannot_be_drawn_leaves_the_open_one(
         "stopped.h5 was not opened. There is not enough memory to read it. Close other programs."
     )
     assert window.path == results
-    assert window.file_label.text() == "File: run.h5"
+    assert window.file_label.text() == _file_text(results)
     assert "stopped early" not in window.notes_label.text()
     assert window.quantity_combo.currentIndex() == 1
     assert window.player.frame_index == 1

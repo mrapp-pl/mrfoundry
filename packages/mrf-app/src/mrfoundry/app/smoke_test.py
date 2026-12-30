@@ -397,7 +397,8 @@ def _check_refs_bib(log: _Log) -> None:
 def _check_user_guide(log: _Log) -> None:
     """Check that the user guide is in the bundle and its index loads; raise on failure.
 
-    Every link of the index to another page of the guide must lead to a bundled page.
+    Every link of the index to another page of the guide must lead to a bundled page that
+    can be read.
     """
     from PySide6.QtCore import QUrl
 
@@ -422,6 +423,8 @@ def _check_user_guide(log: _Log) -> None:
         kind, resolved = classify_link(index_url, QUrl(link), guide_dir)
         if kind is LinkKind.MISSING:
             raise RuntimeError(f"user guide page missing from the bundle: {link}")
+        if kind is LinkKind.UNREADABLE:
+            raise RuntimeError(f"user guide page in the bundle cannot be read: {link}")
         if kind is LinkKind.PAGE:
             pages.add(Path(resolved.toLocalFile()))
     if not pages:
