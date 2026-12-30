@@ -6534,11 +6534,11 @@ Powód, po angielsku: {reason}</translation>
     </message>
     <message>
         <source>Out&amp;line</source>
-        <translation>&amp;Kontur</translation>
+        <translation>O&amp;brys</translation>
     </message>
     <message>
         <source>Draw the outline of the whole casting as well</source>
-        <translation>Rysuj też kontur całego odlewu</translation>
+        <translation>Rysuj też obrys całego odlewu</translation>
     </message>
     <message>
         <source>&amp;Pause</source>

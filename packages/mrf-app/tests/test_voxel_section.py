@@ -120,9 +120,11 @@ def test_the_side_of_the_camera_is_hidden(
 
 def test_the_directions_that_the_camera_sees() -> None:
     bounds = [(0.0, 1.0)] * 3
-    assert visible_directions((2.0, 0.5, -1.0), None, bounds) == 0b010010
-    assert visible_directions((0.5, 0.5, 0.5), None, bounds) == 0
-    assert visible_directions((0.5, 0.5, 0.5), (-1.0, 0.0, 0.5), bounds) == 0b100001
+    toward = (-1.0, 0.0, 0.5)
+    assert visible_directions((2.0, 0.5, -1.0), toward, bounds, parallel=False) == 0b010010
+    assert visible_directions((2.0, 0.5, -1.0), toward, bounds, parallel=True) == 0b100001
+    # Inside the box no side of it is seen, and the direction decides.
+    assert visible_directions((0.5, 0.5, 0.5), toward, bounds, parallel=False) == 0b100001
 
 
 def test_the_outline_of_a_box_and_of_steps() -> None:

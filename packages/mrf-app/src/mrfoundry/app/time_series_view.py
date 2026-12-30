@@ -147,11 +147,14 @@ class Section:
             section.
         layer: the voxel layer on the section, counted from 0 in the grid.
         outline: whether the outline of the whole solid is drawn as well.
+        keeps_low: whether the lower layers are the shown ones. It counts only while the camera is
+            within the layer and sees neither side of the section, so it is not compared.
     """
 
     axis: int | None = None
     layer: int = 0
     outline: bool = False
+    keeps_low: bool = field(default=True, compare=False)
 
 
 @runtime_checkable
@@ -544,7 +547,7 @@ class TimeSeriesView(QWidget):
         axis = self.section_combo.currentData()
         first = 0 if axis is None else self._solid_layers[axis][0]
         layer = self.section_slider.value() - _FIRST_LAYER_NUMBER + first
-        return Section(axis, layer, self.outline_check.isChecked())
+        return Section(axis, layer, self.outline_check.isChecked(), self._keeps_low)
 
     def set_section(self, section: Section) -> None:
         """Choose a section; a layer outside the solid becomes its first or last one."""
@@ -559,6 +562,7 @@ class TimeSeriesView(QWidget):
                 first, _last = self._solid_layers[section.axis]
                 self.section_slider.setValue(section.layer - first + _FIRST_LAYER_NUMBER)
             self.outline_check.setChecked(section.outline)
+        self._keeps_low = section.keeps_low
         self._fit_section_texts()
         self._on_section_changed()
 
@@ -723,18 +727,19 @@ class TimeSeriesView(QWidget):
         assert section.axis is not None
         camera = self._plotter.renderer.GetActiveCamera()
         position_m = camera.GetPosition()
-        toward = None
-        if camera.GetParallelProjection():
-            toward = [-component for component in camera.GetDirectionOfProjection()]
+        parallel = bool(camera.GetParallelProjection())
+        toward = [-component for component in camera.GetDirectionOfProjection()]
         grid = self._source.grid
         low_m = grid.origin_m[section.axis] + section.layer * grid.spacing_m[section.axis]
         keeps_low = section_keeps_low(
             position_m[section.axis],
-            0.0 if toward is None else toward[section.axis],
+            toward[section.axis] if parallel else 0.0,
             (low_m, low_m + grid.spacing_m[section.axis]),
             before=self._keeps_low,
         )
-        return keeps_low, visible_directions(position_m, toward, self._solid_bounds_m)
+        return keeps_low, visible_directions(
+            position_m, toward, self._solid_bounds_m, parallel=parallel
+        )
 
     def _cut(self, values: NDArray[np.float64], section: Section) -> None:
         """Give the meshes of the section their faces, when these are others, and their values."""

@@ -160,20 +160,26 @@ def section_keeps_low(
 
 def visible_directions(
     position_m: Sequence[float],
-    toward_viewer: Sequence[float] | None,
+    toward_viewer: Sequence[float],
     bounds_m: Sequence[tuple[float, float]],
+    *,
+    parallel: bool,
 ) -> int:
     """The face directions that look toward the camera, one bit for each.
 
-    In a perspective they are those of a box with ``bounds_m`` that the camera sees. For a parallel
-    projection ``toward_viewer`` is the direction to the viewer; it is ``None`` for a perspective.
+    In a perspective they are those of a box with ``bounds_m`` that the camera sees. In a parallel
+    projection, and for a camera inside the box, the direction ``toward_viewer`` decides.
     """
+    inside = all(
+        low_m <= position <= high_m
+        for position, (low_m, high_m) in zip(position_m, bounds_m, strict=True)
+    )
     bits = 0
     for axis, (low_m, high_m) in enumerate(bounds_m):
-        if toward_viewer is None:
-            sees_low, sees_high = position_m[axis] < low_m, position_m[axis] > high_m
-        else:
+        if parallel or inside:
             sees_low, sees_high = toward_viewer[axis] < 0.0, toward_viewer[axis] > 0.0
+        else:
+            sees_low, sees_high = position_m[axis] < low_m, position_m[axis] > high_m
         bits |= int(sees_low) << (2 * axis) | int(sees_high) << (2 * axis + 1)
     return bits
 

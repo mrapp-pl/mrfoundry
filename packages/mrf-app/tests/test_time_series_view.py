@@ -846,6 +846,23 @@ def test_the_other_side_is_hidden_when_the_camera_has_passed_the_section(
     assert plotter.meshes[1][0].GetMTime() == drawn
 
 
+def test_a_section_seen_from_its_edge_keeps_its_side_in_another_player(
+    qapp: QApplication,
+) -> None:
+    from mrfoundry.app.time_series_view import Section
+
+    view, plotter = _view(_casting())
+    plotter.renderer.camera.position = (1.0, -1.0, 1.0)
+    view.set_section(Section(axis=1, layer=2))
+    plotter.renderer.camera.position = (1.0, 0.15, 0.0)  # within the layer
+    plotter.render()
+    _assert_section_drawn(view, plotter, keeps_low=False)
+    other, other_plotter = _view(_casting())
+    other_plotter.renderer.camera.position = (1.0, 0.15, 0.0)
+    other.set_section(view.section)
+    _assert_section_drawn(other, other_plotter, keeps_low=False)
+
+
 def test_a_section_of_one_frame_and_one_layer(qapp: QApplication) -> None:
     from mrfoundry.app.time_series_view import InMemoryTimeSeries
 
@@ -1018,7 +1035,7 @@ def test_the_colors_on_the_section_are_those_of_the_color_bar(
         plotter.close()
 
 
-# -- translation ----- ---------------------------------------------------------------------
+# -- color range -------------------------------------------------------------------
 
 
 def test_the_color_range_is_the_range_over_all_frames(qapp: QApplication) -> None:

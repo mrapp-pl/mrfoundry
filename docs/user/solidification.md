@@ -333,7 +333,9 @@ outside does not show. It works for the temperature and for the solid fraction, 
   side you see the other half.
 - "Outline" also draws the outline of the whole casting, so that you see where the section is.
 - A color means the same with and without a section: the color range stays that of the whole metal in all
-  frames. The lowest and the highest value stay those of the whole metal as well, and the line says so:
+  frames. Compare the colors on the section itself with the color bar: only there are they exact, because
+  the outside behind it is shaded and looks darker on some sides. A voxel without a value is left out.
+  The lowest and the highest value stay those of the whole metal as well, and the line says so:
   "Whole metal in this frame, not only the section". The hottest place can therefore be outside the section
   that you see.
 - "Off" shows the whole casting again. Another quantity keeps the section; another file starts without one.
