@@ -597,6 +597,48 @@ def test_a_file_changed_outside_waits_for_a_decision_in_the_form(
     assert _refuses(dialog, language)
 
 
+def _own_folder(bench: Any) -> Path:
+    """Move the input file and its models to a folder that the project is not in."""
+    folder = Path(bench.folder / "inputs")
+    folder.mkdir()
+    for name in ("riser.stl", "chill.stl", bench.inputs.name):
+        (bench.folder / name).rename(folder / name)
+    bench.inputs = folder / bench.inputs.name
+    return folder
+
+
+@pytest.mark.parametrize("look", ["save", "failed save to another file"])
+def test_inputs_whose_file_is_gone_after_a_failed_save_let_nothing_start(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    language: str,
+    look: str,
+) -> None:
+    folder = _own_folder(bench)
+    form = _edit(dialog, bench)
+    _estimate(qapp, dialog)
+    away = folder.rename(folder.with_name("renamed"))
+
+    assert not form.save()
+
+    assert len(answers.messages) == 1
+    assert form.is_modified  # nothing was edited, but its inputs are in no file
+    assert _refuses(dialog, language)
+
+    away.rename(folder)  # the same file is back; the form finds that out at the next save
+    if look == "save":
+        assert form.save()
+    else:
+        assert not form.save_file(bench.folder / "missing" / "other.toml")
+
+    assert not form.is_modified
+    assert not _refuses(dialog, language)
+    assert dialog.start_button.isEnabled() == (look != "save")  # a save drops the estimate
+    _estimate(qapp, dialog)
+
+
 # -- a file that another program changes while the form is open -----------------------------------
 
 
