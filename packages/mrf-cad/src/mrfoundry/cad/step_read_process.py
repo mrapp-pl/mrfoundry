@@ -57,6 +57,12 @@ _STEP_READER_EXIT_WAIT_S = 5.0
 _MAX_SINGLE_WAIT_S = float((2**31 - 1) // 1000)
 
 
+# ``STATUS_NO_MEMORY`` of the Windows API (ntstatus.h): the exit code of a process that ran out of
+# memory. Exit codes are unsigned 32-bit values there; the mask undoes a negative one.
+_WINDOWS_STATUS_NO_MEMORY = 0xC0000017
+_WINDOWS_EXIT_CODE_MASK = 0xFFFFFFFF
+
+
 # What a reader process sends once, before it waits for its first request. An answer to a request
 # is never a string.
 _READY = "ready"
@@ -481,6 +487,20 @@ def _sigint_held_back_for_start() -> Iterator[None]:
                 signal.raise_signal(signal.SIGINT)
 
 
+def _may_have_lacked_memory(exit_code: int | None, *, platform: str = sys.platform) -> bool:
+    """Whether a lack of memory can have ended a process with ``exit_code``, and not a crash.
+
+    On POSIX that is ``SIGKILL``, which the out-of-memory killer of Linux sends; it does not tell
+    who sent it. OCCT cannot cause it: a crash ends with another signal, such as ``SIGSEGV`` or
+    ``SIGABRT``. ``platform`` is for tests.
+    """
+    if exit_code is None:
+        return False
+    if platform == "win32":
+        return exit_code & _WINDOWS_EXIT_CODE_MASK == _WINDOWS_STATUS_NO_MEMORY
+    return -exit_code == getattr(signal, "SIGKILL", None)
+
+
 class _StepReader:
     """A reader process (:func:`_serve_step_reads`) and the parent's end of its pipe.
 
@@ -535,7 +555,8 @@ class _StepReader:
         Raises:
             StepReadTimeoutError: no answer within ``timeout_s``.
             StepReadCrashError: the process ended without answering; the message tells a
-                process that could not start from one that stopped while reading.
+                process that could not start from one that stopped while reading, and of the
+                latter one that may have lacked memory from one that crashed.
         """
         deadline = time.monotonic() + timeout_s
         working_directory = _current_folder()
@@ -585,6 +606,12 @@ class _StepReader:
                     '`if __name__ == "__main__":` around the main code'
                 )
             raise StepReadCrashError(message_text)
+        if _may_have_lacked_memory(self._process.exitcode):
+            raise StepReadCrashError(
+                f"the STEP reader process was ended before it finished "
+                f"(exit code {self._process.exitcode}); a lack of memory is a possible cause, "
+                f"and the file need not be damaged: {file_path}"
+            )
         raise StepReadCrashError(
             f"the STEP reader stopped unexpectedly (exit code {self._process.exitcode}); "
             f"OCCT cannot read the file: {file_path}"

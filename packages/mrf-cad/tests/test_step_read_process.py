@@ -297,7 +297,7 @@ def test_a_read_does_not_take_the_folder_of_a_start_for_the_current_one() -> Non
 
 @pytest.mark.parametrize(
     ("ready", "message"),
-    [(True, r"stopped unexpectedly"), (False, r"could not start")],
+    [(True, r"stopped unexpectedly|was ended"), (False, r"could not start")],
     ids=["while-reading", "at-start"],
 )
 def test_a_crash_report_prints_nothing_later(
@@ -383,7 +383,11 @@ def test_a_crash_after_an_earlier_read_is_reported_as_a_crash(tmp_path: Path) ->
 
 
 def _assert_a_crash_blames_the_file(reader: _StepReader, path: Path) -> None:
-    reader._process.kill()  # what a segfault in OCCT looks like to the parent
+    if sys.platform == "win32":
+        reader._process.kill()  # the exit code is not that of a lack of memory
+    else:
+        assert reader._process.pid is not None
+        os.kill(reader._process.pid, signal.SIGSEGV)  # as when OCCT crashes
     reader._process.join()
     with pytest.raises(StepReadCrashError) as caught:
         reader.read(path, None, STEP_READ_TIMEOUT_S)
@@ -392,6 +396,51 @@ def _assert_a_crash_blames_the_file(reader: _StepReader, path: Path) -> None:
         f"OCCT cannot read the file: {path}"
     )
     assert isinstance(caught.value, StepError)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGKILL")
+def test_a_reader_killed_during_a_read_names_memory_and_not_the_file(tmp_path: Path) -> None:
+    # The system ends a process this way when memory runs out (#3297). OCCT does not come to an
+    # end on this file, so the kill always comes in the middle of the read.
+    path = _damaged_torus(tmp_path)
+    reader = _StepReader()
+    killer = threading.Timer(1.0, reader._process.kill)
+    try:
+        assert reader._connection.poll(_READER_START_WAIT_S)
+        killer.start()
+        with pytest.raises(StepReadCrashError) as caught:
+            reader.read(path, None, STEP_READ_TIMEOUT_S)
+    finally:
+        killer.cancel()
+        reader.close()
+    assert str(caught.value) == (
+        "the STEP reader process was ended before it finished (exit code -9); a lack of memory "
+        f"is a possible cause, and the file need not be damaged: {path}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "platform", "expected"),
+    [
+        (-9, "linux", True),  # SIGKILL
+        (-11, "linux", False),  # SIGSEGV
+        (-6, "linux", False),  # SIGABRT
+        (1, "linux", False),
+        (None, "linux", False),
+        (0xC0000017, "win32", True),  # STATUS_NO_MEMORY
+        (0xC0000017 - 2**32, "win32", True),  # the same, shown as a signed number
+        (0xC0000005, "win32", False),  # STATUS_ACCESS_VIOLATION
+        (-9, "win32", False),
+        (1, "win32", False),
+        (None, "win32", False),
+    ],
+)
+def test_only_some_exit_codes_point_to_a_lack_of_memory(
+    monkeypatch: pytest.MonkeyPatch, exit_code: int | None, platform: str, expected: bool
+) -> None:
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)  # Windows does not have it
+    found = step_read_process._may_have_lacked_memory(exit_code, platform=platform)
+    assert found is expected
 
 
 # A script of a user, without and with the guard that ``spawn`` needs (#2513).
