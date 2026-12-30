@@ -2330,6 +2330,27 @@ def test_the_memory_of_the_estimate_counts_the_metal_contents() -> None:
     )
 
 
+@pytest.mark.parametrize("step", [NumpyUpdateStep, NativeUpdateStep])
+def test_the_memory_with_metal_contents_is_that_of_the_estimate(step: UpdateStepFactory) -> None:
+    """The run ends before the metal is solid: the volume that is left is its peak."""
+    prepared = prepare_solidification(
+        t0.cylinder(0.3, 0.6).mesh,
+        inputs(sand_thickness_m=0.01, settings=RunSettings(end_time_s=0.25)),
+        update_step=step,
+    )
+    contents = prepared.domain.metal_contents
+    assert contents is not None
+    assert len(contents.cells) > 0
+    tracemalloc.start()
+    try:
+        prepared.run()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    # Measured: 0.1 % low to 1.6 % high.
+    assert 0.96 * peak <= prepared.estimate.memory_bytes <= 1.04 * peak
+
+
 def test_the_memory_of_the_estimate_counts_the_bodies_of_the_cells() -> None:
     # A plate with two risers; the box of the metal has 60 x 60 x 40 cells.
     plate = ((0.0, 0.0, 0.0), (0.6, 0.6, 0.2))

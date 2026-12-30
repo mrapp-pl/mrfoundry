@@ -196,7 +196,9 @@ class ConductionProblem:
         """
         count: float = cells.size
         if self.metal_contents is not None:
-            count += float(np.sum(self.metal_contents.at(cells) - 1.0))
+            above_one = self.metal_contents.at(cells)
+            above_one -= 1.0  # in place: a run calls this at the peak of its memory
+            count += float(np.sum(above_one))
         return count * self.cell_volume_m3
 
     def face_area_m2(self, axis: int) -> float:

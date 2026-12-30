@@ -127,11 +127,14 @@ class MetalContents:
 
     def at(self, cells: NDArray[np.integer[Any]]) -> FloatArray:
         """The contents of these cells of the domain."""
+        if not len(self.cells):
+            return np.ones(len(cells), dtype=np.float64)
+        # A run calls this at the peak of its memory: never more than two arrays at a time.
+        place = np.searchsorted(self.cells, cells)
+        np.minimum(place, len(self.cells) - 1, out=place)
+        found = self.cells[place] == cells
         result = np.ones(len(cells), dtype=np.float64)
-        if len(self.cells):
-            place = np.minimum(np.searchsorted(self.cells, cells), len(self.cells) - 1)
-            found = self.cells[place] == cells
-            result[found] = self.contents[place[found]]
+        result[found] = self.contents[place[found]]
         return result
 
     def sums(self, labels: NDArray[np.integer[Any]], count: int) -> FloatArray:
