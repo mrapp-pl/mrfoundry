@@ -1271,8 +1271,8 @@
         <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli.</translation>
     </message>
     <message>
-        <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
-        <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
+        <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate. Give a finer voxel spacing.</source>
+        <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
@@ -1405,6 +1405,10 @@
     <message>
         <source>Give a voxel spacing of at most {spacing} mm (it may need a further refinement) or the thinnest wall thickness.</source>
         <translation>Podaj rozmiar woksela najwyżej {spacing} mm (może być potrzebne dalsze zagęszczenie siatki) albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. The voxels are small enough for that section, so the grid needs no change for it.</source>
+        <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Woksele są wystarczająco małe dla tego przekroju, więc z jego powodu siatka nie wymaga zmian.</translation>
     </message>
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
@@ -1589,6 +1593,10 @@
     <message>
         <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
         <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
+    </message>
+    <message>
+        <source>When the voxel spacing is halved, the largest deficit on the feeding route of a zone changes by {change} mm, more than the grid error allows. Plan for at least the larger deficit, or check on a finer grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę największy niedobór na drodze zasilania strefy zmienia się o {change} mm, bardziej niż pozwala błąd siatki. Przyjmij co najmniej większy niedobór albo sprawdź na drobniejszej siatce.</translation>
     </message>
     <message>
         <source>When the voxel spacing is halved, the largest deficit on the feeding route of a zone changes by {change} mm, more than the grid error allows. This can happen when two ways to a riser are nearly equally wide. Plan for at least the larger deficit, or check on a finer grid.</source>

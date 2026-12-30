@@ -49,6 +49,7 @@ from __future__ import annotations
 import html
 import math
 from collections.abc import Callable, Iterable, Sequence
+from typing import Protocol
 
 from PySide6.QtCore import QCoreApplication, QEvent, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QShowEvent
@@ -281,6 +282,12 @@ class _ZoneScrollArea(BodyScrollArea):
         bar.setValue(min(max(bar.value(), highest), lowest))
 
 
+class WarningText(Protocol):
+    """The text of a warning, as :meth:`mrfoundry.app.field_panel.FieldPanel.warning_message`."""
+
+    def __call__(self, warning: AnalysisWarning, *, cause_known: bool = False) -> str: ...
+
+
 class FeedingZonePanel(QDockWidget):
     """Dock widget with the zone table, the necks and the warnings of one analysis."""
 
@@ -314,7 +321,7 @@ class FeedingZonePanel(QDockWidget):
         self._route_comparison: FeedingRouteComparison | None = None
         self._busy = False
         self._unseen_result: tuple[QWidget, ...] = ()
-        self.warning_text: Callable[[AnalysisWarning], str] | None = None
+        self.warning_text: WarningText | None = None
         """Translates a warning (set by the window); the English message when ``None``."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
@@ -803,9 +810,21 @@ class FeedingZonePanel(QDockWidget):
         """
         return self._warning_list([self._warning_line(*warning) for warning in warnings])
 
-    def _warning_line(self, warning: AnalysisWarning, subject: str | None, note: str = "") -> str:
-        """One warning with what it is about; ``note`` follows the sentence of the app."""
-        text = self.warning_text(warning) if self.warning_text is not None else None
+    def _warning_line(
+        self,
+        warning: AnalysisWarning,
+        subject: str | None,
+        note: str = "",
+        *,
+        cause_known: bool = False,
+    ) -> str:
+        """One warning with what it is about; ``note`` follows the sentence of the app.
+
+        ``cause_known`` says that ``note`` names the cause, so that sentence does not guess at one.
+        """
+        text = None
+        if self.warning_text is not None:
+            text = self.warning_text(warning, cause_known=cause_known)
         # The message of the analysis itself already says what ``note`` says.
         sentence = " ".join(filter(None, (text, note))) if text else warning.message
         return f"• {subject}: {sentence}" if subject else f"• {sentence}"
@@ -1272,9 +1291,13 @@ class FeedingZonePanel(QDockWidget):
                 lines.append(self._warning_line(analysis_warning(warning), None))
                 continue
             subject = self.tr("Zone {zone}").format(zone=route.coarse.zone)
-            notes = (self._route_change_text(route), self._passed_hot_spot_text(route))
-            note = " ".join(filter(None, notes))
-            lines.append(self._warning_line(analysis_warning(warning), subject, note))
+            cause = self._route_change_text(route)
+            note = " ".join(filter(None, (cause, self._passed_hot_spot_text(route))))
+            lines.append(
+                self._warning_line(
+                    analysis_warning(warning), subject, note, cause_known=bool(cause)
+                )
+            )
         return self._warning_list(lines)
 
     def _route_change_text(self, route: RouteComparison) -> str:

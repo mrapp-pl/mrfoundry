@@ -156,8 +156,10 @@ from mrfoundry.mesh.near_bodies import (
     read_near_bodies_message,
 )
 from mrfoundry.mesh.resolution import (
+    DISTANCE_FIELD_RTOL,
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
 )
@@ -221,6 +223,7 @@ _FIRST_LAYER_NUMBER = 1
 
 _FINER_SPACING_QUANTITIES = frozenset(
     {
+        VOXELS_ACROSS_WALL_QUANTITY,
         VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
         VOLUME_DEVIATION_QUANTITY,
         UNRESOLVED_SURFACE_QUANTITY,
@@ -1150,6 +1153,20 @@ class FieldPanel(QDockWidget):
             )
         return parts
 
+    def _section_resolved(self, warning: AnalysisWarning) -> bool:
+        """Whether the grid has enough voxels across the section of a hidden-section warning.
+
+        Messages stored by earlier versions do not say it, so the shown analysis is asked too. That
+        is right for a warning about the grid at h/2 as well: a section with too few voxels there
+        has too few at h.
+        """
+        if warning.message.endswith(SECTION_RESOLVED):
+            return True
+        if self._result is None or warning.value is None:
+            return False
+        needed_m = self._result.min_voxels_across_wall * self._result.field.grid.max_spacing_m
+        return warning.value >= needed_m * (1.0 - DISTANCE_FIELD_RTOL)
+
     def _section_share_text(self, message: str) -> str:
         """How much of the surface a thinner section concerns, with a leading space.
 
@@ -1197,11 +1214,23 @@ class FieldPanel(QDockWidget):
         )
         return text.format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
 
-    def warning_message(self, warning: AnalysisWarning) -> str:
+    def warning_message(self, warning: AnalysisWarning, *, cause_known: bool = False) -> str:
         """Return a translated message for a known warning, or its English message.
 
         When the cell limit set the grid, no text advises a finer voxel spacing: it is not possible.
+        With ``cause_known`` the caller names the cause of a changed feeding route itself, so the
+        text does not guess at one.
         """
+        if (
+            cause_known
+            and warning.quantity == FEEDING_DEFICIT_CHANGE_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "When the voxel spacing is halved, the largest deficit on the feeding route of a "
+                "zone changes by {change} mm, more than the grid error allows. Plan for at least "
+                "the larger deficit, or check on a finer grid."
+            ).format(change=self.mm(warning.value))
         text = self._warning_text(warning)
         if warning.quantity in _FINER_SPACING_QUANTITIES and self._at_cell_limit():
             kept, _, _ = text.rpartition(". ")
@@ -1271,7 +1300,7 @@ class FieldPanel(QDockWidget):
             minimum = warning.valid_min
             return self.tr(
                 "Only {count} voxels across the thinnest wall (at least {minimum} are "
-                "needed); the distance field may be inaccurate."
+                "needed); the distance field may be inaccurate. Give a finer voxel spacing."
             ).format(
                 count=self.number(voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
@@ -1401,11 +1430,20 @@ class FieldPanel(QDockWidget):
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
             return f"{text} {self._thin_section_advice()}"
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
-            return self.tr(
+            # On a grid that resolves the section, its thickness could only make the grid coarser.
+            resolved = self.tr(
+                "A section of about {thickness} mm next to a thicker one is not counted as a "
+                "wall, so the thinnest-wall estimate may be too large. The voxels are small "
+                "enough for that section, so the grid needs no change for it."
+            )
+            unresolved = self.tr(
                 "A section of about {thickness} mm next to a thicker one is not counted as a "
                 "wall, so the thinnest-wall estimate may be too large. If that section "
                 "matters, give the thinnest wall thickness explicitly."
-            ).format(thickness=self.mm(warning.value)) + self._section_share_text(warning.message)
+            )
+            text = resolved if self._section_resolved(warning) else unresolved
+            text = text.format(thickness=self.mm(warning.value))
+            return text + self._section_share_text(warning.message)
         if warning.quantity == NARROW_PLACE_QUANTITY and warning.value is not None:
             place = read_narrow_place_message(warning.message)
             resolved = self.tr(

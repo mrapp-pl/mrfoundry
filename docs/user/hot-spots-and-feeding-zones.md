@@ -307,10 +307,10 @@ position and its existence depend on the grid. Give a finer voxel spacing."
 the voxel grid, has fewer than 4 voxels across, also where it holds no hot spot (a fin, or a
 plate that drains into a thicker section). The distance field in that wall, and so the zones,
 the necks and any hot spot a finer grid would show there, depend on the grid. "Only N voxels
-across the thinnest wall (at least 4 are needed); the distance field may be inaccurate." The
-Distance field panel can show the same warning from the voxel grid; with the same count, the
-Feeding zones panel lists it once. When you gave the thinnest wall yourself, the count from the
-grid comes from your value and the one of this step from the estimate, so the two counts can
+across the thinnest wall (at least 4 are needed); the distance field may be inaccurate. Give a
+finer voxel spacing." The Distance field panel can show the same warning from the voxel grid; with
+the same count, the Feeding zones panel lists it once. When you gave the thinnest wall yourself, the
+count from the grid comes from your value and the one of this step from the estimate, so the two counts can
 differ; the Feeding zones panel then lists each one that is below 4. A thin rib only a few voxels
 long on a thicker section is not recognized as a wall and gives no warning; check such ribs with a
 finer voxel spacing.
