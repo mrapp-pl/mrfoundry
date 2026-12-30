@@ -32,7 +32,7 @@ Some castings with a gap get the warning about a thinner section that does not e
 
 ## How it was tested
 
-TODO: repeat on the final head: ruff, mypy, lint-imports, suite. On the trial branch 2cb19dca (with the branches for #1068 and #91): 25,165 passed, none failed. New: `packages/mrf-mesh/tests/test_body_gap_search.py`. The 480 wall checks are the same with and without the rule, but only one of those castings has separate bodies.
+On af3664f8, with main 31573ba4 and the branches this one builds on: 26,035 passed, none failed; ruff, mypy and lint-imports clean. TODO: repeat if main is merged again. New: `packages/mrf-mesh/tests/test_body_gap_search.py`. The 480 wall checks are the same with and without the rule, but only one of those castings has separate bodies.
 
 ## Source of formulas and constants
 
