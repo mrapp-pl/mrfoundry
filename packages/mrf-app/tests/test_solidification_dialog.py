@@ -913,9 +913,10 @@ def test_a_results_folder_that_cannot_be_written_is_named_until_another_file_is_
     switcher.set_language("en")
     qapp.processEvents()
 
-    _choose_results(monkeypatch, dialog._results)
-    assert dialog.choose_results()
-    assert dialog.message_label.text() == text  # the same place
+    for same in (folder / "out.h5", folder / "other.h5"):
+        _choose_results(monkeypatch, same)
+        assert dialog.choose_results()
+        assert dialog.message_label.text() == text  # the same folder
 
     _choose_results(monkeypatch, bench.results)
     assert dialog.choose_results()
@@ -940,7 +941,7 @@ def test_a_model_of_a_body_is_no_place_for_the_result(
     _end(qapp, dialog)
 
     assert dialog.message_label.text() == (
-        "The results file must not replace the model of a body. Choose another one."
+        "The results file must not replace the model of a body. Choose another results file."
     )
     assert riser.read_bytes() == before
     _choose_results(monkeypatch, bench.results)
@@ -964,6 +965,22 @@ def test_an_error_about_something_else_stays_when_another_results_file_is_chosen
     assert dialog.choose_results()
 
     assert dialog.message_label.text() == message
+
+
+def test_an_error_of_an_estimate_stays_when_another_results_file_is_chosen(
+    dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project cannot be read and was chosen as the results file, too."""
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.project
+    dialog._error = PermissionError(errno.EACCES, "denied", str(bench.project))
+    message = dialog.message_text()
+    assert message == "Access to the file was denied."
+    _choose_results(monkeypatch, bench.results)
+
+    assert dialog.choose_results()
+
+    assert dialog.message_text() == message
 
 
 def test_a_run_whose_file_was_not_written_stays_when_another_results_file_is_chosen(
@@ -992,17 +1009,20 @@ def test_a_run_whose_file_was_not_written_stays_when_another_results_file_is_cho
 
 
 def test_which_errors_are_about_the_place_of_the_results_file(tmp_path: Path) -> None:
-    from mrfoundry.app.solidification_dialog_texts import error_message, is_about_results_place
+    from mrfoundry.app.solidification_dialog_texts import error_message, is_about_old_place
     from mrfoundry.solid import ResultsFileTooLargeError
 
-    results = tmp_path / "out.h5"
-    for about in (
-        FileExistsError(errno.EEXIST, "exists", str(results)),
-        OSError(errno.ENOSPC, "full", str(Path(tmp_path).resolve())),
-        ValueError(f"the results file cannot be a folder: {results}"),
-        solidification_job.ResultsFolderMissingError(errno.ENOENT, "gone", "x"),
+    results, beside = tmp_path / "out.h5", tmp_path / "other.h5"
+    elsewhere = tmp_path / "other" / "out.h5"
+    for about, is_folder in (
+        (FileExistsError(errno.EEXIST, "exists", str(results)), False),
+        (OSError(errno.ENOSPC, "full", str(tmp_path.resolve())), True),
+        (ValueError(f"the results file cannot be a folder: {results}"), False),
+        (solidification_job.ResultsFolderMissingError(errno.ENOENT, "x", str(tmp_path)), True),
     ):
-        assert is_about_results_place(about, results)
+        assert is_about_old_place(about, results, elsewhere)
+        assert is_about_old_place(about, results, beside) is not is_folder
+        assert not is_about_old_place(about, results, results)
     for other in (
         PermissionError(errno.EACCES, "denied", str(tmp_path / "in.toml")),
         OSError(errno.ENOSPC, "full"),
@@ -1010,7 +1030,7 @@ def test_which_errors_are_about_the_place_of_the_results_file(tmp_path: Path) ->
         ResultsFileTooLargeError("the results file is large", size_bytes=2, limit_bytes=1),
         RuntimeError("x"),
     ):
-        assert not is_about_results_place(other, results)
+        assert not is_about_old_place(other, results, elsewhere)
     # An input that cannot be read has the general text.
     read = PermissionError(errno.EACCES, "denied", str(tmp_path / "in.toml"))
     assert error_message(read, ".") == "Access to the file was denied."

@@ -5425,8 +5425,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Pliku wyników nie można zapisać w folderze {folder}: brak uprawnień do zapisu albo dysk jest tylko do odczytu. Wybierz inny plik wyników, a potem rozpocznij symulację.</translation>
     </message>
     <message>
-        <source>The results file must not replace the model of a body. Choose another one.</source>
-        <translation>Plik wyników nie może zastąpić modelu bryły. Wybierz inny.</translation>
+        <source>The results file must not replace the model of a body. Choose another results file.</source>
+        <translation>Plik wyników nie może zastąpić modelu bryły. Wybierz inny plik wyników.</translation>
     </message>
     <message>
         <source>There is not enough free disk space for the sheet.</source>

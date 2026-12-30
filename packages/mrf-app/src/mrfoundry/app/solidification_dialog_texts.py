@@ -2,7 +2,7 @@
 
 :func:`preview_lines` tells what is known before a run, :func:`outcome_lines` what came out of it,
 :func:`error_message` why there is no result and :func:`error_detail` the English reason.
-:func:`is_about_results_place` tells whether another results file can help.
+:func:`is_about_old_place` tells whether an error goes when another results file is chosen.
 :func:`sheet_error_reason` and :func:`sheet_failure_lines` are about the sheet of a run. They stand
 next to :mod:`mrfoundry.app.solidification_texts`, which has the lines with the numbers of the
 estimate, the progress and the summary, and need no widget.
@@ -77,7 +77,7 @@ from mrfoundry.workflow import STAGE_RESULTS_FILE, BodyRole, format_megabytes
 __all__ = [
     "error_detail",
     "error_message",
-    "is_about_results_place",
+    "is_about_old_place",
     "outcome_lines",
     "preview_lines",
     "run_stage_text",
@@ -668,23 +668,32 @@ def _is_about_public_materials(
     )
 
 
-def is_about_results_place(error: BaseException, results: Path) -> bool:
-    """Whether a run was refused because of ``results``, the place for its file.
+def is_about_old_place(error: BaseException, old: Path, new: Path) -> bool:
+    """Whether a run was refused for a place that no longer counts with ``new`` as results file.
 
-    ``False`` for an error about the inputs, and for :class:`ResultsNotSavedError`: that run has
-    a result.
+    ``old`` is the results file of that run. An error about its folder still counts when ``new`` is
+    in the same one. ``False`` for an error about the inputs, and for
+    :class:`ResultsNotSavedError`: that run has a result.
     """
-    if isinstance(error, (ResultsFolderMissingError, ResultsFolderNotWritableError)):
-        return True
+    if new == old:
+        return False
     if type(error) is ValueError:
         return str(error).startswith(_RESULTS_PLACE)
     if not isinstance(error, OSError) or error.filename is None:
         return False
-    # The other errors about the place name the file or, where a link is resolved, its folder.
-    places = {str(results), str(results.parent)}
+    name = str(error.filename)
+    if isinstance(error, (ResultsFolderMissingError, ResultsFolderNotWritableError)):
+        return name not in _folders(new)
+    # The other errors about the place name the file, or its folder where a link is resolved.
+    return name == str(old) or (name in _folders(old) and name not in _folders(new))
+
+
+def _folders(results: Path) -> set[str]:
+    """The folder of ``results``, as it was chosen and with links resolved."""
+    folders = {str(results.parent)}
     with contextlib.suppress(OSError):  # some network errors
-        places.add(str(Path(os.path.realpath(results)).parent))
-    return str(error.filename) in places
+        folders.add(str(Path(os.path.realpath(results)).parent))
+    return folders
 
 
 def _reason(error: BaseException, decimal_point: str) -> str:
@@ -750,7 +759,8 @@ def _reason(error: BaseException, decimal_point: str) -> str:
         if _MODEL_OF_BODY in str(error):
             return QCoreApplication.translate(
                 "SolidificationDialog",
-                "The results file must not replace the model of a body. Choose another one.",
+                "The results file must not replace the model of a body. Choose another results "
+                "file.",
             )
         return QCoreApplication.translate(
             "SolidificationDialog",
