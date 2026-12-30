@@ -322,6 +322,7 @@ def test_one_message_names_all_settings_and_the_missing_analysis(
         set_again=True,
     )
     assert dialogs == [(_TITLE, text)]
+    _save(window)  # no question about the missing analysis on closing
 
 
 def test_no_second_message_about_the_unsaved_changes(

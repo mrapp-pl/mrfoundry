@@ -470,7 +470,7 @@ from mrfoundry.mesh.resolution import (
 )
 from mrfoundry.mesh.surface_attribution import SurfaceAttribution
 from mrfoundry.mesh.surface_distance import nearest_triangle
-from mrfoundry.native import basin_passes, steepest_ascent
+from mrfoundry.native import basin_passes, basins_of_ways, steepest_ascent
 
 __all__ = [
     "DEFAULT_MIN_PROMINENCE_DIAGONALS",
@@ -1205,6 +1205,15 @@ def difference_rounding_m(field: DistanceField, larger_m: float) -> float:
     return 2.0 * field.rounding_rtol(larger_m) * larger_m
 
 
+def _voxel_counts(labels: NDArray[np.int32], count: int) -> NDArray[np.int64]:
+    """How many voxels each label below ``count`` has. In parts, because ``np.bincount`` makes a
+    copy of its argument with 8 bytes per voxel."""
+    counts = np.zeros(count, dtype=np.int64)
+    for start in range(0, labels.size, _BLOCK_CELLS):
+        counts += np.bincount(labels[start : start + _BLOCK_CELLS], minlength=count)
+    return counts
+
+
 def _zone_centroids(
     index: NDArray[np.int64], zone: NDArray[np.integer[Any]], zone_count: int
 ) -> NDArray[np.float64]:
@@ -1538,19 +1547,10 @@ def find_hot_spots(
     roots = np.sort(root_of[1:]).astype(np.int64)
     del stuck, plateau, root_of
 
-    # Pointer doubling, in two buffers (fresh allocations of this size are slow).
-    following = np.empty_like(pointer)
-    while True:
-        np.take(pointer, pointer, out=following)
-        if np.array_equal(following, pointer):
-            break
-        pointer, following = following, pointer
-    del following
+    # Every voxel gets the basin of the root that its pointers lead to, numbered like ``roots``.
     basin_count = roots.size
-    basin_of_root = np.zeros(n, dtype=np.int32)
-    basin_of_root[roots] = np.arange(basin_count, dtype=np.int32)
-    basin = basin_of_root[pointer]
-    del basin_of_root, pointer
+    basin = basins_of_ways(pointer)
+    del pointer
     peaks = values[roots]
 
     # Highest pass between every pair of touching basins.
@@ -1622,8 +1622,10 @@ def find_hot_spots(
     zone_of_basin_marker = np.full(basin_count, -1, dtype=np.int64)
     zone_of_basin_marker[hot_basins] = np.arange(hot_basins.size)
     basin_zone = zone_of_basin_marker[zone_marker]
-    zone = basin_zone.astype(np.int32)[basin]  # 0-based zone per inside voxel
     zone_count = hot_basins.size
+    basin_voxels = _voxel_counts(basin, basin_count)
+    zone = basin_zone.astype(np.int32)[basin]  # 0-based zone per inside voxel
+    del basin
 
     # Metal that reaches several zones equally well (module docstring, "Warnings").
     undecided = _undecided_zones(
@@ -1632,14 +1634,12 @@ def find_hot_spots(
         basin_zone,
         UNDECIDED_PASS_DIAGONALS * float(np.linalg.norm(grid.spacing_m)),
     )
-    basin_voxels = np.bincount(basin, minlength=basin_count)
     undecided_shares: dict[int, float] = {}
     undecided_voxels = [0] * zone_count
     undecided_with = [0] * zone_count  # zones as bits
     for b, others in undecided.items():
         undecided_voxels[int(basin_zone[b])] += int(basin_voxels[b])
         undecided_with[int(basin_zone[b])] |= others
-    del basin
 
     # 5. Necks between zones.
     a_zone = basin_zone[edge_a]
@@ -1731,7 +1731,9 @@ def find_hot_spots(
     diameter = np.full(zone_count, np.inf)
     np.minimum.at(diameter, core_zone[top], _diameters_across_ridge_m(field, core_index[top]))
 
-    zone_count_voxels = np.bincount(zone, minlength=zone_count)
+    del zone, values
+    zone_count_voxels = np.zeros(zone_count, dtype=np.int64)
+    np.add.at(zone_count_voxels, basin_zone, basin_voxels)
     voxel_volume = grid.voxel_volume_m3
     largest_edge = grid.max_spacing_m
     hot_spots: list[HotSpot] = []

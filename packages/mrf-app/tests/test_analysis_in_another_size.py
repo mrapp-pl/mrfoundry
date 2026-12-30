@@ -501,7 +501,7 @@ def test_the_panels_say_it_and_ask_once_for_a_new_analysis(
         window.field_panel.info_text(),
         window.feeding_zone_panel.warnings_text(),
     ):
-        assert "Obliczono dla modelu w innym rozmiarze: siatka wokseli ma wymiary 0,06" in text
+        assert "Obliczono dla modelu w innym rozmiarze: siatka wokselowa ma wymiary 0,06" in text
         assert text.lower().count("uruchom analizę ponownie") == 1
 
 

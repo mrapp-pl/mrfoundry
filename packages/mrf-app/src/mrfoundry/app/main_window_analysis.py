@@ -73,6 +73,7 @@ from mrfoundry.app.main_window_settings import (
     settings_changed_text,
     tell_settings_changed,
 )
+from mrfoundry.app.main_window_unsaved import holds_earlier_analyses, note_file_error
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.project_panel import DATE_FORMAT, format_analysis_time
 from mrfoundry.app.report_export import ProjectReplacedError
@@ -255,6 +256,7 @@ def _on_project_analyzed(window: "MainWindow", result: ProjectAnalysis) -> None:
     window.project_panel.set_shown(None if overwritten else analyses.index(record))
     if result.put_back_error is not None:
         # Only the window holds these analyses: File > Save writes them, and closing asks.
+        window._file_may_lack_analyses = True
         window._set_modified(True)
     elif result.put_back:
         put_back = QCoreApplication.translate(
@@ -324,25 +326,29 @@ def _tell_analyses_not_stored(
     box.deleteLater()
 
 
-def _not_put_back_text(
-    window: "MainWindow", path: Path, records: Collection[AnalysisRecord], error: Exception
-) -> str:
-    """Name ``records``, which the file ``path`` has lost and which only the window holds."""
+def named_analyses(window: "MainWindow", records: Collection[AnalysisRecord]) -> str:
+    """Name ``records`` in a dialog, each on a line with its date and voxel spacing."""
     decimal_point = window.decimal_point()
-    named = "\n".join(
+    return "\n".join(
         QCoreApplication.translate("MainWindow", "- {date}, voxel spacing {spacing} mm").format(
             date=format_analysis_time(record.created_at, DATE_FORMAT),
             spacing=format_spacing_range_mm(record.spacing_m, decimal_point=decimal_point),
         )
         for record in records
     )
+
+
+def _not_put_back_text(
+    window: "MainWindow", path: Path, records: Collection[AnalysisRecord], error: Exception
+) -> str:
+    """Name ``records``, which the file ``path`` has lost and which only the window holds."""
     return QCoreApplication.translate(
         "MainWindow",
         "Another program replaced the project file {name}, and these earlier analyses are no "
         "longer in it:\n{analyses}\nThey could not be stored again:\n{reason}\n"
         "Only this window still holds them. To store them, save the project. To go on without "
         "them, open the project again without saving.",
-    ).format(name=path.name, analyses=named, reason=describe_error(error))
+    ).format(name=path.name, analyses=named_analyses(window, records), reason=describe_error(error))
 
 
 def show_stored_analysis(window: "MainWindow", index: int) -> bool:
@@ -510,22 +516,6 @@ def _analysis_failure(window: "MainWindow", error: BaseException) -> AnalysisFai
     return AnalysisFailure.NOT_STORED
 
 
-def holds_earlier_analyses(window: "MainWindow") -> bool:
-    """Whether the window lists analyses that opening the project again could drop.
-
-    After an analysis whose project was not read back, the window does not know whether the file
-    still holds them: another program may have replaced it by an older state. The dialog advises to
-    save first: File > Save adds the ones that the file lacks. Until the project is saved or read
-    again (``MainWindow._file_may_lack_analyses``), the window asks before it drops them. They are
-    marked as an unsaved change only when a save has failed, because normally the file has them.
-
-    When the file holds another casting model (:class:`ProjectReplacedError`, also from the
-    exports), it does not hold them, and File > Save is refused: only File > Save as keeps them.
-    """
-    loaded = window._loaded_project
-    return loaded is not None and bool(loaded.project.analyses)
-
-
 def _stored_not_shown_text(window: "MainWindow") -> str:
     """Return the text of ``STORED_NOT_SHOWN``, with ``{name}`` and ``{reason}`` to fill in."""
     if holds_earlier_analyses(window):
@@ -588,6 +578,7 @@ def on_analysis_failed(
     window._analysis_failure = failure
     if failure in _FAILURES_WITHOUT_READING_BACK and holds_earlier_analyses(window):
         window._file_may_lack_analyses = True
+    note_file_error(window, error)
     window.statusBar().showMessage(window.status_text())
     if isinstance(error, AnalysisTooLargeToStoreError):
         size_text, limit_text = (

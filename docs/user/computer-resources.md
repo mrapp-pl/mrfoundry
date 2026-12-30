@@ -18,8 +18,8 @@ Contents: [What the program sees: mrf hardware](#what-the-program-sees-mrf-hardw
 ## What the program sees: mrf hardware
 
 The command `mrf hardware` prints what the program detects on this computer. It changes nothing.
-In the Windows installation the program is `mrf.exe`, in the same folder as the app
-([Getting started](getting-started.md)). The lines mean:
+In the Windows installation, first
+[make PowerShell find `mrf`](getting-started.md#call-mrf-in-powershell-on-windows). The lines mean:
 
 | Line | Meaning |
 | --- | --- |

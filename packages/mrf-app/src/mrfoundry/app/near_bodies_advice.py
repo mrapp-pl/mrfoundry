@@ -3,29 +3,24 @@
 A voxel spacing smaller than the gap between two bodies surely keeps them apart
 (:mod:`mrfoundry.mesh.near_bodies`). For a narrow gap in a large model, such a grid needs more
 cells than :data:`~mrfoundry.mesh.generate.MAX_CELLS`, and the analysis refuses it. The Distance
-field panel and ``mrf analyze`` ask here before they advise it. This module does not import Qt.
+field panel and ``mrf analyze`` ask here before they advise it. The count itself is that of
+:func:`~mrfoundry.mesh.near_bodies.gap_spacing_exceeds_limit`, as for the message of the warning.
+This module does not import Qt.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from mrfoundry.core.units import mm_to_m
-from mrfoundry.mesh.alignment import layout_voxel_grid
 from mrfoundry.mesh.generate import DEFAULT_ALIGNMENT, MAX_CELLS
-from mrfoundry.mesh.near_bodies import read_near_bodies_message
+from mrfoundry.mesh.near_bodies import gap_spacing_exceeds_limit, read_near_bodies_message
 
 if TYPE_CHECKING:
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = ["gap_spacing_exceeds_cell_limit"]
-
-_BELOW_GAP: Final = 0.985
-"""The spacing asked about, as a fraction of the narrowest gap in the message. A numerical
-tolerance: the measured gap can be 1 % wider than the true one, and its three significant digits
-can add 0.5 %, so a spacing this far below the number is below the true gap as well."""
 
 
 def gap_spacing_exceeds_cell_limit(message: str, grid: VoxelGrid) -> bool:
@@ -44,12 +39,13 @@ def gap_spacing_exceeds_cell_limit(message: str, grid: VoxelGrid) -> bool:
     read = read_near_bodies_message(message)
     if read is None or not read.listed:
         return False
-    spacing_m = _BELOW_GAP * mm_to_m(min(float(pair.gap_mm) for pair in read.listed))
     edges_m = np.asarray(grid.spacing_m)
     low_m = np.asarray(grid.origin_m) + grid.padding_voxels * edges_m
     high_m = low_m + (np.asarray(grid.shape) - 2 * grid.padding_voxels) * edges_m
-    try:
-        layout = layout_voxel_grid(np.stack([low_m, high_m]), spacing_m, DEFAULT_ALIGNMENT)
-    except ValueError:  # a gap of 0, or too many cells to count
-        return True
-    return layout.cell_count > MAX_CELLS
+    return gap_spacing_exceeds_limit(
+        min((pair.gap_mm for pair in read.listed), key=float),
+        np.stack([low_m, high_m]),
+        DEFAULT_ALIGNMENT,
+        padding_voxels=grid.padding_voxels,
+        max_cells=MAX_CELLS,
+    )
