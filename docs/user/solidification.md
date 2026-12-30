@@ -28,6 +28,9 @@ Terms follow the [glossary](../GLOSSARY.md).
 
 ## Step 1: make the project
 
+Type the commands of this page in a terminal. In the Windows installation, first
+[make PowerShell find `mrf`](getting-started.md#call-mrf-in-powershell-on-windows).
+
 ```text
 mrf import casting.stl -o casting.mrcast --unit mm
 mrf set-alloy casting.mrcast --alloy ALLOY_ID --profile PROFILE_DIR
@@ -292,6 +295,12 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    at the time shown. It also works on a computer that cannot show the 3D view.
    The 3D view has keys that move the camera, see
    [The solidification results window](keyboard-shortcuts.md#the-solidification-results-window).
+7. **Save sheet...** writes the inputs and the result of the run to one page, as HTML or as a draft PDF, in
+   English. **Do this before you go on:** the sheet cannot be made later, because the results file does not
+   hold all that the page shows. A new estimate or run, another input file, profile or project, and the end
+   of the app drop it. You can also save it after a run that you ended early, and after one whose results
+   file could not be written. If the project or the input file was changed after the run, the sheet is still that
+   of the run.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare

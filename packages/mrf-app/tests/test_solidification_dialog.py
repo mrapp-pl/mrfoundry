@@ -39,6 +39,10 @@ if _TESTS_DIRECTORY not in sys.path:
 helpers = importlib.import_module("solidification_dialog_helpers")
 job_helpers = helpers.job_helpers
 OLD = b"an older results file"
+RUN_IS_SAVED = (
+    "The results file out.h5 was written.\nSave the sheet now if you need it: it cannot be made "
+    "later from the results file."
+)
 
 
 @pytest.fixture(scope="module")
@@ -427,7 +431,7 @@ def test_a_run_shows_its_summary_all_warnings_and_its_file(
     outcome = dialog._outcome
     assert outcome is not None
     result = load_solidification_result(bench.results)
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
     text = dialog.details_text.toPlainText()
     assert "All metal is solid after" in text
     messages = {warning.message for warning in outcome.warnings}
@@ -525,7 +529,7 @@ def test_a_cancel_during_the_save_comes_too_late(
     _end(qapp, dialog)
 
     assert bench.results.exists()
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
 
 
 @pytest.mark.real_child_process
@@ -801,7 +805,7 @@ def test_a_results_folder_that_goes_during_the_run_is_named(
     _end(qapp, dialog)
 
     message = dialog.message_label.text()
-    assert "only the summary below is left. The folder results, chosen for the" in message
+    assert "was not written. The summary is below. The folder results, chosen for the" in message
     details = dialog.details_text.toPlainText()
     assert repr(str(folder)) in details
     assert ".mrf-" not in details
@@ -868,7 +872,7 @@ def _run(qapp: QApplication, dialog: SolidificationDialog, bench: Any) -> None:
     dialog._results = bench.results
     dialog.start()
     _end(qapp, dialog)
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
 
 
 def test_a_changed_project_drops_the_estimate(
@@ -910,9 +914,12 @@ def test_a_changed_project_keeps_the_result_and_says_that_it_is_older(
     _change(bench, mold_top="+x")
     _set_state(dialog, bench)
     lines = dialog.message_label.text().splitlines()
-    assert lines[0] == "The results file out.h5 was written."
-    assert lines[1].startswith(RESULT_IS_OLD)
-    assert lines[2:] == [ESTIMATE_IS_OLD]
+    assert lines[:2] == RUN_IS_SAVED.splitlines()
+    assert lines[2].startswith(RESULT_IS_OLD)
+    assert lines[3:] == [
+        "The sheet of this simulation does not show the change either.",
+        ESTIMATE_IS_OLD,
+    ]
     assert dialog.details_text.toPlainText() == summary
     assert not dialog.start_button.isEnabled()
     dialog.show_results_button.click()
@@ -932,7 +939,7 @@ def test_a_change_by_another_program_before_the_estimate_is_no_change_after_it(
 
     _set_state(dialog, bench)  # the main window reads it at last
 
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
     assert dialog.can_start
 
 
@@ -1091,7 +1098,7 @@ def test_after_stop_the_focus_is_on_the_message(
     bench.let_go()
     _end(qapp, dialog)
     assert dialog.focusWidget() is dialog.message_label
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
 
 
 def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
@@ -1538,4 +1545,4 @@ def test_the_buttons_have_different_mnemonics(
     switcher.set_language(language)
     texts = [button.text() for button in dialog.findChildren(QPushButton) if button.text()]
     keys = [found[1].casefold() for text in texts if (found := re.search("&(.)", text))]
-    assert len(texts) == len(keys) == len(set(keys)) == 10
+    assert len(texts) == len(keys) == len(set(keys)) == 11

@@ -330,8 +330,9 @@ it also equals the hash recorded for the source file in the `import` workflow st
 
 `mrfoundry.report.solidification_page.render_solidification_page` makes a separate HTML page of one
 solidification simulation. **It is not part of the project report**, and the page says so: a project
-does not store a solidification run. No command and no menu writes the page yet; it is there for
-Python code:
+does not store a solidification run. **Save sheet...** in the window of the
+[solidification simulation](desktop-app.md#solidification-simulation) writes it right after a run. No
+command writes it yet. Python code can make it too:
 
 ```python
 from mrfoundry.report.solidification_page import render_solidification_page
