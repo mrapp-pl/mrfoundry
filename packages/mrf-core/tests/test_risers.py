@@ -6,6 +6,7 @@ engineering values for a real riser.
 
 import json
 import math
+import random
 from pathlib import Path
 from typing import Any
 
@@ -131,16 +132,31 @@ def test_unit_axes_are_accepted(axis: list[float]) -> None:
 
 
 @pytest.mark.parametrize(
-    "axis",
+    ("axis", "unit"),
     [
-        [0.0, 0.0, 2.0],
-        [0.0, 0.0, 0.5],
-        [1.0, 1.0, 0.0],
+        ([0.0, 0.0, 2.0], (0.0, 0.0, 1.0)),
+        ([0.0, 0.0, -0.5], (0.0, 0.0, -1.0)),
+        ([3.0, 0.0, 4.0], (0.6, 0.0, 0.8)),
+        ([0.70710678, 0.70710678, 0.0], (math.sqrt(0.5), math.sqrt(0.5), 0.0)),  # typed digits
+        ([1e300, 1e300, 0.0], (math.sqrt(0.5), math.sqrt(0.5), 0.0)),
+        ([1.7e308, 1.7e308, 1.7e308], (math.sqrt(1 / 3),) * 3),  # the length overflows
+        ([5e-324, 0.0, 0.0], (1.0, 0.0, 0.0)),  # the smallest positive float
     ],
 )
-def test_non_unit_axes_are_rejected(axis: list[float]) -> None:
-    with pytest.raises(ValidationError, match="must be a unit vector"):
-        RiserPlacement.model_validate({"base_m": [0.0, 0.0, 0.0], "axis": axis})
+def test_an_axis_of_any_length_is_normalized(
+    axis: list[float], unit: tuple[float, float, float]
+) -> None:
+    placement = RiserPlacement.model_validate({"base_m": [0.0, 0.0, 0.0], "axis": axis})
+    assert placement.axis == pytest.approx(unit, rel=1e-15, abs=0.0)
+
+
+def test_a_normalized_axis_does_not_change_again() -> None:
+    generator = random.Random(1)
+    for _ in range(2000):
+        axis = [generator.uniform(-1.0, 1.0) * 10.0 ** generator.randint(-3, 3) for _ in range(3)]
+        spec = _spec(placement={"base_m": [0.0, 0.0, 0.0], "axis": axis})
+        assert math.isclose(math.hypot(*spec.placement.axis), 1.0, rel_tol=1e-15)
+        assert RiserSpec.model_validate_json(spec.model_dump_json()) == spec
 
 
 def test_the_zero_axis_is_rejected() -> None:
@@ -165,6 +181,14 @@ def test_invalid_ids(riser_id: str) -> None:
 def test_ids_with_a_newline_are_rejected(riser_id: str) -> None:
     with pytest.raises(ValidationError, match="id"):
         _spec(id=riser_id)
+
+
+def test_a_sleeve_id_follows_the_pattern_of_a_riser_id() -> None:
+    assert _spec(sleeve_id="sleeve_a").sleeve_id == "sleeve_a"
+    assert _spec(sleeve_id=None).sleeve_id is None
+    for sleeve_id in ("", " ", "Sleeve", "sleeve-1", "1sleeve", "sleeve_1\n"):
+        with pytest.raises(ValidationError, match="sleeve_id"):
+            _spec(sleeve_id=sleeve_id)
 
 
 @pytest.mark.parametrize("kind", ["side", "OPEN", "", None])
