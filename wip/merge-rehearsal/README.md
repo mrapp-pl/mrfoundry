@@ -11,12 +11,12 @@ because it sees the same change on both sides. The result has to be the same.
 | Step | Branch | Head | Conflicts | Version to raise in this PR |
 |---|---|---|---|---|
 | 1 | #2673 `fix/thin-slits-as-contact` | 6b659b5d | none | `MODULUS_METHOD_VERSION` 18 to **19** (not done yet) |
-| 2 | #3046 `fix/interface-area-with-contact-gaps` | d61aab8e, later d71df584 | none, later 2 files | `FEEDING_METHOD_VERSION` 5 to **6** (done in d71df584) |
+| 2 | #3046 `fix/interface-area-with-contact-gaps` | d61aab8e, later 14823913 | none, later 2 files | `FEEDING_METHOD_VERSION` 5 to **6** (done in 14823913) |
 | 3 | #1070 `fix/volume-of-overlapping-bodies` | b2770090 | 2 files | `MODULUS_METHOD_VERSION` to **20** (not done yet) |
 | 4 | #2528 `feat/far-surface-to-nearest-region` | 0967c14d | 9 files | `MODULUS_METHOD_VERSION` to **21** (not done yet) |
 | 5 | #3204 `feat/one-warning-per-thin-neck` | 57054551 | none | `FEEDING_METHOD_VERSION` to **7** (the branch says 6, **git shows no conflict**) |
-| 6 | `feat/variant-c-with-m0` | 4751a052 | 2 test files | `ANALYSIS_VERSION` 6 to 7, `GENERATOR_VERSION` 24 to 26 (done; 25 is not used) |
-| 7 | `feat/gap-between-bodies-asks-for-no-finer-grid` | 2f660b4e | none | `GENERATOR_VERSION` to 27 (done) |
+| 6 | `feat/variant-c-with-m0` | 4751a052, later 0d192f73 (same conflicts) | 2 test files | `ANALYSIS_VERSION` 6 to 7, `GENERATOR_VERSION` 24 to 26 (done; 25 is not used) |
+| 7 | `feat/gap-between-bodies-asks-for-no-finer-grid` | 2f660b4e, later af3664f8 | none | `GENERATOR_VERSION` to 27 (done) |
 | 8 | `feat/true-metal-in-surface-cells` | a6cd0f38, later 1245fe0b (same conflicts) | 5 files | `SOLVER_VERSION` 4 to 6 (done: two steps, #2408 and the longer time steps) |
 
 If the order changes, the numbers 19 to 21 follow the order of merging. Each needs its sentence in the
@@ -25,7 +25,7 @@ docstring of `MODULUS_METHOD_VERSION` and the number in
 
 ## What to do in each step
 
-**Step 2 (#3046), head d71df584.** It came after the rehearsal: the warnings about feeding across a gap now say
+**Step 2 (#3046), head 14823913.** It came after the rehearsal: the warnings about feeding across a gap now say
 when the modulus takes that gap for contact. It was merged onto the end state; the solutions are in
 `step-2-later.diff`, all of them "keep both".
 
@@ -101,6 +101,7 @@ Two results to look at:
 2. **Wall estimate of the neck (step 6).** The warning about the unreliable estimate says 3.62 mm instead of
    32.7 mm. The casting has no wall of 3.6 mm. `fix/wall-at-the-end-of-a-taper` alone (25f2f7c6) gives the same.
    The result line says "not determined" in both cases.
+   A16 repeated it: the final heads give the same, and it is now in the documented limits.
 
 ## Full suite
 
@@ -118,3 +119,6 @@ Added after the full suite, both without a conflict: the newer head e9d65508 of 
 On that state only the parts they touch were tested (solidification, warnings and translations of the app, `mrf-solid`,
 `mrf-report`, the domain and metal contents tests of `mrf-mesh`, the studies and the demo in `tools`): 3,787 passed,
 none failed. The smoke run was made with a6cd0f38.
+
+The heads marked "later" came after this suite. They merge onto the end state as the table says; the full suite was
+not run again on the merged state with them.
