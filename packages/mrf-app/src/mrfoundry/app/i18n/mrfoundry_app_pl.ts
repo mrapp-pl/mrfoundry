@@ -1619,6 +1619,18 @@
         <translation>Największy niedobór na drodze zasilania strefy zmienia się między dwoma rozmiarami woksela o {change} mm, bardziej niż wyjaśnia to siatka wokselowa. Droga prowadzi przez szczelinę między dwiema oddzielnymi bryłami, które siatka połączyła, a pogrubienie przewężeń nie zamknie szczeliny. Jeśli bryły tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
     </message>
     <message>
+        <source>Computed with a newer version of mrFOUNDRY (distance analysis v{stored}, this program v{current}). Update mrFOUNDRY.</source>
+        <translation>Obliczono w nowszej wersji mrFOUNDRY (analiza odległości v{stored}, ten program v{current}). Zaktualizuj mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>Computed with a newer version of mrFOUNDRY (modulus method v{stored}, this program v{current}). Update mrFOUNDRY.</source>
+        <translation>Obliczono w nowszej wersji mrFOUNDRY (metoda modułu v{stored}, ten program v{current}). Zaktualizuj mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>The distance field was stored by a newer version of mrFOUNDRY (distance analysis v{stored}, this program v{current}): the radii of the hot spots, the shape factors, the feeding zones, the necks, the feeding routes and the padding advice that this program takes from it can be wrong. Update mrFOUNDRY.</source>
+        <translation>Pole odległości zapisała nowsza wersja mrFOUNDRY (analiza odległości v{stored}, ten program v{current}): promienie gorących węzłów, współczynniki kształtu, strefy zasilania, przewężenia, drogi zasilania i zalecany naddatek technologiczny, które ten program z niego odczytuje, mogą być błędne. Zaktualizuj mrFOUNDRY.</translation>
+    </message>
+    <message>
         <source>A feeding zone is fed at one voxel spacing and unfed at the other, because its route leads across a gap between two separate bodies that only one of the grids joins. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, give the zone a riser of its own.</source>
         <translation>Strefa zasilania jest zasilana przy jednym rozmiarze woksela, a przy drugim nie, bo jej droga zasilania prowadzi przez szczelinę między dwiema oddzielnymi bryłami, które łączy tylko jedna z siatek. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, daj strefie własny nadlew.</translation>
     </message>

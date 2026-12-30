@@ -788,8 +788,8 @@ both. The Feeding zones panel and `mrf hot-spots` have no note about an older mo
 can show this one while the Distance field panel, `mrf info` and the report show the one about the
 modulus method.
 
-`mrf info`, `mrf hot-spots` or the report says that a result comes from a newer version of
-mrFOUNDRY: a later version of the program saved the project. Update mrFOUNDRY. To run the analysis
+The Distance field panel, the Feeding zones panel, `mrf info`, `mrf hot-spots` or the report says that
+a result comes from a newer version of mrFOUNDRY: a later version of the program saved the project. Update mrFOUNDRY. To run the analysis
 again in the older program would only add a result of its older method.
 
 ## Analysis
