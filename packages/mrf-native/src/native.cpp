@@ -242,8 +242,14 @@ bool is_c_contiguous(const InputArray& array) {
     return true;
 }
 
+// The length is the number of entries that the tuple holds. nb::len() calls __len__, which a
+// subclass can define to say more, and the entries are read without a check.
+bool is_tuple_of(nb::handle value, std::size_t size) {
+    return nb::isinstance<nb::tuple>(value) && nb::borrow<nb::tuple>(value).size() == size;
+}
+
 nb::tuple tuple_argument(nb::handle value, std::size_t size, const char* name) {
-    if (!nb::isinstance<nb::tuple>(value) || nb::len(value) != size) {
+    if (!is_tuple_of(value, size)) {
         throw nb::type_error((std::string("every entry of ") + name + " must be a tuple of " +
                               std::to_string(size) + " values")
                                  .c_str());
@@ -324,7 +330,7 @@ ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& s
     }
     CellContents own_contents;
     if (!contents.is_none()) {
-        if (!nb::isinstance<nb::tuple>(contents) || nb::len(contents) != 2) {
+        if (!is_tuple_of(contents, 2)) {
             throw nb::type_error("contents must be a tuple of the cells and their contents");
         }
         const auto entry = nb::borrow<nb::tuple>(contents);
