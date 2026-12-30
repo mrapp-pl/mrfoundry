@@ -307,7 +307,8 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
 6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
    them. A riser that was solid before the casting has a line of its own there, which says that it feeds
    nothing from then on; it is the line `note on body ...:` of the command. **View results** plays the
-   temperature and the solid fraction of the metal in 3D. It shows the end of the run only, unless the input file asks for more times with `output_times_s`.
+   temperature and the solid fraction of the metal in 3D, and shows [when each place froze](#when-each-place-froze).
+   The player shows the end of the run only, unless the input file asks for more times with `output_times_s`.
    The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
    at the time shown. It also works on a computer that cannot show the 3D view.
    The 3D view has keys that move the camera, see
@@ -322,7 +323,7 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
 
 **To look inside the casting**, choose X, Y or Z beside "Section" below the player. The part of the
 casting in front of the section is then hidden, and you see the metal inside, which the
-outside does not show. It works for the temperature and for the solid fraction, also while the frames are played.
+outside does not show. It works for every quantity, also while the frames are played.
 
 ![The solidification results window with a section across Y through an invented disc with a riser, and its outline; the materials are invented too](../images/solidification-section.png)
 
@@ -334,7 +335,8 @@ outside does not show. It works for the temperature and for the solid fraction, 
 - "Outline" also draws the outline of the whole casting, so that you see where the section is.
 - A color means the same with and without a section: the color range stays that of the whole metal in all
   frames. Compare the colors on the section itself with the color bar: only there are they exact, because
-  the outside behind it is shaded and looks darker on some sides. A voxel without a value is left out.
+  the outside behind it is shaded and looks darker on some sides. A voxel without a value is left out,
+  except in the picture of the solidification time, where it is red.
   The lowest and the highest value stay those of the whole metal as well, and the line says so:
   "Whole metal in this frame, not only the section". The hottest place can therefore be outside the section
   that you see.
@@ -343,6 +345,13 @@ outside does not show. It works for the temperature and for the solid fraction, 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare
 two runs. It is not available while the app works.
+
+**Compare only runs of the same solver version.** The solver is the part of the program that calculates the
+temperatures. A newer one can give other times for the same inputs. If the window says "An older version of
+the solver calculated this run. Its times and temperatures can differ from those of today. Run the simulation
+again.", do that before you compare the file with a newer one. The note can also appear for a run whose
+times would not change; [the page about the app](../desktop-app.md#solidification-simulation) says when.
+Versions 5 and 6 differ so little that the window says nothing, and their runs can be compared.
 
 **The curves of thermocouples** are in the same window. A thermocouple is a point of the input file whose
 temperature is recorded in every step ([All keys](#all-keys)). The tab "Temperature curves" plots the
@@ -363,6 +372,30 @@ profile builds on, because the installation does not contain them. Press **Choos
 take the folder that you give to the commands with `--public-materials`; an empty one is enough when your
 profile has every material of the run. **Material > Alloy** has no alloys to offer there, so set the alloy with
 `mrf set-alloy` as in [step 1](#step-1-make-the-project). [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
+
+### When each place froze
+
+Choose "Solidification time" as the quantity in the results window. The 3D view then shows in one picture
+when each voxel of the metal became fully solid, in seconds from the start of the run. The colors run from
+the first metal that froze to the last.
+
+![The results window with the solidification time of a run that ended before all metal was solid](../images/solidification-time.png)
+
+The picture shows a run with fictitious materials that ended early, so its times say nothing about a real casting.
+
+- It is one picture for the whole run. The time slider, the play button and the speed are off, and the
+  window says why. When you choose another quantity, the frame that you saw before comes back. The marker in
+  the temperature curves is at the end of the run while the picture is shown.
+- **Red metal was not solid at the end of the run.** It has no time, and a line below the color range says
+  what the red means. The line "Metal voxels" gives the lowest and the highest time of the other metal, and how many
+  voxels were not solid. If nothing froze, the whole casting is red and there is no color bar. To see the
+  missing times, run the simulation again with a larger `end_time_s`, or without stopping it.
+- **Metal that melted again** has the time at which it became solid for the last time. If it was not solid
+  again at the end, it is red.
+- Without a section the 3D view shows the outside of the metal. Inside a thick part the times are usually the
+  latest, and red metal can be there although the outside has none. Choose X, Y or Z beside "Section" to look
+  there. The line below the player counts all metal without a time, also with a section.
+- The times are those of the simulation, so all its warnings hold for them too.
 
 ## Half of a symmetric casting
 

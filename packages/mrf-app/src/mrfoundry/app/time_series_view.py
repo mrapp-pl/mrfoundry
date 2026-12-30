@@ -19,12 +19,16 @@ shown, and when the texts change, never for a frame.
 The casting can lie behind these texts, so they have a light background of their own. It keeps
 them readable on every color and in every view, and the camera is left to the user.
 
+A field that belongs to the whole run and not to a time is a series of one frame with a
+:class:`StillPicture`: the controls are off and say why, and voxels of the solid without a value get
+a color and a line that says what it means, instead of being transparent.
+
 **Section.** The user can cut the solid open across an axis (:class:`Section`). The whole voxels in
 front of the section are hidden, on the side where the camera is, also after it has moved to the
 other side; :mod:`mrfoundry.app.voxel_section` finds the faces to draw. The faces on the section are
 drawn without shading, so their colors are exactly those of the color bar. A voxel without a value
-is left out, and what is behind it shows. The color range and the lowest and highest value stay
-those of the whole solid.
+is left out, and what is behind it shows; in a still picture it keeps its color. The color range and
+the lowest and highest value stay those of the whole solid.
 
 Values stay in SI units (rule 1): the time is shown in seconds and the values in the unit
 the source gives. Numbers are formatted with
@@ -46,6 +50,7 @@ import numpy as np
 import pyvista as pv
 from numpy.typing import NDArray
 from PySide6.QtCore import QEvent, QObject, QRect, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -92,6 +97,7 @@ __all__ = [
     "SERIES_ARRAY",
     "InMemoryTimeSeries",
     "Section",
+    "StillPicture",
     "TimeSeriesSource",
     "TimeSeriesView",
     "distinguishing_digits",
@@ -119,6 +125,8 @@ frames never show the same time."""
 _MAX_DIGITS: Final = 17
 """Most significant digits ever shown: enough to tell any two different doubles apart."""
 _COLORMAP: Final = "viridis"
+_GAP_SAMPLE_PX: Final = 12
+"""Width and height of the sample of the color of voxels without a value."""
 _LABEL_MARGIN_PX: Final = 2
 """Least space between the tick labels of the color bar and the bottom of the 3D view."""
 _HIGHEST_LEGEND_TOP: Final = 0.5
@@ -245,6 +253,26 @@ class InMemoryTimeSeries:
         return self.frames[index]
 
 
+@dataclass(frozen=True)
+class StillPicture:
+    """How the player shows a series of one frame that belongs to the whole run, not to a time.
+
+    The texts are asked for again after a change of the language.
+
+    Attributes:
+        reason: why there is nothing to play.
+        gap_color: color of the voxels of the solid without a value; not one of the color bar.
+        gap_meaning: what this color means.
+        gap_count: the text about the number of these voxels, from it and the number of all voxels
+            of the solid; asked for only when there are any.
+    """
+
+    reason: Callable[[], str]
+    gap_color: str
+    gap_meaning: Callable[[], str]
+    gap_count: Callable[[int, int], str]
+
+
 def series_value_range(source: TimeSeriesSource) -> tuple[float, float] | None:
     """Return the smallest and largest finite value inside the solid over all frames.
 
@@ -255,18 +283,18 @@ def series_value_range(source: TimeSeriesSource) -> tuple[float, float] | None:
 
 def _frame_ranges_and_gaps(
     source: TimeSeriesSource,
-) -> tuple[tuple[tuple[float, float] | None, ...], bool]:
+) -> tuple[tuple[tuple[float, float] | None, ...], int]:
     """The smallest and largest finite value inside the solid of every frame, and the gaps.
 
-    A frame without such a value has ``None``. The second part tells whether a voxel of the solid
-    is ever NaN.
+    A frame without such a value has ``None``. The second part is the number of NaN values in
+    the solid, summed over the frames.
     """
     mask = source.grid.mask
     ranges: list[tuple[float, float] | None] = []
-    gaps = False
+    gaps = 0
     for index in range(source.frame_count):
         values = np.asarray(source.frame_values(index), dtype=np.float64)[mask]
-        gaps = gaps or bool(np.isnan(values).any())
+        gaps += int(np.count_nonzero(np.isnan(values)))
         finite = values[np.isfinite(values)]
         ranges.append((float(finite.min()), float(finite.max())) if finite.size else None)
     return tuple(ranges), gaps
@@ -363,7 +391,8 @@ class TimeSeriesView(QWidget):
     """Controls that play a :class:`TimeSeriesSource` in a plotter.
 
     ``plotter`` is the window's 3D view; without one (no usable OpenGL) only the controls
-    work. Every user-visible string is set in :meth:`retranslate_ui`.
+    work. ``still`` is for a series of one frame that is a picture of the whole run.
+    Every user-visible string is set in :meth:`retranslate_ui`.
 
     For screen readers, the value of the slider is the frame number that the window shows, and
     its description is the line below it, which holds the time. While the frames are played, the
@@ -383,9 +412,13 @@ class TimeSeriesView(QWidget):
         source: TimeSeriesSource,
         plotter: QtInteractor | None = None,
         parent: QWidget | None = None,
+        still: StillPicture | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("timeSeriesView")
+        if still is not None and source.frame_count != 1:
+            raise ValueError(f"a still picture has one frame, got {source.frame_count}")
+        self._still = still
         self._source = source
         self._plotter = plotter
         self._actor: Any = None
@@ -417,7 +450,7 @@ class TimeSeriesView(QWidget):
         self._outline_directions = 0
         self._camera_observer: int | None = None
         # Found once, here, so that playing does not search the values of every frame.
-        self._frame_ranges, self._has_gaps = _frame_ranges_and_gaps(source)
+        self._frame_ranges, self._gap_count = _frame_ranges_and_gaps(source)
         self._value_range = _whole_range(self._frame_ranges)
         self._time_digits = distinguishing_digits(
             [source.frame_time_s(index) for index in range(source.frame_count)], _TIME_DIGITS
@@ -482,6 +515,19 @@ class TimeSeriesView(QWidget):
         self.range_label = SelectableLabel(self)
         self.range_label.setWordWrap(True)
         layout.addWidget(self.range_label)
+        gap_row = QHBoxLayout()
+        self.gap_sample = QLabel(self)
+        gap_row.addWidget(self.gap_sample)
+        self.gap_label = SelectableLabel(self)
+        self.gap_label.setWordWrap(True)
+        gap_row.addWidget(self.gap_label, 1)
+        layout.addLayout(gap_row)
+        if still is not None:
+            sample = QPixmap(_GAP_SAMPLE_PX, _GAP_SAMPLE_PX)
+            sample.fill(QColor(still.gap_color))
+            self.gap_sample.setPixmap(sample)
+        for part in (self.gap_sample, self.gap_label):
+            part.setVisible(still is not None and self._gap_count > 0)
 
         self.timer = QTimer(self)
         self.timer.setInterval(frame_interval_ms(DEFAULT_FRAMES_PER_SECOND))
@@ -496,9 +542,9 @@ class TimeSeriesView(QWidget):
         if plotter is not None:
             plotter.installEventFilter(self)
 
-        has_frames = source.frame_count > 0
+        can_play = source.frame_count > 0 and still is None
         for widget in (self.slider, self.play_button, self.speed_combo):
-            widget.setEnabled(has_frames)
+            widget.setEnabled(can_play)
         self._enable_section_controls()
 
         self.slider.valueChanged.connect(self._on_slider_changed)
@@ -536,6 +582,16 @@ class TimeSeriesView(QWidget):
     def value_range(self) -> tuple[float, float] | None:
         """The color range: the value range over all frames, or ``None`` without values."""
         return self._value_range
+
+    @property
+    def is_still(self) -> bool:
+        """Whether this is one picture of the whole run, with nothing to play."""
+        return self._still is not None
+
+    @property
+    def _colors_gaps(self) -> bool:
+        """Whether voxels of the solid without a value are drawn in a color of their own."""
+        return self._still is not None and self._gap_count > 0
 
     def set_frame(self, index: int) -> None:
         """Show frame ``index`` (clamped to the frames there are)."""
@@ -621,7 +677,8 @@ class TimeSeriesView(QWidget):
         )
 
     def _enable_section_controls(self) -> None:
-        drawn = self._plotter is not None and not self._cleared and self._value_range is not None
+        has_colors = self._value_range is not None or self._colors_gaps
+        drawn = self._plotter is not None and not self._cleared and has_colors
         self.section_combo.setEnabled(drawn)
         for widget in (self.section_slider, self.outline_check):
             widget.setEnabled(drawn and self.section_combo.currentData() is not None)
@@ -648,10 +705,11 @@ class TimeSeriesView(QWidget):
 
     def _draw_section(self, values: NDArray[np.float64], section: Section) -> None:
         """Draw ``section`` of the frame with ``values`` in place of the whole outside."""
-        if self._faces is None or (self._has_gaps and self._faces_frame != self.frame_index):
+        leaves_out = self._gap_count > 0 and not self._colors_gaps
+        if self._faces is None or (leaves_out and self._faces_frame != self.frame_index):
             grid = self._source.grid
             # A transparent face would show the inside of faces that are far behind the section.
-            solid = grid.mask & ~np.isnan(values) if self._has_gaps else grid.mask
+            solid = grid.mask & ~np.isnan(values) if leaves_out else grid.mask
             self._faces = SolidFaces(solid, grid.origin_m, grid.spacing_m)
             self._faces_frame = self.frame_index
             self._section_quads = ()
@@ -676,7 +734,8 @@ class TimeSeriesView(QWidget):
                 mesh,
                 scalars=SERIES_ARRAY,
                 cmap=_COLORMAP,
-                clim=self._value_range,
+                clim=self._value_range or (0.0, 1.0),
+                nan_color=None if self._still is None else self._still.gap_color,
                 lighting=shaded,
                 show_scalar_bar=False,
                 render=False,
@@ -780,7 +839,7 @@ class TimeSeriesView(QWidget):
             self._plotter is None
             or self._cleared
             or self._source.frame_count == 0
-            or self._value_range is None
+            or (self._value_range is None and not self._colors_gaps)
         ):
             return
         values = self._shown_frame_values()
@@ -798,23 +857,28 @@ class TimeSeriesView(QWidget):
             if self._cells.n_cells == 0:
                 return
             self._cells.cell_data[SERIES_ARRAY] = values.ravel(order="F")[self._cell_indices]
-            self._bar_title = self.legend_title()
+            # Without any value there is only the color of the gaps, and no color bar to show.
+            low, high = self._value_range or (0.0, 1.0)
+            if self._value_range is not None:
+                self._bar_title = self.legend_title()
             self._actor = self._plotter.add_mesh(
                 self._cells,
                 scalars=SERIES_ARRAY,
                 cmap=_COLORMAP,
                 # Fixed over all frames, so a color means the same value in every frame.
-                clim=self._value_range,
+                clim=(low, high),
+                show_scalar_bar=self._value_range is not None,
                 # Only where it is needed: VTK draws a mesh with a transparent NaN color in its
                 # pass for translucent meshes, where the far side shines through the near one.
-                nan_opacity=0.0 if self._has_gaps else 1.0,
+                nan_opacity=0.0 if self._gap_count and not self._colors_gaps else 1.0,
+                nan_color=None if self._still is None else self._still.gap_color,
                 lighting=True,
                 render=False,
                 reset_camera=False,
                 scalar_bar_args={
-                    "title": self._bar_title,
+                    "title": self.legend_title(),
                     "n_labels": LEGEND_LABEL_COUNT,
-                    "fmt": legend_label_format(*self._value_range),
+                    "fmt": legend_label_format(low, high),
                     "vertical": False,
                     "position_x": LEGEND_POSITION[0],
                     "position_y": LEGEND_POSITION[1],
@@ -822,7 +886,8 @@ class TimeSeriesView(QWidget):
                     "height": LEGEND_SIZE[1],
                 },
             )
-            self._add_legend_background()
+            if self._bar_title is not None:
+                self._add_legend_background()
             self._fit_legend()
         elif self._cells.n_cells:
             np.copyto(
@@ -1045,6 +1110,10 @@ class TimeSeriesView(QWidget):
         self._fit_section_texts()
         self._update_section_position()
         self.range_label.setText(self.range_text())
+        if self._still is not None:
+            self.gap_label.setText(self._still.gap_meaning())
+            for widget in (self.slider, self.play_button, self.speed_combo):
+                widget.setToolTip(self._still.reason())
         if self._actor is not None and self._plotter is not None:
             self._fit_legend()
             self._plotter.render()
@@ -1112,6 +1181,8 @@ class TimeSeriesView(QWidget):
         count = self._source.frame_count
         if count == 0:
             return self.tr("No frames to play.")
+        if self._still is not None:
+            return self._still.reason()
         return self.tr("Frame {index} of {count}, t = {time} s").format(
             index=self.frame_index + _FIRST_FRAME_NUMBER,
             count=count,
@@ -1131,6 +1202,8 @@ class TimeSeriesView(QWidget):
 
     def _frame_values_text(self, index: int) -> str:
         ends = self._frame_ranges[index]
+        if self._still is not None:
+            return self._still_values_text(self._still, ends)
         if ends is None:
             return self.tr("Metal voxels in this frame: no values.")
         low, high = (self.number(value, self._range_digits) for value in ends)
@@ -1143,6 +1216,23 @@ class TimeSeriesView(QWidget):
             )
         return text.format(low=low, high=high, unit=self._source.unit)
 
+    def _still_values_text(self, still: StillPicture, ends: tuple[float, float] | None) -> str:
+        if ends is None:
+            text = self.tr("Metal voxels: no values.")
+        else:
+            low, high = (self.number(value, self._range_digits) for value in ends)
+            if self.section_combo.currentData() is None:
+                text = self.tr("Metal voxels: lowest {low} {unit}, highest {high} {unit}.")
+            else:
+                text = self.tr(
+                    "Whole metal, not only the section: lowest {low} {unit}, highest {high} {unit}."
+                )
+            text = text.format(low=low, high=high, unit=self._source.unit)
+        if self._gap_count:
+            total = int(np.count_nonzero(self._source.grid.mask))
+            text = f"{text} {still.gap_count(self._gap_count, total)}"
+        return text
+
     def range_text(self) -> str:
         """Return the text that gives the color range over all frames.
 
@@ -1151,7 +1241,12 @@ class TimeSeriesView(QWidget):
         if self._value_range is None:
             return self.tr("No values to show.")
         low, high = self._value_range
-        return self.tr("Color range over all frames: {low}{dash}{high} {unit}").format(
+        text = (
+            self.tr("Color range over all frames: {low}{dash}{high} {unit}")
+            if self._still is None
+            else self.tr("Color range: {low}{dash}{high} {unit}")
+        )
+        return text.format(
             low=self.number(low, self._range_digits),
             dash=_EN_DASH,
             high=self.number(high, self._range_digits),

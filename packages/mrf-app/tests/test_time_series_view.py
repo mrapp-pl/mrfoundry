@@ -111,7 +111,8 @@ class _StubPlotter:
         if "scalar_bar_args" not in kwargs:
             assert not kwargs.get("show_scalar_bar", False)
             return actor
-        self.bars[kwargs["scalar_bar_args"]["title"]] = vtkScalarBarActor()
+        if kwargs["show_scalar_bar"]:
+            self.bars[kwargs["scalar_bar_args"]["title"]] = vtkScalarBarActor()
         return actor
 
     def remove_actor(self, actor: _StubActor, **_kwargs: Any) -> bool:
@@ -814,6 +815,42 @@ def test_a_section_shows_the_stored_values(
     )
 
 
+@pytest.mark.parametrize("has_values", [True, False])
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_a_section_of_a_still_picture_shows_the_voxels_without_a_value(
+    qapp: QApplication, axis: int, has_values: bool
+) -> None:
+    from mrfoundry.app.time_series_view import (
+        InMemoryTimeSeries,
+        Section,
+        StillPicture,
+        TimeSeriesView,
+    )
+
+    casting = _casting(gaps=True, frame_count=1)
+    values = casting.frame_values(0) if has_values else np.full(_CASTING_SHAPE, np.nan)
+    source = InMemoryTimeSeries("t", "s", casting.grid, [0.0], [values])
+    plotter = _StubPlotter()
+    still = StillPicture(lambda: "", "red", lambda: "", lambda count, total: f"{count}/{total}")
+    view = TimeSeriesView(source, cast("QtInteractor", plotter), still=still)
+    assert view.section_combo.isEnabled()
+    mask = source.grid.mask
+    whole = view.frame_values_label.text()
+    for layer in range(_CASTING_SHAPE[axis]):
+        view.set_section(Section(axis=axis, layer=layer))
+        shown = view.shown_values()
+        assert shown is not None
+        # Every voxel of the metal in the layer is drawn, also one that was not solid.
+        stored = np.take(values, layer, axis=axis)[np.take(mask, layer, axis=axis)]
+        np.testing.assert_array_equal(shown, stored)
+    for _mesh, kwargs, _actor in plotter.meshes[:3]:
+        assert kwargs["nan_color"] == "red"
+        assert kwargs.get("nan_opacity", 1.0) == 1.0
+    text = view.frame_values_label.text()
+    assert text.startswith("Whole metal, not only the section: ") == has_values
+    assert text.split(". ")[-1] == whole.split(". ")[-1]
+
+
 def test_the_section_stays_while_the_player_runs(qapp: QApplication) -> None:
     from mrfoundry.app.time_series_view import Section
 
@@ -1130,6 +1167,14 @@ def test_a_series_with_only_nan_draws_nothing(qapp: QApplication) -> None:
     view.set_frame(1)
     assert plotter.meshes == []
     assert view.range_label.text() == "No values to show."
+
+
+def test_a_still_picture_has_one_frame(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import StillPicture, TimeSeriesView
+
+    still = StillPicture(lambda: "", "red", lambda: "", lambda count, total: f"{count}/{total}")
+    with pytest.raises(ValueError, match="one frame, got 2"):
+        TimeSeriesView(_series(2), still=still)
 
 
 def test_clear_removes_the_actor_and_the_color_bar(qapp: QApplication) -> None:

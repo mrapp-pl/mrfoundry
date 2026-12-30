@@ -103,6 +103,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    is_volume_sampled,
 )
 from mrfoundry.analysis.stored_analysis import (
     with_casting_named,
@@ -762,7 +763,12 @@ class FeedingZonePanel(QDockWidget):
             return self.tr("No hot spots yet. Use Analysis > Find hot spots.")
         threshold = self.number(length_mm_text(analysis.min_prominence_m))
         seconds = self.number(f"{analysis.total_time_s:.2f}")
-        if analysis.volumes.fallback is None:
+        if any(map(is_volume_sampled, analysis.moduli)):
+            volumes = self.tr(
+                "The volumes of the zones are estimated where bodies of the model overlap (see the "
+                "warnings)."
+            )
+        elif analysis.volumes.fallback is None:
             volumes = self.tr("The volumes of the zones are exact.")
         else:
             volumes = self.tr(
@@ -1654,8 +1660,8 @@ class FeedingZonePanel(QDockWidget):
             (
                 self.tr("V (cm³)"),
                 self.tr(
-                    "Volume of the zone, exact or counted in whole voxels; the summary above the "
-                    "table says which"
+                    "Volume of the zone, exact, estimated in part or counted in whole voxels; the "
+                    "summary above the table says which"
                 ),
             ),
             (
