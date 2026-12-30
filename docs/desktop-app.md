@@ -325,7 +325,9 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   for example because the file could not be written.
 - **"Cannot show analysis"** (with a project only): the result is stored in the project file, but
   the app could not read the project back. Open the project again to see the result. If the window
-  lists earlier analyses, the dialog says to save the project first (see below); the
+  lists earlier analyses, the dialog says to save the project first (see below). If the file can no
+  longer be read as a project, for example because it is damaged, the dialog says to use
+  **File > Save as...** and to analyze again in the new file; the
   [same entry](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
   covers this case.
 - **"Analysis may not be stored"** (with a project only): the calculation finished, but the program
@@ -360,7 +362,9 @@ changes" before it opens a project or a model, creates a new project or closes, 
 or another analysis ends with all of them in the file. Save keeps the earlier analyses; Discard
 drops the ones that the file lacks. [Export report](#report) asks too. What kept the app from
 reading the file can also make the save (or **Save as**) fail. The title bar then marks the project
-as changed. Choose Cancel when the app asks, remove the cause and save again.
+as changed. Choose Cancel when the app asks, remove the cause and save again. If the file can no
+longer be read as a project, **File > Save** is refused: use **File > Save as...** with a new name,
+then analyze again there.
 
 After "No new analysis", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses. **File > Save as...** with a new name keeps
@@ -371,7 +375,7 @@ The app also asks "Unsaved changes" before it drops analyses listed in the windo
 that the project file does not hold them:
 
 - **The file holds another casting model.** The app finds this when you analyze, save, export a
-  report or a STEP file, or estimate or start a
+  report or a STEP file, open the same project again, or estimate or start a
   [solidification simulation](#solidification-simulation). The question is "The project file \<name>
   now holds another casting model, so only this window still holds the analyses it lists. Save the
   project under another name to keep them?" If you also changed a setting, it is "The project \<name> has unsaved changes, and its file
@@ -381,19 +385,29 @@ that the project file does not hold them:
   nothing is closed, opened or dropped. Discard drops the analyses.
 - **The file cannot be read as a project,** because it is damaged, was written by a newer version of
   mrFOUNDRY, or a folder now has its name. The app finds this when you analyze, save, export a report
-  or a STEP file, or open the same project again. The question is "The project file \<name> can no
-  longer be read as a project, so perhaps only this window still holds the analyses it lists. Save the
-  project under another name to keep them?" If you also changed a setting, it is "The project \<name>
+  or a STEP file, open the same project again, or estimate or start a
+  [solidification simulation](#solidification-simulation). The question is "The project file \<name>
+  can no longer be read as a project, so perhaps only this window still holds the analyses it lists.
+  Save the project under another name to keep them?" If you also changed a setting, it is "The project \<name>
   has unsaved changes, and its file can no longer be read as a project. Save the project under another
   name to keep the changes?" **Save as...** and Discard work as above. A file that the app only cannot
   reach (no permission, or the network does not answer) says nothing about its content, so it does not
-  lead to this question. Neither does a damaged file that only the window of the simulation reports.
+  lead to this question.
 - **The file is gone.** The app finds this when you analyze, export, open the same project again, or
   estimate or start a solidification simulation. The question is the same as after
   "Cannot show analysis", and Save writes the file again.
 - **The file lacks a listed analysis,** for example because another program put an older state back.
-  The app finds this when you export a report or a STEP file or estimate a solidification simulation,
-  and the question is again the same.
+  The app finds this when you export a report or a STEP file, open the same project again or estimate a
+  solidification simulation, and the question is again the same.
+
+When you open the same project again (also with **File > Open recent** or through a link to the file),
+the app may find only then that the file lacks listed analyses or holds another casting model. It then
+asks the same question before it shows the project from the file. Save or **Save as...** keeps the
+analyses and then opens the project again, Discard shows the project from the file without them, and
+Cancel keeps the project that the window shows. If you had changed settings and just discarded them,
+this second question is about them too: they are in the window until the project is opened, so Save and
+**Save as...** also save them. Opening another project leads to a question only when the app already
+knows that the file does not hold the analyses.
 
 The app does not ask after a save that worked, or once it has read the file and found all analyses in
 it.
@@ -466,11 +480,13 @@ project: the result is only in the results file." [Solidification simulation](us
   the new file is a project of its own; the shown result stays then. The result of the project before goes
   when another one is opened. Another input file drops the results file. The profile stays.
 - **Estimate** reads the files and calculates nothing yet. The window then shows the voxels, the memory and
-  the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
+  the duration, about how long the model is prepared again before the simulation (this comes on top of the
+  duration), the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. "Casting volume in voxels" compares the volume of the casting on the grid with that
   of the model, or says that the volume of the model is not known. "Voxel size" says what set the size when the
   input file does not give it. More warnings can come with the result. The memory is that of the simulation
-  only: the program needs several hundred MB more.
+  only: the program needs several hundred MB more, and much more for a model with many triangles (more than 3 GB
+  for 1.3 million triangles in a measurement).
   With an open top, "Direction that is up" names the direction and whether it comes from the input file
   or is the mold top of the project. It decides which surface is open.
   When something is missing, the window lists all of it under "Missing inputs, in English (\<count>):"
@@ -876,11 +892,12 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and
   no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
-  metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
-  near it, which is missing from A. If so, the next line gives the two values between which the
-  modulus lies and the share of the surface that is missing. For the other models, mostly those
-  drawn as several bodies, V is "counted in whole voxels", and a warning gives the reason and what
-  to do.
+  metal". For a model drawn as several bodies that overlap, V can be "from the part of every voxel
+  that is metal, estimated where bodies overlap (see the warnings)"; a warning then gives the
+  accuracy. In both cases, if walls are thinner than a voxel, the line of the modulus says that it is
+  not for a riser, and a warning says why. An analysis stored before modulus method version 21 has a
+  line with the two values between which the modulus lies instead. For the other models V is "counted
+  in whole voxels", and a warning gives the reason and what to do.
 - **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
   volume of the model, in percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
@@ -922,8 +939,8 @@ columns "Step", "State" and "Reason", read only. What each state means is descri
 Appears at the bottom after Analysis > Find hot spots. It shows a note that the method is
 geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
 the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence of a hot spot:
-\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact or counted in
-whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
+\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact, estimated
+where bodies of the model overlap, or counted in whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r and how much larger the true radius can be because of the grid,
@@ -1037,9 +1054,10 @@ status bar and in the project list.
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; part of the cooling area lies in gaps narrower than a
   voxel between bodies that the voxel grid joins, so the modulus is too small if the bodies touch there
-  (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the
-  modulus is counted in whole
-  voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
+  (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the modulus
+  is counted in whole voxels, for example because voids overlap; bodies of the model overlap, so the
+  volume is estimated in part (the warning says how accurate it is); the surface is so large for the
+  voxel spacing that
   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >

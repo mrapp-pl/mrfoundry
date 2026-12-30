@@ -419,6 +419,11 @@ changed nothing in the panel. To take over the changes of the other program, cho
 file again and answer the question about unsaved changes with Discard. The inputs in the panel are then
 replaced by those of the file.
 
+When a save fails, the panel also looks at the file whose name it shows. If that file is gone (for example
+because its folder was renamed), was changed by another program or cannot be read, the panel shows "Unsaved
+changes" too, and it also does so after Cancel if that file cannot be read. If the file is gone, save the
+inputs again, if needed to another file: they may be in no file.
+
 ## Worked example
 
 **Every input in this example is invented.** None is a value of a real alloy, foundry or gating

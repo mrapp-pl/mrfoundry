@@ -34,6 +34,7 @@ This module does not import Qt, so the ``mrf`` command can use it.
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Final
@@ -41,10 +42,13 @@ from typing import TYPE_CHECKING, Final
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.feeding import FEEDING_HEUVERS_DEFICIT_QUANTITY, FeedingAnalysis
 from mrfoundry.analysis.modulus import (
+    MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     VolumeFallback,
@@ -61,7 +65,7 @@ from mrfoundry.analysis.stored_analysis import (
 )
 from mrfoundry.app.modulus_text import newer_modulus_version
 from mrfoundry.app.wall_text import format_length_mm
-from mrfoundry.geometry.surface_mesh import ImportWarning
+from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
@@ -168,6 +172,9 @@ _OTHER_SIZE_QUANTITIES: Final = frozenset(
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
         MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
         MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+        MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+        MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
         MODULUS_SURFACE_QUANTITY,
         SURFACE_BORDER_WIDTH_QUANTITY,
     }
@@ -186,8 +193,29 @@ def analyzed_in_another_size(
     """
     if record is None or imported is None or record.input_model.sha256 != imported.sha256:
         return None
-    x, y, z = (float(side) for side in imported.mesh.extent_m)
-    return grid_of_another_size(record, (x, y, z))
+    return grid_of_another_size(record, _kept_extent_m(imported.mesh))
+
+
+_extents_m: weakref.WeakKeyDictionary[SurfaceMesh, tuple[float, float, float]] = (
+    weakref.WeakKeyDictionary()
+)
+"""The sizes :func:`_kept_extent_m` has read, kept as long as their surface.
+
+A surface is immutable and is compared by identity, so a size never goes stale.
+"""
+
+
+def _kept_extent_m(mesh: SurfaceMesh) -> tuple[float, float, float]:
+    """``mesh.extent_m``, read once per surface.
+
+    ``extent_m`` goes through all vertices at every read, and the window asks for the size several
+    times for each stored analysis whenever it writes its texts (issue #3306).
+    """
+    kept = _extents_m.get(mesh)
+    if kept is None:
+        x_m, y_m, z_m = (float(side) for side in mesh.extent_m)
+        kept = _extents_m[mesh] = (x_m, y_m, z_m)
+    return kept
 
 
 def other_size_text(size: OtherSize) -> str:

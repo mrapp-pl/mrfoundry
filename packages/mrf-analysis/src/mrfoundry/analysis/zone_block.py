@@ -25,7 +25,15 @@ The block
    sharper than about 29 degrees counts as a thin wall.
 
 The surface and the volume are split like those of the zones, with the rest of the solid as a
-region of its own (:func:`attribute_zones_and_blocks`).
+region of its own (:func:`attribute_zones_and_blocks`). A wall thinner than a voxel can have no
+voxel, so the block cannot leave it out. Its surface is far from every voxel and does not count for
+the block, but it does for the zone (issue #2528); its metal counts for both. On 7 made-up castings
+with walls of 3 and 4 mm and voxels of 8 to 15 mm, the modulus of the block was 4.5 % below to 5.2 %
+above that at 1.5 mm wherever both grids gave the same zones. It was three times as high for a
+housing whose floor of 6 mm had no voxel at 15 mm; such a zone gets no modulus for a riser. The part
+of such walls near the voxels does count for the block: with ribs of 1.5 to 3 mm all over four faces
+of a 60 mm cube, its modulus at 10 mm was down to half of that at 1.5 to 2 mm.
+:func:`with_riser_moduli` limits that error for a compact block only, not for a plate with ribs.
 
 The numbers are our own choices for a numerical definition, not physical constants. Solids
 without a thin part (a cube, a plate, a disk, bars, cylinders, a prism with angles of 60 degrees,
@@ -67,7 +75,7 @@ All quantities are SI.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -87,12 +95,25 @@ from mrfoundry.analysis.hot_spots import (
     HotSpotAnalysis,
     _body_grid,
     _steepest_ascent_codes,
+    _zone_names,
     zone_list_text,
 )
-from mrfoundry.analysis.modulus import RegionModulus, _region_moduli, surface_contact_gap_m
+from mrfoundry.analysis.modulus import (
+    MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+    RegionModulus,
+    _finer_or_automatic,
+    _region_moduli,
+    shape_factor_modulus_m,
+    surface_contact_gap_m,
+    with_least_riser_modulus,
+    without_riser_modulus,
+)
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE, VOLUME_DEVIATION_RTOL
 from mrfoundry.mesh.resolution import EDT_THREADS
 from mrfoundry.mesh.surface_attribution import SurfaceAttribution, attribute_label_arrays
 from mrfoundry.mesh.volume_attribution import VolumeAttribution, attribute_volumes
@@ -107,6 +128,11 @@ __all__ = [
     "block_moduli",
     "block_modulus_warning",
     "blocks_modulus_warning",
+    "lost_metal_share",
+    "names_riser_modulus",
+    "riser_modulus_unknown",
+    "unresolved_walls_zones_warning",
+    "with_riser_moduli",
     "zone_blocks",
 ]
 
@@ -403,7 +429,82 @@ def block_moduli(
         surface,
         parts.block_surface,
         parts.block_volumes,
+        with_far_surface=False,
     )
+
+
+def lost_metal_share(analysis: HotSpotAnalysis, modulus: RegionModulus) -> float:
+    """The share of the volume of a zone that its voxels do not hold, 0 when they hold more.
+
+    It is a net share: voxels that stick out of the thick part make up for metal without a voxel, so
+    it can be below the share of the walls that the grid loses."""
+    dx, dy, dz = analysis.field.grid.spacing_m
+    if modulus.volume_m3 <= 0.0:
+        return 0.0
+    return max(0.0, 1.0 - modulus.voxel_count * dx * dy * dz / modulus.volume_m3)
+
+
+def with_riser_moduli(
+    analysis: HotSpotAnalysis,
+    moduli: Sequence[RegionModulus],
+    blocks: Sequence[RegionModulus],
+) -> tuple[RegionModulus, ...]:
+    """The zone ``moduli`` with the best modulus for a riser that the grid gives in their warning
+    about walls that it does not resolve (issue #2528).
+
+    That is the largest of three: the modulus of the zone without the far surface of these walls,
+    that of its block (``blocks``, :func:`block_moduli`), and a third of the inscribed radius ``r``
+    of its hot spot. A convex body that holds a ball of radius ``r`` has ``V/A >= r/3``: ``V`` is
+    the sum of the pyramids from the center of the ball to the pieces of the surface, and none is
+    lower than ``r``. The third one matters where the roots of many thin ribs, which lie near the
+    voxels, count as cooling surface of the block.
+
+    A zone where more than :data:`~mrfoundry.mesh.fill_check.VOLUME_DEVIATION_RTOL` of the metal has
+    no voxel gets no such modulus (:func:`~mrfoundry.analysis.modulus.without_riser_modulus`). All
+    this metal counts for the block, but only the part of its surface near the voxels, so the values
+    say nothing: the block of a housing with 72 % of its metal lost had a modulus three times too
+    large, and that of a cube full of ribs with 37 % lost one that was too small.
+    """
+    names = _zone_names(analysis)
+    result = []
+    for spot, modulus, block, name in zip(analysis.hot_spots, moduli, blocks, names, strict=True):
+        if riser_modulus_unknown(analysis, modulus):
+            result.append(
+                without_riser_modulus(
+                    modulus,
+                    lost_metal_share(analysis, modulus),
+                    name,
+                    finer_possible=analysis.field.finer_possible,
+                )
+            )
+            continue
+        least_m = shape_factor_modulus_m(spot.inscribed_radius_m, "sphere")
+        if block.modulus_m is not None:
+            least_m = max(least_m, block.modulus_m)
+        result.append(with_least_riser_modulus(modulus, least_m))
+    return tuple(result)
+
+
+def names_riser_modulus(modulus: RegionModulus) -> bool:
+    """Whether the warning of the zone about unresolved walls names a modulus for a riser.
+
+    After :func:`with_riser_moduli` it is not below that of the block. The warning about the block
+    would then repeat it or name a smaller one, and call it usually safe, although it can be far too
+    small beside such walls."""
+    return any(
+        w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY and w.value is not None
+        for w in modulus.warnings
+    )
+
+
+def riser_modulus_unknown(analysis: HotSpotAnalysis, modulus: RegionModulus) -> bool:
+    """Whether the grid loses so much metal of the zone in walls that it does not resolve that it
+    gives no modulus for a riser; that of the block is then no basis either."""
+    lost_walls = any(
+        w.quantity in (MODULUS_UNRESOLVED_WALLS_QUANTITY, MODULUS_FOR_RISER_UNKNOWN_QUANTITY)
+        for w in modulus.warnings
+    )
+    return lost_walls and lost_metal_share(analysis, modulus) > VOLUME_DEVIATION_RTOL
 
 
 _RISER_ADVICE: Final = (
@@ -471,5 +572,53 @@ def blocks_modulus_warning(moduli_m: Mapping[int, tuple[float, float]]) -> RuleW
             f"the moduli of {len(excess)} zones ({zone_list_text(list(excess))}) include their "
             "thinner parts (walls, bars or a taper): the thick part alone has a modulus more than "
             f"{limit_text} % higher, up to {more_text} % in zone {worst}, {_RISER_ADVICE}"
+        ),
+    )
+
+
+def unresolved_walls_zones_warning(
+    moduli: Iterable[RegionModulus], *, finer_possible: bool
+) -> RuleWarning:
+    """The one warning for all zones of ``moduli`` that warn about walls that the grid does not
+    resolve.
+
+    It does not list the moduli for the risers; each zone keeps its own warning with its value.
+    """
+    excess: dict[int, float] = {}
+    without: list[int] = []
+    for modulus in moduli:
+        for warning in modulus.warnings:
+            if warning.quantity != MODULUS_UNRESOLVED_WALLS_QUANTITY:
+                continue
+            if warning.value is None or not modulus.modulus_m:
+                without.append(modulus.region)
+            else:
+                excess[modulus.region] = warning.value / modulus.modulus_m - 1.0
+    zones = sorted((*excess, *without))
+    limit = f"{UNRESOLVED_SURFACE_TOLERANCE:.0%}"
+    cause = (
+        f"more than {limit} of the cooling surface of each is on walls that the voxel grid does "
+        "not resolve, and a thick part beside them freezes later than V/A says"
+    )
+    named = f"the moduli V/A of {len(zones)} zones ({zone_list_text(zones)})"
+    advice = _finer_or_automatic(finer_possible)
+    if not excess:
+        return RuleWarning(
+            code=WarningCode.LOW_CONFIDENCE,
+            quantity=MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+            message=f"size no riser from {named}: {cause}; {advice}",
+        )
+    worst = max(excess, key=lambda zone: excess[zone])
+    none = f" (zones without one: {zone_list_text(without)})" if without else ""
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+        value=excess[worst],
+        valid_range=ValidityRange(min=0.0, max=0.0, unit="1"),
+        message=(
+            f"{named} are too small for a riser: {cause}; size each riser from the modulus for a "
+            f"riser of its zone or more{none}; that modulus is up to {excess[worst]:.0%} above V/A "
+            f"(zone {worst}); beside many such walls it can be less than half of the "
+            f"right one; {advice}"
         ),
     )

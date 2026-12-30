@@ -50,6 +50,7 @@ from mrfoundry.app.field_panel import (
 )
 from mrfoundry.app.modulus_text import (
     current_modulus_version,
+    has_unresolved_walls,
     modulus_texts,
     newer_modulus_version,
     outdated_modulus_version,
@@ -542,10 +543,10 @@ class ProjectPanel(QDockWidget):
     def modulus_notices(self, record: AnalysisRecord) -> list[str]:
         """What is wrong with the stored modulus, and what to do; empty for a current modulus.
 
-        It was computed with the model in another size, with an older method, or from triangles that
-        the import turns today
-        (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`). These notices ask
-        for a new analysis, or the last one names the current analysis
+        It counts walls that the voxel grid does not resolve, or it was computed with the model in
+        another size, with an older method, or from triangles that the import turns today
+        (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`). Except for the
+        first, these notices ask for a new analysis, or the last one names the current analysis
         (:meth:`set_current_analysis`). The notice about a method of a newer version of the program
         only asks to update it: the current analysis has a result of an older method.
         """
@@ -580,6 +581,15 @@ class ProjectPanel(QDockWidget):
                     "Stored before the program turned triangles that face the wrong way at import; "
                     "the modulus can be wrong. Run the analysis again."
                 )
+            )
+        if size is None and has_unresolved_walls(record.warnings):
+            notices.insert(
+                0,
+                self.tr(
+                    "Size no riser from this modulus: it counts walls that the voxel grid does not "
+                    "resolve, and a thick part beside them freezes later. The feeding zones give a "
+                    "modulus for each riser where the grid allows it."
+                ),
             )
         if instead and (size is not None or stored is not None or unturned):
             notices.append(instead)

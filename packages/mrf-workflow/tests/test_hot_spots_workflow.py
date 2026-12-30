@@ -20,20 +20,28 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
-    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     SHAPE_FACTORS,
     Shape,
 )
-from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
+from mrfoundry.analysis.zone_block import (
+    ZONE_BLOCK_MODULUS_QUANTITY,
+    ZONE_BLOCK_ZONES_QUANTITY,
+    block_moduli,
+)
+from mrfoundry.core.units import format_significant
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VolumeFallback, VoxelGrid, generate_voxel_grid
+from mrfoundry.mesh.fill_check import VOLUME_DEVIATION_RTOL
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
@@ -62,7 +70,7 @@ VOXELS_PER_INSCRIBED_RADIUS = 10
 def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every volume counted in voxels, as for a model without usable volume fractions."""
     monkeypatch.setattr(
-        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        "mrfoundry.mesh.volume_attribution._fraction_source",
         lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
     )
 
@@ -276,25 +284,149 @@ def test_modulus_warnings_are_propagated() -> None:
     result = analyze_hot_spots(analyze_casting_model(DUMBBELL_WITH_FIN, H), DUMBBELL_WITH_FIN)
 
     assert len(result.zones) == 2
-    # The surface of the fin is attributed to no zone and could belong to either: both zone
-    # moduli warn, each with the share of its own cooling area.
-    assert len(result.warnings) == 2
-    unattributed_m2 = result.moduli[0].unattributed_area_m2
-    assert unattributed_m2 > 0.0
-    for zone, warning in zip(result.zones, result.warnings, strict=True):
-        assert zone.warnings == (warning,)
-        assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
-        possible_m2 = zone.cooling_area_m2 + unattributed_m2
-        assert warning.value == pytest.approx(unattributed_m2 / possible_m2)
-        assert f"cooling surface of zone {zone.zone} has" in warning.message
+    # The fin has no voxel, and its surface is in the modulus of the zones that have its metal: each
+    # of them warns, with the modulus without that surface for a riser.
+    walls = [w for w in result.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY]
+    assert walls
+    assert sum(m.unattributed_area_m2 for m in result.moduli) == pytest.approx(0.0, abs=1e-12)
+    for warning in walls:
+        (zone,) = (zone for zone in result.zones if warning in zone.warnings)
+        assert warning.valid_max == zone.modulus_m
+        assert warning.value is not None
+        assert zone.modulus_m is not None
+        assert warning.value > zone.modulus_m
+        assert warning.message.startswith(f"size a riser for zone {zone.zone} from ")
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
-    assert record["zones"][0]["warnings"] == [result.warnings[0].model_dump(mode="json")]
+    for zone, stored in zip(result.zones, record["zones"], strict=True):
+        assert stored["warnings"] == [w.model_dump(mode="json") for w in zone.warnings]
 
 
-def test_a_lost_fin_on_a_small_zone_warns_with_the_interval_of_its_modulus() -> None:
+def test_the_first_number_for_a_riser_is_not_below_the_thick_part() -> None:
+    # Issue #2528: two blocks joined by a bar, and two webs of 4 mm between them that have no voxel.
+    # The near surface of the webs still counts, so the modulus without the far surface is below
+    # that of the thick part alone.
+    mesh = _boxes(
+        ((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)),
+        ((0.08, 0.02, 0.02), (0.18, 0.06, 0.06)),
+        ((0.18, 0.0, 0.0), (0.27, 0.09, 0.09)),
+        ((0.08, 0.038, 0.0), (0.18, 0.042, 0.02)),
+        ((0.08, 0.038, 0.06), (0.18, 0.042, 0.08)),
+    )
+    result = analyze_hot_spots(analyze_casting_model(mesh, 0.01), mesh)
+    raised = 0
+    for zone, block in zip(result.zones, block_moduli(result.hot_spots, mesh), strict=True):
+        warnings = {w.quantity: w for w in zone.warnings}
+        walls = warnings.get(MODULUS_UNRESOLVED_WALLS_QUANTITY)
+        # One advice for the riser: the warning about the thick part would call the same value
+        # usually safe, and this one says that it can be less than half of the right one.
+        assert ZONE_BLOCK_MODULUS_QUANTITY not in warnings
+        assert walls is not None
+        assert walls.value is not None
+        assert zone.modulus_m is not None
+        assert walls.value > zone.modulus_m
+        assert block.modulus_m is not None
+        if block.modulus_m > 1.1 * zone.modulus_m:
+            raised += 1
+            assert walls.value >= block.modulus_m
+            assert f" from {format_significant(1e3 * walls.value, 4)} mm or more" in walls.message
+    assert raised == 2
+    assert ZONE_BLOCK_MODULUS_QUANTITY not in {w.quantity for w in result.warnings}
+
+
+@pytest.mark.parametrize("count", [4, 5])
+def test_more_than_four_zones_with_unresolved_walls_give_the_casting_one_warning(
+    count: int,
+) -> None:
+    # Cubes joined by bars, each with a fin of 2 mm on top that has no voxel.
+    parts = []
+    for n in range(count):
+        bar, left, fin, end, right = (round(0.1 * n + x, 6) for x in (-0.04, 0.0, 0.01, 0.05, 0.06))
+        parts.append(((left, 0.0, 0.0), (right, 0.06, 0.06)))
+        parts.append(((fin, 0.029, 0.06), (end, 0.031, 0.1)))
+        if n:
+            parts.append(((bar, 0.02, 0.02), (left, 0.04, 0.04)))
+    mesh = _boxes(*parts)
+    result = analyze_hot_spots(analyze_casting_model(mesh, 0.01), mesh)
+    assert len(result.zones) == count
+    excess = []
+    for zone in result.zones:
+        (own,) = [w for w in zone.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY]
+        assert own.value is not None
+        assert zone.modulus_m is not None
+        excess.append(own.value / zone.modulus_m - 1.0)
+    kinds = [w.quantity for w in result.warnings]
+    if count == 4:
+        assert kinds.count(MODULUS_UNRESOLVED_WALLS_QUANTITY) == 4
+        assert MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY not in kinds
+        return
+    assert MODULUS_UNRESOLVED_WALLS_QUANTITY not in kinds
+    (warning,) = [
+        w for w in result.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY
+    ]
+    assert warning.value == pytest.approx(max(excess))
+    assert warning.message.startswith(
+        "the moduli V/A of 5 zones (1, 2, 3, 4, 5) are too small for a riser: "
+    )
+    assert f"that modulus is up to {max(excess):.0%} above V/A (zone " in warning.message
+
+
+def _cube_with_ribs(thick: float) -> SurfaceMesh:
+    """A cube of 60 mm with four faces full of ribs, each midway between two voxel centers."""
+    side, long = 0.06, 0.03
+    ribs = []
+    for y in (0.01 * n - thick / 2 for n in range(1, 6)):
+        ribs += [
+            ((side, y, 0.0), (side + long, y + thick, side)),
+            ((-long, y, 0.0), (0.0, y + thick, side)),
+            ((0.0, y, side), (side, y + thick, side + long)),
+            ((0.0, y, -long), (side, y + thick, 0.0)),
+        ]
+    return _boxes(((0.0, 0.0, 0.0), (side, side, side)), *ribs)
+
+
+def test_the_first_number_for_a_riser_is_at_least_a_third_of_the_radius() -> None:
+    # Issue #2528: the roots of the ribs lie near the voxels and make the modulus of the block too
+    # small. A convex body that holds a ball of radius r has V/A >= r/3; the cube alone has 10 mm.
+    mesh = _cube_with_ribs(0.0015)
+    casting = analyze_casting_model(mesh, 0.01)
+    result = analyze_hot_spots(casting, mesh)
+    (zone,) = result.zones
+    (block,) = block_moduli(result.hot_spots, mesh)
+    assert block.modulus_m is not None
+    assert zone.inscribed_radius_m / 3 > block.modulus_m
+    warnings = {w.quantity: w for w in zone.warnings}
+    walls = warnings[MODULUS_UNRESOLVED_WALLS_QUANTITY]
+    assert walls.value == pytest.approx(zone.inscribed_radius_m / 3)
+    assert walls.message.startswith("size a riser for the casting from 8.333 mm or more, ")
+    # Neither the thick part nor the whole casting names another number for a riser.
+    assert ZONE_BLOCK_MODULUS_QUANTITY not in warnings
+    (stored,) = (w for w in casting.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY)
+    assert stored.value is None
+
+
+def test_a_zone_with_too_much_lost_metal_has_no_number_for_a_riser() -> None:
+    # Issue #2528: ribs of 3 mm without a voxel hold 130 of the 346 cm3. The values of such a grid
+    # say nothing: here they are too small, and for a housing they were three times too large.
+    mesh = _cube_with_ribs(0.003)
+    result = analyze_hot_spots(analyze_casting_model(mesh, 0.01), mesh)
+    (zone,) = result.zones
+    warnings = {w.quantity: w for w in zone.warnings}
+    unknown = warnings[MODULUS_FOR_RISER_UNKNOWN_QUANTITY]
+    assert unknown.value == pytest.approx(1.0 - 0.06**3 / mesh.volume_m3, rel=1e-3)
+    assert unknown.valid_max == VOLUME_DEVIATION_RTOL
+    assert unknown.message.startswith("size no riser for the casting on this voxel grid, ")
+    assert {MODULUS_UNRESOLVED_WALLS_QUANTITY, ZONE_BLOCK_MODULUS_QUANTITY}.isdisjoint(warnings)
+    # A finer grid gives the modulus of the thick part.
+    fine = analyze_hot_spots(analyze_casting_model(mesh, 0.0015), mesh)
+    quantities = {w.quantity for w in fine.zones[0].warnings}
+    assert MODULUS_FOR_RISER_UNKNOWN_QUANTITY not in quantities
+    assert ZONE_BLOCK_MODULUS_QUANTITY in quantities
+
+
+def test_a_lost_fin_on_a_small_zone_is_in_its_modulus_and_warns() -> None:
     # A 60 mm boss with a 4 mm fin, joined to a large plate. On the 10 mm grid no voxel center
-    # lies in the fin. Its surface is less than 1 % of that of the casting, and the modulus of
-    # the boss is more than 10 % too large.
+    # lies in the fin. Its surface is less than 1 % of that of the casting, but without it the
+    # modulus of the boss was more than 10 % too large.
     neck_m = 0.02
     fin = (0.004, 0.04, 0.055)
     mesh = _boxes(
@@ -306,27 +438,30 @@ def test_a_lost_fin_on_a_small_zone_warns_with_the_interval_of_its_modulus() -> 
     casting = analyze_casting_model(mesh, 0.01)
     result = analyze_hot_spots(casting, mesh)
     assert result.volumes.fallback is None
-    assert casting.modulus.unattributed_area_m2 < 0.01 * casting.modulus.surface_area_m2
-    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY not in {w.quantity for w in casting.warnings}
+    assert MODULUS_UNRESOLVED_WALLS_QUANTITY not in {w.quantity for w in casting.warnings}
 
     boss = max(result.zones, key=lambda zone: zone.position_m[0])
     assert boss.modulus_m is not None
-    (warning,) = (w for w in boss.warnings if w.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY)
-    assert "the modulus lies between V/(A+U)" in warning.message
+    (warning,) = (w for w in boss.warnings if w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY)
     # The boss with half of the neck.
     volume_m3 = 0.06**3 + neck_m**2 * 0.02 + fin[0] * fin[1] * fin[2]
     area_m2 = 6 * 0.06**2 - neck_m**2 + 4 * neck_m * 0.02 + 2 * (fin[0] + fin[1]) * fin[2]
     exact_m = volume_m3 / area_m2
-    assert boss.modulus_m > 1.1 * exact_m
+    # The border between the zones lies on a voxel face, not in the middle of the neck.
+    assert boss.modulus_m == pytest.approx(exact_m, rel=2 * CUBE_PAIR_RTOL)
+    # The modulus for a riser is on the safe side: at least that of the boss without the fin.
+    fin_m2 = 2 * (fin[0] + fin[1]) * fin[2]
+    without_fin_m = (volume_m3 - fin[0] * fin[1] * fin[2]) / (area_m2 - fin_m2)
     assert warning.value is not None
-    low_m = boss.modulus_m * (1.0 - warning.value)
-    assert low_m <= exact_m * (1.0 + CUBE_PAIR_RTOL)
-    assert exact_m < boss.modulus_m
+    assert warning.value > 1.1 * boss.modulus_m
+    assert warning.value > without_fin_m * (1.0 - CUBE_PAIR_RTOL)
 
 
 @pytest.mark.parametrize("spacing_m", [None, 0.004, 0.0025])
-def test_a_casting_drawn_as_several_bodies_warns_on_every_zone(spacing_m: float | None) -> None:
-    # The cubes of issue #2481 with the bar 3 mm into each of them: the volume is counted.
+def test_a_casting_drawn_as_several_bodies_has_the_volume_of_their_union(
+    spacing_m: float | None,
+) -> None:
+    # The cubes of issue #2481 with the bar 3 mm into each of them (issue #1070).
     mesh = _separate_bodies(
         ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
         ((0.057, 0.018, 0.018), (0.143, 0.042, 0.042)),
@@ -334,12 +469,33 @@ def test_a_casting_drawn_as_several_bodies_warns_on_every_zone(spacing_m: float 
     )
     casting = analyze_casting_model(mesh, spacing_m)
     result = analyze_hot_spots(casting, mesh)
+    union_m3 = 0.06**3 + 0.061**3 + 0.08 * 0.024**2
+    assert casting.modulus.volume_fallback is None
+    assert casting.modulus.volume_m3 == pytest.approx(union_m3, rel=1e-3)
+    assert COUNTED_QUANTITY not in {w.quantity for w in casting.warnings}
+    assert len(result.zones) == 2
+    assert result.voxel_volume_m3 == pytest.approx(casting.modulus.volume_m3, rel=1e-12)
+
+
+def test_voids_that_overlap_warn_on_every_zone() -> None:
+    # The two cubes with the bar as one body, and two overlapping voids in one of them.
+    mesh = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.06, 0.018, 0.018), (0.14, 0.042, 0.042)),
+        ((0.14, 0.0, 0.0), (0.201, 0.061, 0.061)),
+        ((0.021, 0.021, 0.021), (0.032, 0.032, 0.032)),
+        ((0.029, 0.023, 0.023), (0.041, 0.036, 0.036)),
+        inward=(3, 4),
+    )
+    casting = analyze_casting_model(mesh, 0.004)
+    result = analyze_hot_spots(casting, mesh)
     assert casting.modulus.volume_fallback is VolumeFallback.UNDETERMINED_CELLS
     (stored,) = (w for w in casting.warnings if w.quantity == COUNTED_QUANTITY)
     assert stored.code == "low_confidence"
-    assert "join the bodies into one in the CAD program" in stored.message
+    assert "bodies or voids of the model" in stored.message
+    assert "join them into one in the CAD program" in stored.message
     assert result.warnings.count(stored) == 1
-    assert len(result.zones) == 2
+    assert len(result.zones) >= 2
     for zone in result.zones:
         assert stored in zone.warnings
 
@@ -678,9 +834,18 @@ def test_an_exact_grid_of_overlapping_bodies_has_no_volume_deviation() -> None:
     assert _volume_quantities(result) == []
 
 
-def test_overlapping_bodies_on_the_default_grid_give_no_false_warning() -> None:
-    # The voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
-    # The surfaces of the bodies cross inside voxels, so this is a voxel count.
+def test_overlapping_bodies_on_the_default_grid_give_no_false_warning(
+    request: pytest.FixtureRequest,
+) -> None:
+    # The surfaces of the bodies cross inside voxels, which are sampled (issue #1070).
+    sampled = _checked_the_same(OVERLAP, None)
+    assert sampled.volumes.fallback is None
+    assert sampled.voxel_volume_m3 == pytest.approx(OVERLAP_UNION_M3, rel=1e-3)
+    assert sampled.volume_deviation == pytest.approx(0.0, abs=1e-3)
+    assert _volume_quantities(sampled) == []
+
+    # Counted, the voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
+    request.getfixturevalue("counted_volume")
     result = _checked_the_same(OVERLAP, None)
     assert result.volumes.fallback is VolumeFallback.UNDETERMINED_CELLS
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
@@ -840,6 +1005,7 @@ def test_a_single_body_with_turned_triangles_warns_that_it_was_not_checked(
         assert "overlap" not in warning.message
 
 
+@pytest.mark.usefixtures("counted_volume")
 def test_more_overlap_on_the_grid_than_body_volume_warns() -> None:
     # The same 60 mm x 60 mm x 100 mm bar twice, between two small cubes that set the
     # bounding box: at 50 mm the grid makes the bar 100 mm x 100 mm wide.
