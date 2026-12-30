@@ -558,7 +558,9 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   file was changed again since, the form keeps those inputs and says "Another program changed \<name> after it
   was read here." If the file cannot be read, it says "Another program changed \<name>, and the file cannot be
   read now. The reason, in English: \<reason>" In both cases it adds "The form shows the inputs from before
-  that change." until you change something in it. This also holds when the same file was chosen through
+  that change." until you change something in it. When the file cannot be read, also because it is gone,
+  only the form has the inputs. They then count as unsaved ("Unsaved changes") until the
+  [file has them again](#replacing-files) or a save works. This also holds when the same file was chosen through
   another path or a link. A form that shows another file does not change.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
   but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
@@ -1256,6 +1258,13 @@ gone, for example because its folder was renamed, or if it has another content o
 inputs count as unsaved, even if you changed nothing: "Unsaved changes" appears, and the app asks before
 the inputs are dropped. This ends when a save works, to the same or to another file, or when a later
 save fails but the file has the inputs again.
+
+The form of the simulation inputs does the same when an estimate or a run finds that the file is gone or
+cannot be read. While its inputs count as unsaved for one of these reasons, it looks at the file again when you
+come back to the app from another program, when you go to another window of the app, and before it asks
+about unsaved changes. If the file has the inputs again, also with other comments or another layout, they
+no longer count as unsaved, and an estimate can start. If the file has other inputs, the form keeps its own
+until you save or discard them.
 
 ## Closing while the app works
 
