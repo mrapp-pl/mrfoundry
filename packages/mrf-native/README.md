@@ -56,18 +56,45 @@ which has the method and adds the values up.
 
 `steepest_ascent(values_m, mask, bodies, distances_m, threads=1)` gives for every voxel inside the
 solid the neighbor to which the distance field rises most steeply. `basin_passes(basins, values_m,
-threads=1)` gives the highest pass between every two basins that touch. Use them through
+threads=1)` gives the highest pass between every two basins that touch. `basins_of_ways(next)`
+numbers the peaks and gives every voxel the peak that its ascent leads to. Use them through
 `mrfoundry.analysis.find_hot_spots`, which has the method.
 
 - **The same bits as the NumPy version** that they replaced: the slopes are computed by the same
   operations, and the passes are only compared. `tests/test_basins.py` keeps that version and
   compares.
-- **The same result for every number of threads.**
+- **The same result for every number of threads.** Following the ways runs on one.
 - **Only voxels inside the solid** are worked on. The codes have one byte for each of them, not for
   the whole grid.
 - **Memory:** three planes of voxels per thread for the ascent. For the passes, each thread has a
   list of 16 bytes per entry, which is shortened to one entry per pair of basins when it has 65,536
   entries, or twice as many as after the last time.
+
+## The distance query on a grid
+
+`bvh.nearest_in_grid(mask, x_m, y_m, z_m, least_m=0.0, threads=1)` gives the answers of `nearest`
+for the voxel centers of a grid, as float32 distances and rows of `faces` for every cell.
+
+- **The same bits as `nearest`**, for every number of threads. Tiles of 8 x 8 x 8 voxels share the
+  search for the triangles near them; what a tile leaves out is proven to be farther away, or the
+  voxel goes through the whole tree. Where many triangles are near, as in a finely meshed round
+  part, or few voxels are asked for, every voxel does. The time is then close to that of
+  `nearest`; measured cases took from about 10 % less to about 50 % more (few voxels, thin parts
+  along z).
+- **Memory:** 8 bytes per cell for the result, and little else.
+
+## The thick part of a feeding zone
+
+`cover_with_spheres(level, radii_m, spacing_m, doubt, threads=1)` tells for every voxel whether one
+of many spheres of several radii holds its center. `climb_to_covered(values_m, mask, codes,
+distances_m, least_slope, covered)` follows the steepest ascent of every voxel and tells whether it
+meets such a voxel. Use them through `mrfoundry.analysis.zone_block`, which has the method.
+
+- **One pass for all spheres.** The work grows with the voxels, not with the number of radii.
+- **What rounding could decide is said, not decided:** a voxel that lies on a sphere within `doubt`
+  is in doubt, and so is a voxel whose way depends on one. The caller decides those.
+- **The same result for every number of threads.** The climb runs on one.
+- **Memory:** 8 bytes per voxel of the box for the spheres, 2 per voxel of the grid for the climb.
 
 ## The conduction step
 
@@ -104,8 +131,9 @@ where its accuracy is derived.
 | `src/native.cpp` | The bindings: argument checks and arrays. |
 | `src/triangle_bvh.hpp`, `src/triangle_bvh.cpp` | The exact distance query, plain C++ without Python. |
 | `src/conduction_step.hpp`, `src/conduction_step.cpp` | The conduction step, plain C++ without Python. |
-| `src/basins.hpp`, `src/basins.cpp` | The two loops of the hot spots, plain C++ without Python. |
-| `src/parallel_blocks.hpp` | The threads of all three: runs a list of blocks. |
+| `src/basins.hpp`, `src/basins.cpp` | The loops of the hot spots, plain C++ without Python. |
+| `src/spheres.hpp`, `src/spheres.cpp` | The two loops of the thick parts, plain C++ without Python. |
+| `src/parallel_blocks.hpp` | The threads of all of them: runs a list of blocks. |
 | `src/mrfoundry/native/__init__.py` | Re-exports the public names of `mrfoundry.native._native`. |
 | `src/mrfoundry/native/_native.pyi` | Hand-written type stub for mypy. Update it with every change to the bindings. |
 | `tests/` | pytest tests run against the compiled module. |

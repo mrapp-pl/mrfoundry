@@ -20,12 +20,19 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
   Converted values are shown with at most 6 significant digits; the height of the parting
   plane is shown with at most two decimals instead, and an estimated thinnest wall is rounded to
   its uncertainty (`81 mm ± 33 mm`), as in the app and `mrf analyze`.
+- **It prints from the browser.** A table that goes on over a page repeats its header row there. A
+  red warning block can go on over the next page too, but a table row or a single warning that
+  fits on one page is not split, and a heading stays with what follows it. The gating sheet and
+  the solidification sheet print in the same way.
 - **Text from the project is escaped**, so a project or file name cannot inject markup into the
   report.
 
 The report describes the project **as saved in its file**. In the desktop app, a change of the mold
 top, the parting plane or the alloy that is not saved yet would be missing from it, so the app first
-asks "Save them before exporting?" and leaves the change out only after "Export saved version".
+asks "Save them before exporting?" and leaves the change out only after "Export saved version". It
+also asks when the file [may lack earlier analyses](user/troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project)
+that the window lists: "Save and export" gives a report with all of them, "Export saved version" one
+without those that the file lacks.
 
 ## Sections
 
@@ -41,10 +48,11 @@ SI value is. It also says what is missing:
 > project and are therefore not in this report.
 
 It also names the three places that show stored values in SI, unconverted: the
-parameters of the workflow steps, the warnings (their messages and values) and the grid
-provenance. So a value can appear twice in different units, for example a given thinnest wall as
-`20 mm` in the analysis table and as `given_thinnest_wall_m=0.02 m` in the `analysis` workflow
-step.
+parameters of the workflow steps, the values of the warnings and the grid provenance. So a value
+can appear twice in different units, for example a given thinnest wall as `20 mm` in the analysis
+table and as `given_thinnest_wall_m=0.02 m` in the `analysis` workflow step. The message of a
+warning, also one in the grid provenance, names its own units: millimeters, cm2 and cm3; one that
+an earlier version stored can be in m and m3.
 
 ### Project
 
@@ -132,8 +140,8 @@ One block per stored analysis, numbered in storage order. With no analysis the r
 the model hash differs.
 
 **Warnings.** Either a green "No warnings." or a red-framed box "Warnings (n)". Every warning
-shows its machine-readable code (for example `out_of_range`), its message (lengths in mm and
-volumes in cm3; in m and m3 when an earlier version stored it) and, in small print,
+shows its machine-readable code (for example `out_of_range`), its message (in mm, cm2 and
+cm3; one that an earlier version stored can be in m and m3) and, in small print,
 the values it refers to **as stored, in SI units and not converted**: the quantity name, the
 value and the valid range as `[low, high]` (`-inf` / `+inf` for an open end). Example from the
 same block analyzed at a coarse 30 mm spacing:
@@ -180,8 +188,8 @@ and when the project has no casting model. The "Project" table counts these anal
 | Modulus volume method | How V was taken: "exact, from the part of every voxel that is metal", "from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)" (a warning gives the accuracy), or "counted in whole voxels", as in every analysis stored with a modulus method version before 8. From version 8 on a warning of the analysis gives the reason for the count. An exact V says nothing about A: see the unattributed area. |
 | Modulus cooling area A | The cooling surface used, in cm2. |
 | Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
-| Modulus unattributed area | Casting surface that belongs to no region, in cm2. It is missing from A, so the stored modulus is too large when it is not 0. Before modulus method version 16 it also held the surface with no region voxel near it. With an exact V, the modulus of the casting lies between V / (A + this area) and V / A; above 1 % a warning of the analysis gives both values. |
-| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Where separate bodies overlap, the overlap counts once, as in V. Compare it with V: the two are equal up to rounding unless V is counted in whole voxels (some models, among them those with overlapping bodies before modulus method version 16, and analyses stored before version 8), and the difference is an error the modulus carries. Where V is estimated in part, this volume contains the same estimate, so it does not check it. With overlapping bodies and a V counted in whole voxels, the overlap is counted on the voxel grid too, so this volume is only as good as the grid and can change with the voxel spacing, and the difference to V is only approximately the error of the modulus; the row then says "estimated on the voxel grid". Analyses stored with a modulus method version before 5 can count the overlap once per body instead, and have no such note. |
+| Modulus unattributed area | Casting surface that belongs to no region, in cm2. It is missing from A, so the stored modulus is too large when it is not 0. Before modulus method version 21 it also held the surface with no region voxel near it. With an exact V, the modulus of the casting lies between V / (A + this area) and V / A; above 1 % a warning of the analysis gives both values. |
+| Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Where separate bodies overlap, the overlap counts once, as in V. Compare it with V: the two are equal up to rounding unless V is counted in whole voxels (some models, among them those with overlapping bodies before modulus method version 20, and analyses stored before version 8), and the difference is an error the modulus carries. Where V is estimated in part, this volume contains the same estimate, so it does not check it. With overlapping bodies and a V counted in whole voxels, the overlap is counted on the voxel grid too, so this volume is only as good as the grid and can change with the voxel spacing, and the difference to V is only approximately the error of the modulus; the row then says "estimated on the voxel grid". Analyses stored with a modulus method version before 5 can count the overlap once per body instead, and have no such note. |
 | Voxels required across the wall | The minimum number of voxels across the thinnest wall that the analysis asked for (4 in the example). Below it the out-of-range warning above is raised. |
 | Timings | Seconds per stage (`model_import`, `grid_generation`, ...), or `none recorded`. |
 | Results file | The path of the stored distance field (`results/distance_field_001.npz`) and its SHA-256, or `none` (for example when the analysis was run with `--no-field`). |
@@ -199,7 +207,7 @@ generator name and version, the shape, spacing and origin, the number of inside 
 SHA-256 of the voxel mask, the requested spacing, how the thinnest wall was estimated (every
 grid pass with its fill check), the voxels required across the wall, the voxel spacing that the
 thin-section warning proposes and whether it was confirmed (`null` without a proposal), and the
-grid warnings.
+grid warnings, whose messages name their own units.
 Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from the suffix of
 its key, or none for a count or a ratio; a number under a key without a known unit is shown
 without one. It is there for checking and reproducing a result, not for reading line by line.
@@ -324,8 +332,9 @@ it also equals the hash recorded for the source file in the `import` workflow st
 
 `mrfoundry.report.solidification_page.render_solidification_page` makes a separate HTML page of one
 solidification simulation. **It is not part of the project report**, and the page says so: a project
-does not store a solidification run. No command and no menu writes the page yet; it is there for
-Python code:
+does not store a solidification run. **Save sheet...** in the window of the
+[solidification simulation](desktop-app.md#solidification-simulation) writes it right after a run. No
+command writes it yet. Python code can make it too:
 
 ```python
 from mrfoundry.report.solidification_page import render_solidification_page
@@ -336,29 +345,45 @@ page = render_solidification_page(
     project_name="Block",
     build_commit=build_commit,
     app_version=app_version,
+    model_source_file="Block no. 1.stl",  # its name before the import; None: not known
     model_unit_assumed=False,
+    model_volume_m3=prepared.model_volume_m3,  # of the PreparedSolidification; None: not known
 )
 ```
 
 - It has the styles of the report, with no script and nothing from the network. `for_print=True`
   gives the variant for a PDF, with the exact SI values in the text.
+- The result comes first, after the sentence that the results have not been compared with measured
+  castings. It gives the number of warnings and says where they are: all of them follow the result
+  in full, because those of a run with many bodies can fill pages.
 - It shows every warning, the result (whether all metal was solid at the end, whether the run was
-  stopped, the time of the last solid of each body, the last place to freeze), the inputs and the
+  stopped, the time of the last solid of each body, the last place to freeze, each riser that was
+  solid before the casting), the size and the volume of the casting on the voxel grid with the
+  volume of the model and the difference in percent, the highest temperature of each thermocouple
+  and the one at the end of the run, the size of the models of the other bodies, the inputs and the
   values of the materials with their sources, the grid, the time step, the assumptions of the model,
-  the model file with its SHA-256 and length unit, and the build. It says that the results have not
-  been compared with measured castings.
-- Nothing is recomputed. Lengths are in millimeters, volumes in cm3, temperatures in degC and times
-  in seconds, from one minute on also in minutes. The temperatures in the tables of a material stay
-  in K.
+  the model file with its original name, SHA-256 and length unit, and the build.
+- The path of the model file is the one inside the project, where the name can differ from that of
+  the imported file. A run does not record the original name, so the caller passes it; without it
+  the page says that it is not known. The solidification job of the app takes it from the import
+  step of the project with the same path and SHA-256, and passes none when there is no such step or
+  when several give different names.
+- The output times are running text, also for a PDF. There the exact value follows a time only when
+  the time shown is rounded.
+- Nothing is simulated again. A run does not record the volume of the casting model, so the caller
+  passes it; without it the page says that it is not known. Lengths are in millimeters, volumes in
+  cm3, temperatures in degC and times in seconds, from one minute on also in minutes. The
+  temperatures in the tables of a material stay in K.
 - A value without a source reads `TODO(source)`. What is not known is named as not known, for example
   the last place to freeze when not all metal was solid, or the model file of a run that was made
   from a surface mesh.
 - A run does not know the warnings of reading the models of the risers, chills and other bodies. Put
   them into `run.warnings` first, as `mrf solidify` does.
 - Inputs that contradict the record of the run are refused. The surfaces of the bodies and the values
-  of the materials are not compared: the page shows those that the run recorded.
-- For a casting that is cut at a plane of symmetry, the page says that the volumes are those of the
-  part that was simulated.
+  of the materials are not compared: the page shows those that the run recorded, and the sizes of the
+  models of the other bodies from the inputs.
+- For a casting that is cut at a plane of symmetry, the page says that the size and the volumes
+  are those of the part that was simulated.
 - The page can name the foundry profile, the project and the bodies. Look at it before you pass it on.
 
 ## PDF (draft)
@@ -376,6 +401,11 @@ HTML report; the look is plainer. Known limitations:
   honors, so labels do not touch their values.
 - The text and the tables start 15 mm from every edge of the page. The page number is in the
   bottom margin, at the right.
+- A heading stays on the page of the text after it, and a table row that fits on one page is not cut
+  by a page break: the program moves the heading or the row to the next page and leaves the rest of
+  the page empty. Two things can still be cut: a row that is longer than a page (or that does not fit
+  on one together with the heading above its table), and the red frame of the warnings, which is a
+  box and not a row.
 - `max-width` and `word-break` are ignored. The font is the one that the system gives for the
   font families of the report (`system-ui`, `sans-serif`), or else the default system font.
   Very long hashes and file names wrap at fixed points, not at a chosen one.

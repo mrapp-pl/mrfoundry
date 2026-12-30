@@ -58,6 +58,7 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.analysis.modulus import (
     MODULUS_CONTACT_GAPS_QUANTITY,
+    MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
     MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
@@ -71,9 +72,11 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_SAMPLED_QUANTITY,
     VolumeFallback,
 )
+from mrfoundry.analysis.stored_analysis import OLDER_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     GRID_CHECKS_QUANTITY,
+    NEWER_DISTANCE_ANALYSIS_QUANTITY,
     OLD_DISTANCE_ANALYSIS_QUANTITY,
     OTHER_SIZE_QUANTITY,
     UNTURNED_TRIANGLES_QUANTITY,
@@ -94,10 +97,16 @@ from mrfoundry.app.modulus_text import (
     deviation_percent,
     has_volume,
     modulus_texts,
+    newer_modulus_version,
     outdated_modulus_version,
     volume_count_reason,
     volume_is_counted,
     volume_is_sampled,
+)
+from mrfoundry.app.near_bodies_advice import (
+    diagonal_spacing_exceeds_cell_limit,
+    diagonal_spacing_mm,
+    gap_spacing_exceeds_cell_limit,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
@@ -140,6 +149,7 @@ from mrfoundry.mesh.material_domain import (
     BODY_GAP_OPENED_QUANTITY,
     BODY_ORIENTATION_QUANTITY,
     BODY_WITHOUT_METAL_QUANTITY,
+    CONTACT_AREA_RATIO_QUANTITY,
     CUT_BODY_QUANTITY,
     CUT_GAP_QUANTITY,
     DISPUTED_CELLS_QUANTITY,
@@ -665,7 +675,13 @@ class FieldPanel(QDockWidget):
         notice = self._old_analysis_text(analysis.record, named=asked)
         if notice:
             lines.append(notice)
+        newer_analysis = newer_analysis_version(analysis.record)
+        if newer_analysis is not None:
+            lines.append(self._newer_analysis_text(newer_analysis))
         lines.append(self.modulus_text(analysis))
+        newer_modulus = newer_modulus_version(analysis.modulus)
+        if newer_modulus is not None:
+            lines.append(self._newer_modulus_text(newer_modulus))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
             # The line about the triangles asks for the new analysis; no line asks for one when
@@ -799,6 +815,23 @@ class FieldPanel(QDockWidget):
         else:
             return ""
         return text.format(stored=stored, current=ANALYSIS_VERSION)
+
+    def _newer_analysis_text(self, stored: str) -> str:
+        """Return the notice about a distance analysis of a newer version of the program.
+
+        It does not ask for a new analysis: that would only add a result of an older method.
+        """
+        return self.tr(
+            "Computed with a newer version of mrFOUNDRY (distance analysis v{stored}, this program "
+            "v{current}). Update mrFOUNDRY."
+        ).format(stored=stored, current=ANALYSIS_VERSION)
+
+    def _newer_modulus_text(self, stored: str) -> str:
+        """Return the notice about a modulus of a newer version of the program."""
+        return self.tr(
+            "Computed with a newer version of mrFOUNDRY (modulus method v{stored}, this program "
+            "v{current}). Update mrFOUNDRY."
+        ).format(stored=stored, current=current_modulus_version())
 
     def modulus_text(self, analysis: ShownAnalysis) -> str:
         """Return the solidification-modulus line: M = V/A of the whole casting."""
@@ -1133,16 +1166,50 @@ class FieldPanel(QDockWidget):
                 "merge them in CAD."
             )
         )
-        if read is None or read.joined or read.diagonal_mm is not None:
-            parts.append(
-                self._no_finer_spacing_text()
-                if self._at_cell_limit()
-                else self.tr(
-                    "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
-                    "the grid then keeps the bodies apart."
-                )
-            )
+        if read is None or read.joined:
+            parts.append(self._gap_spacing_advice(message))
+        elif read.diagonal_mm is not None:
+            parts.append(self._diagonal_spacing_advice(message))
         return " ".join(parts)
+
+    def _gap_spacing_advice(self, message: str) -> str:
+        """What a voxel spacing can do about gaps that are meant; ``message`` lists the pairs."""
+        if self._result is not None and gap_spacing_exceeds_cell_limit(
+            message, self._result.field.grid
+        ):
+            return self.tr(
+                "If the gap is meant, no voxel spacing within the cell limit is sure to keep the "
+                "bodies apart: close the gap, or accept that the grid joins the bodies."
+            )
+        if self._at_cell_limit():
+            return self._no_finer_spacing_text()
+        return self.tr(
+            "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
+            "the grid then keeps the bodies apart."
+        )
+
+    def _diagonal_spacing_advice(self, message: str) -> str:
+        """What a voxel spacing can do about the distances when the grid joins no bodies.
+
+        The grid keeps the bodies apart already, so only the voxel diagonal matters (issue #3252).
+        """
+        spacing_mm = diagonal_spacing_mm(message)
+        if spacing_mm is None or (
+            self._result is not None
+            and diagonal_spacing_exceeds_cell_limit(message, self._result.field.grid)
+        ):
+            return self.tr(
+                "If the gap is meant, no voxel spacing within the cell limit is sure to make the "
+                "voxel diagonal smaller than the gap: close the gap, or accept that the distances "
+                "can be too large."
+            )
+        if self._at_cell_limit():
+            return self._no_finer_spacing_text()
+        return self.tr(
+            "If the gaps are meant, give a voxel spacing of at most {spacing} mm: the voxel "
+            "diagonal is then smaller than the narrowest gap, and the gaps no longer make the "
+            "distances too large."
+        ).format(spacing=self.number(spacing_mm))
 
     def _near_bodies_details(self, read: NearBodiesText, count: int) -> list[str]:
         """The pairs, and what follows from those joined and those kept apart."""
@@ -1170,6 +1237,14 @@ class FieldPanel(QDockWidget):
             )
         if read.kept_apart:
             parts.append(self.tr("Bodies kept apart do not feed each other."))
+        if read.contact_mm is not None:
+            parts.append(
+                self.tr(
+                    "Where a gap is at most {width} mm wide, the error of the facets of this "
+                    "model, the modulus takes it for contact: its surface does not count as "
+                    "cooling surface, but no metal flows across it."
+                ).format(width=self.number(read.contact_mm))
+            )
         if read.diagonal_mm is not None:
             parts.append(
                 self.tr(
@@ -1289,6 +1364,16 @@ class FieldPanel(QDockWidget):
             return " ".join(filter(None, (self.other_size_text(), self.current_analysis_text())))
         if warning.quantity == GRID_CHECKS_QUANTITY:
             return self._grid_checks_text()
+        if warning.quantity == NEWER_DISTANCE_ANALYSIS_QUANTITY and self._result is not None:
+            # The warning has no value (see the constant), so the version comes from the record.
+            newer = newer_analysis_version(self._result.record)
+            if newer is not None:
+                return self.tr(
+                    "The distance field was stored by a newer version of mrFOUNDRY (distance "
+                    "analysis v{stored}, this program v{current}): the radii of the hot spots, the "
+                    "shape factors, the feeding zones, the necks, the feeding routes and the "
+                    "padding advice that this program takes from it can be wrong. Update mrFOUNDRY."
+                ).format(stored=newer, current=ANALYSIS_VERSION)
         if warning.quantity in (OLD_DISTANCE_ANALYSIS_QUANTITY, UNTURNED_TRIANGLES_QUANTITY):
             instead = self.current_analysis_text()
             if instead:
@@ -1632,6 +1717,13 @@ class FieldPanel(QDockWidget):
                 modulus=self.mm(given_m) if given_m is not None else "?",
                 joined=self.mm(warning.value),
             )
+        if warning.quantity == OLDER_CLOSED_GAPS_QUANTITY:
+            return self.tr(
+                "An older modulus method warned of cooling area in closed gaps between bodies "
+                "of this model. Gaps no wider than the error of its facets count as contact "
+                "now. Run the analysis again to see whether wider ones are left: if the bodies "
+                "touch there, the solidification modulus is too small."
+            )
         if warning.quantity == MODULUS_CONTACT_GAPS_QUANTITY and warning.value:
             given_m = warning.valid_min
             if not given_m:
@@ -1653,6 +1745,24 @@ class FieldPanel(QDockWidget):
                 modulus=self.mm(given_m),
                 with_gaps=self.mm(warning.value),
             )
+        if warning.quantity == MODULUS_CONTACT_GAPS_ZONES_QUANTITY and warning.value is not None:
+            if warning.value >= 1.0:
+                return self.tr(
+                    "All of the surface of many feeding zones lies in gaps between bodies that "
+                    "are no wider than the error of the facets of this model. They count as "
+                    "contact, so these zones have no cooling area and no modulus. Join bodies "
+                    "that touch into one in the CAD program. The last column of the zone table "
+                    "shows the text for each zone when you point at it."
+                )
+            return self.tr(
+                "Surface of many feeding zones lies in gaps between bodies that are no wider "
+                "than the error of the facets of this model. They count as contact, so this "
+                "surface is not in the cooling area. If the gaps are real, the moduli of "
+                "these zones are too large: with that surface each is lower by its share, by "
+                "up to {share} %. A zone without other surface has no modulus. Join bodies "
+                "that touch into one in the CAD program. The last column of the zone table "
+                "shows the text for each zone when you point at it."
+            ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
         counted = volume_count_reason((warning,))
         if counted is not None:
             return self._counted_volume_text(counted)
@@ -1976,8 +2086,17 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "The triangles of a body are not consistently oriented, so overlapping parts of it "
                 "cancel out. If it is a metal body, the surface of the metal towards the mold is "
-                "not known either. Repair the model."
+                "not known either, and the solidification times of curved and oblique walls can be "
+                "too short. Repair the model."
             )
+        if warning.quantity == CONTACT_AREA_RATIO_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The voxel faces between the metal and the mold have {ratio} times the area of the "
+                "metal surface, also after the correction for curved and oblique walls. A "
+                "solidification simulation takes the heat transfer coefficient there wrong by "
+                "this factor. Give a finer voxel spacing."
+            ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
+        # Results of older versions still have this one and the one on its uncertainty below.
         if warning.quantity == INTERFACE_AREA_RATIO_QUANTITY and warning.value is not None:
             return self.tr(
                 "The voxel faces between the metal and the mold have {ratio} times the area of the "

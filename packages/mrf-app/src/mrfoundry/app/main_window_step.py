@@ -29,9 +29,14 @@ from mrfoundry.app import background_jobs
 from mrfoundry.app.background_jobs import StepSchema
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem, file_suffix
-from mrfoundry.app.main_window_analysis import holds_earlier_analyses
 from mrfoundry.app.main_window_report import is_project_read_error
+from mrfoundry.app.main_window_unsaved import (
+    holds_earlier_analyses,
+    note_file_error,
+    note_file_read,
+)
 from mrfoundry.app.model_readers import STEP_SUFFIXES
+from mrfoundry.project import LoadedProject
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -129,13 +134,15 @@ def export_step(window: "MainWindow", output: Path, schema: StepSchema = "AP214"
     return window._start_job(
         JOB_EXPORT_STEP,
         partial(background_jobs.export_step, path, held, output, schema),
-        on_success=partial(_on_step_written, window),
+        on_success=partial(_on_step_written, window, output),
         on_failure=partial(_show_step_export_error, window, output, project=path),
     )
 
 
-def _on_step_written(window: "MainWindow", output: object) -> None:
-    assert isinstance(output, Path)
+def _on_step_written(window: "MainWindow", output: Path, on_disk: object) -> None:
+    """Say that ``output`` is written; ``on_disk`` is the project that the export has read."""
+    assert isinstance(on_disk, LoadedProject)
+    note_file_read(window, on_disk)
     window._job_done_message = QCoreApplication.translate(
         "MainWindow", "STEP file written: {file}"
     ).format(file=output.name)
@@ -150,6 +157,7 @@ def _show_step_export_error(
     (:func:`~mrfoundry.app.main_window_report.is_project_read_error`), the text names the
     project, not the STEP file.
     """
+    note_file_error(window, error)
     if project is not None and is_project_read_error(project, error):
         log_error(_log, f"project {project.name}", error)
         text = QCoreApplication.translate(

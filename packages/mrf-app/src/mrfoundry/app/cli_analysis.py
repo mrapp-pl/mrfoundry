@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     # The modules of the analysis are imported in the functions that use them: they load
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.analysis.distance_analysis import DistanceAnalysis
+    from mrfoundry.core.validity import RuleWarning
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
     from mrfoundry.mesh import VoxelGrid
     from mrfoundry.mesh.errors import CellLimitError
@@ -242,12 +244,12 @@ def _cell_limit_text(error: CellLimitError, *, spacing_given: bool) -> str:
 def _run(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.workflow import ANALYSIS_STEP_NAME
 
-    project, record, _ = _run_analysis_step(args, err)
+    project, record, analysis = _run_analysis_step(args, err)
     print(f"pipeline: {ANALYSIS_STEP_NAME}", file=out)
     print(f"ran {project}", file=out)
     _print_analysis(record, out, "")
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
-    _print_analysis_notes(record, err, args)
+    _print_analysis_notes(record, err, args, None if analysis is None else analysis.grid)
     return EXIT_OK
 
 
@@ -260,23 +262,28 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         bodies = separate_bodies_line(analysis.field.surface_mesh, codes)
         if bodies is not None:
             print(bodies, file=out)
-        for line in _flat_walls_lines(analysis.grid, analysis.field.surface_mesh):
+        for line in _flat_walls_lines(
+            analysis.grid, analysis.field.surface_mesh, analysis.warnings
+        ):
             print(line, file=out)
     timings = ", ".join(
         f"{stage} {format_seconds(seconds)} s" for stage, seconds in record.timings_s.items()
     )
     print(f"timings: {timings}", file=out)
     print(f"total time: {format_seconds(total_time_s(record.timings_s.values()))} s", file=out)
-    _print_analysis_notes(record, err, args)
+    _print_analysis_notes(record, err, args, None if analysis is None else analysis.grid)
     return EXIT_OK
 
 
-def _flat_walls_lines(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> list[str]:
+def _flat_walls_lines(
+    grid: VoxelGrid, surface_mesh: SurfaceMesh, warnings: Iterable[RuleWarning]
+) -> list[str]:
     """The thickness of the flat walls on the grid (:mod:`mrfoundry.app.flat_walls_text`).
 
-    A number without a limit, so no warning. The first line says how much of the surface it covers,
-    so that a model with curved or oblique walls is not taken for an exact one. A second line names
-    the walls that the grid misses, when there are any. The desktop app shows the same figures.
+    A number and no warning; only the proposal has a limit. The first line says how much of the
+    surface it covers, so that a model with curved or oblique walls is not taken for an exact one. A
+    second line names the walls that the grid misses, when there are any. The desktop app shows the
+    same figures.
     """
     from mrfoundry.app.flat_walls_text import FlatWallText, flat_walls_text
 
@@ -284,7 +291,7 @@ def _flat_walls_lines(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> list[str]:
         return f"from {wall.axis} = {wall.start_mm} to {wall.end_mm} mm"
 
     title = "flat walls along the grid axes"
-    walls = flat_walls_text(grid, surface_mesh)
+    walls = flat_walls_text(grid, surface_mesh, warnings)
     lines = []
     if walls.share_percent is None:
         lines.append(f"{title}: none found, so no thickness error is stated")
@@ -326,8 +333,19 @@ def _spacing_given(args: argparse.Namespace | None) -> bool:
     return args is not None and args.spacing_mm is not None
 
 
+def _wall_no_help(args: argparse.Namespace | None) -> str:
+    """The remark of a hint about a gap that a thinnest wall does not help, or an empty text.
+
+    Without ``--spacing-mm`` the thinnest wall sets the spacing, so it can open or close a gap.
+    """
+    return " (the thinnest wall does not change this)" if _spacing_given(args) else ""
+
+
 def _print_analysis_notes(
-    record: AnalysisRecord, err: TextIO, args: argparse.Namespace | None = None
+    record: AnalysisRecord,
+    err: TextIO,
+    args: argparse.Namespace | None = None,
+    grid: VoxelGrid | None = None,
 ) -> None:
     """Print the warnings of an analysis and the hint that names the options to use.
 
@@ -336,8 +354,13 @@ def _print_analysis_notes(
     exception is a section next to a thicker one, or a narrow place, that has enough voxels: a finer
     spacing often does not remove that warning, and its thickness does next to ``--spacing-mm``.
     Without ``--spacing-mm`` neither needs a hint: the thickness would change the grid,
-    which the warning calls fine enough.
+    which the warning calls fine enough. For the same reason the hints about a closed gap say only
+    with ``--spacing-mm`` that the thinnest wall does not change it.
+
+    ``grid`` is the grid of the analysis. With it, no hint advises a voxel spacing for a gap between
+    bodies that the cell limit would refuse (:mod:`mrfoundry.app.near_bodies_advice`).
     """
+    from mrfoundry.app.near_bodies_advice import gap_spacing_exceeds_cell_limit
     from mrfoundry.app.wall_text import UNRESOLVED_SOLID_QUANTITIES
     from mrfoundry.mesh.fill_check import (
         FINER_NOT_POSSIBLE,
@@ -388,8 +411,7 @@ def _print_analysis_notes(
         remedy = (
             f"{FINER_NOT_POSSIBLE} for this model"
             if at_cell_limit
-            else "if it is real, give a finer voxel spacing with --spacing-mm (the thinnest wall "
-            "does not change this)"
+            else f"if it is real, give a finer voxel spacing with --spacing-mm{_wall_no_help(args)}"
         )
         print(
             f"hint: a gap narrower than a voxel is closed on the voxel grid; {remedy}; if "
@@ -421,12 +443,22 @@ def _print_analysis_notes(
         and record.thinnest_wall_source == "estimated"
         and record.thinnest_wall_m is None
     ):
-        otherwise = (
-            f"{FINER_NOT_POSSIBLE} for this model"
-            if at_cell_limit
-            else "otherwise give a voxel spacing smaller than the narrowest gap with --spacing-mm "
-            "(the thinnest wall does not change this)"
-        )
+        if grid is not None and any(
+            gap_spacing_exceeds_cell_limit(warning.message, grid)
+            for warning in record.warnings
+            if warning.quantity == NEAR_BODIES_QUANTITY
+        ):
+            otherwise = (
+                "if the gap is meant, no voxel spacing within the cell limit is sure to keep the "
+                "bodies apart: close the gap, or accept that the grid joins the bodies"
+            )
+        elif at_cell_limit:
+            otherwise = f"{FINER_NOT_POSSIBLE} for this model"
+        else:
+            otherwise = (
+                "otherwise give a voxel spacing smaller than the narrowest gap with "
+                f"--spacing-mm{_wall_no_help(args)}"
+            )
         print(
             "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
             f"them in CAD; {otherwise}",
@@ -436,10 +468,10 @@ def _print_analysis_notes(
         doubts = quantities & (estimate_quantities | coarse_grid_quantities)
         if not _spacing_given(args):
             # These two ask for nothing, so the hint is about the others, if there are any.
-            doubts -= {
+            doubts &= {
                 w.quantity
                 for w in record.warnings
-                if w.message.endswith((SECTION_RESOLVED, PLACE_RESOLVED))
+                if not w.message.endswith((SECTION_RESOLVED, PLACE_RESOLVED))
             }
             if not doubts:
                 return

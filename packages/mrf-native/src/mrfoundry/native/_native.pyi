@@ -1,5 +1,7 @@
 """Type stub of the compiled nanobind module (src/native.cpp). Keep the two in sync."""
 
+from typing import Any
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -71,6 +73,41 @@ class TriangleBvh:
                 ``threads`` out of range.
         """
 
+    def nearest_in_grid(
+        self,
+        mask: NDArray[np.bool_],
+        x_m: NDArray[np.float64],
+        y_m: NDArray[np.float64],
+        z_m: NDArray[np.float64],
+        *,
+        least_m: float = 0.0,
+        threads: int = 1,
+    ) -> tuple[NDArray[np.float32], NDArray[np.int32]]:
+        """Return the answers of :meth:`nearest` for the voxels of a grid.
+
+        They are the same to the last bit, but found faster: voxels that are close together share
+        the search for the triangles near them.
+
+        Args:
+            mask: The voxels to work on, shape ``(nx, ny, nz)``.
+            x_m: The coordinates of the voxel centers on the first axis, not decreasing.
+            y_m: The same on the second axis.
+            z_m: The same on the third axis.
+            least_m: The smallest distance to return.
+            threads: Number of threads to use, 1 to 1024. It does not change the result.
+
+        Returns:
+            ``(distance_m, triangle)``, both of shape ``(nx * ny * nz,)`` in C order: the distances
+            rounded to float32 (infinite above its range), 0 outside ``mask``, and the rows of
+            ``faces``, -1 outside.
+
+        Raises:
+            TypeError: An argument is not an array, or has another dtype.
+            ValueError: Wrong shape, an array that is not C-contiguous, centers that
+                decrease, are not finite or are above 2**240 m, or ``least_m`` or ``threads`` out
+                of range.
+        """
+
 class ConductionStep:
     """One explicit step of heat conduction on a grid of cells, on the volumetric enthalpy.
 
@@ -90,6 +127,9 @@ class ConductionStep:
             infinite for ID 0.
         outer_faces: one tuple for each group of faces: flat indices of the cells (int64, none
             twice), the axis, the temperature behind the faces and the resistance to it.
+        own_contacts: the faces that have a contact resistance of their own, at most one tuple for
+            each axis: the axis, the flat index of the cell on the lower side of every face
+            (int64, ascending) and the resistances (float64).
 
     Raises:
         TypeError: An argument has another type or dtype.
@@ -115,6 +155,7 @@ class ConductionStep:
         ],
         contact_resistance_m2_k_per_w: NDArray[np.float64],
         outer_faces: list[tuple[NDArray[np.int64], int, float, float]],
+        own_contacts: list[tuple[int, NDArray[np.int64], NDArray[np.float64]]] = ...,
     ) -> None: ...
     def advance(
         self,
@@ -151,6 +192,57 @@ class ConductionStep:
                 the domain that is not finite; nothing was written then. Also an enthalpy that
                 left the curve of its material during the step; the new arrays are of no use
                 then.
+        """
+
+    def advance_box(
+        self,
+        old_enthalpy_j_per_m3: NDArray[np.float64],
+        old_temperature_k: NDArray[np.float64],
+        new_enthalpy_j_per_m3: NDArray[np.float64],
+        new_temperature_k: NDArray[np.float64],
+        time_step_s: float,
+        box_lower: tuple[int, int, int],
+        box_upper: tuple[int, int, int],
+        box_heat_j: tuple[NDArray[np.float64] | None, ...],
+        *,
+        threads: int = 1,
+    ) -> float:
+        """Like :meth:`advance`, for the cells of a box alone.
+
+        The arrays are those of the whole grid. The layer of cells around the box gives its old
+        temperatures, which are not checked; nothing else outside the box is read, and nothing
+        there is written.
+
+        Args:
+            box_lower: Index of the first cell of the box along x, y and z.
+            box_upper: Index after the last one.
+            box_heat_j: The heat in J that leaves the box through its lower and upper side along
+                x, then y, then z, is added here: for each side one value per face, float64,
+                C-contiguous, over the other two axes. ``None`` for a side of the grid.
+
+        Raises:
+            ValueError: As in :meth:`advance`, and for a box or a ``box_heat_j`` that does not fit
+                the grid, or whose arrays share memory.
+        """
+
+    def advance_around(
+        self,
+        old_enthalpy_j_per_m3: NDArray[np.float64],
+        old_temperature_k: NDArray[np.float64],
+        new_enthalpy_j_per_m3: NDArray[np.float64],
+        new_temperature_k: NDArray[np.float64],
+        time_step_s: float,
+        box_lower: tuple[int, int, int],
+        box_upper: tuple[int, int, int],
+        box_heat_j: tuple[NDArray[np.float64] | None, ...],
+        *,
+        threads: int = 1,
+    ) -> float:
+        """Like :meth:`advance`, for the cells outside a box.
+
+        The cells beyond the sides of the box get ``box_heat_j`` instead of the heat that the box
+        would give them in this step. The cells of the box are neither read nor written.
+        The arguments are those of :meth:`advance_box`; ``box_heat_j`` is not changed.
         """
 
 class ColumnPieces:
@@ -256,4 +348,77 @@ def basin_passes(
     Raises:
         TypeError: An argument is not an array, or has another dtype.
         ValueError: Wrong shape, an array that is not C-contiguous, or a bad number of threads.
+    """
+
+def basins_of_ways(next: NDArray[np.integer[Any]]) -> NDArray[np.int32]:
+    """Return, for every voxel, the number of the end of its way.
+
+    The way of the voxel ``i`` leads to ``next[i]`` and on, to a voxel that points to itself. These
+    ends are numbered from 0 in the order of their voxels.
+
+    Args:
+        next: The next voxel on the way of each, int32 or int64, shape ``(n,)``.
+
+    Raises:
+        TypeError: ``next`` is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, or a way that leaves the list
+            or leads back to itself.
+    """
+
+def cover_with_spheres(
+    level: NDArray[np.uint8],
+    radii_m: NDArray[np.float64],
+    spacing_m: NDArray[np.float64],
+    doubt: float,
+    *,
+    threads: int = 1,
+) -> NDArray[np.uint8]:
+    """Return, for every voxel in C order, whether its center lies in one of many spheres.
+
+    3 means yes and 0 no. 2 means in doubt: for the sphere that reaches the voxel best, the squared
+    distance and the squared radius differ by at most ``doubt`` times the square of the largest
+    radius. The work does not depend on the number or the size of the spheres, and the result does
+    not depend on the number of threads.
+
+    Args:
+        level: 0 for a voxel that is no center, ``i`` for the center of a sphere with the radius
+            ``radii_m[i - 1]``; shape ``(nx, ny, nz)``.
+        radii_m: The radii.
+        spacing_m: The voxel edges along the three axes.
+        doubt: Width of the band in doubt, from 0 to less than 1.
+        threads: Number of threads.
+
+    Raises:
+        TypeError: An argument is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, a level without a radius, or a
+            number out of range.
+    """
+
+def climb_to_covered(
+    values_m: NDArray[np.float64],
+    mask: NDArray[np.bool_],
+    codes: NDArray[np.uint8],
+    distances_m: NDArray[np.float64],
+    least_slope: float,
+    covered: NDArray[np.uint8],
+) -> NDArray[np.uint8]:
+    """Return, for every voxel in C order, what its steepest ascent meets.
+
+    The way of a voxel ends at a voxel without a higher neighbor, or where the slope is below
+    ``least_slope``. The result is the largest value of ``covered`` on it, both ends included, up to
+    the first 3. Voxels outside the mask keep their value of ``covered``.
+
+    Args:
+        values_m: A value for every voxel, shape ``(nx, ny, nz)``.
+        mask: The voxels inside the solid.
+        codes: The neighbor of the steepest ascent of every voxel of the mask, as
+            :func:`steepest_ascent` returns it for these values.
+        distances_m: The distance to each of the 26 neighbors.
+        least_slope: The least slope that the way follows, above 0.
+        covered: What :func:`cover_with_spheres` returns, in the shape of the grid.
+
+    Raises:
+        TypeError: An argument is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, a code that leads out of the
+            mask, or a number out of range.
     """

@@ -13,12 +13,15 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from multiprocessing import util
 from multiprocessing.connection import Connection, wait
+from multiprocessing.context import SpawnProcess
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
@@ -43,6 +46,7 @@ from mrfoundry.cad import (
 )
 from mrfoundry.cad.step_read import _read_step_in_process
 from mrfoundry.cad.step_read_process import _picklable, _shape_from_brep, _StepReader
+from mrfoundry.core import current_folder
 from mrfoundry.geometry.model_readers import ModelImportError
 
 # The context of the box's shape representation as write_step writes it, and the same
@@ -64,6 +68,10 @@ _IMPOSSIBLE_TIMEOUT_S = 1e-6
 
 # How long to wait for a new reader process to say that it is ready; it takes about a second.
 _READER_START_WAIT_S = 60.0
+
+# How long to wait for the end of a process that was killed; it takes a few milliseconds. Only a
+# test that fails waits this long.
+_KILLED_PROCESS_WAIT_S = 20.0
 
 
 def _box_with_hole() -> TopoDS_Shape:
@@ -210,7 +218,7 @@ def _assert_in_the_deleted_folder() -> None:
     """The program is still there, where a relative path names no file by accident."""
     with pytest.raises(FileNotFoundError):
         os.getcwd()
-    assert not step_read_process._CURRENT_FOLDER_LOCK.locked()
+    assert not current_folder._CURRENT_FOLDER_LOCK.locked()
 
 
 @pytest.mark.usefixtures("no_idle_reader", "deleted_folder")
@@ -254,40 +262,6 @@ def test_a_failed_start_leaves_the_program_in_the_deleted_folder(
     _assert_in_the_deleted_folder()
 
 
-@pytest.mark.usefixtures("deleted_folder")
-def test_a_start_closes_its_descriptor_of_the_deleted_folder(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    if sys.platform == "win32":  # the fixture has skipped the test; this is for mypy
-        return
-    used: list[int] = []
-    go_to = os.fchdir
-
-    def recording_fchdir(descriptor: int) -> None:
-        used.append(descriptor)
-        go_to(descriptor)
-
-    monkeypatch.setattr(os, "fchdir", recording_fchdir)
-    with step_read_process._current_folder_for_start():
-        pass
-    assert len(used) == 1
-    with pytest.raises(OSError, match="Bad file descriptor"):
-        os.fstat(used[0])
-
-
-@pytest.mark.usefixtures("deleted_folder")
-def test_a_read_does_not_take_the_folder_of_a_start_for_the_current_one() -> None:
-    folders: list[str | None] = []
-    thread = threading.Thread(target=lambda: folders.append(step_read_process._current_folder()))
-    with step_read_process._current_folder_for_start():
-        assert os.getcwd() == os.sep
-        thread.start()
-        thread.join(0.2)
-        assert folders == []  # it waits
-    thread.join()
-    assert folders == [None]
-
-
 @pytest.mark.parametrize(
     ("ready", "message"),
     [(True, r"stopped unexpectedly"), (False, r"could not start")],
@@ -302,8 +276,7 @@ def test_a_crash_report_prints_nothing_later(
     try:
         if ready:
             assert reader._connection.poll(_READER_START_WAIT_S)
-        reader._process.kill()
-        reader._process.join()
+        _crash(reader)
         with pytest.raises(StepReadCrashError, match=message) as caught:
             reader.read(path, None, STEP_READ_TIMEOUT_S)
         assert caught.value.__context__ is None
@@ -375,9 +348,18 @@ def test_a_crash_after_an_earlier_read_is_reported_as_a_crash(tmp_path: Path) ->
         reader.close()
 
 
-def _assert_a_crash_blames_the_file(reader: _StepReader, path: Path) -> None:
-    reader._process.kill()  # what a segfault in OCCT looks like to the parent
+def _crash(reader: _StepReader) -> None:
+    """End the process of ``reader`` as a crash of OCCT does."""
+    if sys.platform == "win32":
+        reader._process.kill()  # the exit code is not that of a lack of memory
+    else:
+        assert reader._process.pid is not None
+        os.kill(reader._process.pid, signal.SIGSEGV)
     reader._process.join()
+
+
+def _assert_a_crash_blames_the_file(reader: _StepReader, path: Path) -> None:
+    _crash(reader)
     with pytest.raises(StepReadCrashError) as caught:
         reader.read(path, None, STEP_READ_TIMEOUT_S)
     assert str(caught.value) == (
@@ -385,6 +367,51 @@ def _assert_a_crash_blames_the_file(reader: _StepReader, path: Path) -> None:
         f"OCCT cannot read the file: {path}"
     )
     assert isinstance(caught.value, StepError)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGKILL")
+def test_a_reader_killed_during_a_read_names_memory_and_not_the_file(tmp_path: Path) -> None:
+    # The system ends a process this way when memory runs out (#3297). OCCT does not come to an
+    # end on this file, so the kill always comes in the middle of the read.
+    path = _damaged_torus(tmp_path)
+    reader = _StepReader()
+    killer = threading.Timer(1.0, reader._process.kill)
+    try:
+        assert reader._connection.poll(_READER_START_WAIT_S)
+        killer.start()
+        with pytest.raises(StepReadCrashError) as caught:
+            reader.read(path, None, STEP_READ_TIMEOUT_S)
+    finally:
+        killer.cancel()
+        reader.close()
+    assert str(caught.value) == (
+        "the STEP reader process was ended before it finished (exit code -9); a lack of memory "
+        f"is a possible cause, and the file need not be damaged: {path}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "platform", "expected"),
+    [
+        (-9, "linux", True),  # SIGKILL
+        (-11, "linux", False),  # SIGSEGV
+        (-6, "linux", False),  # SIGABRT
+        (1, "linux", False),
+        (None, "linux", False),
+        (0xC0000017, "win32", True),  # STATUS_NO_MEMORY
+        (0xC0000017 - 2**32, "win32", True),  # the same, shown as a signed number
+        (0xC0000005, "win32", False),  # STATUS_ACCESS_VIOLATION
+        (-9, "win32", False),
+        (1, "win32", False),
+        (None, "win32", False),
+    ],
+)
+def test_only_some_exit_codes_point_to_a_lack_of_memory(
+    monkeypatch: pytest.MonkeyPatch, exit_code: int | None, platform: str, expected: bool
+) -> None:
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)  # Windows does not have it
+    found = step_read_process._may_have_lacked_memory(exit_code, platform=platform)
+    assert found is expected
 
 
 # A script of a user, without and with the guard that ``spawn`` needs (#2513).
@@ -524,6 +551,38 @@ def test_a_ctrl_c_while_a_reader_starts_interrupts_the_caller_and_leaves_no_read
     (pid,) = pids
     with pytest.raises(ProcessLookupError):  # ended, and its exit code was fetched
         os.kill(pid, 0)
+
+
+def test_a_reader_that_hangs_when_its_start_fails_is_killed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reader that works ends on its own when the pipe is closed, so this one only sleeps."""
+    started: list[SpawnProcess] = []
+    start, join = SpawnProcess.start, SpawnProcess.join
+
+    def sleeping_process(**options: Any) -> SpawnProcess:
+        return SpawnProcess(**{**options, "target": time.sleep, "args": (3600.0,)})
+
+    def start_then_fail(process: SpawnProcess) -> None:
+        start(process)
+        started.append(process)
+        raise OSError("failed after the start")
+
+    def join_with_a_limit(process: SpawnProcess, timeout: float | None = None) -> None:
+        join(process, _KILLED_PROCESS_WAIT_S)  # without a limit the test could hang
+
+    monkeypatch.setattr(step_read_process._STEP_READ_CONTEXT, "Process", sleeping_process)
+    monkeypatch.setattr(SpawnProcess, "start", start_then_fail)
+    monkeypatch.setattr(SpawnProcess, "join", join_with_a_limit)
+    try:
+        with pytest.raises(OSError, match="failed after the start"):
+            _StepReader()
+        (process,) = started
+        assert not process.is_alive()
+    finally:
+        for process in started:
+            process.kill()
+            join(process)
 
 
 def test_a_dead_idle_reader_is_replaced(tmp_path: Path) -> None:

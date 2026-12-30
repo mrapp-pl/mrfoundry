@@ -18,8 +18,10 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import h5py
@@ -44,6 +46,7 @@ from mrfoundry.app.main_window_camera import (
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS
 from mrfoundry.app.side_panel import BREAK_OPPORTUNITY
+from mrfoundry.app.solidification_job import FileMark
 from mrfoundry.app.solidification_rows import solidification_rows
 from mrfoundry.app.solidification_series import (
     SolidificationPlayback,
@@ -74,6 +77,7 @@ from mrfoundry.workflow import (
 )
 
 if TYPE_CHECKING:
+    from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
@@ -200,6 +204,32 @@ def switcher(qapp: QApplication) -> Iterator[LanguageSwitcher]:
 
 
 @pytest.fixture
+def make_parent(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> Iterator[Callable[[QRect], QWidget]]:
+    """Makes a window on a screen with a given available area; request it before make_window."""
+    from PySide6.QtWidgets import QWidget
+
+    class Parent(QWidget):
+        def __init__(self, available: QRect) -> None:
+            super().__init__()
+            self.available = available
+
+        def screen(self) -> Any:
+            return SimpleNamespace(availableGeometry=lambda: self.available)
+
+    parents: list[QWidget] = []
+
+    def make(available: QRect) -> QWidget:
+        parents.append(Parent(available))
+        return parents[-1]
+
+    yield make
+    for parent in parents:
+        dispose_window(qapp, parent)
+
+
+@pytest.fixture
 def make_window(
     qapp: QApplication,
     switcher: LanguageSwitcher,
@@ -209,10 +239,14 @@ def make_window(
 
     windows: list[SolidificationResultsWindow] = []
 
-    def make(*, view_3d: bool = False) -> SolidificationResultsWindow:
+    def make(
+        *, view_3d: bool = False, parent: QWidget | None = None
+    ) -> SolidificationResultsWindow:
         windows.append(
             SolidificationResultsWindow(
-                view_3d=view_3d, decimal_point=lambda: language_decimal_point(switcher.language)
+                parent,
+                view_3d=view_3d,
+                decimal_point=lambda: language_decimal_point(switcher.language),
             )
         )
         return windows[-1]
@@ -220,6 +254,12 @@ def make_window(
     yield make
     for window in windows:
         dispose_window(qapp, window)
+
+
+def _file_text(path: Path, text: str = "File: {file}, written {time}") -> str:
+    """The text about the file ``path``, with its time in local time."""
+    written = datetime.fromtimestamp(path.stat().st_mtime)
+    return text.format(file=path.name, time=written.strftime("%Y-%m-%d %H:%M:%S"))
 
 
 def _open(qapp: QApplication, window: SolidificationResultsWindow, path: Path) -> bool:
@@ -432,7 +472,7 @@ def test_the_window_shows_the_file_and_what_to_know_about_it(
     assert not window.quantity_combo.isEnabled()
     assert _open(qapp, window, path)
     assert window.path == path
-    assert window.file_label.text() == f"File: {path.name}"
+    assert window.file_label.text() == _file_text(path)
     assert window.windowTitle() == f"{path.name} - Solidification results"
     assert window.message_label.isHidden()
     assert window.warnings_text.toPlainText() == "• " + "\n• ".join(messages)
@@ -441,6 +481,58 @@ def test_the_window_shows_the_file_and_what_to_know_about_it(
     assert "stopped" not in window.notes_label.text()
     # Without the record of a workflow, whose warnings can then be missing.
     assert "warnings of the run can be missing" in window.notes_label.text()
+
+
+def test_windows_of_files_with_one_name_show_when_each_was_written(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "out.h5"
+    texts = []
+    windows = []
+    for source, time_s in ((results, 1_700_000_000), (stopped, 1_700_000_001)):
+        shutil.copyfile(source, path)  # the second run replaces the first one
+        os.utime(path, (time_s, time_s))
+        window = make_window()
+        assert _open(qapp, window, path)
+        assert window.file_label.text() == _file_text(path)
+        texts.append(window.file_label.text())
+        windows.append(window)
+    assert texts[0] != texts[1]
+    # The first window keeps the run that it has read, and its time.
+    windows[0].retranslate_ui()
+    assert windows[0].file_label.text() == texts[0]
+
+
+@pytest.mark.parametrize("change", ["replaced", "no time", "no date"])
+def test_a_file_without_a_known_time_is_shown_without_one(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    from mrfoundry.app import solidification_results_window
+
+    path = Path(shutil.copyfile(results, tmp_path / "run.h5"))
+
+    def read(asked: Path) -> SolidificationPlayback:
+        playback = load_playback(asked)
+        if change == "replaced":
+            os.utime(asked, (1, 1))
+        return playback
+
+    monkeypatch.setattr(solidification_results_window, "load_playback", read)
+    if change != "replaced":
+        mark = None if change == "no time" else FileMark(1, 10**30)
+        monkeypatch.setattr(solidification_results_window, "file_mark", lambda _path: mark)
+    window = make_window()
+    assert _open(qapp, window, path)
+    assert window.file_label.text() == "File: run.h5"
 
 
 def test_all_warnings_of_a_run_are_shown(
@@ -470,6 +562,22 @@ def test_an_alloy_without_a_solid_fraction_offers_only_the_temperature(
     assert window.quantity_combo.currentText() == "Temperature"
     assert window.player is not None
     assert window.player.legend_title() == "Temperature [°C]"
+
+
+def test_another_file_keeps_the_chosen_quantity(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    window.quantity_combo.setCurrentIndex(1)
+    assert _open(qapp, window, stopped)
+    assert window.path == stopped
+    assert window.quantity_combo.currentText() == "Solid fraction"
+    assert window.player is not None
+    assert window.player.legend_title() == "Solid fraction [%]"
 
 
 def test_a_stopped_run_says_so(
@@ -547,7 +655,7 @@ def test_the_texts_follow_the_language(
     switcher.set_language("pl")
     qapp.processEvents()
     assert window.windowTitle() == "stopped.h5 - Wyniki krzepnięcia"
-    assert window.file_label.text() == "Plik: stopped.h5"
+    assert window.file_label.text() == _file_text(stopped, "Plik: {file}, zapisany {time}")
     assert window.quantity_combo.itemText(1) == "Udział fazy stałej"
     assert window.player.legend_title() == "Temperatura [°C]"
     end = load_solidification_result(stopped).end_time_s
@@ -599,8 +707,9 @@ def test_a_long_name_does_not_make_the_window_wider(
     window = make_window()
     window.show()
     assert _open(qapp, window, results)
-    short_px, _ = _smallest(qapp, window)
+    _resize(qapp, window, 900, 760)
     assert window.file_label.y() < window.open_button.geometry().bottom()  # beside the button
+    short_px, _ = _smallest(qapp, window)
 
     # The reading goes on until the test has seen both messages, however busy the machine is.
     go_on = threading.Event()
@@ -613,6 +722,9 @@ def test_a_long_name_does_not_make_the_window_wider(
         return load_playback(results)
 
     monkeypatch.setattr("mrfoundry.app.solidification_results_window.load_playback", read)
+    # These names are not on the disk, so their time is made up.
+    mark = FileMark(1, 1_700_000_000_000_000_000)
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.file_mark", lambda _path: mark)
     long = tmp_path / ("a" * 192 + "<b>_1.h5")
     try:
         assert window.open_file(long)
@@ -628,7 +740,8 @@ def test_a_long_name_does_not_make_the_window_wider(
     assert _smallest(qapp, window)[0] <= short_px
     _assert_texts_are_whole(window)
     # The whole name is there, wrapped and in the tool tip, and is not read as markup.
-    assert window.file_label.text().replace(BREAK_OPPORTUNITY, "").endswith(f": {long.name}")
+    shown = window.file_label.text().replace(BREAK_OPPORTUNITY, "")
+    assert f": {long.name}, " in shown
     assert "&lt;b&gt;" in window.file_label.toolTip()
     assert window.file_label.y() > window.open_button.geometry().bottom()  # a row of its own
 
@@ -640,7 +753,8 @@ def test_a_long_name_does_not_make_the_window_wider(
 
     assert _open(qapp, window, results)
     assert _smallest(qapp, window)[0] == short_px
-    assert window.file_label.text().endswith(": run.h5")
+    assert ": run.h5, " in window.file_label.text()
+    _resize(qapp, window, 900, 760)
     assert window.file_label.y() < window.open_button.geometry().bottom()
 
 
@@ -656,6 +770,9 @@ def test_a_long_name_with_spaces_does_not_make_the_window_too_high(
         "mrfoundry.app.solidification_results_window.load_playback",
         lambda _path: load_playback(results),
     )
+    # These names are not on the disk, so their time is made up.
+    mark = FileMark(1, 1_700_000_000_000_000_000)
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.file_mark", lambda _path: mark)
     window = make_window()
     font = window.font()
     font.setPointSizeF(font.pointSizeF() * scale)
@@ -665,6 +782,7 @@ def test_a_long_name_with_spaces_does_not_make_the_window_too_high(
     width_px, height_px = _smallest(qapp, window)
     assert width_px >= 440  # narrower, the notes would take too many lines
     assert height_px <= 720
+    assert ".h5, written " in window.file_label.full_text()
     assert window.file_label.y() > window.open_button.geometry().bottom()
     _assert_texts_are_whole(window)
 
@@ -699,6 +817,47 @@ def test_the_name_is_beside_the_button_whenever_it_fits_there(
     for _ in range(5):
         qapp.processEvents()
     assert not beside()
+
+
+@pytest.mark.parametrize(
+    ("available_px", "opens_at_px"),
+    [
+        ((1920, 1040), (900, 760)),
+        ((1280, 680), (900, 640)),  # 1920 x 1080 at 150 %, less a task bar of 40
+        ((853, 440), (837, 400)),  # 1280 x 720 at 150 %, less a task bar of 40
+    ],
+)
+def test_the_window_opens_no_larger_than_its_screen(
+    make_parent: Callable[[QRect], QWidget],
+    make_window: Callable[..., SolidificationResultsWindow],
+    available_px: tuple[int, int],
+    opens_at_px: tuple[int, int],
+) -> None:
+    from PySide6.QtCore import QRect, QSize
+
+    available = QRect(0, 0, *available_px)
+    window = make_window(parent=make_parent(available))
+    # Before it is shown: a small real screen (a Windows CI runner) can limit the size then.
+    assert window.size().toTuple() == opens_at_px
+    assert available.contains(QRect(window.pos(), window.size() + QSize(16, 40)))
+
+
+def test_the_window_keeps_its_least_height_on_a_lower_screen(
+    qapp: QApplication,
+    make_parent: Callable[[QRect], QWidget],
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+) -> None:
+    from PySide6.QtCore import QRect
+
+    window = make_window(parent=make_parent(QRect(0, 0, 600, 240)))
+    assert window.size().toTuple() == (584, 200)
+    window.show()
+    assert _open(qapp, window, results)
+    for _ in range(5):
+        qapp.processEvents()
+    assert window.height() == window.minimumHeight() > 200
+    _assert_texts_are_whole(window)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the 3D view has no size to measure")
@@ -736,6 +895,47 @@ def test_a_low_window_cuts_off_no_number_of_the_color_bar(
             label.GetBoundingBox(plotter.renderer, box)
             _x, y = label.GetPositionCoordinate().GetComputedDisplayValue(plotter.renderer)
             assert y + box[2] >= 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the 3D view has no size to measure")
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_color_bar_has_a_background_and_leaves_the_camera_alone(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+    language: str,
+) -> None:
+    """The casting can lie behind the texts; test_time_series_view.py measures their contrast."""
+    switcher.set_language(language)
+    window = make_window(view_3d=True)
+    window.show()
+    assert _open(qapp, window, results)
+    plotter = window.plotter
+    assert plotter is not None
+
+    def assert_background() -> None:
+        assert window.player is not None
+        (bar,) = plotter.scalar_bars.values()
+        labels = window.player._legend_label_actors
+        assert labels
+        for text in (bar.GetTitleTextProperty(), *(label.GetTextProperty() for label in labels)):
+            assert text.GetBackgroundOpacity() >= 0.8
+            assert text.GetBackgroundColor() == pytest.approx((1.0, 1.0, 1.0))
+
+    default_size = window.width(), window.height()
+    plotter.renderer.GetActiveCamera().Azimuth(30.0)
+    plotter.renderer.GetActiveCamera().Dolly(1.5)
+    moved = _camera(window)
+    for quantity in (0, 1):
+        window.quantity_combo.setCurrentIndex(quantity)
+        assert window.player is not None
+        for size in (default_size, (1, 1)):
+            _resize(qapp, window, *size)
+            for frame in range(window.player.source.frame_count):
+                window.player.set_frame(frame)
+                assert_background()
+                assert _same_pose(_camera(window), moved)
 
 
 # -- files that cannot be shown ------------------------------------------------------------
@@ -819,7 +1019,7 @@ def test_a_file_that_cannot_be_shown_leaves_the_open_result(
     assert window.player is player
     assert (player.frame_index, window.quantity_combo.currentIndex()) == (2, 1)
     assert window.path == results
-    assert window.file_label.text() == "File: run.h5"
+    assert window.file_label.text() == _file_text(results)
     assert window.notes_label.text() == notes
     assert window.warnings_text.toPlainText() == warnings
     assert window.open_button.isEnabled()
@@ -860,7 +1060,7 @@ def test_a_result_that_cannot_be_drawn_leaves_the_open_one(
         "stopped.h5 was not opened. There is not enough memory to read it. Close other programs."
     )
     assert window.path == results
-    assert window.file_label.text() == "File: run.h5"
+    assert window.file_label.text() == _file_text(results)
     assert "stopped early" not in window.notes_label.text()
     assert window.quantity_combo.currentIndex() == 1
     assert window.player.frame_index == 1

@@ -299,7 +299,7 @@ def test_analysis_job_refuses_a_project_file_replaced_during_the_calculation(
         if stage == STAGE_RESULTS_FILE:
             shutil.copyfile(other.path, opened.path)
 
-    with pytest.raises(ProjectReplacedError):  # the window says "the analysis was not stored"
+    with pytest.raises(ProjectReplacedError):  # the window says "there is no new analysis"
         analysis_worker.analyze_project(
             opened.path, opened.loaded, registry_source, AUTOMATIC, replace_at_the_end
         )
@@ -463,7 +463,8 @@ def test_export_step_accepts_a_project_file_with_added_analyses(
     )
     output = tmp_path / "out.step"
 
-    assert export_step(opened.path, opened.loaded, output, "AP242", _Stages()) == output
+    on_disk = export_step(opened.path, opened.loaded, output, "AP242", _Stages())
+    assert on_disk.project == load_project(opened.path).project
     assert output.is_file()
 
 
@@ -472,7 +473,7 @@ def test_export_step_reads_the_project_file_exactly_once(
 ) -> None:
     opened = _step_project(tmp_path, registry_source)
     before = tmp_path / "before.step"
-    assert export_step(opened.path, opened.loaded, before, "AP214", _Stages()) == before
+    export_step(opened.path, opened.loaded, before, "AP214", _Stages())
 
     from mrfoundry.app import background_jobs, step_export
     from mrfoundry.project import load_project_bytes
@@ -501,7 +502,7 @@ def test_export_step_reads_the_project_file_exactly_once(
     monkeypatch.setattr("mrfoundry.app.report_export.load_project_bytes", counting_load)
 
     after = tmp_path / "after.step"
-    assert export_step(opened.path, opened.loaded, after, "AP214", _Stages()) == after
+    export_step(opened.path, opened.loaded, after, "AP214", _Stages())
 
     assert len(reads) == 1
     assert len(loads) == 1

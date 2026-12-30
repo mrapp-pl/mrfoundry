@@ -83,19 +83,29 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 """
 
 # Screen only: text may wrap anywhere (``overflow-wrap`` above), so on a narrow screen a fixed
-# label column would squeeze the value column to a few characters. Left out of the print
-# variant because Qt's QTextDocument applies a ``screen`` media rule without its width test,
-# which would change the PDF.
-_SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
+# label column would squeeze the value column to a few characters. Without any width a long value
+# squeezes the labels instead, until they break inside a word. So a label, the only ``<th>`` of its
+# row, keeps the width of its longest usual word, and its value, the only ``<td>``, that of a usual
+# number: the label would take the width from it, until a number breaks between its digits. Longer
+# text, such as a file name, still wraps anywhere and cannot widen the page.
+# Left out of the print variant because Qt's QTextDocument applies a ``screen`` media rule without
+# its width test, which would change the PDF.
+_SCREEN_CSS = (
+    "@media screen and (max-width:40rem){th{width:auto}"
+    "th:only-of-type{min-width:7.5rem}td:only-of-type{min-width:5rem}}\n"
+)
 
-# Browser print only (a browser's own "Print" of the HTML report): a table row or a red warning
-# block is not split across pages, and a heading stays on the page of the content after it. Each
+# Browser print only (a browser's own "Print" of the HTML report): a table row or a single warning
+# is not split across pages, and a heading stays on the page of the content after it. A red warning
+# block can go on over the next page: it is a table with one row, so the rule of the rows is taken
+# back for it. Moved as a whole, a long block left the page before it nearly empty (#3167). Each
 # rule is given twice, as ``break-*`` and as the older ``page-break-*`` that older browsers read.
 # Left out of the print variant (the source of the PDF) so its output stays as before. A closed
 # ``<details>`` (the grid provenance) prints as its summary line only: CSS cannot open it.
 _BROWSER_PRINT_CSS = (
-    "@media print{tr,.warnings{break-inside:avoid;page-break-inside:avoid}"
-    "h1,h2,h3{break-after:avoid;page-break-after:avoid}}\n"
+    "@media print{tr,.warnings li{break-inside:avoid;page-break-inside:avoid}"
+    ".warnings tr{break-inside:auto;page-break-inside:auto}"
+    "h1,h2,h3,h4{break-after:avoid;page-break-after:avoid}}\n"
 )
 
 # Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
@@ -359,7 +369,7 @@ def _import_section(loaded: LoadedProject) -> str:
         out.append(
             "<h3>Workflow steps</h3>"
             + _table_open()
-            + "<tr><th>Step</th><th>Time</th><th>Details</th></tr>"
+            + _header_row(("Step", "Time", "Details"), group_for_pdf=False)
         )
         for step in steps:
             params = ", ".join(_step_parameter(k, v) for k, v in step.parameters.items())
@@ -933,8 +943,11 @@ def _assumptions_section(loaded: LoadedProject) -> str:
             for who, what, value, field in rows
         )
         out.append(
-            _table_open() + "<tr><th>Applies to</th><th>Assumption</th><th>Value</th>"
-            f"<th>Stored field</th></tr>{body}</table>"
+            _table_open()
+            + _header_row(
+                ("Applies to", "Assumption", "Value", "Stored field"), group_for_pdf=False
+            )
+            + f"{body}</table>"
         )
     else:
         out.append("<p>No casting model and no analysis is stored in this project.</p>")
@@ -1069,8 +1082,17 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
     ]
     if rows:
         out.append(
-            _table_open() + "<tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
-            "<th>Method and validation</th><th>Validity range</th></tr>"
+            _table_open()
+            + _header_row(
+                (
+                    "Analysis",
+                    "Quantity",
+                    "Literature source",
+                    "Method and validation",
+                    "Validity range",
+                ),
+                group_for_pdf=False,
+            )
             + "".join(rows)
             + "</table>"
         )
@@ -1236,20 +1258,30 @@ def _table_open() -> str:
     return f"<table{attributes}>"
 
 
+def _header_row(names: Iterable[str], *, group_for_pdf: bool = True) -> str:
+    """The header row in a ``<thead>``, which a browser and the PDF repeat after a page break.
+
+    ``group_for_pdf=False`` leaves the ``<thead>`` out of the print variant, the source of the PDF.
+    """
+    row = "<tr>" + "".join(f"<th>{_e(name)}</th>" for name in names) + "</tr>"
+    return f"<thead>{row}</thead>" if group_for_pdf or not _FOR_PRINT.get() else row
+
+
 def _units_note() -> str:
     if _FOR_PRINT.get():
         return (
             "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact "
             "stored SI value (m, m2 or m3) of each converted number is printed in "
-            "parentheses after it. The parameters of the workflow steps, the warnings "
-            "(messages and values) and the grid provenance are stored values and are shown "
-            "in SI, unconverted."
+            "parentheses after it. The parameters of the workflow steps, the values of the "
+            "warnings and the grid provenance are stored values and are shown in SI, "
+            "unconverted. The message of a warning names its own units."
         )
     return (
         "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
         "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
-        "each value. The parameters of the workflow steps, the warnings (messages and "
-        "values) and the grid provenance are stored values and are shown in SI, unconverted."
+        "each value. The parameters of the workflow steps, the values of the warnings and the "
+        "grid provenance are stored values and are shown in SI, unconverted. The message of a "
+        "warning names its own units."
     )
 
 

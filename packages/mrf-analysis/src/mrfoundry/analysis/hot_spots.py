@@ -448,19 +448,21 @@ from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.modulus import (
     CASTING_NAME,
+    MODULUS_CONTACT_GAPS_QUANTITY,
+    MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
     RegionModulus,
     VolumeAttribution,
     _region_moduli,
     attribute_volume,
     volume_deviation_warning,
 )
-from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.limit_text import outside_limit_texts, percent_above_limit_text
 from mrfoundry.core.units import mm_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import checked_total_volume_m3
-from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE, UNRESOLVED_SURFACE_TOLERANCE
 from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
     VOXELS_ACROSS_WALL_QUANTITY,
@@ -470,7 +472,7 @@ from mrfoundry.mesh.resolution import (
 )
 from mrfoundry.mesh.surface_attribution import SurfaceAttribution
 from mrfoundry.mesh.surface_distance import nearest_triangle
-from mrfoundry.native import basin_passes, steepest_ascent
+from mrfoundry.native import basin_passes, basins_of_ways, steepest_ascent
 
 __all__ = [
     "DEFAULT_MIN_PROMINENCE_DIAGONALS",
@@ -489,6 +491,7 @@ __all__ = [
     "HotSpot",
     "HotSpotAnalysis",
     "ZoneConnection",
+    "contact_gap_zones_warning",
     "difference_rounding_m",
     "find_hot_spots",
     "max_radius_shortfall_m",
@@ -1205,6 +1208,15 @@ def difference_rounding_m(field: DistanceField, larger_m: float) -> float:
     return 2.0 * field.rounding_rtol(larger_m) * larger_m
 
 
+def _voxel_counts(labels: NDArray[np.int32], count: int) -> NDArray[np.int64]:
+    """How many voxels each label below ``count`` has. In parts, because ``np.bincount`` makes a
+    copy of its argument with 8 bytes per voxel."""
+    counts = np.zeros(count, dtype=np.int64)
+    for start in range(0, labels.size, _BLOCK_CELLS):
+        counts += np.bincount(labels[start : start + _BLOCK_CELLS], minlength=count)
+    return counts
+
+
 def _zone_centroids(
     index: NDArray[np.int64], zone: NDArray[np.integer[Any]], zone_count: int
 ) -> NDArray[np.float64]:
@@ -1279,6 +1291,55 @@ def with_one_for_all(
     first = places[0]
     rest = (warning for warning in listed[first:] if warning.quantity != quantity)
     return (*listed[:first], one_for_all(), *rest)
+
+
+def contact_gap_zones_warning(moduli: Iterable[RegionModulus], gap_m: float) -> RuleWarning:
+    """The one warning for all zones of ``moduli`` that have surface in gaps that count as contact.
+
+    Each zone keeps its own warning
+    (:data:`~mrfoundry.analysis.modulus.MODULUS_CONTACT_GAPS_QUANTITY`), which gives its modulus
+    with that surface. For the same volume the modulus is lower by the share of that surface.
+
+    Args:
+        moduli: The moduli of the zones; at least one has that warning.
+        gap_m: Width up to which a gap counts as contact
+            (:func:`~mrfoundry.analysis.modulus.surface_contact_gap_m`).
+    """
+    shares: dict[int, float] = {}
+    closed: list[int] = []  # no surface outside the gaps, so no modulus that could be too large
+    for modulus in moduli:
+        for warning in modulus.warnings:
+            if warning.quantity == MODULUS_CONTACT_GAPS_QUANTITY and warning.value is not None:
+                if modulus.modulus_m is None:
+                    closed.append(modulus.region)
+                else:
+                    shares[modulus.region] = 1.0 - warning.value / modulus.modulus_m
+    zones = sorted((*shares, *closed))
+    effects = []
+    if shares:
+        worst = max(shares, key=lambda zone: shares[zone])
+        share_text = percent_above_limit_text(shares[worst], UNRESOLVED_SURFACE_TOLERANCE)
+        effects.append(
+            "if the gaps are real, the given moduli are too large: with that surface each is lower "
+            f"by its share, up to {share_text} in zone {worst}"
+        )
+    if closed:
+        # Not a second list of zones, to keep the text short.
+        have = f"zone {closed[0]} has" if len(closed) == 1 else f"{len(closed)} of them have"
+        effects.append(f"{have} no other surface, so no modulus")
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+        value=max(shares.values(), default=1.0),
+        valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
+        message=(
+            f"in {len(zones)} zones ({zone_list_text(zones)}) surface lies in gaps at most "
+            f"{mm_text(gap_m, 2)} mm wide between bodies, no wider than the "
+            "error of the facets of this model; they count as contact, so this surface is not in "
+            f"the cooling area; {'; '.join(effects)}; bodies that touch are better joined into one "
+            "in the CAD program"
+        ),
+    )
 
 
 def _undecided_zones_warning(shares: dict[int, float]) -> RuleWarning:
@@ -1538,19 +1599,10 @@ def find_hot_spots(
     roots = np.sort(root_of[1:]).astype(np.int64)
     del stuck, plateau, root_of
 
-    # Pointer doubling, in two buffers (fresh allocations of this size are slow).
-    following = np.empty_like(pointer)
-    while True:
-        np.take(pointer, pointer, out=following)
-        if np.array_equal(following, pointer):
-            break
-        pointer, following = following, pointer
-    del following
+    # Every voxel gets the basin of the root that its pointers lead to, numbered like ``roots``.
     basin_count = roots.size
-    basin_of_root = np.zeros(n, dtype=np.int32)
-    basin_of_root[roots] = np.arange(basin_count, dtype=np.int32)
-    basin = basin_of_root[pointer]
-    del basin_of_root, pointer
+    basin = basins_of_ways(pointer)
+    del pointer
     peaks = values[roots]
 
     # Highest pass between every pair of touching basins.
@@ -1622,8 +1674,10 @@ def find_hot_spots(
     zone_of_basin_marker = np.full(basin_count, -1, dtype=np.int64)
     zone_of_basin_marker[hot_basins] = np.arange(hot_basins.size)
     basin_zone = zone_of_basin_marker[zone_marker]
-    zone = basin_zone.astype(np.int32)[basin]  # 0-based zone per inside voxel
     zone_count = hot_basins.size
+    basin_voxels = _voxel_counts(basin, basin_count)
+    zone = basin_zone.astype(np.int32)[basin]  # 0-based zone per inside voxel
+    del basin
 
     # Metal that reaches several zones equally well (module docstring, "Warnings").
     undecided = _undecided_zones(
@@ -1632,14 +1686,12 @@ def find_hot_spots(
         basin_zone,
         UNDECIDED_PASS_DIAGONALS * float(np.linalg.norm(grid.spacing_m)),
     )
-    basin_voxels = np.bincount(basin, minlength=basin_count)
     undecided_shares: dict[int, float] = {}
     undecided_voxels = [0] * zone_count
     undecided_with = [0] * zone_count  # zones as bits
     for b, others in undecided.items():
         undecided_voxels[int(basin_zone[b])] += int(basin_voxels[b])
         undecided_with[int(basin_zone[b])] |= others
-    del basin
 
     # 5. Necks between zones.
     a_zone = basin_zone[edge_a]
@@ -1731,7 +1783,9 @@ def find_hot_spots(
     diameter = np.full(zone_count, np.inf)
     np.minimum.at(diameter, core_zone[top], _diameters_across_ridge_m(field, core_index[top]))
 
-    zone_count_voxels = np.bincount(zone, minlength=zone_count)
+    del zone, values
+    zone_count_voxels = np.zeros(zone_count, dtype=np.int64)
+    np.add.at(zone_count_voxels, basin_zone, basin_voxels)
     voxel_volume = grid.voxel_volume_m3
     largest_edge = grid.max_spacing_m
     hot_spots: list[HotSpot] = []

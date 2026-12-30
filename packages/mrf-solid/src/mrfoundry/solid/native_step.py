@@ -46,7 +46,8 @@ from __future__ import annotations
 import numpy as np
 
 from mrfoundry.native import ConductionStep
-from mrfoundry.solid.conduction import ConductionProblem
+from mrfoundry.solid.cell_box import BoxHeat, CellBox, SplitStep
+from mrfoundry.solid.conduction import AXES, ConductionProblem
 from mrfoundry.solid.update_step import ThermalState
 
 __all__ = ["NativeUpdateStep"]
@@ -60,7 +61,7 @@ class NativeUpdateStep:
         threads: number of threads of a step. It changes the time only, never a result.
     """
 
-    name = "mrfoundry.solid.native_step.NativeUpdateStep 1"
+    name = "mrfoundry.solid.native_step.NativeUpdateStep 2"
 
     def __init__(self, problem: ConductionProblem, *, threads: int = 1) -> None:
         if not isinstance(threads, int):
@@ -92,6 +93,7 @@ class NativeUpdateStep:
                 )
                 for faces in problem.outer_faces
             ],
+            [(axis, *problem.reduced_contacts(axis)) for axis in AXES],
         )
 
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
@@ -108,5 +110,51 @@ class NativeUpdateStep:
             new.enthalpy_j_per_m3,
             new.temperature_k,
             time_step_s,
+            threads=self._threads,
+        )
+
+    def split(self, box: CellBox) -> SplitStep:
+        """The step apart for the cells of ``box`` and those around it: the same core, on the same
+        arrays, with the bits of the reference as well."""
+        return _NativeSplitStep(self._core, box, self._threads)
+
+
+class _NativeSplitStep:
+    """The step of the core for a box and the cells around it."""
+
+    def __init__(self, core: ConductionStep, box: CellBox, threads: int) -> None:
+        self._core = core
+        self._box = box
+        self._threads = threads
+
+    def advance_box(
+        self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+    ) -> float:
+        """See :meth:`mrfoundry.solid.cell_box.SplitStep.advance_box`."""
+        return self._core.advance_box(
+            old.enthalpy_j_per_m3,
+            old.temperature_k,
+            new.enthalpy_j_per_m3,
+            new.temperature_k,
+            time_step_s,
+            self._box.lower,
+            self._box.upper,
+            heat,
+            threads=self._threads,
+        )
+
+    def advance_around(
+        self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+    ) -> float:
+        """See :meth:`mrfoundry.solid.cell_box.SplitStep.advance_around`."""
+        return self._core.advance_around(
+            old.enthalpy_j_per_m3,
+            old.temperature_k,
+            new.enthalpy_j_per_m3,
+            new.temperature_k,
+            time_step_s,
+            self._box.lower,
+            self._box.upper,
+            heat,
             threads=self._threads,
         )

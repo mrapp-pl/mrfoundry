@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.touching_faces import (
     TouchingFaces,
+    contacts_cannot_be_checked,
     kept_touching_faces,
     warnings_settle_the_area,
 )
@@ -58,8 +59,9 @@ class MeshNumbers:
     watertight, or an import warning that makes the volume unreliable), so it is not read.
     ``area_m2`` is ``None`` when separate bodies touch or overlap (docstring of
     :mod:`mrfoundry.app.model_panel`), so the mesh area would count surface inside the material,
-    and when the touching-face test stopped at its work limit (``touching_check_stopped``), so
-    the mesh area may count such surface.
+    and when the touching-face test stopped at its work limit or could not run because the
+    normals of several bodies that are not clearly apart are wrong (``touching_check_stopped`` in
+    both cases), so the mesh area may count such surface.
     It is also ``None`` when the surface runs through itself. ``runs_through_itself`` is set only
     when that is the reason to give: when separate bodies overlap too, the overlap is named.
     """
@@ -80,8 +82,11 @@ class MeshNumbers:
         overlapping = ImportWarningCode.OVERLAPPING_SHELLS in codes
         self_crossing = ImportWarningCode.SELF_CROSSING in codes
         touching = TouchingFaces.NOT_FOUND
-        if is_watertight and not warnings_settle_the_area(result):
-            touching = kept_touching_faces(mesh)
+        if is_watertight and not overlapping and not self_crossing:
+            if contacts_cannot_be_checked(result):
+                touching = TouchingFaces.STOPPED
+            elif not warnings_settle_the_area(result):
+                touching = kept_touching_faces(mesh)
         area_reliable = (
             not overlapping and not self_crossing and touching is TouchingFaces.NOT_FOUND
         )

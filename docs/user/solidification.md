@@ -3,6 +3,7 @@
 This page explains how to simulate the freezing of a casting for the first time, from an STL file to
 the result, with the command `mrf solidify` in a terminal. The app does the same steps with the same
 input file: see [In the app](#in-the-app). [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
+[A worked example](solidification-example.md) is one complete case to repeat, with every file.
 
 Read this first:
 
@@ -26,6 +27,9 @@ Terms follow the [glossary](../GLOSSARY.md).
 3. The temperature of the metal when the mold is full, and the temperature of the mold.
 
 ## Step 1: make the project
+
+Type the commands of this page in a terminal. In the Windows installation, first
+[make PowerShell find `mrf`](getting-started.md#call-mrf-in-powershell-on-windows).
 
 ```text
 mrf import casting.stl -o casting.mrcast --unit mm
@@ -174,19 +178,15 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
   there. A thermocouple in the metal above the chill shows the difference as a curve.
 - `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
   coarse.
-- A warning such as `the voxel faces between the riser and the mold have 1.2 times the area of its
-  surface` comes with most round or inclined bodies. The grid shows such a surface as stairs, which have a
-  larger area, so the contact between metal and mold passes too much heat, by at most this factor. Smaller
-  voxels do not help against stairs. A factor very close to 1, above or below it, can also come from a
-  flat wall that lies between two layers of voxels; it matters little, and there smaller voxels do help.
-- How much the time changes depends on what limits the heat flow, the sand or the contact. In an example
-  with made-up materials and a factor of 1.2 it was 2 % with a high heat transfer coefficient and 9 % with
-  one ten times lower. To see it for your casting, copy the profile, divide the heat transfer coefficient
-  between the alloy and the sand by the factor (the largest one, when several bodies are named), run again
-  and compare the times. The coefficient holds for all metal in that sand, also where the area is right,
-  so the real effect is normally smaller than this difference. Use the copy only for this comparison.
-- When the warning says `the ratio cannot be told from 1`, the bodies meet inside a voxel and the area is
-  not known exactly. There, smaller voxels do help.
+- **Round and inclined walls** are shown on the grid as stairs, which have a larger area than the wall. The
+  program makes up for it, so with fine voxels their times are about as exact as those of straight walls.
+  With coarse voxels the times are normally too long: with 4 to 10 voxels across the part, 2 to 13 %
+  in examples with made-up materials. The program warns when the area is still wrong by more than 10 %. Give
+  smaller voxels then.
+- When bodies of an STL file touch on a round face, a riser neck in its hole for example, that warning can
+  come although the area is right: the thin slits between the facets of the two bodies count as surface, so
+  the factor in the warning is too small. Smaller voxels do not help. Join the bodies in CAD, or use a STEP
+  file, where slits as thin as the error of the facets are left out.
 - **Read every warning.** The most important one says that the grid is coarse for the heat that the
   sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the
@@ -268,15 +268,24 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
 2. Choose the input file with **Choose input file...**, or make one with **New file...**. **Edit file...**
    opens the chosen file in the form. A file that you save in the form becomes the input file of the window,
    unless you have opened another project since then.
-   The estimate and the run read the saved file, so save your changes first. When you
+   The estimate and the run read the saved file. While the form has unsaved changes of the chosen file,
+   neither can start: save the changes, or close the form and discard them. After a save that fails, or
+   after Cancel in the question before a file is replaced, the form shows "Unsaved changes" even if you changed
+   nothing, if the file that it shows is gone, was changed by another program or cannot be read. If the file is
+   gone, save the inputs again, if needed to another file. To take over the changes of another program, close
+   the form, answer Discard and open the file again. When you
    save a file that you wrote by hand, the app asks before its comments are lost.
    The foundry profile is the one of the app; you can choose another one for this window.
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
-   [step 3](#step-3-look-at-the-estimate). With an open top, check the line "Direction that is up" too: it
-   says whether the direction comes from the input file or is the mold top of the project.
+   [step 3](#step-3-look-at-the-estimate). The line "Casting volume in voxels" is the line
+   `casting volume on the voxel grid:` of that step. Without `spacing_m`, the line "Voxel size" says whether
+   the size comes from the thinnest wall, the cell budget or the cell limit. With an open top, check the line
+   "Direction that is up" too: it says whether the direction comes from the input file or is the mold top of the project.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
-   begins, which can take some seconds.
+   begins. This time is not in the duration of the estimate and comes on top of it; the line below the duration
+   says about how long it takes. For a model with many triangles it can be most of the wait: in one measurement
+   (5 mm voxels, 4 threads) it took about 8 to 10 s with 194,000 triangles and about 70 s with 1.3 million.
    The estimate and the run use the number of threads of **Analysis > Computation settings**, by default all
    available ones ([Threads](computer-resources.md#threads)); `mrf solidify` uses one unless you give
    `--threads`. The result is the same with any number. If you change the number after the estimate, press
@@ -284,12 +293,20 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
 5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
    Ctrl-C in the terminal. **Cancel without a result** writes nothing.
 6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
-   them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
-   of the run only, unless the input file asks for more times with `output_times_s`.
+   them. A riser that was solid before the casting has a line of its own there, which says that it feeds
+   nothing from then on; it is the line `note on body ...:` of the command. **View results** plays the
+   temperature and the solid fraction of the metal in 3D. It shows the end of the run only, unless the input file asks for more times with `output_times_s`.
    The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
    at the time shown. It also works on a computer that cannot show the 3D view.
    The 3D view has keys that move the camera, see
    [The solidification results window](keyboard-shortcuts.md#the-solidification-results-window).
+7. **Save sheet...** writes the inputs and the result of the run to one page, as HTML or as a draft PDF, in
+   English. **Do this before you go on:** the sheet cannot be made later, because the results file does not
+   hold all that the page shows. A new estimate or run, another input file, profile or project, and the end
+   of the app drop it; **File > Save as** keeps it. You can also save it after a run that you ended early, and
+   after one whose results file could not be written. When the results file
+   could not be written, the app asks before it drops the sheet. If the project or the input file was changed after the run, the sheet is still that
+   of the run.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare

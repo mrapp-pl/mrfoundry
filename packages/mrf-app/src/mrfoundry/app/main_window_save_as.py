@@ -18,18 +18,24 @@ Save as has two cases:
   :func:`save_as_dialog` asks before the results shown in the window are lost that way.
 """
 
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication
 
-from mrfoundry.app import background_jobs, main_window_mold, main_window_project
+from mrfoundry.app import (
+    background_jobs,
+    main_window_mold,
+    main_window_project,
+    main_window_solidification,
+)
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem
 from mrfoundry.app.main_window_report import ask_to_go_on
 from mrfoundry.app.main_window_settings import changed_settings, tell_settings_changed
+from mrfoundry.app.main_window_unsaved import note_file_error
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX
 from mrfoundry.workflow import ProjectMismatchError, SettingConflict, SettingConflictError
 
@@ -45,7 +51,7 @@ def can_save_as(window: "MainWindow") -> bool:
     return window._loaded_project is not None or window._import_result is not None
 
 
-def save_as_dialog(window: "MainWindow") -> bool:
+def save_as_dialog(window: "MainWindow", then: Callable[[], object] | None = None) -> bool:
     """Ask for a new project file and save the project or the opened model to it.
 
     The dialog starts at the open project's file, or at the model's name with ``.mrcast``.
@@ -56,6 +62,9 @@ def save_as_dialog(window: "MainWindow") -> bool:
     analysis in the open project (:func:`_ask_save_without_shown_analysis`). Returns whether the
     save started: ``False`` when there is nothing to save, the user cancels, the dialog gives no
     file to write or another job runs.
+
+    ``then``, if given, is called once the project is saved, as for
+    ``MainWindow.save_current_project``; not when the user cancels or the save fails.
     """
     window.parting_plane_panel.commit_pending_input()
     if window.is_busy or not can_save_as(window):
@@ -83,7 +92,11 @@ def save_as_dialog(window: "MainWindow") -> bool:
         lambda chosen, _selected_filter: window.project_output_path(chosen),
         partial(window._show_project_error, saving=True),
     )
-    return target is not None and window.save_project_as(target)
+    if target is None:
+        return False
+    if then is None:
+        return window.save_project_as(target)
+    return save_project_as(window, target, then)
 
 
 def _ask_save_without_results(window: "MainWindow", model: Path) -> bool:
@@ -120,13 +133,16 @@ def _ask_save_without_shown_analysis(window: "MainWindow", project: Path) -> boo
     )
 
 
-def save_project_as(window: "MainWindow", target: Path) -> bool:
+def save_project_as(
+    window: "MainWindow", target: Path, then: Callable[[], object] | None = None
+) -> bool:
     """Save the open project, or the model opened without a project, to the file ``target``.
 
     The suffix ``.mrcast`` is added when missing. An existing ``target`` is replaced: the
     caller asked first (:func:`save_as_dialog`), and also about the results of an analysis run
     without a project, which are lost. With a project open, ``target`` the same file
     as the open one is a plain Save. Runs as a background job; returns whether it started.
+    ``then``, if given, is called once the save has succeeded.
     """
     window.parting_plane_panel.commit_pending_input()
     if window.is_busy:
@@ -135,21 +151,28 @@ def save_project_as(window: "MainWindow", target: Path) -> bool:
     source, held = window._project_path, window._loaded_project
     if source is not None and held is not None:
         if _same_file(source, target):
-            return window.save_current_project()
-        return _start_save_as(window, source, target)
+            return window.save_current_project(then)
+        return _start_save_as(window, source, target, then)
     result = window._import_result
     if result is None:
         return False
-    return window._start_job(
+    started = window._start_job(
         JOB_SAVE_PROJECT_AS,
         partial(background_jobs.save_shown_model_as_project, result, target),
         on_success=partial(_on_model_saved_as_project, window),
         on_failure=partial(window._show_project_error, target, saving=True),
     )
+    if started:
+        window._after_save = then
+    return started
 
 
 def _start_save_as(
-    window: "MainWindow", source: Path, target: Path, accepted: Collection[SettingConflict] = ()
+    window: "MainWindow",
+    source: Path,
+    target: Path,
+    then: Callable[[], object] | None,
+    accepted: Collection[SettingConflict] = (),
 ) -> bool:
     """Start the job that writes the open project to ``target``.
 
@@ -158,7 +181,7 @@ def _start_save_as(
     held = window._loaded_project
     if held is None:
         return False
-    return window._start_job(
+    started = window._start_job(
         JOB_SAVE_PROJECT_AS,
         partial(
             background_jobs.save_project_as,
@@ -169,19 +192,28 @@ def _start_save_as(
             accepted=accepted,
         ),
         on_success=partial(_on_project_saved_as, window, source, target),
-        on_failure=partial(_on_save_as_failed, window, source, target),
+        on_failure=partial(_on_save_as_failed, window, source, target, then),
     )
+    if started:
+        window._after_save = then
+    return started
 
 
 def _on_save_as_failed(
-    window: "MainWindow", source: Path, target: Path, error: BaseException
+    window: "MainWindow",
+    source: Path,
+    target: Path,
+    then: Callable[[], object] | None,
+    error: BaseException,
 ) -> None:
     """Ask about settings changed on both sides, or show why ``target`` was not written."""
     if not isinstance(error, SettingConflictError):
         main_window_project.mark_analyses_unsaved(window)
         window._show_project_error(target, error, saving=True)
-    elif main_window_project.ask_setting_conflicts(window, source, error.conflicts, target):
-        window._retry_job = partial(_start_save_as, window, source, target, error.conflicts)
+        return
+    note_file_error(window, error)
+    if main_window_project.ask_setting_conflicts(window, source, error.conflicts, target):
+        window._retry_job = partial(_start_save_as, window, source, target, then, error.conflicts)
 
 
 def _same_file(first: Path, second: Path) -> bool:
@@ -201,6 +233,7 @@ def _on_project_saved_as(window: "MainWindow", source: Path, target: Path, saved
     assert isinstance(saved, background_jobs.SavedAs)
     changes = changed_settings(window._loaded_project, saved.loaded)
     window._project_path = target
+    main_window_solidification.project_saved_as(window, target, saved.loaded)
     shown_mold = (window.mold_orientation, window.parting_plane)
     window._refresh_project(saved.loaded)
     main_window_mold.show_refreshed_mold(window, shown_mold)

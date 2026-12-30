@@ -38,11 +38,23 @@ from PySide6.QtWidgets import QMessageBox
 from mrfoundry.app import background_jobs
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem, file_suffix
-from mrfoundry.app.main_window_analysis import holds_earlier_analyses
+from mrfoundry.app.main_window_analysis import named_analyses
 from mrfoundry.app.main_window_settings import changed_settings, conflict_text
+from mrfoundry.app.main_window_unsaved import (
+    holds_earlier_analyses,
+    is_stored,
+    missing_analyses,
+    note_file_error,
+    note_file_read,
+    only_analyses_in_doubt,
+    save_as_button_text,
+    save_as_question,
+    save_is_refused,
+    with_earlier_analyses_note,
+)
 from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.report_export import report_format, write_report_bytes
-from mrfoundry.project import LoadedProject
+from mrfoundry.project import AnalysisRecord, LoadedProject
 from mrfoundry.project.errors import ProjectFileError
 from mrfoundry.workflow import MoldSetting, ProjectSetting, SettingConflict
 
@@ -103,7 +115,9 @@ def export_report_dialog(window: "MainWindow") -> bool:
     top, parting plane, alloy) would be missing too, and so would earlier analyses that the file may
     lack (``MainWindow._file_may_lack_analyses``). With either, or both, the user is asked one
     question next: save and export, export the saved version, or cancel
-    (see :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
+    (see :func:`_ask_export_with_unsaved_changes`). When the file holds another casting model or
+    cannot be read as a project, a save would be refused: the question then offers File > Save as,
+    and this function starts again with the new file. Saving runs as a background job and the
     export starts once it has succeeded (``then`` of ``MainWindow.save_current_project``);
     when the save fails, its error dialog shows and nothing is exported. The file is
     asked for after that question, so a cancelled file dialog saves nothing. The format
@@ -127,6 +141,9 @@ def export_report_dialog(window: "MainWindow") -> bool:
         answer = _ask_export_with_unsaved_changes(window, path)
         if answer is None:
             return False
+        if answer and save_is_refused(window):
+            # The report is then made from the new file, so its name is suggested from that one.
+            return window._save_as_then(window.export_report_dialog)
         save_first = answer
     suggested = path.with_name(file_stem(path) + REPORT_SUFFIX)
     output = window._ask_save_path(
@@ -179,68 +196,45 @@ def _ask_export_without_shown_analysis(window: "MainWindow", path: Path) -> bool
     )
 
 
-def only_analyses_in_doubt(window: "MainWindow") -> bool:
-    """Whether the file may lack earlier analyses while the user has changed no setting.
-
-    ``MainWindow.is_modified`` does not tell: a failed save marks the analyses in doubt as an
-    unsaved change too (``main_window_project.mark_analyses_unsaved``).
-    """
-    loaded = window._loaded_project
-    return (
-        window._file_may_lack_analyses
-        and loaded is not None
-        and not changed_settings(window._saved_project, loaded)
-    )
-
-
-def with_earlier_analyses_note(window: "MainWindow", question: str) -> str:
-    """Return ``question`` about unsaved changes, with a note when analyses are in doubt as well.
-
-    When only the analyses are in doubt, the question itself is about them, so it gets no note.
-    """
-    if not window._file_may_lack_analyses or only_analyses_in_doubt(window):
-        return question
-    note = QCoreApplication.translate(
-        "MainWindow",
-        "Saving also keeps the earlier analyses listed in this window, should the file no longer "
-        "hold them.",
-    )
-    return f"{question}\n\n{note}"
-
-
 def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool | None:
     """Ask what to do before a report export with what the file ``path`` does not, or may not, hold.
 
     That is the unsaved changes, earlier analyses that the file may lack, or both. Returns
-    ``True`` to save and export, ``False`` to export the saved version, ``None`` to cancel.
+    ``True`` to save and export, ``False`` to export the saved version, ``None`` to cancel. When
+    the file holds another casting model or cannot be read as a project, ``True`` means to save the
+    project to another file.
     """
-    if not only_analyses_in_doubt(window):
+    save_text = QCoreApplication.translate("MainWindow", "Save and export")
+    if save_is_refused(window):
+        text = save_as_question(window, path)
+        save_text = save_as_button_text()
+    elif not only_analyses_in_doubt(window):
         text = QCoreApplication.translate(
             "MainWindow",
             "The project {name} has unsaved changes that the report would not show. "
             "Save them before exporting?",
-        )
+        ).format(name=path.name)
+        text = with_earlier_analyses_note(window, text)
     else:
         text = QCoreApplication.translate(
             "MainWindow",
             "The project file {name} may no longer hold all earlier analyses listed in this "
             "window. The report would not show the missing ones. Save the project before "
             "exporting?",
-        )
+        ).format(name=path.name)
     box = QMessageBox(window)
     box.setIcon(QMessageBox.Icon.Question)
     # A file name may contain "<": never read it as rich text.
     box.setTextFormat(Qt.TextFormat.PlainText)
     box.setWindowTitle(QCoreApplication.translate("MainWindow", "Unsaved changes"))
-    box.setText(with_earlier_analyses_note(window, text.format(name=path.name)))
-    save_button = box.addButton(
-        QCoreApplication.translate("MainWindow", "Save and export"),
-        QMessageBox.ButtonRole.AcceptRole,
-    )
-    saved_button = box.addButton(
-        QCoreApplication.translate("MainWindow", "Export saved version"),
-        QMessageBox.ButtonRole.ActionRole,
-    )
+    box.setText(text)
+    save_button = box.addButton(save_text, QMessageBox.ButtonRole.AcceptRole)
+    saved_button = None
+    if not save_is_refused(window):  # that export would be refused
+        saved_button = box.addButton(
+            QCoreApplication.translate("MainWindow", "Export saved version"),
+            QMessageBox.ButtonRole.ActionRole,
+        )
     cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
     box.setEscapeButton(cancel_button)
     box.setDefaultButton(save_button)
@@ -248,7 +242,7 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
     clicked = box.clickedButton()
     if clicked is save_button:
         return True
-    if clicked is saved_button:
+    if saved_button is not None and clicked is saved_button:
         return False
     return None
 
@@ -302,6 +296,7 @@ def _write_report_pdf(window: "MainWindow", result: object) -> None:
     except Exception as error:
         # The thread's part succeeded, the job as a whole did not: job_finished says so.
         window._job_handler_failed = True
+        note_file_read(window, result.loaded)
         _show_export_error(window, result.output, error)
         return
     _on_report_written(window, result)
@@ -315,8 +310,12 @@ def _on_report_written(window: "MainWindow", report: object) -> None:
     ).format(file=report.output.name)
     settings = _settings_changed_in_file(window, report.loaded)
     lacks_analysis = _lacks_shown_analysis(window, report.loaded)
-    if settings or lacks_analysis:
-        _tell_report_differs(window, report.output, settings, lacks_analysis=lacks_analysis)
+    others = _other_missing_analyses(window, report.loaded, lacks_shown=lacks_analysis)
+    note_file_read(window, report.loaded)
+    if settings or lacks_analysis or others:
+        _tell_report_differs(
+            window, report.output, settings, lacks_analysis=lacks_analysis, others=others
+        )
 
 
 def _settings_changed_in_file(
@@ -340,17 +339,28 @@ def _lacks_shown_analysis(window: "MainWindow", loaded: LoadedProject) -> bool:
     """Whether the analysis shown is missing in ``loaded`` and the user was not asked about that.
 
     An analysis known to be overwritten was the subject of
-    :func:`_ask_export_without_shown_analysis`. The name of the results file does not count:
-    another program that merged the project may have stored the same analysis under another one.
+    :func:`_ask_export_without_shown_analysis`.
     """
     shown = window._shown
     if shown is None or shown.record is None or shown.overwritten:
         return False
-    record = shown.record
-    return not any(
-        stored.model_copy(update={"results_file": record.results_file}) == record
-        for stored in loaded.project.analyses
-    )
+    return not is_stored(shown.record, loaded)
+
+
+def _other_missing_analyses(
+    window: "MainWindow", loaded: LoadedProject, *, lacks_shown: bool
+) -> tuple[AnalysisRecord, ...]:
+    """Return the analyses listed but not shown that ``loaded`` lacks, if the user was not asked.
+
+    When the window already knew that the file may lack analyses, the question before the export
+    said that the report would not show them (:func:`_ask_export_with_unsaved_changes`). They are
+    still named when the message names the missing analysis shown (``lacks_shown``): it would
+    otherwise read as if only that one were missing.
+    """
+    if window._file_may_lack_analyses and not lacks_shown:
+        return ()
+    shown = window._shown.record if window._shown is not None else None
+    return tuple(record for record in missing_analyses(window, loaded) if record != shown)
 
 
 def _can_be_set_again(setting: SettingConflict) -> bool:
@@ -367,8 +377,11 @@ def _tell_report_differs(
     settings: tuple[SettingConflict, ...],
     *,
     lacks_analysis: bool,
+    others: tuple[AnalysisRecord, ...],
 ) -> None:
     """Say what the report ``output``, made from the project file, has otherwise than the window.
+
+    ``lacks_analysis`` tells that it lacks the analysis shown; ``others`` are listed, not shown.
 
     The window keeps what it shows: an export does not change the open project.
     """
@@ -379,7 +392,10 @@ def _tell_report_differs(
         path.name,
         output.name,
         ", ".join(
-            [*(item.setting.value for item in settings), *(["analysis"] if lacks_analysis else [])]
+            [
+                *(item.setting.value for item in settings),
+                *(["analysis"] if lacks_analysis or others else []),
+            ]
         ),
     )
     parts = [
@@ -420,6 +436,16 @@ def _tell_report_differs(
                 "longer in the file. To get it into the report, use File > Save, which stores it "
                 "again, and then export the report again.",
             )
+        )
+    if others:
+        parts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "The report does not contain these analyses, which are listed in the window but "
+                "not shown, because they are no longer in the file:\n{analyses}\nTo get them into "
+                "the report, use File > Save, which stores them again, and then export the report "
+                "again.",
+            ).format(analyses=named_analyses(window, others))
         )
     box = QMessageBox(
         QMessageBox.Icon.Warning,
@@ -472,6 +498,7 @@ def _show_export_error(
     ``project`` is the project file the job read. When ``error`` came from reading it
     (:func:`is_project_read_error`), the text names the project, not the report.
     """
+    note_file_error(window, error)
     if project is not None and is_project_read_error(project, error):
         log_error(_log, f"project {project.name}", error)
         text = QCoreApplication.translate(

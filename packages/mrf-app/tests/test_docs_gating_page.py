@@ -623,7 +623,10 @@ def test_the_question_before_a_save_loses_something(
     assert "load the file again and answer the question about unsaved changes with Discard" in guide
 
     assert f'"{exists}" (preselected answer: No).' in desktop
-    assert "gets no second question, except for the gating inputs in the cases below." in desktop
+    assert (
+        "gets no second question, except for the gating inputs and the inputs of a simulation in "
+        "the cases below." in desktop
+    )
     assert "If the app added the suffix, both questions are in this one dialog." in desktop
     assert (
         '"Replace" writes the file, "Choose another file..." opens the save dialog again, and '

@@ -436,24 +436,39 @@ def test_a_complex_mapping_origin_next_to_an_operator_is_accepted(tmp_path: Path
     _assert_bounds(path, (0.5, 0.0, 0.0, 0.5 + BOX_M[0], BOX_M[1], BOX_M[2]))
 
 
-def test_a_mapped_item_with_a_2d_operator_origin_is_rejected(tmp_path: Path) -> None:
-    path = _mapped_box(tmp_path, "origin.step", IDENTITY, "1.", origin="500.,0.")
+# An origin with none, one and two coordinates; OCCT counts 2 for each of them.
+_SHORT_ORIGINS = pytest.mark.parametrize(
+    "origin", ["", "500.", "500.,0."], ids=["none", "one", "two"]
+)
+
+
+@_SHORT_ORIGINS
+def test_a_mapped_item_with_a_short_operator_origin_is_rejected(
+    tmp_path: Path, origin: str
+) -> None:
+    path = _mapped_box(tmp_path, "origin.step", IDENTITY, "1.", origin=origin)
     _assert_rejected(
         path,
         r"StepRepr_MappedItem \(entity \d+ in the file\): the origin of the transformation is "
-        r"a point with 2 coordinates",
+        r"a point with fewer than 3 coordinates, not a 3D point",
     )
 
 
-def test_an_assembly_placement_with_a_2d_operator_origin_is_rejected(tmp_path: Path) -> None:
+@_SHORT_ORIGINS
+def test_an_assembly_placement_with_a_short_operator_origin_is_rejected(
+    tmp_path: Path, origin: str
+) -> None:
     path = _assembly(tmp_path, "assembly.step", _simple_operator("1."))
     _replace(
-        path, "#9014 = CARTESIAN_POINT('',(500.,0.,0.));", "#9014 = CARTESIAN_POINT('',(500.,0.));"
+        path,
+        "#9014 = CARTESIAN_POINT('',(500.,0.,0.));",
+        f"#9014 = CARTESIAN_POINT('',({origin}));",
     )
     _assert_rejected(
         path,
         r"StepRepr_ShapeRepresentationRelationshipWithTransformation \(entity \d+ in the file\): "
-        r"the origin of the transformation is a point with 2 coordinates",
+        r"the origin of the transformation is a point with fewer than 3 coordinates, "
+        r"not a 3D point",
     )
 
 

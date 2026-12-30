@@ -328,8 +328,9 @@ def _vertex_problems(model: StepData_StepModel) -> list[str]:
         elif isinstance(entity, StepShape_VertexPoint):
             point = entity.VertexGeometry()
             if not isinstance(point, StepGeom_CartesianPoint) or point.NbCoordinates() != 3:
+                # OCCT counts 2 coordinates for a point that has none, one or two in the file.
                 kind = (
-                    f"a CARTESIAN_POINT with {point.NbCoordinates()} coordinates"
+                    "a CARTESIAN_POINT with fewer than 3 coordinates"
                     if isinstance(point, StepGeom_CartesianPoint)
                     else f"a {type(point).__name__}"
                 )

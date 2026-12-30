@@ -218,6 +218,11 @@ def step_cell_by_cell(problem: dict[str, Any], old: Any, time_step_s: float) -> 
         for cells, axis, at, resistance in problem["outer_faces"]
     ]
     new = [np.zeros(ids.shape), np.zeros(ids.shape)]
+    own = {
+        (axis, cell): value
+        for axis, cells, values in problem.get("own_contacts", [])
+        for cell, value in zip(cells.tolist(), values.tolist(), strict=True)
+    }
 
     def half(cell: tuple[int, ...], axis: int) -> float:
         k = conductivity_at(materials[ids[cell]], float(temperature[cell]))
@@ -229,6 +234,7 @@ def step_cell_by_cell(problem: dict[str, Any], old: Any, time_step_s: float) -> 
         if lower[axis] < 0 or upper[axis] == ids.shape[axis] or not (ids[lower] and ids[upper]):
             return 0.0
         contact = contact_resistance[ids[lower], ids[upper]]
+        contact = own.get((axis, int(np.ravel_multi_index(lower, ids.shape))), contact)
         conductance = volume / spacing[axis] / (half(lower, axis) + contact + half(upper, axis))
         return float(conductance * (temperature[upper] - temperature[lower]))
 
@@ -260,6 +266,15 @@ def random_material(rng: np.random.Generator, number: int, segments: int) -> tup
     at = np.sort(rng.uniform(300.0, 1700.0, segments))
     conductivity = rng.uniform(0.5, 80.0, segments)
     return number, temperature, enthalpy, linear, quadratic, 10.0, at, conductivity
+
+
+def own_contacts(rng: np.random.Generator, ids: NDArray[np.uint8], axis: int) -> tuple[Any, ...]:
+    """A resistance of its own for a third of the faces along ``axis``."""
+    flat, count = np.arange(ids.size).reshape(ids.shape), ids.shape[axis] - 1
+    both = (np.take(ids, range(count), axis) != 0) & (np.take(ids, range(1, count + 1), axis) != 0)
+    cells = np.take(flat, range(count), axis)[both]
+    cells = np.sort(cells[rng.random(cells.size) < 0.3]).astype(np.int64)
+    return axis, cells, rng.choice([0.0, 2e-3, 0.1], cells.size)
 
 
 def random_grid(
@@ -302,6 +317,7 @@ def test_long_runs_of_cells_give_the_bits_of_a_step_cell_by_cell(
             (rng.permutation(inside)[: 1 + inside.size // 3], axis, 700.0 * (axis + 1), 1e-3 * axis)
             for axis in (2, 0, 1)
         ],
+        "own_contacts": [own_contacts(rng, ids, axis) for axis in (1, 2, 0)],
     }
     step = ConductionStep(**problem)
     share = np.linspace(0.1, 0.9, ids.size).reshape(shape)
@@ -324,6 +340,35 @@ def test_long_runs_of_cells_give_the_bits_of_a_step_cell_by_cell(
         step.advance(enthalpy, temperature, *new, time_step_s)
         np.testing.assert_array_equal(new[0], expected[0])
         np.testing.assert_array_equal(new[1], expected[1])
+
+
+@pytest.mark.parametrize(
+    ("contacts", "text"),
+    [
+        ([(0, [0, 0], [1.0, 1.0])], "ascending"),
+        ([(0, [2, 1], [1.0, 1.0])], "ascending"),
+        ([(0, [-1], [1.0])], "in the grid"),
+        ([(0, [8], [1.0])], "in the grid"),
+        ([(0, [4], [1.0])], "between two cells"),
+        ([(1, [2], [1.0])], "between two cells"),
+        ([(2, [1], [1.0])], "between two cells"),
+        ([(2, [6], [1.0])], "between two cells"),
+        ([(0, [0], [-1.0])], "finite and not negative"),
+        ([(0, [0], [math.nan])], "finite and not negative"),
+        ([(0, [0], [math.inf])], "finite and not negative"),
+        ([(0, [0], [1.0, 1.0])], "one cell and one resistance"),
+        ([(3, [0], [1.0])], "at most once"),
+        ([(0, [0], [1.0]), (0, [1], [1.0])], "at most once"),
+    ],
+)
+def test_wrong_contacts_of_single_faces_are_refused(
+    contacts: list[tuple[int, list[int], list[float]]], text: str
+) -> None:
+    ids = np.ones((2, 2, 2), dtype=np.uint8)
+    ids[1, 1, 1] = 0
+    arrays = [(axis, np.array(cells), np.array(values)) for axis, cells, values in contacts]
+    with pytest.raises(ValueError, match=text):
+        step_of(ids, own_contacts=arrays)
 
 
 @pytest.mark.parametrize("z", [0, 4, 40, 41, 57, 68, 69])
@@ -693,6 +738,57 @@ print("ok")
         [sys.executable, "-c", script], capture_output=True, text=True, timeout=120, check=False
     )
     assert (result.returncode, result.stdout) == (0, "ok\n"), result.stderr
+
+
+def test_a_tuple_counts_as_long_as_it_is_and_not_as_it_says() -> None:
+    # In a process of its own, because the fault this guards against is a crash.
+    script = """
+from mrfoundry.native import ConductionStep
+import numpy as np
+
+class Says(tuple):
+    length = 0
+    def __len__(self):
+        return self.length
+
+def says(length, entries):
+    result = Says(entries)
+    result.length = length
+    return result
+
+line = np.array([0.0, 2000.0])
+arguments = {
+    "material_ids": np.ones((2, 1, 1), np.uint8),
+    "spacing_m": (0.01, 0.01, 0.01),
+    "materials": [(1, line, line * 1e5, np.array([2e8]), np.array([0.0]), 1.0, line,
+                   np.array([10.0, 10.0]))],
+    "contact_resistance_m2_k_per_w": np.array([[np.inf, np.inf], [np.inf, 0.0]]),
+    "outer_faces": [(np.array([0]), 0, 300.0, 0.0)],
+}
+
+def build(name, entry):
+    given = arguments[name]
+    ConductionStep(**{**arguments, name: [entry] if isinstance(given, list) else entry})
+
+for name, given in arguments.items():
+    if isinstance(given, np.ndarray):
+        continue
+    entry = given[0] if isinstance(given, list) else given
+    for short in ((), entry[:-1]):
+        try:
+            build(name, says(len(entry), short))
+        except TypeError as error:
+            print(name, error)
+    build(name, says(0, entry))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=120, check=False
+    )
+    expected = "".join(
+        2 * f"{name} every entry of {name} must be a tuple of {size} values\n"
+        for name, size in (("spacing_m", 3), ("materials", 8), ("outer_faces", 4))
+    )
+    assert (result.returncode, result.stdout) == (0, expected), result.stderr
 
 
 def test_an_object_without_a_problem_is_an_error_and_not_a_crash() -> None:

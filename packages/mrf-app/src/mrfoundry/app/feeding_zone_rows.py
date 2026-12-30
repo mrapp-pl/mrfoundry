@@ -7,7 +7,7 @@ does the same for its necks (:class:`~mrfoundry.analysis.hot_spots.ZoneConnectio
 module has no Qt, no ``tr()`` and no state: the column headers and every sentence around
 the numbers are translated by the panel that shows the table. :func:`without_old_volume_check` and
 :func:`without_repeated_wall` pick the stored warnings that the panel and the ``mrf hot-spots``
-command list with a result.
+command list with a result, :func:`convergence_warnings` those of a convergence check.
 
 Units (rule 1): the result is in SI; the lengths (position, inscribed radius, prominence,
 modulus, neck radius) are shown in millimeters, the volume in cubic centimeters and the
@@ -50,6 +50,7 @@ from mrfoundry.analysis.hot_spots import (
     zone_list_text,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
     MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
@@ -70,13 +71,24 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
+from mrfoundry.mesh.narrow_places import (
+    NARROW_PLACE_QUANTITY,
+    PLACE_RESOLVED,
+    narrow_place_warning_on,
+)
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
+    VOXELS_ACROSS_WALL_QUANTITY,
+    hidden_section_warning_on,
+)
 from mrfoundry.project import AnalysisWarning, ModulusRecord
 from mrfoundry.workflow import FeedingZone
 
 if TYPE_CHECKING:
     from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
+    from mrfoundry.core.validity import RuleWarning
 
 __all__ = [
     "MISSING",
@@ -85,11 +97,13 @@ __all__ = [
     "NeckComparisonRow",
     "NeckRow",
     "ZoneRow",
+    "convergence_warnings",
     "grids_joining_bodies",
     "length_mm_text",
     "neck_comparison_rows",
     "neck_rows",
     "position_mm_texts",
+    "warning_count_at_h",
     "without_old_volume_check",
     "without_repeated_wall",
     "zone_row",
@@ -141,6 +155,8 @@ class ZoneRow:
             is as large or larger. Not a cell of the table.
         riser_modulus_unknown: The zone warns that this grid gives no modulus for its riser. Not a
             cell of the table.
+        modulus_with_gaps_mm: Modulus with the surface in gaps between bodies that counts as
+            contact, when the zone warns about it, else ``None``. Not a cell of the table.
         undecided_percent: Share of the volume that could as well belong to other zones when the
             zone warns about it, else ``None``. Not a cell of the table.
         undecided_with: Those other zones, else empty. Not a cell of the table.
@@ -159,6 +175,7 @@ class ZoneRow:
     thick_part_modulus_mm: str | None = None
     riser_modulus_mm: str | None = None
     riser_modulus_unknown: bool = False
+    modulus_with_gaps_mm: str | None = None
     undecided_percent: str | None = None
     undecided_with: str = ""
 
@@ -328,6 +345,7 @@ def zone_row(
             riser_m = None
         else:
             thick_part_m = None
+    with_gaps_m = warned.get(MODULUS_CONTACT_GAPS_QUANTITY)
     undecided = warned.get(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY)
     return ZoneRow(
         zone=str(zone.zone),
@@ -347,6 +365,9 @@ def zone_row(
         if riser_m is None
         else length_mm_text(riser_m, decimal_point, missing),
         riser_modulus_unknown=MODULUS_FOR_RISER_UNKNOWN_QUANTITY in warned,
+        modulus_with_gaps_mm=None
+        if with_gaps_m is None
+        else length_mm_text(with_gaps_m, decimal_point, missing),
         undecided_percent=None
         if undecided is None
         else undecided_percent_text(undecided, decimal_point),
@@ -474,3 +495,55 @@ def grids_joining_bodies(result: HotSpotConvergence) -> tuple[str, ...]:
             for warning in warnings
         )
     )
+
+
+_RESOLVED_ENDINGS: Final = {
+    HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED,
+    NARROW_PLACE_QUANTITY: PLACE_RESOLVED,
+}
+"""The warnings that the thinnest-wall estimate is too large, and how each ends when the grid has
+enough voxels there. Then only the estimate is concerned and nothing has to be done."""
+
+
+def _asks_for_nothing(warning: RuleWarning) -> bool:
+    ending = _RESOLVED_ENDINGS.get(warning.quantity)
+    return ending is not None and warning.message.endswith(ending)
+
+
+def _resolved_on(warning: RuleWarning, spacing_m: float) -> bool:
+    """Whether a grid with this voxel edge has enough voxels at the section or place too."""
+    on_grid = (
+        hidden_section_warning_on
+        if warning.quantity == HIDDEN_SECTION_QUANTITY
+        else narrow_place_warning_on
+    )
+    return _asks_for_nothing(on_grid(warning, spacing_m))
+
+
+def convergence_warnings(result: HotSpotConvergence) -> tuple[RuleWarning, ...]:
+    """The warnings of the check to list: ``result.warnings`` without the repeated ones at h/2.
+
+    A warning that only the thinnest-wall estimate is concerned is left out for h/2 when the grid
+    at h has one of the same quantity that says so too, and enough voxels at the place named for
+    h/2 (issue #3248). One grid can name two narrow places, and h can resolve only one of them.
+    """
+    coarse, fine = result.grid_warnings
+    named_at_h = {warning.quantity for warning in coarse if _asks_for_nothing(warning)}
+    spacing_m = result.study.coarse.field.grid.max_spacing_m
+    repeated = {
+        id(warning)
+        for warning in fine
+        if warning.quantity in named_at_h
+        and _asks_for_nothing(warning)
+        and _resolved_on(warning, spacing_m)
+    }
+    return tuple(warning for warning in result.warnings if id(warning) not in repeated)
+
+
+def warning_count_at_h(result: HotSpotConvergence) -> int:
+    """How many warnings of the grid at h to name next to an agreement of the two grids.
+
+    One that only the thinnest-wall estimate is concerned is no doubt about that grid, so it does
+    not count (issue #3248).
+    """
+    return sum(not _asks_for_nothing(warning) for warning in result.grid_warnings[0])

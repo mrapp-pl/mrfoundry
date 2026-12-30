@@ -229,7 +229,10 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
     from mrfoundry.analysis.modulus import is_volume_sampled
-    from mrfoundry.analysis.stored_analysis import with_casting_named
+    from mrfoundry.analysis.stored_analysis import (
+        with_casting_named,
+        with_closed_gaps_of_today,
+    )
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
         PADDING_NOTE,
@@ -343,6 +346,9 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     if other_size is not None:
         stored = without_past_import_warnings(stored, imported.warnings)
+    stored = with_closed_gaps_of_today(
+        stored, record, (w for zone in result.zones for w in zone.warnings)
+    )
     turned = surface_turned_since_stored(record, imported)
     old_analysis = old_distance_analysis_warnings(record)
     # The distances of such a field can be measured to another surface.
@@ -535,7 +541,7 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
 
 
 def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
-    from mrfoundry.app.feeding_zone_rows import grids_joining_bodies
+    from mrfoundry.app.feeding_zone_rows import grids_joining_bodies, warning_count_at_h
 
     comparison = result.comparison
     coarse_spacing = result.study.coarse.field.grid.spacing_m
@@ -583,7 +589,7 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
     )
     if comparison.agrees:
         verdict, coarse = "converged", ""
-        at_h, doubtful = len(result.grid_warnings[0]), len(result.doubtful_warnings)
+        at_h, doubtful = warning_count_at_h(result), len(result.doubtful_warnings)
         if not result.is_confirmed:
             reason = (
                 f"{_warning_count(doubtful)} about the grid at h/2"
@@ -627,12 +633,14 @@ def _warning_count(count: int) -> str:
 
 def _named_grid_warnings(result: HotSpotConvergence) -> tuple[RuleWarning, ...]:
     """The warnings of the check; those about the grid at h/2, with its own zone numbers, say so."""
+    from mrfoundry.app.feeding_zone_rows import convergence_warnings
+
     _, fine = result.grid_warnings
     return tuple(
         warning.model_copy(update={"message": f"at h/2: {warning.message}"})
         if any(warning is other for other in fine)
         else warning
-        for warning in result.warnings
+        for warning in convergence_warnings(result)
     )
 
 
@@ -905,6 +913,9 @@ def _zone_line(row: ZoneRow) -> str:
     thick_part = (
         f"M thick part = {row.thick_part_modulus_mm} mm, " if row.thick_part_modulus_mm else ""
     )
+    with_gaps = (
+        f"M with the gaps = {row.modulus_with_gaps_mm} mm, " if row.modulus_with_gaps_mm else ""
+    )
     riser = f"M for a riser >= {row.riser_modulus_mm} mm, " if row.riser_modulus_mm else ""
     if row.riser_modulus_unknown:
         riser = "M not for a riser (see the warning), "
@@ -916,7 +927,7 @@ def _zone_line(row: ZoneRow) -> str:
     return (
         f"zone {row.zone}: position ({position}) mm, r = {row.inscribed_radius_mm} mm, "
         f"prominence {_with_unit(row.prominence_mm, 'mm')}, V = {row.volume_cm3} cm3, "
-        f"M = {_with_unit(row.modulus_mm, 'mm')}, {thick_part}{riser}{undecided}"
+        f"M = {_with_unit(row.modulus_mm, 'mm')}, {with_gaps}{thick_part}{riser}{undecided}"
         f"A cooling = {row.cooling_area_cm2} cm2, "
         f"A contact = {row.contact_area_cm2} cm2, k = {row.shape_factor}, "
         f"warnings: {row.warning_count}"

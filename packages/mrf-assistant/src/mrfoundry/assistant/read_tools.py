@@ -22,6 +22,7 @@ from mrfoundry.analysis import gating_inputs as analysis_gating_inputs
 from mrfoundry.analysis import hot_spot_convergence as analysis_hot_spot_convergence
 from mrfoundry.analysis import hot_spots as analysis_hot_spots
 from mrfoundry.analysis import modulus as analysis_modulus
+from mrfoundry.analysis import stored_analysis as analysis_stored_analysis
 from mrfoundry.analysis import zone_block as analysis_zone_block
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ZERO_ERROR_RTOL
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
@@ -56,6 +57,7 @@ from mrfoundry.analysis.stored_analysis import (
     predates_triangle_repair,
     turned_since_stored,
     with_casting_named,
+    with_closed_gaps_of_today,
     without_unturned_triangles,
 )
 from mrfoundry.analysis.zone_block import (
@@ -220,6 +222,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         analysis_hot_spot_convergence,
         analysis_hot_spots,
         analysis_modulus,
+        analysis_stored_analysis,
         analysis_zone_block,
         mesh_fill_check,
         mesh_generate,
@@ -613,6 +616,9 @@ def _hot_spots(
     context.raise_if_cancelled()
     stored = with_casting_named(
         without_unturned_triangles(record.warnings, record, imported.warnings)
+    )
+    stored = with_closed_gaps_of_today(
+        stored, record, (w for zone in result.zones for w in zone.warnings)
     )
     about_version = _analysis_version_warnings(
         record, _stored_values_advice(number, record, context)
