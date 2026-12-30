@@ -33,7 +33,8 @@ grid does not resolve (#2528) each add a quantity, a field of `ZoneRow` and a ca
 plain union:
 
 - `workflow/hot_spots.py`: the two `with_one_for_all(...)` calls are nested, not listed one after the other.
-  Listed one after the other, every warning of a zone would come twice.
+  Listed one after the other, each call lets the warnings of the other kind through, so the single warnings
+  would stay beside the one that stands for all of them.
 - `cli_hot_spots.py`: the order in a `zone` line is `M`, `M with the gaps`, `M thick part`, `M for a riser`.
 - `docs/cli.md` and `docs/user/hot-spots-and-feeding-zones.md`: one sentence that names both warnings.
 
@@ -57,3 +58,37 @@ error that only mypy found (`narrow_place`, renamed in `main` by #3187).
   tests of `test_docs_solidification_example_page.py` fail without it. Only last digits change: 169.5 s to
   169.4 s, 2.512 to 2.511 min, 2.754 to 2.753 min, 2.464 to 2.463 min, and 4.3 s to 4.2 s in the sentence about
   the two runs. #2408 alone (7084c4b5) passes.
+
+## Smoke run: three invented castings, `main` against the end state
+
+`import`, `analyze`, `hot-spots --riser-zone 1` and `solidify` (3 mm voxels, the invented materials of
+`docs/user/solidification-example.md`). There is no command `mrf risers` in `main` yet.
+
+| Casting | Result | `main` | end | Brought by |
+|---|---|---|---|---|
+| neck of 35 mm radius in its hole, STEP, two bodies | modulus | 11.41 mm | 13.75 mm | #2673 |
+| | volume | counted | exact | #1070 |
+| | warnings of `hot-spots` | 14 | 10 | #2673, #1070, #3204, variant C |
+| | solid after | 388.4 s | 390.8 s | step 8 |
+| chain of blocks, thin fin, block 0.2 mm above, STEP | modulus | 5.659 mm | 5.893 mm | #2673 |
+| | warnings of `hot-spots` | 11 | 10 | #3204, #2673, variant C |
+| | solid after | 113.0 s | 113.1 s | step 8 |
+| two crossing bodies turned out of the grid, STL | voxel spacing | 6.2 to 6.9 mm | 0.92 mm | variant C |
+| | volume | 288.7 cm3, counted | 284.4 cm3, exact | #1070, variant C |
+| | modulus | 9.366 mm | 9.229 mm | #1070, variant C |
+| | maximum distance | 20.16 mm | 21.95 mm | variant C |
+| | solid after | 185.0 s | 192.4 s | step 8 (voxel faces had 1.24 times the surface) |
+
+"Brought by" follows from what the steps change. Only the wall estimate below was traced by running a single
+branch.
+
+Two results to look at:
+
+1. **A real gap can count as contact (#2673).** The recorded error of the facets of the chain is 0.26 mm, so
+   the real gap of 0.2 mm below the loose block counts as contact. The modulus of that block rises from 5.25 to
+   6.18 mm. A warning gives both values. But the same output says that the grid keeps the two bodies apart and
+   that they do not feed each other, and the line `separate bodies: 2` and the warning of `solidify` about two
+   separate bodies are gone.
+2. **Wall estimate of the neck (step 6).** The warning about the unreliable estimate says 3.62 mm instead of
+   32.7 mm. The casting has no wall of 3.6 mm. `fix/wall-at-the-end-of-a-taper` alone (25f2f7c6) gives the same.
+   The result line says "not determined" in both cases.
