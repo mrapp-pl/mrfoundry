@@ -619,7 +619,7 @@ def test_the_finer_spacing_is_not_advised_when_it_joins_two_bodies(window: MainW
     assert "finer voxel spacing" not in text
     window.set_language("pl")
     text = panel.convergence_text()
-    assert "\nSiatka przy h/2 łączy osobne bryły, między którymi w modelu jest szczelina" in text
+    assert "\nSiatka przy h/2 łączy oddzielne bryły, między którymi w modelu jest szczelina" in text
     assert "Liczba gorących węzłów zmienia się" in text
     assert "Użyj mniejszego rozmiaru woksela" not in text
 
@@ -638,7 +638,7 @@ def test_an_agreement_on_joined_bodies_says_so_next_to_the_result(window: MainWi
     window.set_language("pl")
     text = panel.convergence_text()
     assert "\nWynik: nie znaleziono różnicy, ale nie jest to potwierdzone" in text
-    assert "\nObie siatki łączą osobne bryły, między którymi w modelu jest szczelina" in text
+    assert "\nObie siatki łączą oddzielne bryły, między którymi w modelu jest szczelina" in text
     window.set_language("en")
     # Joined at h only: the result is confirmed, and the note stands next to it all the same.
     fine = replace(
@@ -1367,7 +1367,7 @@ def test_the_panel_says_the_same_about_an_inversion_as_the_command(
         "voxel grid to tell which is thicker (limit 3.36 mm). If it is thicker, padding the necks "
         "alone is not enough.",
         "Strefa 1, dalsza od nadlewu, jest w pomiarze grubsza o 2,00 mm niż strefa 2, a to za "
-        "mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica 3,36 mm). Jeśli "
+        "mało, żeby ta siatka wokselowa rozstrzygnęła, która jest grubsza (granica 3,36 mm). Jeśli "
         "jest grubsza, samo pogrubienie przewężeń nie wystarczy.",
     )
     # Zone 3 of the chain is fed through zone 1; the route of zone 4 has no inversion.
@@ -1398,10 +1398,10 @@ def test_the_panel_says_the_same_about_an_inversion_as_the_command(
                 assert "farther" not in en
                 assert "or put a chill on it. Because of the voxel grid" in en
                 assert "dalsza" not in pl
-                assert "albo zastosuj ochładzalnik. Z powodu siatki wokseli" in pl
+                assert "albo zastosuj ochładzalnik. Z powodu siatki wokselowej" in pl
             else:
                 assert f"or put a chill on it. {texts[0]} Because of the voxel grid" in en
-                assert f"albo zastosuj ochładzalnik. {texts[1]} Z powodu siatki wokseli" in pl
+                assert f"albo zastosuj ochładzalnik. {texts[1]} Z powodu siatki wokselowej" in pl
 
 
 def test_an_undecided_inversion_that_reads_zero_is_not_named(window: MainWindow) -> None:
@@ -1668,7 +1668,7 @@ def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWind
         ),
         (
             "pl",
-            "Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
+            "Oddzielne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
             "(par brył: 1)",
             "1 mm",
         ),
