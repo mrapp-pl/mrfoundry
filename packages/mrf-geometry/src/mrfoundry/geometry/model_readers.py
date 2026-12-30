@@ -17,19 +17,20 @@ from __future__ import annotations
 
 import codecs
 import io
+import itertools
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Protocol, runtime_checkable
 
 import numpy as np
-import trimesh
 
 from mrfoundry.core.units import LENGTH_UNITS, length_unit_scale_to_m
 from mrfoundry.geometry.mesh_cleanup import drop_collapsed_triangles, separate_touching_bodies
 from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh, check_surface_mesh
+from mrfoundry.geometry.triangle_orientation import orient_triangles
 
 __all__ = [
     "ModelImportError",
@@ -38,6 +39,7 @@ __all__ = [
     "SurfaceMeshReadResult",
     "SurfaceMeshReader",
     "UnsupportedFormatError",
+    "split_model_file_name",
 ]
 
 ParameterValue = str | int | float | bool | None
@@ -50,6 +52,20 @@ class ModelImportError(ValueError):
 
 class UnsupportedFormatError(ModelImportError):
     """No registered reader handles the file's suffix."""
+
+
+def split_model_file_name(path: str | PurePath) -> tuple[str, str]:
+    """Return the stem and the last suffix of the name of ``path``, e.g. ``("part", ".stl")``.
+
+    The two parts joined are the file name. The suffix keeps its dot and its case. It is
+    empty for a name whose only dot is its first character (``.stl``) and for a name that ends
+    in a dot. These are the rules of ``pathlib`` in Python 3.13, applied on every version: from
+    Python 3.14 on, ``PurePath.suffix`` ignores all leading dots, so ``..stl`` has no suffix
+    there.
+    """
+    name = PurePath(path).name
+    dot = name.rfind(".")
+    return (name[:dot], name[dot:]) if 0 < dot < len(name) - 1 else (name, "")
 
 
 @dataclass(frozen=True)
@@ -137,16 +153,17 @@ class ReaderRegistry:
     def reader_for(self, path: str | Path) -> SurfaceMeshReader:
         """Return the reader for ``path``, chosen by its suffix (case-insensitive).
 
+        The suffix is that of :func:`split_model_file_name`, the same on every Python version.
+
         Raises:
             UnsupportedFormatError: No reader handles the suffix.
         """
-        suffix = Path(path).suffix.lower()
+        suffix = split_model_file_name(path)[1].lower()
         reader = self._by_suffix.get(suffix)
         if reader is None:
             known = ", ".join(sorted(self._by_suffix)) or "none"
-            raise UnsupportedFormatError(
-                f"no reader for {suffix or 'files without a suffix'!r} files; supported: {known}"
-            )
+            wanted = f"{suffix!r} files" if suffix else "files without a suffix"
+            raise UnsupportedFormatError(f"no reader for {wanted}; supported: {known}")
         return reader
 
     def read(self, path: str | Path, source_unit: str | None = None) -> SurfaceMeshReadResult:
@@ -174,7 +191,9 @@ class StlReader:
     Equal vertices are merged across the whole file. Facets that collapse to a line or a
     point are then removed, and bodies that touch along shared edges get their own
     vertices again, so that each body is checked for watertightness on its own (see
-    :mod:`mrfoundry.geometry.mesh_cleanup`).
+    :mod:`mrfoundry.geometry.mesh_cleanup`). Before that, triangles of a closed surface that
+    face the other way than their neighbors are turned, with a warning (see
+    :mod:`mrfoundry.geometry.triangle_orientation`).
 
     The file's structure is checked, so that a cut-off file is refused instead of imported
     in part: a binary file must hold as many triangle records as its header declares, and
@@ -193,9 +212,10 @@ class StlReader:
 
         Raises:
             ModelImportError: ``source_unit`` is missing or unknown, or the file holds no
-                triangles, cannot be parsed, or is truncated (a binary file shorter than
-                its triangle count needs, an ASCII file whose ``solid`` and ``endsolid``
-                lines do not pair up or whose facets were not all read).
+                triangles (or only facets that collapse to a line or a point, such as
+                all-zero binary records), cannot be parsed, or is truncated (a binary file
+                shorter than its triangle count needs, an ASCII file whose ``solid`` and
+                ``endsolid`` lines do not pair up or whose facets were not all read).
         """
         if source_unit is None:
             raise ModelImportError(
@@ -215,9 +235,11 @@ class StlReader:
             # Zero padding and a byte order mark are not part of the text.
             text = data.rstrip(b"\x00")
             trailing_bytes = len(data) - len(text)
-            data = text.removeprefix(codecs.BOM_UTF8)
+            data = _with_numbered_solids(text.removeprefix(codecs.BOM_UTF8))
         else:
             data, trailing_bytes = _binary_stl_records(path, data)
+        import trimesh  # heavy: keep it off the import path of the CLI
+
         try:
             loaded = trimesh.load(
                 file_obj=io.BytesIO(data), file_type="stl", force="mesh", process=False
@@ -243,16 +265,31 @@ class StlReader:
             )
         except ValueError as exc:
             raise ModelImportError(f"{path}: {exc}") from exc
+        facets = len(mesh.faces)
         mesh, collapsed = drop_collapsed_triangles(mesh)
-        mesh, separated = separate_touching_bodies(mesh)
+        # Compared with the count before the cleanup: the cleaned mesh holds only the
+        # facets that were kept.
+        if collapsed == facets:
+            # Nothing is left to check (issue #1651): say so instead of reporting the size
+            # and the holes of a surface without area.
+            raise ModelImportError(
+                f"{path} contains no triangles with an area: all {collapsed} facets collapse "
+                "to a line or a point (two or three equal corners); export the model again"
+            )
+        oriented = orient_triangles(mesh)
+        mesh, separated = separate_touching_bodies(oriented.mesh)
         return SurfaceMeshReadResult(
             mesh=mesh,
             source_unit=source_unit,
             scale_to_m=scale_to_m,
             reader=self.name,
-            warnings=tuple(check_surface_mesh(mesh, source_unit=source_unit)),
+            warnings=(
+                *oriented.warnings(),
+                *check_surface_mesh(mesh, source_unit=source_unit),
+            ),
             parameters={
                 "collapsed_triangles_removed": collapsed,
+                "triangles_turned": oriented.triangles_turned,
                 "touching_body_edges_separated": separated,
                 "trailing_bytes_ignored": trailing_bytes,
             },
@@ -268,6 +305,15 @@ _BINARY_TRIANGLE_BYTES = 50
 
 # Lines of an ASCII STL that open or close a solid, or open a facet.
 _ASCII_KEYWORD_LINE = re.compile(rb"^[ \t]*(solid|endsolid|facet)\b", re.MULTILINE | re.IGNORECASE)
+
+# A line that opens or closes a solid: the keyword, then free text. A line that also holds
+# the end of a facet or a vertex with its three coordinates does not match: it lost its line
+# ends, and the text after the keyword is geometry.
+_ASCII_SOLID_LINE = re.compile(
+    rb"^([ \t]*(?:solid|endsolid)\b)"
+    rb"(?![^\r\n]*(?:endfacet|vertex[ \t]+[-+.\d]\S*[ \t]+[-+.\d]\S*[ \t]+[-+.\d]))[^\r\n]*",
+    re.MULTILINE | re.IGNORECASE,
+)
 
 
 def _is_binary_stl_of_exact_size(data: bytes) -> bool:
@@ -341,6 +387,17 @@ def _binary_stl_records(path: Path, data: bytes) -> tuple[bytes, int]:
             f"{path} has a wrong triangle count or extra data: {declared}; export the model again"
         )
     return data[:end], len(padding)
+
+
+def _with_numbered_solids(text: bytes) -> bytes:
+    """Return the text of an ASCII STL with numbers in place of the names of its solids.
+
+    A name is free text and nothing uses it. trimesh looks for its keywords in the whole
+    text, so a name that contains ``vertex`` or ``endsolid`` would make it refuse a sound
+    file (issue #2251). Numbers, because trimesh is slow with thousands of equal names.
+    """
+    numbers = itertools.count(1)
+    return _ASCII_SOLID_LINE.sub(lambda line: b"%s %d" % (line[1], next(numbers)), text)
 
 
 def _count_ascii_stl_facets(path: Path, data: bytes) -> int:

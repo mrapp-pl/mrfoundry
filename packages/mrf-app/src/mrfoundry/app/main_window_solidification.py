@@ -1,0 +1,330 @@
+"""Solidification simulation and Open solidification results of the Analysis menu.
+
+A block of :mod:`mrfoundry.app.main_window` in its own module, following the pattern set by
+:mod:`mrfoundry.app.main_window_save_as`: module-level functions that take the window as their
+first argument, ``MainWindow`` imported only for type checking, and translated texts in the
+``MainWindow`` context as literal ``QCoreApplication.translate("MainWindow", "...")`` calls.
+
+The estimate and the run happen in the window of :mod:`mrfoundry.app.solidification_dialog`, with a
+worker of its own, and a results file is played in that of
+:mod:`mrfoundry.app.solidification_results_window`. This module makes them and keeps the rules that
+need both sides:
+
+- **One heavy job at a time.** ``MainWindow.is_busy`` is true while the dialog calculates and while
+  a results file is read, which takes memory for all its fields. The dialog starts nothing while
+  another job runs (:func:`update_state`), and no results file is opened then
+  (:func:`open_results`).
+- **No window is deleted under a job.** They are children of the main window, which refuses to close
+  while the dialog calculates or a results file is read (:func:`close_refused_text`).
+- **No unsaved input is lost.** The form of the input file is a child of the dialog, which Qt does
+  not ask either, so the main window closes it first (:func:`close_input_form`).
+- **The user is asked about a sheet** that is all that is left of a run, because the results file
+  was not written. The main window asks before it closes (:func:`close_input_form`), before it
+  takes another project (:func:`may_drop_result`) or foundry profile (:func:`may_take_profile`).
+  File > Save as keeps the result (:func:`project_saved_as`).
+- **No analysis is lost** when the dialog finds that the project file is gone or holds another
+  casting model: the main window notes it as after its own jobs
+  (:mod:`mrfoundry.app.main_window_unsaved`), and asks before it drops analyses that only it holds.
+- **The status bar shows the profile that the dialog used**, when both have the same folder: the
+  main window reads it again after a job that found another content or failed
+  (:func:`~mrfoundry.app.main_window_profile.check_profile_used`).
+
+The dialog calculates with the number of threads of Analysis > Computation settings
+(:func:`threads_of_run`), which it asks for when a job starts.
+
+Both classes are imported when they are first needed: they load the solver, and the program should
+not start later for it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QFileDialog
+
+from mrfoundry.app.cli_analysis import analysis_threads
+from mrfoundry.app.cli_profile import public_layer
+from mrfoundry.app.compute_settings import ThreadChoice, load_compute_settings, threads_to_use
+from mrfoundry.app.main_window_unsaved import note_file_error, note_file_read
+from mrfoundry.app.profile_setting import load_profile_dir
+
+if TYPE_CHECKING:
+    from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.solidification_dialog import SolidificationDialog
+    from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
+    from mrfoundry.project import LoadedProject
+
+__all__ = [
+    "SolidificationWindows",
+    "add_actions",
+    "busy_text",
+    "close_input_form",
+    "close_refused_text",
+    "close_windows",
+    "is_busy",
+    "is_calculating",
+    "is_reading",
+    "may_drop_result",
+    "may_take_profile",
+    "open_results",
+    "open_results_dialog",
+    "project_saved_as",
+    "retranslate_actions",
+    "show_dialog",
+    "threads_of_run",
+    "update_state",
+]
+
+
+@dataclass
+class SolidificationWindows:
+    """The windows of the simulation that the main window has made."""
+
+    dialog: SolidificationDialog | None = None
+    results: list[SolidificationResultsWindow] = field(default_factory=list)
+
+
+def add_actions(window: MainWindow) -> None:
+    """Create the menu entries; :mod:`mrfoundry.app.main_window_menus` puts them into its menu."""
+    window.solidification_action = QAction(window)
+    window.open_solidification_results_action = QAction(window)
+
+
+def retranslate_actions(window: MainWindow) -> None:
+    """Set the texts of the menu entries in the current language."""
+    window.solidification_action.setText(
+        QCoreApplication.translate("MainWindow", "Solidi&fication simulation...")
+    )
+    window.solidification_action.setStatusTip(
+        QCoreApplication.translate(
+            "MainWindow",
+            "Simulate how the casting of the open project freezes, with the inputs of a file; "
+            "nothing is stored in the project",
+        )
+    )
+    window.open_solidification_results_action.setText(
+        QCoreApplication.translate("MainWindow", "&Open solidification results...")
+    )
+    window.open_solidification_results_action.setStatusTip(
+        QCoreApplication.translate(
+            "MainWindow",
+            "Play the results file of a solidification simulation in a window of its own; "
+            "no project is needed",
+        )
+    )
+    _update_open_buttons(window)
+
+
+def is_calculating(window: MainWindow) -> bool:
+    """Whether a simulation is estimated or run."""
+    dialog = window._solidification.dialog
+    return dialog is not None and dialog.is_busy
+
+
+def is_reading(window: MainWindow) -> bool:
+    """Whether a results window reads a file."""
+    return any(player.is_busy for player in window._solidification.results)
+
+
+def is_busy(window: MainWindow) -> bool:
+    """Whether one of these windows has a job, which counts as one of the main window."""
+    return is_calculating(window) or is_reading(window)
+
+
+def busy_text(window: MainWindow) -> str:
+    """The status bar message while one of these windows has a job; empty if none has."""
+    if is_calculating(window):
+        return QCoreApplication.translate(
+            "MainWindow", "The solidification simulation is calculating in its own window."
+        )
+    if is_reading(window):
+        return QCoreApplication.translate(
+            "MainWindow", "Reading a results file of a solidification simulation..."
+        )
+    return ""
+
+
+def _wait_text() -> str:
+    return QCoreApplication.translate(
+        "MainWindow", "Please wait until the current operation has finished."
+    )
+
+
+def update_state(window: MainWindow) -> None:
+    """Enable what can be started, and tell the dialog which project is open and what else runs."""
+    dialog = window._solidification.dialog
+    # Not disabled while the dialog calculates: the entry brings it back to the front.
+    window.solidification_action.setEnabled(
+        window._project_path is not None or is_calculating(window)
+    )
+    window.open_solidification_results_action.setEnabled(not window.is_busy)
+    _update_open_buttons(window)
+    if dialog is not None:
+        dialog.set_state(
+            window._project_path,
+            saved=window._saved_project,
+            modified=window.is_modified,
+            blocked=window._worker is not None or is_reading(window),
+            profile=load_profile_dir(window._settings),
+        )
+        if window.is_busy:  # when that ends, set_state enables the button again
+            dialog.show_results_button.setEnabled(False)
+
+
+def _update_open_buttons(window: MainWindow) -> None:
+    """Let the results windows open another file only while no job runs."""
+    busy = window.is_busy
+    for player in window._solidification.results:
+        # A window that reads a file has disabled its button itself.
+        player.open_button.setEnabled(not busy)
+        player.open_button.setToolTip(_wait_text() if busy else "")
+
+
+def show_dialog(window: MainWindow) -> None:
+    """Show the dialog, with what was chosen and calculated in it before."""
+    from mrfoundry.app.main_window import bring_to_front  # it imports this module
+
+    windows = window._solidification
+    if windows.dialog is None:
+        from mrfoundry.app.main_window_profile import check_profile_used  # it imports this module
+        from mrfoundry.app.solidification_dialog import SolidificationDialog
+
+        dialog = SolidificationDialog(
+            window,
+            decimal_point=window.decimal_point,
+            has_public_materials=_has_public_materials(),
+            threads=lambda: threads_of_run(window),
+        )
+        dialog.busy_changed.connect(lambda: _on_busy_changed(window))
+        dialog.results_requested.connect(lambda path: open_results(window, path))
+        dialog.project_read.connect(lambda on_disk: note_file_read(window, on_disk))
+        dialog.project_refused.connect(lambda error: note_file_error(window, error))
+        dialog.profile_used.connect(
+            lambda folder, content: check_profile_used(window, folder, content)
+        )
+        windows.dialog = dialog
+    window.parting_plane_panel.commit_pending_input()  # it can change the project
+    update_state(window)
+    bring_to_front(windows.dialog)
+
+
+def threads_of_run(window: MainWindow) -> ThreadChoice:
+    """The threads of a simulation that starts now: the stored choice, at most those available."""
+    return threads_to_use(
+        load_compute_settings(window._settings), available_threads=analysis_threads()
+    )
+
+
+def _has_public_materials() -> bool:
+    try:
+        return public_layer() is not None
+    except OSError:  # cannot be read; MainWindow.check_profile has logged the reason
+        return False
+
+
+def _on_busy_changed(window: MainWindow) -> None:
+    window._update_actions()
+    window.statusBar().showMessage(window.status_text())
+
+
+def open_results_dialog(window: MainWindow) -> SolidificationResultsWindow | None:
+    """Ask for a results file and play it (:func:`open_results`); ``None`` when canceled."""
+    # The folder of the file in the newest window that shows one, else that of the project.
+    shown = [player.path for player in window._solidification.results if player.path is not None]
+    near = shown[-1] if shown else window._project_path
+    name, _filter = QFileDialog.getOpenFileName(
+        window,
+        QCoreApplication.translate("MainWindow", "Open solidification results"),
+        "" if near is None else str(near.parent),
+        QCoreApplication.translate("MainWindow", "Results files (*.h5);;All files (*)"),
+    )
+    return open_results(window, Path(name)) if name else None
+
+
+def open_results(window: MainWindow, path: Path) -> SolidificationResultsWindow | None:
+    """Play the results file ``path`` in a new window, so that two runs can be compared.
+
+    While any job runs, nothing is opened and the status bar says to wait; returns ``None`` then.
+    """
+    if window.is_busy:
+        window.statusBar().showMessage(_wait_text())
+        return None
+    window.parting_plane_panel.commit_pending_input()  # its fields are disabled during the job
+    from mrfoundry.app.main_window import bring_to_front  # it imports this module
+    from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
+
+    windows = window._solidification
+    for closed in [shown for shown in windows.results if shown.isHidden()]:
+        # A window that reads a file refuses to close, so no job runs in this one.
+        windows.results.remove(closed)
+        closed.deleteLater()
+    player = SolidificationResultsWindow(
+        window, view_3d=window.plotter is not None, decimal_point=window.decimal_point
+    )
+    windows.results.append(player)
+    player.reading_finished.connect(lambda _shown: _on_busy_changed(window))
+    # After the slot of the window itself, which has begun to read the chosen file by then.
+    player.open_button.clicked.connect(
+        lambda: _on_busy_changed(window) if player.is_busy else None  # not when canceled
+    )
+    player.open_file(path)
+    _on_busy_changed(window)
+    bring_to_front(player)
+    return player
+
+
+def close_refused_text(window: MainWindow) -> str:
+    """Why the main window cannot close because of these windows; empty if it can."""
+    if is_calculating(window):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "A solidification simulation is running. Stop or cancel it in its window, then close.",
+        )
+    if is_reading(window):
+        return window.close_refused_text()
+    return ""
+
+
+def close_input_form(window: MainWindow) -> bool:
+    """Close the form of the input file before the main window closes; whether that can go on.
+
+    The dialog asks about a sheet that is all that is left of a run, then about unsaved inputs of
+    the form.
+    """
+    dialog = window._solidification.dialog
+    return dialog is None or dialog.close_input_form()
+
+
+def may_drop_result(window: MainWindow) -> bool:
+    """Whether another project can open; asks when a sheet is all that is left of a run."""
+    dialog = window._solidification.dialog
+    return dialog is None or dialog.may_drop_result()
+
+
+def may_take_profile(window: MainWindow, profile: Path | None) -> bool:
+    """Whether ``profile`` can be stored; asks as :func:`may_drop_result` if that drops a result."""
+    dialog = window._solidification.dialog
+    return dialog is None or dialog.may_take_profile(profile)
+
+
+def project_saved_as(window: MainWindow, project: Path, saved: LoadedProject) -> None:
+    """Let the dialog keep its result: File > Save as has written the project to ``project``.
+
+    Call it before :func:`update_state` tells the dialog about the new file.
+    """
+    dialog = window._solidification.dialog
+    if dialog is not None:
+        dialog.project_saved_as(project, saved)
+
+
+def close_windows(window: MainWindow) -> None:
+    """Close the windows before the main window does; each results window frees its 3D view."""
+    windows = window._solidification
+    for player in windows.results:
+        player.close()
+    if windows.dialog is not None:
+        windows.dialog.close()

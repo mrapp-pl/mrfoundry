@@ -13,10 +13,14 @@ tool chain on the placeholder solids: generate STEP files, import them into `.mr
 projects, analyze, list the hot spots, write the HTML report and export the stored solid to
 STEP, all with the [`mrf` command-line tool](cli.md). It needs no CAD files and no display.
 
-The command blocks are run by `tools/tests/test_demo_placeholders.py`, so a command that
-stops working fails the test and the document cannot go stale. Every `$ ` line of a `console`
-block is one command. A `text` block right after a `console` block shows output from a real
-run: the test checks that each of its lines appears in the actual output of the commands
+The command blocks are run by `test_commands_of_the_placeholder_demo_run` in
+`tools/tests/test_demo_placeholders.py`, a slow test. The pull request CI skips slow tests
+(`pytest -m "not slow"`); the nightly test run (`.github/workflows/nightly.yml`) runs them, so
+a command that stops working is caught by the nightly run on `main`, usually after the change
+has been merged. To check the document before changing it, run
+`uv run pytest tools/tests/test_demo_placeholders.py`. Every `$ ` line of a `console` block is
+one command. A `text` block right after a `console` block shows output from a real run: the
+test checks that each of its lines appears in the actual output of the commands
 above it, except for the lines that change from run to run (dates, timings).
 
 ## What the numbers mean (read this before the demo)
@@ -25,8 +29,9 @@ above it, except for the lines that change from run to run (dates, timings).
   numbers shown (volume, modulus, hot spot) describe the placeholder solids only. They are not
   validation cases and not physical constants.
 - This document states **no expected modulus**. Every number shown comes from running the
-  code. The output samples were produced on `main` at commit `2511a7f` (analysis
-  `mrfoundry.analysis.distance_field v4`).
+  code. The output samples were produced on `main` at commit `2511a7f`, those of the analysis
+  and the hot spots with `mrfoundry.analysis.distance_field v6` (issue #1067). The warning of zone 1
+  of T1 came later, with #2572.
 - The voxel spacing is 5 mm, chosen so that the thinnest wall of the placeholder T4 (its 20 mm
   ribs) is resolved with 4 voxels across, which the analysis asks for; at 10 mm it warns.
   The spacing also keeps the run short (a few seconds per part).
@@ -62,10 +67,11 @@ created demo-placeholders/t1.mrcast
 project: t1_placeholder
 reader: step
 source unit: mm
-size: 0.299787 x 0.299894 x 0.1 m
+size: 299.8 x 299.9 x 100 mm
 triangles: 368
 watertight: yes
-volume: 0.00329065 m3
+surface area: 1976 cm2
+volume: 3291 cm3
 solid: cad/t1_placeholder.step
 ```
 
@@ -76,17 +82,17 @@ $ uv run mrf analyze demo-placeholders/t1.mrcast --spacing-mm 5
 ```
 
 ```text
-analysis: mrfoundry.analysis.distance_field v4
+analysis: mrfoundry.analysis.distance_field v6
 grid: 62 x 62 x 22 voxels
-spacing: 4.99646 x 4.99823 x 5 mm
-max distance: 47.14 mm
-modulus: 16.7 mm (V = 3300 cm3, A = 1976 cm2)
-modulus voxel volume deviation: +0.3 % from the model volume (the modulus carries this error; tolerance 8 %)
+spacing: 4.996 x 4.998 x 5 mm
+max distance: 46.33 mm
+modulus: 16.65 mm (V = 3291 cm3, A = 1976 cm2)
+modulus volume: exact, from the part of every voxel that is metal
 warnings: 0
 results file: results/distance_field_001.npz
 ```
 
-The modulus line is V/A computed from the voxel grid. The hot spots of the stored analysis
+The modulus line is V/A computed on the voxel grid. The hot spots of the stored analysis
 (geometric method; the numbers are for the placeholder solid):
 
 ```console
@@ -95,10 +101,16 @@ $ uv run mrf hot-spots demo-placeholders/t1.mrcast
 
 ```text
 zones: 1
-zone 1: position (-2.392, -2.499, 47.5) mm, r = 47.14 mm, prominence -, V = 3300 cm3, M = 16.7 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.822, warnings: 0
+zone 1: position (-2.392, -2.499, 47.5) mm, r = 46.33 mm, prominence -, V = 3291 cm3, M = 16.65 mm, M thick part = 22.34 mm, A cooling = 1976 cm2, A contact = 0 cm2, k = 2.782, warnings: 1
+radii: the largest sphere at a zone can have a radius up to 4.329 mm larger than r because of the voxel grid
 necks: 0
+volumes: exact, from the part of every voxel that is metal
 k = r / M is a number for comparison only, not a classification
+warnings: 1
 ```
+
+The warning is printed on stderr. It says that the modulus of the zone includes its thinner parts (walls,
+bars or a taper) and names the larger modulus of the thick part alone, which is the one to use for a riser.
 
 Write the HTML report (sections explained in [report.md](report.md)) and export the stored
 solid to STEP:
@@ -115,13 +127,13 @@ solid: cad/t1_placeholder.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.00329867 m3
+volume: 3299 cm3
 ```
 
 ## 2. T4 (PLACEHOLDER): the same chain
 
 The placeholder T4 is the 600 x 400 x 30 mm plate with ribs (2 along, 3 across), so its
-envelope is 0.6 x 0.4 x 0.07 m. A larger part, hence a larger grid: expect a second or two
+envelope is 600 x 400 x 70 mm. A larger part, hence a larger grid: expect a second or two
 more than for T1.
 
 ```console
@@ -131,13 +143,14 @@ $ uv run mrf analyze demo-placeholders/t4.mrcast --spacing-mm 5
 
 ```text
 project: t4_placeholder
-size: 0.6 x 0.4 x 0.07 m
+size: 600 x 400 x 70 mm
 triangles: 188
 watertight: yes
-volume: 0.009024 m3
+surface area: 7208 cm2
+volume: 9024 cm3
 grid: 122 x 82 x 16 voxels
-spacing: 5 x 5 x 5 mm
-max distance: 20 mm
+spacing: 5 mm
+max distance: 17.22 mm
 modulus: 12.52 mm (V = 9024 cm3, A = 7208 cm2)
 warnings: 0
 ```
@@ -150,14 +163,15 @@ $ uv run mrf export-step demo-placeholders/t4.mrcast -o demo-placeholders/t4-out
 
 ```text
 zones: 1
-zone 1: position (-2.5, -62.5, 17.5) mm, r = 20 mm, prominence -, V = 9024 cm3, M = 12.52 mm, A cooling = 7208 cm2, A contact = 0 cm2, k = 1.598, warnings: 0
+zone 1: position (-2.5, -67.5, 17.5) mm, r = 17.22 mm, prominence -, V = 9024 cm3, M = 12.52 mm, A cooling = 7208 cm2, A contact = 0 cm2, k = 1.375, warnings: 0
+radii: the largest sphere at a zone can have a radius up to 4.33 mm larger than r because of the voxel grid
 wrote demo-placeholders/t4.html
 wrote demo-placeholders/t4-out.step
 solid: cad/t4_placeholder.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.009024 m3
+volume: 9024 cm3
 ```
 
 Open `demo-placeholders/t1.html` and `t4.html` in a browser and the exported STEP files in a

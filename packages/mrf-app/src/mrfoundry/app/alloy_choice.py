@@ -7,8 +7,8 @@ given directly. This module only reads what the registry holds: it lists the mat
 ``alloy`` with their id, family, confidence and sources as the registry gives them, and checks
 that an id names one of them. It never adds, guesses or computes a material or a value.
 
-``mrf set-alloy`` (:mod:`mrfoundry.app.cli`) uses it to store the chosen id in the project's
-``alloy_id``. The module imports neither Qt nor VTK.
+``mrf set-alloy`` (:mod:`mrfoundry.app.cli_project_edit`) uses it to store the chosen id in
+the project's ``alloy_id``. The module imports neither Qt nor VTK.
 """
 
 from __future__ import annotations

@@ -19,15 +19,22 @@ evidence that decides it (the file it read and the number that counts):
    both programs are ``done``.
 2. **Every number in the HTML report has a source.** The report of a project (``--report``,
    a ``.mrcast`` project or an HTML report) is classified by the functions of
-   ``tools/report_number_audit.py``. ``done`` when no number has ``TODO(source)`` in its
-   detail. The count of unclassified numbers (class ``d``: neither a ``data-si`` value nor
-   a source row) is shown as information and does not decide the state. Without
-   ``--report`` the check is ``not done`` with the reason.
+   ``tools/report_number_audit.py``. ``done`` when it has at least one number and no number
+   has ``TODO(source)`` in its detail; a report with no numbers is ``not done`` with the
+   reason (it shows nothing to check, like an empty table in check 1). The count of
+   unclassified numbers (class ``d``: neither a ``data-si`` value nor a source row) is shown
+   as information and does not decide the state. Without ``--report`` the check is
+   ``not done`` with the reason.
 3. **Hot spot check.** Partner A's part: a fixed row ``pending (A)``, with no logic here.
 
 States: ``done``; ``not done``; ``pending (A)`` (partner A's part, not checked here). The
 exit status is 1 when any check is ``not done``, otherwise 0, as in
-``tools/m0_acceptance_report.py`` (a pending row does not fail).
+``tools/m0_acceptance_report.py`` (a pending row does not fail). An ``--out`` whose folder
+does not exist, that is a directory, or that the file system refuses to look up (for example
+a name that is too long), is a usage error with status 2 before any check runs. When writing
+``--out`` fails after the report is printed (for example a full disk or a read-only file),
+the tool prints one ``error:`` line that names the file and exits with status 2, so a caller
+can tell it apart from a check that is ``not done`` (status 1).
 
 Nothing here is a physical constant or a tolerance: the tool only counts rows and numbers.
 """
@@ -35,8 +42,10 @@ Nothing here is a physical constant or a tolerance: the tool only counts rows an
 from __future__ import annotations
 
 import argparse
+import errno
 import importlib.util
 import json
+import stat
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -226,7 +235,7 @@ def _audit_tool() -> ModuleType:
 
 
 def check_report_sources(report: Path | None) -> Check:
-    """Check 2: no number of the report has ``TODO(source)``."""
+    """Check 2: the report has numbers and none of them has ``TODO(source)``."""
     title = "every number in the HTML report has a source"
     if report is None:
         return Check("2", title, State.NOT_DONE, "no report given (--report)")
@@ -246,7 +255,9 @@ def check_report_sources(report: Path | None) -> Check:
         f"{unclassified} unclassified (class {UNCLASSIFIED}, for information) "
         "by tools/report_number_audit.py"
     )
-    done = todo == 0
+    if not numbers:
+        evidence += "; the report has no numbers, so there is nothing to check"
+    done = bool(numbers) and todo == 0
     return Check("2", title, State.DONE if done else State.NOT_DONE, evidence)
 
 
@@ -318,13 +329,78 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# What ``pathlib`` of Python 3.13 reads as "there is no such path"; any other error means the
+# path cannot be checked. The Windows codes are ERROR_NOT_READY, ERROR_INVALID_NAME and
+# ERROR_CANT_RESOLVE_FILENAME.
+_ABSENT_ERRNOS = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
+_ABSENT_WINERRORS = frozenset({21, 123, 1921})
+
+
+def _mode_or_none(path: Path) -> int | None:
+    """The ``st_mode`` of ``path``, or ``None`` when there is no such path.
+
+    Raises ``OSError`` when the path cannot be checked, for example a name longer than the
+    file system allows or a folder without access. ``Path.exists()`` and ``Path.is_dir()``
+    do that only up to Python 3.13; since 3.14 they return ``False`` (issue #1838).
+    """
+    try:
+        return path.stat().st_mode
+    except OSError as error:
+        if error.errno in _ABSENT_ERRNOS or getattr(error, "winerror", None) in _ABSENT_WINERRORS:
+            return None
+        raise
+    except ValueError:  # a path the system cannot encode
+        return None
+
+
+def _check_out(parser: argparse.ArgumentParser, out: Path | None) -> None:
+    """Refuse an ``--out`` that cannot be written, before any check runs (exit code 2)."""
+    if out is None:
+        return
+    folder = out.parent
+    try:
+        folder_mode = _mode_or_none(folder)
+        out_mode = _mode_or_none(out)
+    except OSError as error:
+        # For example a name longer than the file system allows.
+        parser.error(f"argument --out: {_os_error_message(out, error)}")
+    if folder_mode is None:
+        parser.error(f"argument --out: folder '{folder}' does not exist")
+    if not stat.S_ISDIR(folder_mode):
+        parser.error(f"argument --out: '{folder}' is not a directory")
+    if out_mode is not None and stat.S_ISDIR(out_mode):
+        parser.error(f"argument --out: '{out}' is a directory, not a file")
+
+
+def _os_error_message(path: Path, error: OSError) -> str:
+    """One line for ``error`` that names ``path`` once."""
+    message = " ".join(str(error).split())
+    # An error with a file name already names it (on Windows in repr form, with doubled
+    # backslashes, so a plain substring test would miss it).
+    if error.filename is None and str(path) not in message:
+        message = f"{path}: {message}"
+    return message
+
+
+def _write_out(path: Path, text: str) -> bool:
+    """Write ``text`` to ``path``; on failure print one ``error:`` line and return ``False``."""
+    try:
+        path.write_text(text, encoding="utf-8")
+    except OSError as error:
+        print(f"error: cannot write --out: {_os_error_message(path, error)}", file=sys.stderr)
+        return False
+    return True
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    _check_out(parser, args.out)
     checks = run_checks(args.step_interop_report, args.report, args.onshape_table)
     report = format_report(checks)
     print(report)
-    if args.out is not None:
-        args.out.write_text(report + "\n", encoding="utf-8")
+    if args.out is not None and not _write_out(args.out, report + "\n"):
+        return 2
     failed = [f"{c.number} {c.title}" for c in checks if c.is_failure]
     if failed:
         print(f"M1 acceptance not done: {', '.join(failed)}", file=sys.stderr)

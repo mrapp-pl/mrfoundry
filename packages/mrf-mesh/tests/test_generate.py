@@ -1,13 +1,18 @@
 """Tests of the voxel grid generator: automatic spacing, resolution checks and limits."""
 
+import itertools
 import math
+import re
 import warnings
+from decimal import Decimal
 
 import edt
 import numpy as np
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from numpy.typing import NDArray
+from scipy import ndimage
 from scipy.spatial import Delaunay
 
 from mrfoundry.core.validity import WarningCode
@@ -27,16 +32,24 @@ from mrfoundry.mesh.alignment import (
     COORDINATE_BAND_ULPS,
     FLOAT32_EPS,
     MAX_COORDINATE_BAND_VOXELS,
+    layout_voxel_grid,
 )
 from mrfoundry.mesh.generate import (
+    DEFAULT_ALIGNMENT,
     ESTIMATE_STABILITY_VOXELS,
+    MAX_CELLS,
     WALL_ESTIMATE_QUANTITY,
     GeneratedVoxelGrid,
 )
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
+    RIDGE_TOLERANCE_VOXELS,
+    RIDGE_WINDOW_MARGIN_VOXELS,
+    SECTION_RESOLVED,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
     WALL_ESTIMATE_BOUNDED_MIN_VOXELS,
@@ -93,11 +106,19 @@ def test_auto_spacing_gives_at_least_four_voxels_across_the_wall(solid: t0.T0Sol
     assert generated.thinnest_wall_source == "estimated"
 
 
-def _rotated(mesh: SurfaceMesh, angle_rad: float, axis: tuple[float, float, float]) -> SurfaceMesh:
-    """``mesh`` rotated by ``angle_rad`` about ``axis`` through the origin (Rodrigues)."""
+def _rotation_matrix(angle_rad: float, axis: tuple[float, float, float]) -> NDArray[np.float64]:
+    """Rotation by ``angle_rad`` about ``axis`` (Rodrigues)."""
     k = np.asarray(axis, dtype=np.float64) / np.linalg.norm(axis)
     cross = np.array([[0.0, -k[2], k[1]], [k[2], 0.0, -k[0]], [-k[1], k[0], 0.0]])
-    rotation = np.eye(3) + math.sin(angle_rad) * cross + (1.0 - math.cos(angle_rad)) * cross @ cross
+    rotation: NDArray[np.float64] = (
+        np.eye(3) + math.sin(angle_rad) * cross + (1.0 - math.cos(angle_rad)) * cross @ cross
+    )
+    return rotation
+
+
+def _rotated(mesh: SurfaceMesh, angle_rad: float, axis: tuple[float, float, float]) -> SurfaceMesh:
+    """``mesh`` rotated by ``angle_rad`` about ``axis`` through the origin (Rodrigues)."""
+    rotation = _rotation_matrix(angle_rad, axis)
     return SurfaceMesh.from_arrays(mesh.vertices_m @ rotation.T, mesh.faces, merge_vertices=False)
 
 
@@ -153,6 +174,56 @@ def test_auto_spacing_on_the_compact_t0_solids(solid: t0.T0Solid, voxels_across:
     else:
         # A curved ridge is missed by the voxel centers: the estimate is a bit too small.
         assert -AUTO_CURVED_ERROR_VOXELS <= error_voxels <= 0.0
+
+
+CUBE_EDGES_M = [
+    *(1e-3 * edge_mm for edge_mm in (1, 2, 5, 10, 20, 25, 33, 47, 50, 80, 100, 125, 200)),
+    1.0,
+    3.0,
+]
+"""Edges on both sides of the rounding of issue #2203: 5 voxels across some, 6 across others."""
+
+
+@pytest.mark.parametrize("edge_m", CUBE_EDGES_M)
+def test_auto_grid_of_a_cube_does_not_depend_on_its_size(edge_m: float) -> None:
+    generated = generate_voxel_grid(t0.cube(edge_m).mesh)
+    assert edge_m / generated.grid.max_spacing_m == pytest.approx(6.0, rel=1e-9)
+    assert not generated.warnings
+
+
+SCALES_M = (0.01, 0.013, 0.0037, 0.05, 0.002)
+"""Meters per unit of length of the solids below."""
+
+
+@pytest.mark.parametrize(
+    ("solid", "min_voxels"),
+    [
+        pytest.param(t0.plate(3.0, 6.0, 9.0), 4.0, id="spacing-meets-s"),
+        pytest.param(t0.x_junction(7.0, 21.0, 8.0), 5.0, id="change-of-one-voxel"),
+        pytest.param(t0.x_junction(8.0, 17.0, 24.0), 4.0, id="hidden-ridge-8-voxels-deep"),
+        pytest.param(t0.l_junction(7.0, 16.0, 16.0), 3.0, id="overresolution-limit"),
+        pytest.param(t0.l_junction(6.0, 13.0, 12.0), 4.0, id="coarser-try-one-voxel-off"),
+        pytest.param(t0.t_junction(4.0, 6.0, 16.0, 7.0), 3.0, id="next-spacing-limit"),
+        pytest.param(t0.l_junction(7.0, 12.0, 14.0), 4.0, id="ridge-test-7-12-14"),
+        pytest.param(t0.l_junction(5.0, 8.0, 24.0), 4.0, id="ridge-test-5-8-24"),
+    ],
+)
+def test_auto_grid_does_not_depend_on_the_size_of_the_model(
+    solid: t0.T0Solid, min_voxels: float
+) -> None:
+    # Each solid meets one limit of the automatic spacing (issue #2203) or of the ridge test
+    # (issue #2233) exactly (its id): rounding of the single-precision distance field must not
+    # decide there.
+    outcomes = set()
+    for scale_m in SCALES_M:
+        mesh = SurfaceMesh.from_arrays(
+            solid.mesh.vertices_m * scale_m, solid.mesh.faces, merge_vertices=False
+        )
+        generated = generate_voxel_grid(mesh, min_voxels_across_wall=min_voxels, max_cells=300_000)
+        shapes = tuple(p.shape for p in generated.estimate_passes)
+        quantities = tuple(w.quantity for w in generated.warnings)
+        outcomes.add((generated.grid.shape, shapes, quantities))
+    assert len(outcomes) == 1
 
 
 @pytest.mark.parametrize("min_voxels", [4.0, 6.0, 8.0])
@@ -290,6 +361,65 @@ def test_explicit_spacing_over_the_cell_limit_is_an_error() -> None:
     with pytest.raises(CellLimitError, match="max_cells"):
         generate_voxel_grid(t0.cube(0.1).mesh, 0.001, max_cells=10_000)
     assert issubclass(CellLimitError, ValueError)
+
+
+def _cell_limit_message(
+    spacing_m: float | tuple[float, float, float], max_cells: int = MAX_CELLS
+) -> str:
+    """The message of the cell-limit error for a 0.1 m cube at ``spacing_m``."""
+    with pytest.raises(CellLimitError) as excinfo:
+        generate_voxel_grid(t0.cube(0.1).mesh, spacing_m, max_cells=max_cells)
+    return str(excinfo.value)
+
+
+def _cube_cell_count(spacing_m: float) -> int:
+    """The exact number of cells of the grid of a 0.1 m cube at ``spacing_m``."""
+    corners = t0.cube(0.1).mesh.triangles_m.reshape(-1, 3)
+    bounds = np.stack([corners.min(axis=0), corners.max(axis=0)])
+    return layout_voxel_grid(bounds, (spacing_m,) * 3, DEFAULT_ALIGNMENT).cell_count
+
+
+@pytest.mark.parametrize(
+    ("spacing_m", "count_text"),
+    [
+        (1e-303, "1e+906"),  # --spacing-mm 1e-300 of the command line (issue #2204)
+        (1e-300, "1e+897"),
+        (1e-308, "1e+921"),
+        ((1e-308, 0.05, 0.05), "1.6e+308"),
+        ((0.05, 1e-308, 0.05), "1.6e+308"),
+        ((0.05, 0.05, 1e-308), "1.6e+308"),
+    ],
+)
+def test_huge_cell_count_is_written_in_short_form(
+    spacing_m: float | tuple[float, float, float], count_text: str
+) -> None:
+    assert _cell_limit_message(spacing_m) == (
+        f"the grid would have {count_text} cells, more than max_cells=100000000; "
+        "use a coarser spacing or raise max_cells"
+    )
+
+
+def test_ordinary_cell_count_is_written_in_full() -> None:
+    for spacing_m in (0.001, 1.1e-6):
+        count = _cube_cell_count(spacing_m)
+        assert count < 10**15
+        assert _cell_limit_message(spacing_m, max_cells=10_000) == (
+            f"the grid would have {count} cells, more than max_cells=10000; "
+            "use a coarser spacing or raise max_cells"
+        )
+
+
+@pytest.mark.parametrize("spacing_m", [1e-6, 3e-7, 1e-20, 1e-303])
+def test_shortened_cell_count_reads_above_a_limit_just_below_it(spacing_m: float) -> None:
+    # Six digits could round the count down to the limit or below it.
+    count = _cube_cell_count(spacing_m)
+    assert count >= 10**15
+    for max_cells in (count - 1, count - count // 10**9):
+        message = _cell_limit_message(spacing_m, max_cells=max_cells)
+        match = re.match(r"the grid would have (\S+) cells, more than max_cells=(\d+);", message)
+        assert match is not None, message
+        assert int(match[2]) == max_cells
+        assert Decimal(match[1]) > max_cells
 
 
 def test_absurdly_fine_spacing_is_a_cell_limit_error() -> None:
@@ -521,6 +651,106 @@ def test_thinnest_wall_estimate_reuses_a_precomputed_distance_field() -> None:
         estimate_thinnest_wall(grid, distance_m=field[:-1])
 
 
+def _rotated_plate_grid(
+    voxels_across: float, angle_rad: float, axis: tuple[float, float, float]
+) -> VoxelGrid:
+    """A 100 x 80 mm plate of the T0 wall, rotated, sampled at the voxel centers.
+
+    The mask is built from the rotated box itself (a voxel is inside when its center is),
+    so the grid does not depend on the voxelizer. Two empty voxel layers surround it.
+    """
+    h = PLATE_THICKNESS_M / voxels_across
+    rotation = _rotation_matrix(angle_rad, axis)
+    half_m = np.array([0.1, 0.08, PLATE_THICKNESS_M]) / 2.0
+    corners_m = np.array(list(itertools.product(*[(-v, v) for v in half_m]))) @ rotation.T
+    low_m = corners_m.min(axis=0) - 2.0 * h
+    shape = [math.ceil(e / h) + 4 for e in corners_m.max(axis=0) - corners_m.min(axis=0)]
+    centers_m = [low_m[a] + (np.arange(shape[a]) + 0.5) * h for a in range(3)]
+    points_m = np.stack(np.meshgrid(*centers_m, indexing="ij"), axis=-1)
+    mask = np.all(np.abs(points_m @ rotation) <= half_m, axis=-1)
+    return VoxelGrid(mask=mask, origin_m=tuple(low_m), spacing_m=(h, h, h))
+
+
+def _band_oracle(
+    field_m: NDArray[np.float64], mask: NDArray[np.bool_], h: float
+) -> tuple[float, float, float]:
+    """``D_max``, and the smallest ``D + D_1`` over the ridge points up to ``D_max + h / 2``
+    and over those at ``D_max`` alone, as the resolution module docstring defines them.
+
+    Written out point by point on a grid of cubic voxels, independently of the batched
+    implementation.
+    """
+    shape = field_m.shape
+    padded = np.pad(field_m, 1)
+    neighbors = [
+        padded[1 + i : 1 + i + shape[0], 1 + j : 1 + j + shape[1], 1 + k : 1 + k + shape[2]]
+        for i, j, k in itertools.product((-1, 0, 1), repeat=3)
+        if (i, j, k) != (0, 0, 0)
+    ]
+    local_maxima = mask & (field_m >= np.max(neighbors, axis=0))
+    ridge: list[tuple[float, tuple[int, ...]]] = []
+    for point in map(tuple, np.argwhere(local_maxima)):
+        d = float(field_m[point])
+        # A window reaching D + m h, in whole voxels (a whole number up to rounding).
+        reach = math.ceil(round((d + RIDGE_WINDOW_MARGIN_VOXELS * h) / h, 9))
+        window = tuple(slice(max(c - reach, 0), c + reach + 1) for c in point)
+        if field_m[window].max() <= d + RIDGE_TOLERANCE_VOXELS * h:
+            ridge.append((d, point))
+
+    def across(point: tuple[int, ...]) -> float:
+        # D_1: the higher face neighbor on the axis of the steepest drop (first on a tie).
+        steepest, d_1 = -math.inf, 0.0
+        for axis in range(3):
+            pair = []
+            for step in (-1, 1):
+                q = list(point)
+                q[axis] += step
+                pair.append(float(field_m[tuple(q)]) if 0 <= q[axis] < shape[axis] else 0.0)
+            drop = (field_m[point] - min(pair)) / h
+            if drop > steepest:
+                steepest, d_1 = drop, max(pair)
+        return d_1
+
+    d_max = min(d for d, _ in ridge)
+    in_band = min(d + across(p) for d, p in ridge if d <= d_max + h / 2.0)
+    shallowest = min(d + across(p) for d, p in ridge if d == d_max)
+    return d_max, in_band, shallowest
+
+
+@pytest.mark.parametrize(
+    ("voxels_across", "angle_rad", "axis"),
+    [
+        (6.0, 0.53, (-0.58, 0.78, -0.21)),
+        (6.0, math.radians(30.0), (0.0, 1.0, 0.0)),
+        (4.0, 0.5, (-0.6, 0.8, -0.2)),
+    ],
+    ids=["6_voxels_oblique", "6_voxels_y30", "4_voxels_oblique"],
+)
+def test_the_thinnest_wall_is_searched_up_to_half_a_voxel_above_the_ridge_value(
+    voxels_across: float, angle_rad: float, axis: tuple[float, float, float]
+) -> None:
+    # Issue #1669: on these rotated plates a ridge point deeper than D_max, but not by more
+    # than h / 2, gives a smaller D + D_1 than every point at D_max. The estimate must take
+    # it, as the resolution module docstring says. The test pins that documented algorithm,
+    # not the accuracy: on these plates the band lowers the estimate, here further below the
+    # true wall (still within the stated uncertainty). Changing the band is a decision about
+    # the algorithm and means updating this test.
+    grid = _rotated_plate_grid(voxels_across, angle_rad, axis)
+    h = grid.max_spacing_m
+    # Exact distances (whole squared voxel counts) so that equal values are equal.
+    field_m = ndimage.distance_transform_edt(np.pad(grid.mask, 1))[1:-1, 1:-1, 1:-1] * h
+    d_max, in_band, shallowest = _band_oracle(field_m, grid.mask, h)
+    assert in_band < shallowest - 0.25 * h
+    estimate = estimate_thinnest_wall(grid, distance_m=field_m)
+    assert estimate is not None
+    assert estimate.max_distance_m == d_max
+    assert estimate.thickness_m == pytest.approx(in_band, rel=1e-12)
+    # The single-precision field of the package gives the same estimate.
+    own = estimate_thinnest_wall(grid)
+    assert own is not None
+    assert own.thickness_m == pytest.approx(in_band, rel=EXACT_RTOL)
+
+
 def _block_with_square_boss(boss_height_m: float) -> SurfaceMesh:
     """A 100 x 80 x 50 mm block with a 40 x 40 mm square boss of the given height on top."""
     mesh = t0.boxes_union_mesh(
@@ -589,16 +819,27 @@ def test_a_boss_at_least_as_tall_as_wide_is_found_by_the_refinement(
 HIDDEN_BOSS_HEIGHT_M = 0.035
 
 
-def test_a_boss_that_stays_hidden_is_warned_about() -> None:
+def test_a_low_boss_is_named_with_its_width() -> None:
+    generated = generate_voxel_grid(_block_with_square_boss(HIDDEN_BOSS_HEIGHT_M))
+    (warning,) = generated.warnings
+    assert warning.quantity == NARROW_PLACE_QUANTITY
+    assert warning.value == pytest.approx(BOSS_THICKNESS_M, rel=1e-6)
+
+
+def test_a_boss_that_stays_hidden_is_warned_about(monkeypatch: pytest.MonkeyPatch) -> None:
     # A boss lower than its width: the refined grid resolves its ridge but the ridge
     # test still counts it as part of the block. The estimate is the block, with a warning
-    # that names the thinner section.
+    # that names the thinner section, unless the search on the surface names the boss itself.
+    monkeypatch.setattr("mrfoundry.mesh.generate.narrowest_low_place", lambda *_, **__: None)
     generated = generate_voxel_grid(_block_with_square_boss(HIDDEN_BOSS_HEIGHT_M))
     (warning,) = generated.warnings
     assert warning.quantity == HIDDEN_SECTION_QUANTITY
     assert warning.value is not None
     assert abs(warning.value - BOSS_THICKNESS_M) <= 2.0 * generated.grid.max_spacing_m
-    assert EXPLICIT_INPUT_ADVICE in warning.message
+    # The grid has enough voxels across the boss, so no other input is asked for (issue #3044).
+    assert warning.value >= MIN_VOXELS_ACROSS_WALL * generated.grid.max_spacing_m
+    assert warning.message.endswith(SECTION_RESOLVED)
+    assert EXPLICIT_INPUT_ADVICE not in warning.message
 
 
 def test_an_estimate_that_cannot_settle_under_a_tight_cell_limit_warns() -> None:
@@ -611,7 +852,7 @@ def test_an_estimate_that_cannot_settle_under_a_tight_cell_limit_warns() -> None
     assert unsettled.code is WarningCode.OUT_OF_RANGE
     assert "unreliable" in unsettled.message
     assert "cell limit" in unsettled.message
-    assert EXPLICIT_INPUT_ADVICE in unsettled.message
+    assert unsettled.message.endswith(EXPLICIT_WALL_ADVICE)
 
 
 def test_a_given_thickness_is_used_as_given() -> None:
@@ -820,13 +1061,20 @@ def test_the_estimate_is_within_its_stated_uncertainty_on_any_grid(
 def test_a_step_of_the_surface_taken_for_a_wall_has_no_stated_uncertainty() -> None:
     # Review on #55: on exactly 4 voxels across (5.0 / 4.899 / 4.899 mm) a one-voxel step of
     # the oblique end face passes the ridge test and gives 4.899 mm, 3.02 voxels too small.
+    # So it does on the bare grid; the generator has the surface mesh, leaves the step out
+    # and finds the wall, 0.65 voxels too small (issue #2034).
     generated = generate_voxel_grid(T_JUNCTION_X15, PLATE_THICKNESS_M / 4.0)
     h = generated.grid.max_spacing_m
     assert generated.grid.spacing_m == pytest.approx((0.005, 0.004899, 0.004899), abs=1e-6)
+    step = estimate_thinnest_wall(generated.grid)
+    assert step is not None
+    assert step.thickness_m == pytest.approx(0.004899, abs=1e-6)
+    assert (step.thickness_m - PLATE_THICKNESS_M) / h == pytest.approx(-3.02, abs=0.01)
+    assert step.uncertainty_m is None
     assert generated.thinnest_wall_m is not None
-    assert generated.thinnest_wall_m == pytest.approx(0.004899, abs=1e-6)
-    assert (generated.thinnest_wall_m - PLATE_THICKNESS_M) / h == pytest.approx(-3.02, abs=0.01)
-    # No bound is claimed for it, and the warning says that the estimate is unreliable.
+    assert generated.thinnest_wall_m == pytest.approx(0.016726, abs=1e-6)
+    # Both have fewer than 4 voxels: no bound is claimed, and the warning says that the
+    # estimate is unreliable.
     assert generated.wall_estimate is not None
     assert generated.wall_estimate.uncertainty_m is None
     assert generated.thinnest_wall_uncertainty_m is None

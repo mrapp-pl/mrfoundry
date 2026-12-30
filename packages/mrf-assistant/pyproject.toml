@@ -3,8 +3,18 @@ name = "mrf-assistant"
 version = "0.0.0"
 description = "AI assistant that guides the casting engineer through tool calls."
 requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = [
+    "pydantic>=2.10",
+    "pydantic-core>=2.27",
     "mrf-core",
+    "mrf-project",
+    "mrf-geometry",
+    "mrf-mesh",
+    "mrf-analysis",
+    "mrf-rules",
+    "mrf-workflow",
 ]
 
 [build-system]

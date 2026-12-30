@@ -75,6 +75,10 @@ def test_smoke_test_passes(tmp_path: Path) -> None:
     assert "Qt catalog for 'pl' loaded: 'Cancel' ->" in log
     assert "analysis: grid" in log
     assert "STEP round trip" in log
+    assert "native module: _native." in log
+    assert "solidification: " in log
+    assert "HDF5 load order: h5py before VTK and VTK before h5py both work" in log
+    assert "child process: analysis stored in" in log
 
 
 @pytest.mark.gui

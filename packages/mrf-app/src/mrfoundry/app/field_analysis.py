@@ -16,14 +16,18 @@ command, so both show the same numbers. This module only
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 import numpy as np
 import pyvista as pv
 from numpy.typing import NDArray
 
 from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.app.flat_walls_text import FlatWallsText
+from mrfoundry.app.time_text import total_time_s
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import AnalysisRecord, AnalysisWarning, ModulusRecord
@@ -46,6 +50,27 @@ DISTANCE_MM_ARRAY = "distance_mm"
 """Name of the cell array of a slice, distance to the surface in millimeters."""
 
 _MM_PER_M = m_to_mm(1.0)
+
+
+def _stored_denser_spacing(grid: Mapping[str, Any]) -> tuple[float | None, bool]:
+    """The proposed denser voxel spacing of a stored grid record, and whether it is confirmed.
+
+    ``(None, False)`` for a grid without a proposal, an analysis stored before the proposal
+    was recorded, or anything but a positive, finite length (the record is plain JSON).
+    """
+    generation = grid.get("generation")
+    if not isinstance(generation, Mapping):
+        return None, False
+    spacing = generation.get("denser_spacing_m")
+    if isinstance(spacing, bool) or not isinstance(spacing, int | float):
+        return None, False
+    try:
+        usable = spacing > 0 and math.isfinite(m_to_mm(float(spacing)))
+    except OverflowError:  # an integer too large for a float
+        usable = False
+    if not usable:
+        return None, False
+    return float(spacing), generation.get("denser_spacing_confirmed") is True
 
 
 @dataclass(frozen=True, eq=False)
@@ -73,6 +98,15 @@ class ShownAnalysis:
         record: The stored entry, or ``None`` for an analysis without a project.
         modulus: The solidification modulus of the whole casting, or ``None`` for an
             analysis stored before it was computed.
+        denser_spacing_m: Largest voxel edge of the denser grid that the thin-section
+            warning proposes, or ``None`` when none is proposed or it was not recorded.
+        denser_spacing_confirmed: Whether that grid is known to be within the tolerance of
+            the check; otherwise it may need a further refinement.
+        overwritten: Whether another program replaced the project file right after this analysis
+            was stored in it, so that ``record`` is not in the file.
+        flat_walls: The figures about the flat walls on the grid. They are known only for an
+            analysis that just ran: a stored one does not hold them, and then this is ``None``.
+        flat_walls_failed: Whether the analysis just ran, but these figures could not be calculated.
     """
 
     field: DistanceField
@@ -87,10 +121,16 @@ class ShownAnalysis:
     record: AnalysisRecord | None = None
     thinnest_wall_uncertainty_m: float | None = None
     modulus: ModulusRecord | None = None
+    denser_spacing_m: float | None = None
+    denser_spacing_confirmed: bool = False
+    overwritten: bool = False
+    flat_walls: FlatWallsText | None = None
+    flat_walls_failed: bool = False
 
     @classmethod
     def from_record(cls, record: AnalysisRecord, field: DistanceField) -> ShownAnalysis:
         """Show a stored analysis with its distance field (computed now or read back)."""
+        denser_spacing_m, denser_spacing_confirmed = _stored_denser_spacing(record.grid)
         return cls(
             field=field,
             spacing_m=record.spacing_m,
@@ -100,16 +140,19 @@ class ShownAnalysis:
             voxels_across_thinnest_wall=record.voxels_across_thinnest_wall,
             min_voxels_across_wall=record.min_voxels_across_wall,
             warnings=tuple(record.warnings),
-            elapsed_s=math.fsum(record.timings_s.values()),
+            elapsed_s=total_time_s(record.timings_s.values()),
             record=record,
             thinnest_wall_uncertainty_m=record.thinnest_wall_uncertainty_m,
             modulus=record.modulus,
+            denser_spacing_m=denser_spacing_m,
+            denser_spacing_confirmed=denser_spacing_confirmed,
         )
 
     @classmethod
     def from_model_analysis(cls, result: CastingModelAnalysis) -> ShownAnalysis:
         """Show an analysis of a model without a project (nothing is stored)."""
         analysis = result.analysis
+        generated = analysis.generated
         return cls(
             field=analysis.field,
             spacing_m=analysis.grid.spacing_m,
@@ -122,6 +165,10 @@ class ShownAnalysis:
             elapsed_s=result.total_time_s,
             thinnest_wall_uncertainty_m=analysis.thinnest_wall_uncertainty_m,
             modulus=result.modulus_record,
+            denser_spacing_m=generated.denser_spacing_m if generated is not None else None,
+            denser_spacing_confirmed=(
+                generated is not None and generated.denser_spacing_confirmed is True
+            ),
         )
 
     @property

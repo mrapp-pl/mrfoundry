@@ -26,6 +26,7 @@ from mrfoundry.cad import (
     riser_solids_from_specs,
     shape_signature,
 )
+from mrfoundry.cad import risers as risers_module
 from mrfoundry.cad.risers import CylinderRiserGeometry, geometry_from_spec
 from mrfoundry.cad.solids import Vector3, make_cylindrical_riser
 from mrfoundry.core.risers import RiserDimensions, RiserNeck, RiserPlacement, RiserSpec
@@ -242,6 +243,45 @@ def test_invalid_dimension_names_the_riser_id() -> None:
         build_risers(_box(), (WITH_NECK, tiny))
     with pytest.raises(ValueError, match=r"riser 'tiny': d_m = 5e-324 must be a normal float"):
         riser_solids_from_specs((WITH_NECK, tiny))
+
+
+def test_a_riser_occt_builds_wrong_names_the_riser_id() -> None:
+    # A riser body 2e-7 m tall on a 10 mm neck: OCCT builds it with the wrong volume (#1470).
+    thin = _spec("thin", 0.05, 2e-7, RiserNeck(d_m=0.04, h_m=0.01), (0.15, 0.075, 0.1))
+
+    with pytest.raises(RuntimeError, match=r"^riser 'thin': OCCT built riser with a volume"):
+        build_risers(_box(), (WITH_NECK, thin))
+    with pytest.raises(RuntimeError, match=r"^riser 'thin': OCCT built riser with a volume"):
+        riser_solids_from_specs((WITH_NECK, thin))
+
+
+def test_occt_failure_in_the_touch_check_names_the_riser_id() -> None:
+    # Without a neck, OCCT builds the 2e-7 m riser, but cannot fuse it with the casting.
+    flat = _spec("flat", 0.05, 2e-7, None, (0.15, 0.075, 0.1))
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"^fusing riser 'flat' with the casting to check that it touches it: OCCT boolean",
+    ):
+        build_risers(_box(), (WITH_NECK, flat))
+
+
+def test_occt_failure_in_the_overlap_check_names_both_ids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # No risers are known for which OCCT fails here, so the test replaces its result.
+    class NotDone:
+        def __init__(self, *_: object) -> None: ...
+
+        def IsDone(self) -> bool:
+            return False
+
+    monkeypatch.setattr(risers_module, "BRepAlgoAPI_Common", NotDone)
+
+    with pytest.raises(
+        RuntimeError, match=r"^OCCT boolean intersection failed for risers 'top_a' and 'top_b'$"
+    ):
+        build_risers(_box(), SPECS)
 
 
 def test_duplicate_ids_are_rejected_with_the_id() -> None:

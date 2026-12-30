@@ -122,3 +122,25 @@ def test_tool_script_reports_a_missing_bib_once(tmp_path: Path) -> None:
     lines = [line for line in completed.stderr.splitlines() if str(bib) in line]
     assert len(lines) == 1, completed.stderr
     assert lines[0].startswith(f"error: {bib}: cannot read BibTeX file")
+
+
+def test_tool_script_reports_a_file_nested_too_deeply_as_an_error_line(tmp_path: Path) -> None:
+    """A deeply nested TOML file is one ``error:`` line, not a ``RecursionError`` (#1580)."""
+    profile = tmp_path / "b"
+    shutil.copytree(FIXTURES / "fictitious_foundry_b", profile)
+    deep = profile / "process" / "deep.toml"
+    depth = sys.getrecursionlimit() // 2  # about 1 KB, still too deep for tomllib
+    deep.write_text("a = " + "[" * depth + "]" * depth + "\n", encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(TOOL), "--path", str(profile)],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=REPO_ROOT,
+    )
+    assert completed.returncode == 1, completed.stderr
+    assert "Traceback" not in completed.stderr, completed.stderr
+    lines = [line for line in completed.stderr.splitlines() if str(deep) in line]
+    assert lines == [
+        f"error: {deep}: invalid TOML: arrays or inline tables are nested too deeply to parse"
+    ], completed.stderr

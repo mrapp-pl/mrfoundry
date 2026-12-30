@@ -29,6 +29,7 @@ import math
 import re
 from collections.abc import Mapping
 from decimal import Decimal
+from fractions import Fraction
 from types import MappingProxyType
 from typing import Final, Literal, get_args
 
@@ -37,10 +38,12 @@ __all__ = [
     "LENGTH_UNITS",
     "LENGTH_UNIT_SCALES_TO_M",
     "LENGTH_ZERO_BELOW_M",
+    "SI_SYMBOL_ID_SUFFIXES",
     "SI_UNIT_SYMBOLS",
     "VECTOR_COMPONENT_ZERO_BELOW",
     "LengthUnit",
     "cm2_to_m2",
+    "cm3_text",
     "cm3_to_m3",
     "cm_to_m",
     "degc_to_k",
@@ -63,9 +66,14 @@ __all__ = [
     "min_to_s",
     "mm2_to_m2",
     "mm3_to_m3",
+    "mm_text",
     "mm_to_m",
+    "niyama_per_m_to_per_mm",
+    "niyama_per_mm_to_per_m",
     "s_to_h",
     "s_to_min",
+    "si_unit_exponents",
+    "si_unit_id_suffix",
     "temperature_difference_degc_to_k",
     "temperature_difference_k_to_degc",
 ]
@@ -254,6 +262,24 @@ def s_to_h(time_s: float) -> float:
 
 
 # ---------------------------------------------------------------------------
+# Niyama value (thermal gradient over the square root of the cooling rate)
+# ---------------------------------------------------------------------------
+
+
+def niyama_per_m_to_per_mm(niyama_sqrt_k_sqrt_s_per_m: float) -> float:
+    """Convert a Niyama value from K^0.5*s^0.5/m to (degC*s)^0.5/mm, used in the literature.
+
+    A temperature difference has the same size in degC and in K, so only the length changes.
+    """
+    return niyama_sqrt_k_sqrt_s_per_m / _MM_PER_M
+
+
+def niyama_per_mm_to_per_m(niyama_sqrt_degc_sqrt_s_per_mm: float) -> float:
+    """Convert a Niyama value from (degC*s)^0.5/mm to K^0.5*s^0.5/m."""
+    return niyama_sqrt_degc_sqrt_s_per_mm * _MM_PER_M
+
+
+# ---------------------------------------------------------------------------
 # Length units of imported files
 # ---------------------------------------------------------------------------
 
@@ -369,6 +395,120 @@ def is_si_unit(unit: str) -> bool:
     return _TERM_RE.fullmatch(denominator) is not None and _is_si_product(denominator)
 
 
+def si_unit_exponents(unit: str) -> dict[str, Fraction]:
+    """Return the exponent of each symbol in ``unit``, whatever way the unit is written.
+
+    Two spellings of one unit give equal mappings: ``"s/kg^0.5"``, ``"s*kg^-0.5"`` and
+    ``"s2/(s*kg^0.5)"`` all give ``{"s": 1, "kg": -1/2}``. A symbol that cancels out is left
+    out, so ``"1"`` and ``"m/m"`` give an empty mapping. Symbols are compared as written: a
+    named derived unit is not taken apart into base units (``"Pa"`` differs from ``"N/m2"``).
+
+    Raises:
+        ValueError: ``unit`` is not an SI unit string (:func:`is_si_unit`).
+    """
+    if not is_si_unit(unit):
+        raise ValueError(f"unit {unit!r} is not an SI unit")
+    exponents: dict[str, Fraction] = {}
+    numerator, _, denominator = unit.partition("/")
+    for product, sign in ((numerator, 1), (denominator.strip("()"), -1)):
+        for term in _PRODUCT_SEPARATORS_RE.split(product):
+            match = _TERM_RE.fullmatch(term)
+            if match is None:  # the "1" of "1" and "1/K", or no denominator
+                continue
+            symbol, exponent, half = match.group("symbol", "exponent", "half_exponent")
+            power = sign * Fraction(exponent or half or 1)
+            exponents[symbol] = exponents.get(symbol, Fraction(0)) + power
+    return {symbol: power for symbol, power in exponents.items() if power}
+
+
+_AMBIGUOUS_ID_SYMBOLS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "S": "'S' (siemens) would read as 's' (second)",
+        "C": "'C' (coulomb) would read as 'c' (degree Celsius)",
+        "F": "'F' (farad) would read as 'f' (degree Fahrenheit)",
+        "H": "'H' (henry) would read as 'h' (hour, as in s_to_h)",
+    }
+)
+"""SI symbols without an identifier suffix word, and why: their lowercase already reads as
+another unit in names (``time_h``, ``s_to_h``) or as a non-SI temperature."""
+
+SI_SYMBOL_ID_SUFFIXES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        symbol: symbol.lower()
+        for symbol in sorted(SI_UNIT_SYMBOLS - frozenset(_AMBIGUOUS_ID_SYMBOLS))
+    }
+)
+"""Identifier suffix word of each SI symbol: the symbol in lowercase (``K`` -> ``k``,
+``Pa`` -> ``pa``). ``S``, ``C``, ``F`` and ``H`` (siemens, coulomb, farad, henry) have none,
+because their lowercase reads as the second, degree Celsius, degree Fahrenheit and hour."""
+
+_HALF_EXPONENT: Final = "0.5"
+"""The only fractional exponent with a suffix word: ``kg^0.5`` -> ``sqrt_kg``."""
+
+
+def _product_id_suffix(unit: str, text: str) -> str:
+    words = []
+    for term in _PRODUCT_SEPARATORS_RE.split(text):
+        match = _TERM_RE.fullmatch(term)
+        assert match is not None, unit  # is_si_unit has accepted the unit
+        symbol, exponent, half = match.group("symbol", "exponent", "half_exponent")
+        word = SI_SYMBOL_ID_SUFFIXES.get(symbol)
+        if word is None:
+            raise ValueError(
+                f"unit {unit!r} has no identifier suffix: {_AMBIGUOUS_ID_SYMBOLS[symbol]}"
+            )
+        if (exponent or half or "").startswith("-"):
+            raise ValueError(
+                f"unit {unit!r} has no identifier suffix: negative exponent in {term!r}; "
+                "write the term after '/' instead"
+            )
+        if half is not None:
+            if half != _HALF_EXPONENT:
+                raise ValueError(
+                    f"unit {unit!r} has no identifier suffix: fractional exponent in {term!r} "
+                    f"(only ^{_HALF_EXPONENT} has one, as sqrt_)"
+                )
+            word = f"sqrt_{word}"
+        elif exponent is not None and exponent != "1":
+            word = f"{word}{exponent}"
+        words.append(word)
+    return "_".join(words)
+
+
+def si_unit_id_suffix(unit: str) -> str:
+    """Return the suffix an identifier in ``unit`` ends with, without its leading underscore.
+
+    Rule 1 in AGENTS.md: a name carries its unit, e.g. ``density_kg_per_m3`` in ``"kg/m3"``.
+    The suffix is built from the unit string, term by term and in its order:
+
+    - each symbol becomes its word in :data:`SI_SYMBOL_ID_SUFFIXES` (its lowercase),
+    - an integer exponent other than 1 follows the word (``m2`` and ``m^2`` -> ``m2``),
+    - the exponent ``^0.5`` becomes ``sqrt_`` before the word (``kg^0.5`` -> ``sqrt_kg``),
+    - the terms of a product are joined with ``_`` (``Pa*s`` -> ``pa_s``),
+    - ``/`` becomes ``per`` (``W/(m*K)`` -> ``w_per_m_k``, ``1/K`` -> ``per_k``).
+
+    Dimensionless ``"1"`` gives the empty string: such an identifier needs no suffix.
+
+    Raises:
+        ValueError: ``unit`` is not an SI unit string (:func:`is_si_unit`), or it has no
+            suffix: it uses ``S``, ``C``, ``F`` or ``H`` (siemens, coulomb, farad, henry,
+            whose lowercase reads as another unit), a negative exponent (write ``1/m``, not
+            ``m^-1``) or a fractional exponent other than ``^0.5``. The message names the
+            unit and the reason.
+    """
+    if not is_si_unit(unit):
+        raise ValueError(f"unit {unit!r} has no identifier suffix: it is not an SI unit")
+    if unit == "1":
+        return ""
+    numerator, slash, denominator = unit.partition("/")
+    parts = [] if numerator == "1" else [_product_id_suffix(unit, numerator)]
+    if slash:
+        if denominator.startswith("(") and denominator.endswith(")"):
+            denominator = denominator[1:-1]
+        parts += ["per", _product_id_suffix(unit, denominator)]
+    return "_".join(parts)
+
+
 PLAIN_DECIMAL_MIN: Final = 1e-15
 """Smallest nonzero magnitude :func:`format_significant` still writes in plain decimals."""
 
@@ -397,6 +537,17 @@ def format_significant(value: float, digits: int = 6) -> str:
     if not (PLAIN_DECIMAL_MIN <= abs(value) < PLAIN_DECIMAL_MAX):
         return text
     return format(Decimal(text), "f")
+
+
+def mm_text(length_m: float, digits: int = 6) -> str:
+    """A length in meters as the number of millimeters, for a message; without the unit."""
+    return format_significant(m_to_mm(length_m), digits)
+
+
+def cm3_text(volume_m3: float, digits: int = 6) -> str:
+    """A volume in cubic meters as the number of cubic centimeters, for a message; without the
+    unit."""
+    return format_significant(m3_to_cm3(volume_m3), digits)
 
 
 VECTOR_COMPONENT_ZERO_BELOW: Final = 1e-12
