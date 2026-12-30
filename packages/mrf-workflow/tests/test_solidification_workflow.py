@@ -68,7 +68,13 @@ from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
     SECTION_RESOLVED,
 )
-from mrfoundry.project import AnalysisWarning, MoldOrientation, load_project, save_project
+from mrfoundry.project import (
+    AnalysisWarning,
+    MoldOrientation,
+    ProvenanceStep,
+    load_project,
+    save_project,
+)
 from mrfoundry.solid import (
     Adiabatic,
     ConductionProblem,
@@ -827,6 +833,16 @@ def test_two_castings_in_one_model_give_a_warning() -> None:
     assert len(warnings(low, apart, bodies=(runner,))) == 1
     # A gap of 0.01 mm that a CAD export can leave.
     assert len(warnings(low, box((0.02001, 0.0, 0.0), (0.04, 0.04, 0.04)))) == 1
+    # In a model from a STEP file, a gap that its tessellation can leave does not count (#2673).
+    for deflection_m, count in ((0.00002, 0), (0.000005, 1)):
+        step = ProvenanceStep(
+            name="import",
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+            parameters={"reader_linear_deflection_m": deflection_m},
+        )
+        two = joined("two", BodyRole.CASTING, low, box((0.02001, 0.0, 0.0), (0.04, 0.04, 0.04)))
+        prepared = prepare_solidification(two.surface_mesh.with_import("mm", step), inputs())
+        assert [w.quantity for w in prepared._warnings].count(SEPARATE_CASTINGS_QUANTITY) == count
     # A casting with a cavity is one body.
     hole = box((0.005, 0.01, 0.01), (0.015, 0.03, 0.03))
     cavity = SurfaceMesh.from_arrays(hole.vertices_m, hole.faces[:, ::-1], merge_vertices=False)
@@ -1049,22 +1065,20 @@ def test_an_insulated_open_top_is_the_middle_of_a_plate_twice_as_thick() -> None
 
 def test_a_round_riser_freezes_later_with_an_insulated_open_top() -> None:
     # Every surface that cools has h = 3 W/(m2*K) towards 300 K, so the riser cools as one lump
-    # in t = V/(h*A) * (C*ln(700/500) + rho*L_f/500 K), with the volume and the area of its cells.
+    # in t = V/(h*A) * (C*ln(700/500) + rho*L_f/500 K), with the volume and the top of its cells
+    # and the round side of the real riser, not that of its cells.
     # The insulated top takes its share out of A, and an open one that cools like the mold does
     # not change the time. The resistance of the metal is left out; it adds 2.5 to 3.4 % here, and
     # 1.0 to 1.5 % at a third of the h.
     solid = t0.cylinder(0.02, 0.04)
     spacing_m = 0.005
     mask = generate_voxel_grid(solid.mesh, spacing_m).grid.mask
-    side_faces = sum(
-        int(np.count_nonzero(np.diff(np.pad(mask, 1).astype(np.int8), axis=axis)))
-        for axis in (0, 1)
-    )
+    side_faces = 2 * math.pi * 0.02 * 0.04 / spacing_m**2
     top_faces = int(np.count_nonzero(mask.any(axis=2)))
     volume_m3 = np.count_nonzero(mask) * spacing_m**3
     heat = 1e5 * math.log(700.0 / 500.0) + 5e7 / 500.0
 
-    def by_hand_s(faces: int) -> float:
+    def by_hand_s(faces: float) -> float:
         return float(volume_m3 / (3.0 * faces * spacing_m**2) * heat)
 
     def simulated_s(**changes: Any) -> tuple[float, SolidificationRun]:
@@ -1851,9 +1865,9 @@ def test_a_near_side_at_the_mold_temperature_reaches_the_result() -> None:
     assert "outer_mold_temperature_rise_k" not in found
 
 
-def test_the_staircase_area_reaches_the_result() -> None:
-    found = _warned(t0.sphere(0.03).mesh, spacing_m=0.005)
-    assert "voxel_interface_area_ratio" in found
+def test_a_ball_shown_too_coarsely_reaches_the_result() -> None:
+    assert "contact_area_ratio" not in _warned(t0.sphere(0.03).mesh, spacing_m=0.005)
+    assert "contact_area_ratio" in _warned(t0.sphere(0.015).mesh, spacing_m=0.005)
 
 
 def test_moisture_and_sleeves_reach_the_result() -> None:

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Final
 
 from mrfoundry.app.cli_gating import _same_file
-from mrfoundry.app.path_checks import path_exists
+from mrfoundry.app.path_checks import path_exists, path_is_dir
 from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.app.report_export import OutputIsProjectFileError
 
@@ -91,9 +91,19 @@ def present_bytes(path: Path) -> bytes | Unreadable | None:
     except OSError as error:
         if error.errno == errno.ENAMETOOLONG:  # no such file can exist
             return None
+        if _is_folder(path):  # Windows denies the access instead of saying that it is a folder
+            return None
         return Unreadable(error.strerror or str(error))
     except ValueError:  # a NUL character in the path: writing fails too, and says why
         return None
+
+
+def _is_folder(path: Path) -> bool:
+    """Whether ``path`` is known to be a folder."""
+    try:
+        return path_is_dir(path)
+    except OSError:
+        return False
 
 
 def is_same_file(first: Path, second: Path) -> bool:

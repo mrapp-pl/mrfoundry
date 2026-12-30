@@ -34,7 +34,7 @@ from mrfoundry.app.gating_input_file import (
     write_gating_input_file,
 )
 from mrfoundry.app.gating_input_panel import GatingInputPanel
-from mrfoundry.app.input_file_replacement import toml_comments
+from mrfoundry.app.input_file_replacement import Unreadable, present_bytes, toml_comments
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.core.tables import PiecewiseLinearTable
 from mrfoundry.core.validity import ValidityRange
@@ -1091,6 +1091,143 @@ def test_inputs_that_another_program_replaced_in_the_file_are_unsaved_after_canc
     dialogs.loss_answers = [_REPLACE]
     assert panel.save_file(path)
     assert not panel.is_modified
+
+
+@pytest.mark.parametrize("taken", [False, True], ids=["folder renamed", "folder in its place"])
+def test_inputs_are_unsaved_when_a_save_fails_because_their_file_is_gone(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs, taken: bool
+) -> None:
+    folder = tmp_path / "inputs"
+    folder.mkdir()
+    path = _write(folder / "in.toml", _FULL)
+    assert panel.load_file(path)
+    if taken:
+        path.unlink()
+        path.mkdir()
+    else:
+        folder.rename(tmp_path / "renamed")
+    assert not panel.is_modified  # nothing was edited, and no save has looked at the file yet
+
+    assert not panel.save_file(path)
+    (error,) = dialogs.errors
+    assert error.startswith("in.toml was not saved.")
+    assert dialogs.losses == []
+    assert panel.is_modified
+    assert panel.file_label.full_text() == "File: in.toml\nUnsaved changes"
+    assert not panel.maybe_save_changes()
+    assert dialogs.questions == ["The gating inputs have unsaved changes. Save them?"]
+
+    if taken:
+        path.rmdir()
+    else:
+        folder.mkdir()
+    assert panel.save_file(path)
+    assert not panel.is_modified
+    assert panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+
+
+def test_a_failed_save_to_another_file_looks_at_the_file_of_the_inputs(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    assert panel.load_file(path)
+    elsewhere = tmp_path / "missing" / "out.toml"
+    refused = tmp_path / "out.mrcast"
+    for other in (elsewhere, refused):
+        assert not panel.save_file(other)
+        assert not panel.is_modified
+        assert panel.maybe_save_changes()
+    assert dialogs.questions == []
+
+    path.unlink()
+    assert not panel.save_file(elsewhere)
+    assert panel.path == path
+    assert panel.is_modified
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+    assert panel.save_file(tmp_path / "out.toml")
+    assert not panel.is_modified
+    assert len(dialogs.errors) == 3
+
+
+def test_a_failed_save_to_another_file_finds_that_the_file_of_the_inputs_changed(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    before = path.read_bytes()
+    assert panel.load_file(path)
+    elsewhere = tmp_path / "missing" / "out.toml"
+    _edit_outside(path)
+    assert not panel.save_file(elsewhere)
+    assert panel.is_modified
+
+    path.write_bytes(before)
+    assert not panel.save_file(elsewhere)
+    assert not panel.is_modified
+    assert panel.maybe_save_changes()
+    assert dialogs.questions == []
+
+
+def test_inputs_with_a_wrong_value_are_unsaved_when_their_file_is_gone(
+    panel: GatingInputPanel, tmp_path: Path, dialogs: _Dialogs
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL, gating_mass_kg=-5.0)
+    assert panel.load_file(path)  # the reader takes it, the panel names the problem
+    assert not panel.save_file(path)
+    assert not panel.is_modified
+    path.unlink()
+    assert not panel.save_file(path)
+    assert len(dialogs.errors) == 2
+    assert panel.is_modified
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+
+
+@pytest.mark.parametrize("answer", ["cancel", "other file not chosen"])
+def test_inputs_are_unsaved_when_their_file_cannot_be_read_and_is_not_replaced(
+    panel: GatingInputPanel,
+    tmp_path: Path,
+    dialogs: _Dialogs,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+) -> None:
+    path = _write(tmp_path / "in.toml", _FULL)
+    assert panel.load_file(path)
+    if answer == "other file not chosen":
+        dialogs.loss_answers = [QMessageBox.ButtonRole.ActionRole]
+
+    def refuse(_path: Path) -> bytes:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+
+    assert not panel.save_file(path)
+    assert "in.toml cannot be read" in dialogs.losses[0]
+    assert dialogs.errors == []
+    assert panel.is_modified
+    assert not panel.maybe_save_changes()
+    assert len(dialogs.questions) == 1
+
+
+def test_a_folder_is_no_file_that_could_be_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file = tmp_path / "in.toml"
+    file.write_bytes(b"")
+
+    def refuse(_path: Path) -> bytes:  # what Windows raises for a folder, too
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    assert present_bytes(tmp_path) is None
+    assert present_bytes(file) == Unreadable("Permission denied")
+
+    def refuse_status(_path: Path) -> None:
+        raise PermissionError(errno.EACCES, "No access")
+
+    monkeypatch.setattr(Path, "stat", refuse_status)
+    assert present_bytes(tmp_path) == Unreadable("Permission denied")
 
 
 def test_a_name_that_is_too_long_gives_the_error_only(

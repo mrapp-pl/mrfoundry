@@ -46,7 +46,7 @@ from __future__ import annotations
 import numpy as np
 
 from mrfoundry.native import ConductionStep
-from mrfoundry.solid.conduction import ConductionProblem
+from mrfoundry.solid.conduction import AXES, ConductionProblem
 from mrfoundry.solid.update_step import ThermalState
 
 __all__ = ["NativeUpdateStep"]
@@ -60,7 +60,7 @@ class NativeUpdateStep:
         threads: number of threads of a step. It changes the time only, never a result.
     """
 
-    name = "mrfoundry.solid.native_step.NativeUpdateStep 1"
+    name = "mrfoundry.solid.native_step.NativeUpdateStep 2"
 
     def __init__(self, problem: ConductionProblem, *, threads: int = 1) -> None:
         if not isinstance(threads, int):
@@ -92,6 +92,7 @@ class NativeUpdateStep:
                 )
                 for faces in problem.outer_faces
             ],
+            [(axis, *problem.reduced_contacts(axis)) for axis in AXES],
         )
 
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:

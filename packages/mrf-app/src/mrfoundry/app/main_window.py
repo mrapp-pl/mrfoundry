@@ -1577,7 +1577,7 @@ class MainWindow(QMainWindow):
 
     def show_gating_inputs(self) -> None:
         """Show the panel for the inputs of the gating calculation."""
-        main_window_gating.show_gating_inputs(self)
+        main_window_gating.open_gating_inputs(self)
 
     def calculate_gating(self) -> bool:
         """Calculate the gating system with the inputs of the panel, in the background."""
@@ -1602,7 +1602,7 @@ class MainWindow(QMainWindow):
 
     def _on_gating_inputs_toggled(self, shown: bool) -> None:
         if shown:
-            main_window_gating.show_gating_inputs(self)
+            main_window_gating.open_gating_inputs(self)
 
     def _on_gating_result_toggled(self, shown: bool) -> None:
         if shown:
