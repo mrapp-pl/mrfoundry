@@ -574,7 +574,7 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
 several of these windows can be open to compare runs. Each shows beside the name of its file when that file
 was written, in local time, for example "File: out.h5, written 2026-12-30 14:28:59". This tells apart two
-files of one name, or two runs that were written to one file. A window does not follow its file: it keeps the
+files of one name, or two runs that were written to one file, if they were not written in the same second. A window does not follow its file: it keeps the
 run that it has read. It needs no project. A file that cannot be read gives
 a message in that window. The 3D view of such a window has keys that move the camera, see
 [The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).

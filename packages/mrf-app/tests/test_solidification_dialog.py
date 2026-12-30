@@ -680,6 +680,9 @@ def test_a_file_made_during_the_run_is_kept_and_the_window_says_so(
     assert dialog._written == bench.folder / "out-2.h5"
     asked, opened = _view_results(monkeypatch, dialog, "No")
     assert (asked, opened) == ([], [bench.folder / "out-2.h5"])
+    (bench.folder / "out-2.h5").write_bytes(OLD)
+    asked, opened = _view_results(monkeypatch, dialog, "No")
+    assert (len(asked), opened) == (1, [])
 
 
 def _view_results(

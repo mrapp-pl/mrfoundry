@@ -722,6 +722,9 @@ def test_a_long_name_does_not_make_the_window_wider(
         return load_playback(results)
 
     monkeypatch.setattr("mrfoundry.app.solidification_results_window.load_playback", read)
+    # These names are not on the disk, so their time is made up.
+    mark = FileMark(1, 1_700_000_000_000_000_000)
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.file_mark", lambda _path: mark)
     long = tmp_path / ("a" * 192 + "<b>_1.h5")
     try:
         assert window.open_file(long)
@@ -737,7 +740,8 @@ def test_a_long_name_does_not_make_the_window_wider(
     assert _smallest(qapp, window)[0] <= short_px
     _assert_texts_are_whole(window)
     # The whole name is there, wrapped and in the tool tip, and is not read as markup.
-    assert window.file_label.text().replace(BREAK_OPPORTUNITY, "").endswith(f": {long.name}")
+    shown = window.file_label.text().replace(BREAK_OPPORTUNITY, "")
+    assert f": {long.name}, " in shown
     assert "&lt;b&gt;" in window.file_label.toolTip()
     assert window.file_label.y() > window.open_button.geometry().bottom()  # a row of its own
 
@@ -766,6 +770,9 @@ def test_a_long_name_with_spaces_does_not_make_the_window_too_high(
         "mrfoundry.app.solidification_results_window.load_playback",
         lambda _path: load_playback(results),
     )
+    # These names are not on the disk, so their time is made up.
+    mark = FileMark(1, 1_700_000_000_000_000_000)
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.file_mark", lambda _path: mark)
     window = make_window()
     font = window.font()
     font.setPointSizeF(font.pointSizeF() * scale)
@@ -775,6 +782,7 @@ def test_a_long_name_with_spaces_does_not_make_the_window_too_high(
     width_px, height_px = _smallest(qapp, window)
     assert width_px >= 440  # narrower, the notes would take too many lines
     assert height_px <= 720
+    assert ".h5, written " in window.file_label.full_text()
     assert window.file_label.y() > window.open_button.geometry().bottom()
     _assert_texts_are_whole(window)
 
