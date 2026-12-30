@@ -23,6 +23,7 @@ from mrfoundry.analysis.convergence import (
 from mrfoundry.analysis.inscribed_radius import (
     INSCRIBED_RADIUS_TOLERANCE_VOXELS as RADIUS_TOLERANCE_VOXELS,
 )
+from mrfoundry.analysis.inscribed_radius import inscribed_radius
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import Alignment, PlanePlacement, ReferencePlane
 from mrfoundry.mesh.alignment import Axis
@@ -333,7 +334,7 @@ def test_a_radius_with_a_wide_bound_is_not_counted_as_exact(
     monkeypatch.setattr(
         distance_analysis,
         "inscribed_radius",
-        functools.partial(distance_analysis.inscribed_radius, max_program_cubes=0),
+        functools.partial(inscribed_radius, max_program_cubes=0),
     )
     study = convergence_study(t0.sphere(0.05).mesh, 0.0125, reference_max_distance_m=0.05)
     for analysis, rtol in (

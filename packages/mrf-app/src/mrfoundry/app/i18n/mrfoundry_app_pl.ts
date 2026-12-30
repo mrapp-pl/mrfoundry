@@ -1171,8 +1171,8 @@
         <translation>Podana najcieńsza ścianka o grubości {wall} mm jest grubsza niż model ({extent} mm w najmniejszym wymiarze), więc nie może być jego najcieńszą ścianką. Podaj najcieńszą ściankę samego modelu.</translation>
     </message>
     <message>
-        <source>The maximum distance can be too small by up to {error} mm.</source>
-        <translation>Największa odległość może być za mała o najwyżej {error} mm.</translation>
+        <source>The maximum distance can be too small by up to {share} of a voxel edge.</source>
+        <translation>Największa odległość może być za mała o najwyżej {share} krawędzi woksela.</translation>
     </message>
     <message>
         <source>The cell limit forces a coarser voxel spacing of {spacing} mm.</source>

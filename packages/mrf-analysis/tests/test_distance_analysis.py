@@ -18,7 +18,10 @@ from mrfoundry.analysis.distance_analysis import (
     analyze_distance_field,
 )
 from mrfoundry.analysis.edt_field import distance_field_m
-from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_ERROR_QUANTITY
+from mrfoundry.analysis.inscribed_radius import (
+    INSCRIBED_RADIUS_ERROR_QUANTITY,
+    inscribed_radius,
+)
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, VoxelGrid, generate_voxel_grid
@@ -281,7 +284,7 @@ def test_a_wide_bound_of_the_radius_warns(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(
         distance_analysis,
         "inscribed_radius",
-        functools.partial(distance_analysis.inscribed_radius, max_program_cubes=0),
+        functools.partial(inscribed_radius, max_program_cubes=0),
     )
     analysis = analyze_distance_field(generate_voxel_grid(t0.sphere(0.05).mesh, 0.0125))
     assert INSCRIBED_RADIUS_ERROR_QUANTITY in [w.quantity for w in analysis.warnings]

@@ -210,7 +210,6 @@ def test_the_warning_about_the_radius_is_translated(qapp: "QApplication", polish
         unit="1",
     )
     panel = _panel(ANALYSIS_VERSION)
-    # 0.005 voxels of 10 mm.
     assert panel.warning_message(warning) == (
-        "Największa odległość może być za mała o najwyżej 0.05 mm."
+        "Największa odległość może być za mała o najwyżej 0.005 krawędzi woksela."
     )

@@ -1203,14 +1203,10 @@ class FieldPanel(QDockWidget):
                 "at its smallest dimension), so it cannot be its thinnest wall. Give the "
                 "thinnest wall of the model itself."
             ).format(wall=wall_text, extent=extent_text)
-        if (
-            warning.quantity == INSCRIBED_RADIUS_ERROR_QUANTITY
-            and warning.value is not None
-            and self._result is not None
-        ):
-            return self.tr("The maximum distance can be too small by up to {error} mm.").format(
-                error=self.mm(warning.value * max(self._result.spacing_m))
-            )
+        if warning.quantity == INSCRIBED_RADIUS_ERROR_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The maximum distance can be too small by up to {share} of a voxel edge."
+            ).format(share=self.number(format_significant(warning.value, 2)))
         if warning.quantity == CELL_LIMIT_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
                 spacing=self.mm(warning.value)
