@@ -1033,7 +1033,7 @@ today's words. A stored warning about the voxel volume is left out when an older
 it: the command checks the volumes of its own moduli with the current method. A stored warning about
 cooling area in closed gaps loses its values when a modulus method before version 19 gave it and a
 zone now counts such gaps as contact; it then says that a new analysis tells whether wider gaps are
-left. When more than four
+left, or names the current analysis when the project holds one, as above. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
 undecided metal, for surface in narrow gaps between bodies that counts as contact, and for zones
