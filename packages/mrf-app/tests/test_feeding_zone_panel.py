@@ -1044,30 +1044,30 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     if sys.platform == "win32":
         return  # the window is not shown there (see the fixture), so it has no focus
     panel.zone_table.setCurrentCell(0, 0)
-    analyzed.activateWindow()
     panel.zone_table.setFocus(Qt.FocusReason.OtherFocusReason)
     QApplication.processEvents()
-    assert panel.zone_table.hasFocus()
+    # The focus inside the window, which does not change when another window becomes active.
+    assert analyzed.focusWidget() is panel.zone_table
 
     QTest.keyClick(panel.zone_table, Qt.Key.Key_Tab)
     QApplication.processEvents()
 
     # Focus leaves the zone table instead of moving to its next cell. It reaches the text of
     # the necks label first (Tab reaches the panel labels, #1246), then the neck table.
-    assert QApplication.focusWidget() is panel.necks_label
+    assert analyzed.focusWidget() is panel.necks_label
     assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
     QTest.keyClick(panel.necks_label, Qt.Key.Key_Tab)
     QApplication.processEvents()
-    assert QApplication.focusWidget() is panel.neck_table
+    assert analyzed.focusWidget() is panel.neck_table
 
     # Further Tabs still reach the enabled buttons below the tables.
     reached = []
     for _ in range(len(panel.findChildren(QWidget))):
-        focused = QApplication.focusWidget()
+        focused = analyzed.focusWidget()
         assert focused is not None
         QTest.keyClick(focused, Qt.Key.Key_Tab)
         QApplication.processEvents()
-        reached.append(QApplication.focusWidget())
+        reached.append(analyzed.focusWidget())
     buttons = [b for b in (panel.convergence_button, panel.routes_button) if b.isEnabled()]
     assert buttons
     assert all(button in reached for button in buttons)
@@ -2167,13 +2167,11 @@ def _type_height(window: MainWindow, text: str) -> None:
     """Type ``text`` into the height of the parting plane and leave it unconfirmed."""
     from PySide6.QtTest import QTest
 
-    # The window may no longer be active: spin.hasFocus() was once False here on Windows CI,
-    # probably because of another window. The focus and the shortcuts need the active window.
-    window.activateWindow()
-    assert QTest.qWaitForWindowActive(window), "the keys need an active window"
     spin = window.parting_plane_panel.offset_spin
     spin.setFocus()
-    assert spin.hasFocus()
+    # Not hasFocus(), which also needs the window to be active: it was once False here on Windows
+    # CI, probably because of another window.
+    assert window.focusWidget() is spin
     spin.selectAll()
     QTest.keyClicks(spin, text)
     assert window.parting_plane is not None
@@ -2197,6 +2195,10 @@ def _press_in_height_field(
 
     finished: list[str] = []
     window.job_finished.connect(lambda kind, _succeeded: finished.append(kind))
+    # Shortcuts work only in the active window. Another window can take its place, but Qt hears of
+    # that only when it processes events.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(window)
     QTest.keyClick(window.parting_plane_panel.offset_spin, key, modifier)
     # Qt keeps the modifier of the last key event as pressed, also for later tests: a row
     # selected with Shift "held" is not the same selection.

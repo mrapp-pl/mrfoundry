@@ -201,7 +201,11 @@ def _wheel_in(view: "View3D", at: "QPoint", notches: int) -> None:
 def _key(view: "View3D", name: str) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
 
+    # Shortcuts work only in the active window, and another one may have become active.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(view.window())
     QTest.keyClick(view, getattr(Qt.Key, name))
 
 
@@ -279,7 +283,7 @@ def _show_plate(
 def test_a_click_returns_the_point_on_the_surface_in_model_coordinates(
     view: "View3D", picker: "IngatePicker", corner_m: Vector
 ) -> None:
-    assert view.hasFocus()
+    assert view.window().focusWidget() is view  # also when another window is active
     changes: list[int] = []
     picker.points_changed.connect(lambda: changes.append(len(picker.points_m)))
 
@@ -493,6 +497,8 @@ def test_esc_leaves_the_mode_and_keeps_the_points(
     edit = QLineEdit(window)
     window.tool_bar.addWidget(edit)
     QApplication.processEvents()  # a widget that is not shown yet gets no focus
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(window)
     edit.setFocus()
     assert edit.hasFocus()
     QTest.keyClick(edit, Qt.Key.Key_Escape)
