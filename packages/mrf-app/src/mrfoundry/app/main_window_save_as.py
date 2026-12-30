@@ -25,7 +25,12 @@ from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication
 
-from mrfoundry.app import background_jobs, main_window_mold, main_window_project
+from mrfoundry.app import (
+    background_jobs,
+    main_window_mold,
+    main_window_project,
+    main_window_solidification,
+)
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem
 from mrfoundry.app.main_window_report import ask_to_go_on
@@ -228,6 +233,7 @@ def _on_project_saved_as(window: "MainWindow", source: Path, target: Path, saved
     assert isinstance(saved, background_jobs.SavedAs)
     changes = changed_settings(window._loaded_project, saved.loaded)
     window._project_path = target
+    main_window_solidification.project_saved_as(window, target, saved.loaded)
     shown_mold = (window.mold_orientation, window.parting_plane)
     window._refresh_project(saved.loaded)
     main_window_mold.show_refreshed_mold(window, shown_mold)

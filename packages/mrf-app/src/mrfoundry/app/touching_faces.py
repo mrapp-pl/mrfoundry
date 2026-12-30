@@ -22,6 +22,7 @@ from mrfoundry.workflow import ImportResult
 __all__ = [
     "TouchingFaces",
     "check_touching_faces",
+    "contacts_cannot_be_checked",
     "kept_touching_faces",
     "precompute_touching_faces",
     "warnings_settle_the_area",
@@ -367,9 +368,13 @@ def precompute_touching_faces(result: ImportResult) -> None:
 
     The jobs that import a model call this on the worker thread, so that the panel on the GUI
     thread only reads the answer. Nothing is computed for a result whose area does not depend
-    on it: a surface that is not watertight, or :func:`warnings_settle_the_area`.
+    on it: a surface that is not watertight, or :func:`warnings_settle_the_area`. For a surface
+    with wrong normals :func:`contacts_cannot_be_checked` is asked instead, so that the shells it
+    needs are kept with the mesh.
     """
-    if result.mesh.is_watertight and not warnings_settle_the_area(result):
+    if not result.mesh.is_watertight or contacts_cannot_be_checked(result):
+        return
+    if not warnings_settle_the_area(result):
         _touching_faces[result.mesh] = check_touching_faces(result.mesh)
 
 
@@ -377,7 +382,8 @@ def warnings_settle_the_area(result: ImportResult) -> bool:
     """Whether the import warnings make :func:`check_touching_faces` needless or meaningless.
 
     A warning about bodies that overlap, or about a surface that runs through itself, withholds
-    the area anyway, and the test means nothing for normals that are not consistently outwards.
+    the area anyway, and the test means nothing for normals that are not consistently outwards:
+    :func:`contacts_cannot_be_checked` then says whether the area is withheld.
     """
     return any(
         w.code
@@ -389,6 +395,38 @@ def warnings_settle_the_area(result: ImportResult) -> bool:
         )
         for w in result.warnings
     )
+
+
+def contacts_cannot_be_checked(result: ImportResult) -> bool:
+    """Whether the closed surface has several bodies that may touch, but its normals are wrong.
+
+    :func:`check_touching_faces` means nothing for such normals (import warnings
+    ``INCONSISTENT_WINDING`` and ``INVERTED``), and after the first of them the import has not
+    looked for overlaps either. So the area may count faces inside the metal. The area of a
+    single body does not depend on the orientation of its triangles. A body with voids is a
+    single body too, but only consistently oriented shells tell a void from a body: in any other
+    surface every closed shell counts as a body. A flat shell of a consistently oriented surface
+    is no body: it encloses nothing (as in :func:`mrfoundry.geometry.separate_bodies.metal_bodies`),
+    and the import names it as overlapping when its faces lie on or in the metal.
+    """
+    codes = {w.code for w in result.warnings}
+    if codes.isdisjoint({ImportWarningCode.INCONSISTENT_WINDING, ImportWarningCode.INVERTED}):
+        return False
+    from mrfoundry.geometry.shells import ShellRole, find_shells
+
+    mesh = result.mesh
+    structure = find_shells(mesh)
+    bodies = [shell for shell in structure.shells if shell.role is ShellRole.BODY]
+    if len(bodies) > 1 and structure.oriented:
+        a, b, c = np.moveaxis(mesh.triangles_m, 1, 0)
+        triangle_m2 = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2.0
+        bodies = [
+            shell
+            for shell in bodies
+            if abs(shell.volume_m3)
+            > mesh.contact_tolerance_m * float(triangle_m2[shell.face_indices].sum())
+        ]
+    return len(bodies) > 1
 
 
 def kept_touching_faces(mesh: SurfaceMesh) -> TouchingFaces:

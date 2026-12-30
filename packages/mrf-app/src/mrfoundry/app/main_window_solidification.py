@@ -18,6 +18,10 @@ need both sides:
   while the dialog calculates or a results file is read (:func:`close_refused_text`).
 - **No unsaved input is lost.** The form of the input file is a child of the dialog, which Qt does
   not ask either, so the main window closes it first (:func:`close_input_form`).
+- **The user is asked about a sheet** that is all that is left of a run, because the results file
+  was not written. The main window asks before it closes (:func:`close_input_form`), before it
+  takes another project (:func:`may_drop_result`) or foundry profile (:func:`may_take_profile`).
+  File > Save as keeps the result (:func:`project_saved_as`).
 
 The dialog calculates with the number of threads of Analysis > Computation settings
 (:func:`threads_of_run`), which it asks for when a job starts.
@@ -45,6 +49,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
     from mrfoundry.app.solidification_dialog import SolidificationDialog
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
+    from mrfoundry.project import LoadedProject
 
 __all__ = [
     "SolidificationWindows",
@@ -56,8 +61,11 @@ __all__ = [
     "is_busy",
     "is_calculating",
     "is_reading",
+    "may_drop_result",
+    "may_take_profile",
     "open_results",
     "open_results_dialog",
+    "project_saved_as",
     "retranslate_actions",
     "show_dialog",
     "threads_of_run",
@@ -269,9 +277,35 @@ def close_refused_text(window: MainWindow) -> str:
 
 
 def close_input_form(window: MainWindow) -> bool:
-    """Close the form of the input file, which asks about unsaved inputs; whether it is closed."""
+    """Close the form of the input file before the main window closes; whether that can go on.
+
+    The dialog asks about a sheet that is all that is left of a run, then about unsaved inputs of
+    the form.
+    """
     dialog = window._solidification.dialog
     return dialog is None or dialog.close_input_form()
+
+
+def may_drop_result(window: MainWindow) -> bool:
+    """Whether another project can open; asks when a sheet is all that is left of a run."""
+    dialog = window._solidification.dialog
+    return dialog is None or dialog.may_drop_result()
+
+
+def may_take_profile(window: MainWindow, profile: Path | None) -> bool:
+    """Whether ``profile`` can be stored; asks as :func:`may_drop_result` if that drops a result."""
+    dialog = window._solidification.dialog
+    return dialog is None or dialog.may_take_profile(profile)
+
+
+def project_saved_as(window: MainWindow, project: Path, saved: LoadedProject) -> None:
+    """Let the dialog keep its result: File > Save as has written the project to ``project``.
+
+    Call it before :func:`update_state` tells the dialog about the new file.
+    """
+    dialog = window._solidification.dialog
+    if dialog is not None:
+        dialog.project_saved_as(project, saved)
 
 
 def close_windows(window: MainWindow) -> None:
