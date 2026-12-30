@@ -886,7 +886,8 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
   not when they only come close at an edge or a corner. If the bodies belong together, close the gap
   and merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
-  keeps the bodies apart. For a very narrow gap in a large model, such a grid needs more cells than
+  keeps the bodies apart. The distances are right again only when the voxel diagonal is smaller than
+  the gap, that is with a voxel spacing of about half the gap. For a very narrow gap in a large model, such a grid needs more cells than
   the limit of 100 million. The text then says "If the gap is meant, no voxel spacing within the cell
   limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies."
   A coarser grid can keep them apart by chance. Bodies that touch or overlap are one casting already

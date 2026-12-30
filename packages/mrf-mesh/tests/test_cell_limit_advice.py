@@ -27,6 +27,7 @@ from mrfoundry.mesh.fill_check import (
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, DEFAULT_ALIGNMENT, WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.near_bodies import (
+    GAP_DIAGONAL_NOT_POSSIBLE,
     GAP_SPACING_NOT_POSSIBLE,
     NEAR_BODIES_QUANTITY,
     gap_spacing_exceeds_limit,
@@ -184,6 +185,61 @@ def test_the_cells_are_those_of_the_grid_asked_for(
 
     assert advised(cells)
     assert not advised(cells - 1)
+
+
+KEEPS_APART = "voxel edges smaller than the narrowest one keep the bodies apart"
+SHORT_DIAGONAL = (
+    "a finer voxel spacing whose voxel diagonal is smaller than the narrowest one removes this "
+    "error of the distances (now 6.643 mm)"
+)
+
+
+def _near_message(mesh: SurfaceMesh, spacing_m: float, max_cells: int = MAX_CELLS) -> str | None:
+    warnings = generate_voxel_grid(mesh, spacing_m, max_cells=max_cells).warnings
+    return next((w.message for w in warnings if w.quantity == NEAR_BODIES_QUANTITY), None)
+
+
+def test_a_grid_with_edges_below_the_gap_is_advised_a_shorter_diagonal() -> None:
+    """Two boxes 6 mm apart (issue #3253). On 4 mm voxels they are apart, but not the distances
+    right: following the advice removes the part about the distances."""
+    mesh = _mesh(
+        (((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)),), (((0.036, 0.0, 0.0), (0.076, 0.03, 0.03)),)
+    )
+    text = _near_message(mesh, 0.004)
+    assert text is not None
+    assert "(0 joined by the grid, 1 kept apart)" in text
+    assert SHORT_DIAGONAL in text
+    assert KEEPS_APART not in text
+    read = read_near_bodies_message(text)
+    assert read is not None
+    assert (read.diagonal_mm, len(read.listed)) == ("6.643", 1)
+    finer = _near_message(mesh, 0.985 * 0.006 / 3**0.5)
+    assert finer is not None
+    assert "distances" not in finer
+    assert "if the gaps are meant" not in finer
+    # Edges longer than the gap, though the bodies happen to be apart: the advice as before.
+    coarse = _near_message(mesh, 0.0065)
+    assert coarse is not None
+    assert KEEPS_APART in coarse
+    assert "removes this error" not in coarse
+
+
+def test_no_shorter_diagonal_is_advised_that_the_limit_refuses() -> None:
+    """The limit is asked about the spacing that is advised, not about one just below the gap."""
+    mesh = _mesh(
+        (((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)),), (((0.036, 0.0, 0.0), (0.076, 0.03, 0.03)),)
+    )
+    cells = layout_voxel_grid(
+        mesh.bounds_m, 0.985 * 0.006 / 3**0.5, DEFAULT_ALIGNMENT, padding_voxels=1
+    ).cell_count
+    allowed, refused = (_near_message(mesh, 0.004, limit) for limit in (cells, cells - 1))
+    assert allowed is not None
+    assert refused is not None
+    assert SHORT_DIAGONAL in allowed
+    assert GAP_DIAGONAL_NOT_POSSIBLE in refused
+    assert SHORT_DIAGONAL not in refused
+    assert GAP_SPACING_NOT_POSSIBLE not in refused
+    assert read_near_bodies_message(allowed) == read_near_bodies_message(refused)
 
 
 def test_a_reference_plane_that_does_not_fit_is_no_cell_limit() -> None:
