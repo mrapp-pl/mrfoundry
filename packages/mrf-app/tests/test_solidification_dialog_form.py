@@ -558,6 +558,82 @@ def test_the_same_file_reached_in_another_way_is_the_same_file(
     assert not _refuses(dialog, language)
 
 
+def _shown_texts_are_current(dialog: SolidificationDialog) -> bool:
+    return (
+        dialog.message_label.text() == dialog.message_text()
+        and dialog.estimate_button.isEnabled() == dialog.can_estimate
+        and dialog.start_button.isEnabled() == dialog.can_start
+    )
+
+
+def test_a_refusal_that_nothing_has_shown_yet_is_shown_when_estimate_is_pressed(
+    dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    link = bench.folder.parent / "link.toml"
+    link.hardlink_to(bench.inputs)
+    dialog.set_inputs(link)
+    form.form.spacing.edit.setText("10")
+    away = bench.folder.rename(bench.folder.parent / "away")
+    dialog._update()  # the file of the form cannot be found, so it is not known to be the same
+    assert dialog.estimate_button.isEnabled()
+    away.rename(bench.folder)
+
+    dialog.estimate_button.click()
+
+    assert not dialog.is_busy
+    assert _refuses(dialog, language)
+
+
+def test_the_form_holds_the_inputs_of_a_link_also_when_its_target_is_away(
+    dialog: SolidificationDialog, bench: Any, answers: _Answers, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    dialog.set_inputs(_link(bench, "symbolic link"))
+    form.form.spacing.edit.setText("10")
+    away = bench.folder.rename(bench.folder.parent / "away")
+    assert not form.save()
+    answers.messages.clear()
+
+    dialog.estimate_button.click()
+    assert not dialog.is_busy
+    assert _refuses(dialog, language)
+    dialog.edit_inputs_button.click()  # brings the changes to the front
+
+    assert answers.messages == []
+    assert form.form.spacing.edit.text() == "10"
+    away.rename(bench.folder)
+    dialog.estimate_button.click()
+    assert _refuses(dialog, language)
+
+
+@pytest.mark.parametrize("question", ["sheet", "results file", "replace"])
+def test_no_answer_leaves_an_outdated_window_behind(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    question: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _edit(dialog, bench)
+    _estimate(qapp, dialog)
+    dialog._results = None if question == "results file" else bench.results
+    bench.results.write_bytes(b"FICTITIOUS")
+
+    def refuse(*_args: object) -> bool:
+        dialog._is_blocked = True  # without a refresh, as when a file has come back
+        return False
+
+    name = {"sheet": "_may_drop_sheet", "results file": "choose_results", "replace": "_may_replace"}
+    monkeypatch.setattr(dialog, name[question], refuse)
+    for press in (dialog.start, dialog.estimate) if question == "sheet" else (dialog.start,):
+        dialog._is_blocked = False
+        dialog._update()
+        assert not press()
+        assert not dialog.can_start
+        assert _shown_texts_are_current(dialog)
+
+
 def test_a_change_that_begins_during_a_question_lets_no_run_start(
     qapp: QApplication,
     dialog: SolidificationDialog,

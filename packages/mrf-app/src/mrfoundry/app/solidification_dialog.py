@@ -716,6 +716,12 @@ class SolidificationDialog(QWidget):
 
     def estimate(self) -> bool:
         """Start the estimate; :attr:`job_ended` tells when it is shown."""
+        if self._start_estimate():
+            return True
+        self._update()  # what refuses can be new, such as a file that has come back
+        return False
+
+    def _start_estimate(self) -> bool:
         if not self.can_estimate or not self._may_drop_sheet():
             return False
         if not self.can_estimate:  # the main window went on while the question was open
@@ -736,10 +742,15 @@ class SolidificationDialog(QWidget):
 
     def start(self) -> bool:
         """Start the run of the shown estimate, after the questions about the results file."""
+        if self._start_run():
+            return True
+        self._update()  # as in estimate()
+        return False
+
+    def _start_run(self) -> bool:
         # Another copy of the program can have stored a number without a call of set_state().
         self._drop_estimate_of_other_threads(self._threads().threads)
         if not self.can_start:
-            self._update()
             return False
         if not self._may_drop_sheet():
             return False
@@ -758,7 +769,6 @@ class SolidificationDialog(QWidget):
         # Again: the number can have changed while a question was open.
         self._drop_estimate_of_other_threads(self._threads_of_job())
         if not self.can_start:
-            self._update()
             return False
         assert self._preview is not None  # can_start
         self._clear_result()
@@ -790,10 +800,7 @@ class SolidificationDialog(QWidget):
         form, inputs = self._input_form, self._inputs
         if form is None or form.isHidden() or form.path is None or inputs is None:
             return
-        # The second check also finds a file that is gone.
-        if not is_same_file(form.path, inputs) and (
-            os.path.realpath(form.path) != os.path.realpath(inputs)
-        ):
+        if not _is_same_place(form.path, inputs):
             return
         used = None if self._preview is None else self._estimated_inputs_hash(self._preview)
         if self._preview is None or used is None:
@@ -1190,7 +1197,7 @@ class SolidificationDialog(QWidget):
             and form.is_modified
             and form.path is not None
             and self._inputs is not None
-            and is_same_file(form.path, self._inputs)
+            and _is_same_place(form.path, self._inputs)
         )
 
     def message_text(self) -> str:
@@ -1460,6 +1467,11 @@ class SolidificationDialog(QWidget):
             return
         self.progress_bar.setRange(0, progress.max_step_count)
         self.progress_bar.setValue(progress.step_count)
+
+
+def _is_same_place(first: Path, second: Path) -> bool:
+    """Whether two paths lead to the same file, also through a symbolic link to one that is gone."""
+    return is_same_file(first, second) or os.path.realpath(first) == os.path.realpath(second)
 
 
 def _was_changed(path: Path, mark: FileMark | None) -> bool:
