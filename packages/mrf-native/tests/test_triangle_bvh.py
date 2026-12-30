@@ -724,6 +724,7 @@ def test_python_runs_while_a_query_computes() -> None:
                 turns += in_query
                 time.sleep(0.001)
             thread.join()
+            assert not in_query, "the query raised an error"
     finally:
         sys.setswitchinterval(switch_interval_s)
     assert turns >= 20
