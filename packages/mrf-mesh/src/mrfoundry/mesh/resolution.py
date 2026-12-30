@@ -169,6 +169,12 @@ opening of 23 degrees, turned by 35 degrees on the grid, gives 1.79 mm with an u
 1.43 mm in front of a thicker block gives 1.92 mm with 0.32 mm. The thin place can be too small a
 share of the surface for the thin-section measure, and a finer grid does not always help.
 
+Where a round neck stands in its hole, the flat facets of the two can leave thin slits between them,
+with strips of joined metal in between. Such a strip is the narrowest place of the metal there and
+counts, although the casting has no wall like it: 2.5 mm for a neck of 70 mm with 48 facets in a
+block. The slits are gaps that no grid within the cell limit opens, so the wall is then not
+determined and only the warning about the estimate has the number.
+
 Limitations: only ridges count as walls, so a fillet is not reported, nor is the thin end of a
 taper whose faces open too widely for a wall ("Waists"). On a bare grid neither is a wall shorter
 than about ``D + m h`` that ends in a thicker section (it is reported as a hidden ridge instead). A

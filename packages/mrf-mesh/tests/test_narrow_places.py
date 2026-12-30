@@ -426,7 +426,9 @@ def test_the_warning_about_a_low_pin_does_not_change_the_grid(
 ) -> None:
     mesh = on_a_block(0.01, LOW_PIN_HEIGHT_M)
     generated = generate_voxel_grid(mesh)
-    assert warning_of(generated) is not None
+    warning = warning_of(generated)
+    assert warning is not None
+    assert warning.value == pytest.approx(0.01, rel=0.02)
     monkeypatch.setattr("mrfoundry.mesh.generate.narrowest_low_place", lambda *_, **__: None)
     without = generate_voxel_grid(mesh)
     assert warning_of(without) is None
@@ -434,6 +436,21 @@ def test_the_warning_about_a_low_pin_does_not_change_the_grid(
     assert without.grid.shape == generated.grid.shape
     assert without.wall_estimate == generated.wall_estimate
     assert without.estimate_stable == generated.estimate_stable
+
+
+def test_a_low_pin_is_named_when_only_the_refined_grid_contains_it() -> None:
+    # The grid that shows the wall of 50 mm has voxels of 8.6 mm: the pin is lower than half of one.
+    mesh = on_a_block(0.005, 0.003)
+    plain = generate_voxel_grid(mesh)
+    assert 0.5 * plain.grid.max_spacing_m > 0.003
+    assert warning_of(plain) is None
+    refined = generate_voxel_grid(mesh, refine_to_cells=1_000_000)
+    assert refined.grid.max_spacing_m < 0.0015
+    warning = warning_of(refined)
+    assert warning is not None
+    assert warning.value == pytest.approx(0.005, rel=0.02)
+    assert refined.thinnest_wall_uncertainty_m is None
+    assert refined.wall_estimate == plain.wall_estimate
 
 
 def test_a_round_raised_mark_is_no_narrow_place() -> None:
