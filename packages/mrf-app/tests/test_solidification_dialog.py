@@ -1043,7 +1043,6 @@ def _start_held(
 def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any
 ) -> None:
-    _activate(dialog)
     dialog.notes_label.setFocus()
     stops = [dialog.focusWidget()]  # also when another window is active
     for _stop in range(20):

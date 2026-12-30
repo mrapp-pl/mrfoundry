@@ -278,8 +278,9 @@ def test_closing_the_window_does_not_cancel_the_job(window: "MainWindow") -> Non
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the Windows CI runners show no windows")
+@pytest.mark.parametrize("user_is_away", [False, True])
 def test_the_focus_goes_to_the_view_when_the_button_is_disabled(
-    window: "MainWindow", qapp: "QApplication"
+    window: "MainWindow", qapp: "QApplication", user_is_away: bool
 ) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QPushButton, QWidget
@@ -295,9 +296,10 @@ def test_the_focus_goes_to_the_view_when_the_button_is_disabled(
     other.show()
     QWidget.setTabOrder(window.cancel_job_button, other)
     qapp.processEvents()
-    # The window asks the button hasFocus(), which is false while another window is active.
+    another = QWidget()
+    another.show()
     with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
-        QApplication.setActiveWindow(window)
+        QApplication.setActiveWindow(another if user_is_away else window)
     _press_space_on_button(window)
     assert window.focusWidget() is view
     _finish_job(window)
