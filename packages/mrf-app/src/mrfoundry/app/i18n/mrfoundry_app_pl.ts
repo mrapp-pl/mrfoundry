@@ -241,6 +241,10 @@
         <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany.</translation>
     </message>
     <message>
+        <source>The file on disk now holds another casting model, so it was not overwritten. To keep the analyses listed in this window, save the project under another name (File &gt; Save as).</source>
+        <translation>Plik na dysku zawiera teraz inny model odlewu, więc nie został nadpisany. Aby zachować analizy wymienione w tym oknie, zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako).</translation>
+    </message>
+    <message>
         <source>The project file was replaced by another program. To keep the analyses listed in this window, first save the project under another name (File &gt; Save as), then export again. Opening the project again without that drops them.</source>
         <translation>Plik projektu został podmieniony przez inny program. Aby zachować analizy wymienione w tym oknie, najpierw zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako), a potem wyeksportuj jeszcze raz. Ponowne otwarcie projektu bez tego je usunie.</translation>
     </message>
@@ -3678,6 +3682,22 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Raport nie zawiera analizy pokazanej w oknie, bo nie ma jej już w pliku. Aby znalazła się w raporcie, użyj Plik &gt; Zapisz, co zapisze ją ponownie, a potem wyeksportuj raport jeszcze raz.</translation>
     </message>
     <message>
+        <source>The report does not contain these analyses, which are listed in the window but not shown, because they are no longer in the file:
+{analyses}
+To get them into the report, use File &gt; Save, which stores them again, and then export the report again.</source>
+        <translation>Raport nie zawiera tych analiz, które są wymienione w oknie, ale nie są pokazane, bo nie ma ich już w pliku:
+{analyses}
+Aby znalazły się w raporcie, użyj Plik &gt; Zapisz, co zapisze je ponownie, a potem wyeksportuj raport jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The project file {name} now holds another casting model, so only this window still holds the analyses it lists. Save the project under another name to keep them?</source>
+        <translation>Plik projektu {name} zawiera teraz inny model odlewu, więc wymienione tu analizy są już tylko w tym oknie. Czy zapisać projekt pod inną nazwą, aby je zachować?</translation>
+    </message>
+    <message>
+        <source>The project {name} has unsaved changes, and its file now holds another casting model. Save the project under another name to keep the changes?</source>
+        <translation>Projekt {name} ma niezapisane zmiany, a jego plik zawiera teraz inny model odlewu. Czy zapisać projekt pod inną nazwą, aby zachować zmiany?</translation>
+    </message>
+    <message>
         <source>Report differs from the window</source>
         <translation>Raport różni się od okna</translation>
     </message>
@@ -5177,6 +5197,18 @@ Powód, po angielsku: {reason}</translation>
         <translation>Rozmiar woksela</translation>
     </message>
     <message>
+        <source>{size} (from the thinnest wall)</source>
+        <translation>{size} (z najcieńszej ścianki)</translation>
+    </message>
+    <message>
+        <source>{size} (from the cell budget)</source>
+        <translation>{size} (z docelowej liczby komórek)</translation>
+    </message>
+    <message>
+        <source>{size} (from the cell limit)</source>
+        <translation>{size} (z limitu liczby komórek)</translation>
+    </message>
+    <message>
         <source>The top of the casting is open.</source>
         <translation>Górna powierzchnia odlewu jest otwarta.</translation>
     </message>
@@ -5231,6 +5263,18 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Casting in voxels</source>
         <translation>Odlew w wokselach</translation>
+    </message>
+    <message>
+        <source>Casting volume in voxels</source>
+        <translation>Objętość odlewu w wokselach</translation>
+    </message>
+    <message>
+        <source>{volume} cm³; the volume of the model is not known (see the warnings)</source>
+        <translation>{volume} cm³; objętość modelu nie jest znana (zobacz ostrzeżenia)</translation>
+    </message>
+    <message>
+        <source>{volume} cm³, {difference} % from the model volume of {model} cm³</source>
+        <translation>{volume} cm³, {difference} % względem objętości modelu {model} cm³</translation>
     </message>
     <message>
         <source>Inputs:</source>
@@ -6219,6 +6263,18 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>{kind}: {percent} % not solid at the end, volume {volume} cm³</source>
         <translation>{kind}: {percent} % niezakrzepłe na koniec symulacji, objętość {volume} cm³</translation>
+    </message>
+    <message>
+        <source>Riser ({name}) was solid after {time} s, before the casting (part of it not solid at the end of the run, {end} s): from then on it feeds nothing.</source>
+        <translation>Nadlew ({name}) zakrzepł po {time} s, przed odlewem (część odlewu nie zakrzepła do końca symulacji, {end} s): od tej chwili niczego nie zasila.</translation>
+    </message>
+    <message>
+        <source>Riser ({name}) was solid after {time} s, before the casting ({casting_time} s): from then on it feeds nothing.</source>
+        <translation>Nadlew ({name}) zakrzepł po {time} s, przed odlewem ({casting_time} s): od tej chwili niczego nie zasila.</translation>
+    </message>
+    <message>
+        <source>The casting model holds separate bodies, and the riser is compared with all of them together: the casting that this riser feeds may have been solid first.</source>
+        <translation>Model odlewu zawiera osobne bryły, a nadlew porównano ze wszystkimi razem: odlew, który ten nadlew zasila, mógł zakrzepnąć wcześniej.</translation>
     </message>
     <message>
         <source>Last place to freeze (x; y; z): {position} mm ({kind})</source>

@@ -37,11 +37,14 @@ from mrfoundry.workflow import (
     RunEstimate,
     RunProgress,
     SolidificationRun,
+    compare_risers_with_casting,
     format_megabytes,
 )
+from mrfoundry.workflow.solidification import SEPARATE_CASTINGS_QUANTITY, _told_apart
 
 __all__ = [
     "BodyRow",
+    "EarlyRiser",
     "EstimateRows",
     "LastPlace",
     "PocketRow",
@@ -94,6 +97,28 @@ class BodyRow:
 
 
 @dataclass(frozen=True)
+class EarlyRiser:
+    """A riser that was solid before the casting, as
+    :meth:`~mrfoundry.workflow.RiserComparison.describe_early` tells it.
+
+    Attributes:
+        name: name of the riser in the inputs.
+        solid_after_s: when it was solid.
+        casting_solid_after_s: when the casting was solid; ``None`` when a part of it was not at the
+            end of the run.
+        end_s: simulated time at the end of the run, for a casting that was not solid by then.
+        separate_castings: the casting model holds separate bodies, and the riser is compared with
+            all of them together.
+    """
+
+    name: str
+    solid_after_s: str
+    casting_solid_after_s: str | None
+    end_s: str
+    separate_castings: bool
+
+
+@dataclass(frozen=True)
 class LastPlace:
     """The last place to freeze: ``x``, ``y`` and ``z`` in millimeters, and its kind of metal."""
 
@@ -132,6 +157,7 @@ class SolidificationRows:
         unfinished_percent: share of the metal that was not solid at the end.
         stopped: whether the user stopped the run.
         bodies: one row for each metal body, the casting first.
+        early_risers: the risers that were solid before the casting.
         last_place: the last place to freeze; ``None`` when not all metal was solid.
         remelted_cells: voxels that were solid and melted again.
         spacing_mm: voxel edges along x, y and z.
@@ -143,6 +169,7 @@ class SolidificationRows:
     unfinished_percent: str
     stopped: bool
     bodies: tuple[BodyRow, ...]
+    early_risers: tuple[EarlyRiser, ...]
     last_place: LastPlace | None
     remelted_cells: int
     spacing_mm: tuple[str, str, str]
@@ -229,11 +256,40 @@ def solidification_rows(
         unfinished_percent=_percent(unfinished_m3 / volume_m3, decimal_point),
         stopped=result.stopped_by_caller,
         bodies=bodies,
+        early_risers=_early_risers(run, decimal_point),
         last_place=_last_place(run, decimal_point) if all_solid else None,
         remelted_cells=result.remelted_cells,
         spacing_mm=spacing_mm_texts(result.domain, decimal_point),
         warning_count=len({warning.message for warning in run.warnings}),
     )
+
+
+def _early_risers(run: SolidificationRun, decimal_point: str) -> tuple[EarlyRiser, ...]:
+    """The risers for which ``mrf solidify`` prints a note, with the numbers of that note."""
+    separate = any(warning.quantity == SEPARATE_CASTINGS_QUANTITY for warning in run.warnings)
+    early = []
+    for riser in compare_risers_with_casting(run.bodies, run.result.end_time_s):
+        if riser.describe_early() is None:
+            continue
+        assert riser.riser_time_s is not None  # it was solid
+        casting_s = riser.casting_time_s
+        # Two times that differ do not read the same.
+        first, second = (
+            localize_number(text, decimal_point)
+            for text in _told_apart(
+                riser.riser_time_s, riser.end_time_s if casting_s is None else casting_s
+            )
+        )
+        early.append(
+            EarlyRiser(
+                name=riser.name,
+                solid_after_s=first,
+                casting_solid_after_s=None if casting_s is None else second,
+                end_s=second if casting_s is None else _number(riser.end_time_s, decimal_point),
+                separate_castings=separate,
+            )
+        )
+    return tuple(early)
 
 
 def pocket_rows(

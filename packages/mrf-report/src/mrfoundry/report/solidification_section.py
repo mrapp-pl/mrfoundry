@@ -27,7 +27,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Final
 
 from mrfoundry.core.constants import is_placeholder_key
-from mrfoundry.core.units import k_to_degc, s_to_min
+from mrfoundry.core.units import display_zero, format_significant, k_to_degc, s_to_min
 from mrfoundry.report.digits import format_with_uncertainty_mm
 from mrfoundry.report.gating_section import (
     _DASH,
@@ -44,7 +44,15 @@ from mrfoundry.report.gating_section import (
     _positions,
     _rounded,
 )
-from mrfoundry.report.html import _exact, _mm, _scaled, _table, _volume, _warnings_block
+from mrfoundry.report.html import (
+    _FOR_PRINT,
+    _exact,
+    _mm,
+    _scaled,
+    _table,
+    _volume,
+    _warnings_block,
+)
 from mrfoundry.report.html import escape_bidi_closed as _e
 from mrfoundry.report.solidification_words import (
     BODY_ROLE_WORDS,
@@ -79,6 +87,8 @@ _MINUTES_FROM_S: Final = 60.0
 _ROUNDING_RTOL: Final = 1e-9
 """Relative difference of two numbers that is only rounding. A numerical parameter."""
 
+_NBSP: Final = "\N{NO-BREAK SPACE}"
+
 _AXES: Final = ("x", "y", "z")
 
 _LEFT_OUT: Final = (
@@ -105,9 +115,10 @@ def render_solidification_section(
 ) -> str:
     """Return the HTML fragment that shows a solidification run.
 
-    The section has the warnings in full, the result, the inputs with their sources, the values of
-    the materials with their sources, the grid, the time step, the limits of the model and the
-    source keys of the run.
+    The section has the result with the number of warnings, the warnings in full, the inputs with
+    their sources, the values of the materials with their sources, the grid, the time step, the
+    limits of the model and the source keys of the run. The result comes first, because the warnings
+    of a run with many bodies can fill pages.
 
     The same arguments give the same text: no time, no file and no random number goes into it.
 
@@ -136,10 +147,11 @@ def render_solidification_section(
         "<p><strong>The results of this simulation have not been compared with measured castings."
         "</strong> It is a simulation of the heat flow in the casting and the mold. Its limits are "
         "listed below.</p>",
-        _warnings_block(run.warnings),
         "<h3>Result</h3>",
+        _warning_count(run),
         _result_table(inputs, run),
         _early_risers(run),
+        _warnings_block(run.warnings) if run.warnings else "",
         "<h3>Metal bodies</h3>",
         _bodies_table(run),
         "<h3>Casting on the voxel grid</h3>",
@@ -253,6 +265,19 @@ def _plain(value: Any) -> Any:
 
 
 # --- result -----------------------------------------------------------------------------
+
+
+def _warning_count(run: SolidificationRun) -> str:
+    """How many warnings follow the result, or that there are none."""
+    count = len(run.warnings)
+    if not count:
+        return _warnings_block(())
+    what = "1 warning" if count == 1 else f"{count} warnings"
+    return (
+        f"<p><strong>This run has {what}.</strong> Read the result with "
+        f"{'it: it is' if count == 1 else 'them: they are'} in full after the result, under "
+        f'"Warnings ({count})".</p>'
+    )
 
 
 def _result_table(inputs: SolidificationInputs, run: SolidificationRun) -> str:
@@ -466,7 +491,20 @@ def _inputs_table(inputs: SolidificationInputs, run: SolidificationRun) -> str:
 def _output_times(times_s: Sequence[float], end_s: float) -> str:
     """The times in seconds alone, because a list with minutes would read as more times."""
     later = " (those after the end of the run were not reached)" if times_s[-1] > end_s else ""
-    return f"{_listed(_seconds(float(at)) for at in times_s)}{later}"
+    return f"{', '.join(_output_time(float(at)) for at in times_s)}{later}"
+
+
+def _output_time(time_s: float) -> str:
+    """A time of the list, which is running text for print too: there can be many of them.
+
+    For print, the exact value follows only when it is another number than the one shown, and no
+    line ends between a number and its unit.
+    """
+    if not _FOR_PRINT.get():
+        return _seconds(time_s)
+    shown = format_significant(display_zero(time_s))
+    exact = "" if float(shown) == time_s else f" ({time_s!r}{_NBSP}s)"
+    return f"{shown}{_NBSP}s{exact}"
 
 
 def _optional(label: str, value: Any, show: Any, otherwise: str) -> _InputRow:
