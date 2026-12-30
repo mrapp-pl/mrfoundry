@@ -41,6 +41,7 @@ from mrfoundry.app.analysis_version_text import (
     analyzed_in_another_size,
     grid_checks_warnings,
     listed_warnings,
+    newer_distance_analysis_warnings,
     old_distance_analysis_warnings,
     other_size_warnings,
     surface_turned_since_stored,
@@ -144,7 +145,7 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
         result = without_other_size_results(result)
     window.feeding_zone_panel.set_analysis(
         result,
-        (*old_version, *stored),
+        (*old_version, *newer_distance_analysis_warnings(record), *stored),
         shown.record,
         surface_turned=surface_turned_since_stored(shown.record, imported),
     )
