@@ -263,6 +263,7 @@ __all__ = [
     "CASTING_REGION",
     "MAX_SURFACE_SAMPLES",
     "MODULUS_CONTACT_GAPS_QUANTITY",
+    "MODULUS_CONTACT_GAPS_ZONES_QUANTITY",
     "MODULUS_METHOD",
     "MODULUS_METHOD_VERSION",
     "MODULUS_REFERENCE_VOLUME_QUANTITY",
@@ -375,6 +376,11 @@ MODULUS_CONTACT_GAPS_QUANTITY: Final = "modulus_with_contact_gaps"
 gaps are no wider than the error of the tessellation. Its value is the modulus with that surface,
 which holds when the gaps are real, and the lower end of its range is the modulus of the result (no
 range where that is undefined, because the region has no other surface)."""
+
+MODULUS_CONTACT_GAPS_ZONES_QUANTITY: Final = "modulus_with_contact_gaps_zones"
+"""Quantity of the one warning about surface in such gaps for many feeding zones
+(:func:`mrfoundry.analysis.hot_spots.contact_gap_zones_warning`). Its value is the largest share of
+that surface in the surface of a zone without its necks."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",

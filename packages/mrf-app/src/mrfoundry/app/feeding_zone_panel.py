@@ -80,6 +80,8 @@ from mrfoundry.analysis.hot_spots import (
     ZoneConnection,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
+    MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
@@ -145,6 +147,7 @@ _GRID_H_HALF = "h/2"
 _ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
     HOT_SPOT_UNDECIDED_ZONES_QUANTITY: HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     ZONE_BLOCK_ZONES_QUANTITY: ZONE_BLOCK_MODULUS_QUANTITY,
+    MODULUS_CONTACT_GAPS_ZONES_QUANTITY: MODULUS_CONTACT_GAPS_QUANTITY,
 }
 """The one warning for many zones, and the warning that each of these zones keeps."""
 

@@ -938,7 +938,8 @@ another surface, the line says that the uncertainty is not known. A value that i
 as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when they cannot be
 determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
 that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
-its riser. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the
+its riser. A zone of a STEP model that warns about surface in narrow gaps between bodies has
+`M with the gaps = ... mm`: its modulus if the gaps are real. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the
 share of its volume that could as well belong to those zones
 ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
 give the same for the zones at h/2 when one warning stands for more than four of them. The
@@ -972,7 +973,7 @@ today's words. A stored warning about the voxel volume is left out when an older
 it: the command checks the volumes of its own moduli with the current method. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
-undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot
+undecided metal and for surface in narrow gaps between bodies that counts as contact. Too few voxels across the thinnest wall are also reported once: when the hot spot
 step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
 the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
 zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing

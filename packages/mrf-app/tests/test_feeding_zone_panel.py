@@ -2336,16 +2336,27 @@ def test_the_convergence_part_names_the_hot_spots_of_each_grid(window: MainWindo
 
 
 @pytest.mark.parametrize(
-    ("language", "thick", "undecided"),
+    ("language", "thick", "undecided", "gaps"),
     [
-        ("en", "a modulus up to 57 % higher", "Up to 24.3 % of the volume of many feeding zones"),
-        ("pl", "moduł większy nawet o 57 %", "24,3 % objętości wielu stref"),
+        (
+            "en",
+            "a modulus up to 57 % higher",
+            "Up to 24.3 % of the volume of many feeding zones",
+            "up to 45.1 % of the surface of one zone",
+        ),
+        (
+            "pl",
+            "moduł większy nawet o 57 %",
+            "24,3 % objętości wielu stref",
+            "nawet 45,1 % jej powierzchni",
+        ),
     ],
 )
 def test_the_texts_for_many_zones_have_the_largest_value(
-    window: MainWindow, language: str, thick: str, undecided: str
+    window: MainWindow, language: str, thick: str, undecided: str, gaps: str
 ) -> None:
     from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_ZONES_QUANTITY
+    from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_ZONES_QUANTITY
     from mrfoundry.analysis.zone_block import ZONE_BLOCK_ZONES_QUANTITY
     from mrfoundry.project import AnalysisWarning
 
@@ -2353,6 +2364,7 @@ def test_the_texts_for_many_zones_have_the_largest_value(
     for quantity, value, expected in (
         (ZONE_BLOCK_ZONES_QUANTITY, 0.57, thick),
         (HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.243, undecided),
+        (MODULUS_CONTACT_GAPS_ZONES_QUANTITY, 0.451, gaps),
     ):
         warning = AnalysisWarning(
             code="out_of_range", quantity=quantity, value=value, message="raw"

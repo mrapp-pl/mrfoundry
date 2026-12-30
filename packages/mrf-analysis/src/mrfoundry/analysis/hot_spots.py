@@ -448,18 +448,21 @@ from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
 from mrfoundry.analysis.modulus import (
     CASTING_NAME,
+    MODULUS_CONTACT_GAPS_QUANTITY,
+    MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
     RegionModulus,
     VolumeAttribution,
     _region_moduli,
     attribute_volume,
     volume_deviation_warning,
 )
-from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.limit_text import outside_limit_texts, percent_above_limit_text
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import checked_total_volume_m3
-from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE, UNRESOLVED_SURFACE_TOLERANCE
 from mrfoundry.mesh.resolution import (
     MIN_VOXELS_ACROSS_WALL,
     VOXELS_ACROSS_WALL_QUANTITY,
@@ -488,6 +491,7 @@ __all__ = [
     "HotSpot",
     "HotSpotAnalysis",
     "ZoneConnection",
+    "contact_gap_zones_warning",
     "difference_rounding_m",
     "find_hot_spots",
     "max_radius_shortfall_m",
@@ -1278,6 +1282,46 @@ def with_one_for_all(
     first = places[0]
     rest = (warning for warning in listed[first:] if warning.quantity != quantity)
     return (*listed[:first], one_for_all(), *rest)
+
+
+def contact_gap_zones_warning(moduli: Iterable[RegionModulus], gap_m: float) -> RuleWarning:
+    """The one warning for all zones of ``moduli`` that have surface in gaps that count as contact.
+
+    Each zone keeps its own warning
+    (:data:`~mrfoundry.analysis.modulus.MODULUS_CONTACT_GAPS_QUANTITY`), which gives its modulus
+    with that surface. For the same volume the modulus is lower by the share of that surface.
+
+    Args:
+        moduli: The moduli of the zones; at least one has that warning.
+        gap_m: Width up to which a gap counts as contact
+            (:func:`~mrfoundry.analysis.modulus.surface_contact_gap_m`).
+    """
+    shares: dict[int, float] = {}
+    for modulus in moduli:
+        for warning in modulus.warnings:
+            if warning.quantity == MODULUS_CONTACT_GAPS_QUANTITY and warning.value is not None:
+                given_m = modulus.modulus_m
+                shares[modulus.region] = 1.0 if given_m is None else 1.0 - warning.value / given_m
+    worst = max(shares, key=lambda zone: shares[zone])
+    closed = [zone for zone, share in shares.items() if share == 1.0]
+    word = "zone" if len(closed) == 1 else "zones"
+    without = f" (no modulus in {word} {zone_list_text(closed)})" if closed else ""
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+        value=shares[worst],
+        valid_range=ValidityRange(min=0.0, max=UNRESOLVED_SURFACE_TOLERANCE, unit="1"),
+        message=(
+            f"in {len(shares)} zones ({zone_list_text(list(shares))}) surface lies in gaps at most "
+            f"{format_significant(m_to_mm(gap_m), 2)} mm wide between bodies, no wider than the "
+            f"error of the facets of this model, up to "
+            f"{percent_above_limit_text(shares[worst], UNRESOLVED_SURFACE_TOLERANCE)} of the "
+            f"surface in zone {worst}; they count as contact, so this surface is not in the "
+            f"cooling area{without}; if the gaps are real, these moduli are too large: with "
+            f"that surface each is lower by its share; bodies that touch are better joined into "
+            f"one in the CAD program"
+        ),
+    )
 
 
 def _undecided_zones_warning(shares: dict[int, float]) -> RuleWarning:

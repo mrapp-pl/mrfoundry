@@ -8,7 +8,12 @@ import pytest
 import trimesh
 
 from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
-from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_QUANTITY, region_modulus
+from mrfoundry.analysis.hot_spots import contact_gap_zones_warning
+from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
+    MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+    region_modulus,
+)
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import contact_gap_m
@@ -183,6 +188,69 @@ def test_zones_on_both_sides_of_a_contact_gap_keep_their_own_metal(spacing_m: fl
     assert [z.modulus_m for z in zones.zones] == pytest.approx([side_m / 5.0] * 2, rel=1e-6)
     gap_warnings = [w for w in zones.warnings if w.quantity == MODULUS_CONTACT_GAPS_QUANTITY]
     assert [w.value for w in gap_warnings] == pytest.approx([side_m / 6.0] * 2, rel=1e-6)
+
+
+@pytest.mark.parametrize("count", [4, 5])
+def test_more_than_four_zones_with_contact_gaps_give_one_warning(count: int) -> None:
+    """A row of cubes with a bar between each two, every one a body of its own."""
+    side_m, bar_m, gap_m = 0.06, 0.02, 0.00005
+    low_m, high_m = 0.018, 0.042
+    step_m = side_m + bar_m + 2.0 * gap_m
+    lefts = [i * step_m for i in range(count)]
+    starts = [x + side_m + gap_m for x in lefts[:-1]]
+    cubes = _joined(
+        *(_box((x, 0.0, 0.0), (x + side_m, side_m, side_m)) for x in lefts),
+        *(_box((x, low_m, low_m), (x + bar_m, high_m, high_m)) for x in starts),
+        deflection_m=1.2 * gap_m,
+    )
+    result = analyze_hot_spots(analyze_casting_model(cubes, 0.005), cubes)
+    assert len(result.zones) == count
+    shares = []
+    for zone in result.zones:
+        (own,) = [w for w in zone.warnings if w.quantity == MODULUS_CONTACT_GAPS_QUANTITY]
+        assert own.value is not None
+        assert zone.modulus_m is not None
+        shares.append(1.0 - own.value / zone.modulus_m)
+    kinds = [w.quantity for w in result.warnings]
+    if count == 4:
+        assert kinds.count(MODULUS_CONTACT_GAPS_QUANTITY) == 4
+        assert MODULUS_CONTACT_GAPS_ZONES_QUANTITY not in kinds
+        return
+    assert MODULUS_CONTACT_GAPS_QUANTITY not in kinds
+    (warning,) = [w for w in result.warnings if w.quantity == MODULUS_CONTACT_GAPS_ZONES_QUANTITY]
+    # Two bars at a cube in the middle: the four faces of 24 mm in the gaps, against six faces of
+    # 60 mm, the two faces of the bars and the sides of two half bars.
+    bar_face, bar_sides = 24.0**2, 4.0 * 24.0 * 10.0
+    by_hand = 4.0 * bar_face / (6.0 * 60.0**2 + 2.0 * bar_face + 2.0 * bar_sides)
+    assert max(shares) == pytest.approx(by_hand, rel=0.03)
+    assert warning.value == pytest.approx(max(shares))
+    assert "in 5 zones (1, 2, 3, 4, 5) surface lies in gaps at most" in warning.message
+    assert f"in zone {1 + shares.index(max(shares))};" in warning.message
+    # The assistant cuts a stored text after 500 characters.
+    assert len(warning.message) <= 500
+
+
+def test_the_warning_for_many_zones_names_a_zone_without_other_surface() -> None:
+    """One zone has all its surface in the gaps, so it has no modulus."""
+    void = _box((0.01,) * 3, (0.04,) * 3)
+    void.invert()
+    body = _box((0.01005,) * 3, (0.03995,) * 3)
+    mesh = _joined(_box((0.0,) * 3, (0.05,) * 3), void, body, deflection_m=1e-4)
+    grid = generate_voxel_grid(mesh, 0.0025, thinnest_wall_m=0.01).grid
+    axes = [
+        o + (np.arange(n) + 0.5) * h
+        for o, n, h in zip(grid.origin_m, grid.shape, grid.spacing_m, strict=True)
+    ]
+    inside = np.logical_and.reduce(
+        [(c > 0.01) & (c < 0.04) for c in np.meshgrid(*axes, indexing="ij")]
+    )
+    labels = np.where(grid.mask, np.where(inside, 2, 1), 0)
+    moduli = [region_modulus(grid, labels, region, mesh) for region in (1, 2)]
+    assert moduli[1].modulus_m is None
+    warning = contact_gap_zones_warning(moduli, 2e-4)
+    assert warning.value == 1.0
+    assert "in 2 zones (1, 2)" in warning.message
+    assert "(no modulus in zone 2)" in warning.message
 
 
 def test_a_region_with_all_its_surface_in_contact_gaps_gives_a_warning() -> None:

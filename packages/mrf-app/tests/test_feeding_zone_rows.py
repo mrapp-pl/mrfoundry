@@ -3,6 +3,8 @@
 import pytest
 
 from mrfoundry.analysis.hot_spots import ZoneConnection
+from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_QUANTITY
+from mrfoundry.app.cli_hot_spots import _zone_line
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     MISSING_ASCII,
@@ -276,3 +278,16 @@ def test_wall_counts_are_compared_as_they_read(
 def test_wall_counts_without_a_requirement_are_compared_as_they_read() -> None:
     stored = [_wall_warning(2.0, None), _wall_warning(2.0)]
     assert without_repeated_wall(stored, [_wall_warning(2.0000000949949026, None)]) == stored[1:]
+
+
+def test_the_line_of_a_zone_has_its_modulus_with_the_surface_in_contact_gaps() -> None:
+    # The list of warnings can have one text for many zones, without the value of each.
+    warning = AnalysisWarning(
+        code="low_confidence", quantity=MODULUS_CONTACT_GAPS_QUANTITY, value=0.008163, message="raw"
+    )
+    row = _row(_zone(warnings=(warning,)))
+    assert row.modulus_with_gaps_mm == "8.163"
+    assert "M = 12.5 mm, M with the gaps = 8.163 mm, A cooling" in _zone_line(row)
+    plain = _row(_zone())
+    assert plain.modulus_with_gaps_mm is None
+    assert "with the gaps" not in _zone_line(plain)

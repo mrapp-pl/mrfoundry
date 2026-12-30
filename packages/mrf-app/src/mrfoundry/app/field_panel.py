@@ -58,6 +58,7 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.analysis.modulus import (
     MODULUS_CONTACT_GAPS_QUANTITY,
+    MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -1366,6 +1367,16 @@ class FieldPanel(QDockWidget):
                 modulus=self.mm(given_m),
                 with_gaps=self.mm(warning.value),
             )
+        if warning.quantity == MODULUS_CONTACT_GAPS_ZONES_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Surface of many feeding zones, up to {share} % of the surface of one zone, "
+                "lies in gaps between bodies that are no wider than the error of the facets of "
+                "this model. They count as contact, so this surface is not in the cooling area. "
+                "If the gaps are real, the moduli of these zones are too large: with that "
+                "surface each is lower by its share. Join bodies that touch into one in the CAD "
+                "program. The last column of the zone table shows the text for each zone when "
+                "you point at it."
+            ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
         counted = volume_count_reason((warning,))
         if counted is not None:
             return self._counted_volume_text(counted)
