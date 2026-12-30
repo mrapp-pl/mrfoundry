@@ -189,7 +189,7 @@ attribution along region borders gets coarser). A software limit, not a physical
 
 It leaves room for the finer grid of 50 million cells that an analysis chooses by itself: a plate 16
 voxels thick that fills such a grid takes 26 million samples. The memory does not grow with the
-samples, but the time does: a million took 0.3 to 1.3 s in measurements on 4 CPUs, that plate 18 s
+samples, but the time does: a million took 0.3 to 1.6 s in measurements on 4 CPUs, that plate 18 s
 and a plate at the limit about 50 s. Separate bodies have the limit each, so many large thin bodies
 take longer. With the earlier limit of 4 million the finer grid warned about borders that were finer
 than on the first grid of 1 million cells, which gave no warning. On two castings the moduli of the
