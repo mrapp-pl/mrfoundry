@@ -95,4 +95,17 @@ Two results to look at:
 
 ## Full suite
 
-Still running on the end state; the result will be added here.
+Not-slow tests on the end state with the heads of the table: 26,390 passed, 2 failed. Both failures came from the
+rehearsal itself, not from a step: commits were made during the run. One was a sentence of the example page that
+was only corrected then, the other compares the recorded commit of two analyses. Both tests pass now. Ruff, mypy,
+lint-imports and the `tools/check_*.py` scripts pass.
+
+An earlier run with a6cd0f38 replaced by 8212ce55 had 8 failures, both groups from step 8:
+
+- 4 of the example page (see step 8 above; 6 with a6cd0f38).
+- 4 in `test_warning_quantities.py`: the new warnings had no text in the app. a6cd0f38 has them.
+
+Added after the full suite, both without a conflict: the newer head e9d65508 of step 8 and `main` at 143f1579.
+On that state only the parts they touch were tested (solidification, warnings and translations of the app, `mrf-solid`,
+`mrf-report`, the domain and metal contents tests of `mrf-mesh`, the studies and the demo in `tools`): 3,787 passed,
+none failed. The smoke run was made with a6cd0f38.
