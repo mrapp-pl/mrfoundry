@@ -229,15 +229,37 @@ def test_browser_units_note_names_millimeters_cm2_and_cm3(tmp_path: Path) -> Non
 def test_units_note_names_the_values_shown_in_si_unconverted(
     tmp_path: Path, for_print: bool
 ) -> None:
-    # The workflow steps, the warnings and the grid provenance show stored values in SI,
+    # The workflow steps, the warning values and the grid provenance show stored values in SI,
     # unconverted (#525), while the rest of the report shows millimeters. The note under the
     # title must say so in both variants, or the same length reads in two units unexplained.
     path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
     report = render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
     assert (
-        "The parameters of the workflow steps, the warnings (messages and values) and the "
-        "grid provenance are stored values and are shown in SI, unconverted." in report
+        "The parameters of the workflow steps, the values of the warnings and the grid "
+        "provenance are stored values and are shown in SI, unconverted." in report
     )
+
+
+@pytest.mark.parametrize("for_print", [False, True])
+@pytest.mark.parametrize("gap", ["1 mm", "0.001 m"], ids=["since #3050", "before #3050"])
+def test_units_note_leaves_the_units_of_a_warning_message_to_the_message(
+    tmp_path: Path, gap: str, for_print: bool
+) -> None:
+    # A message is shown as stored: in millimeters since #3050, in meters before. The value under
+    # it is in SI in both. The note must be true for both, so it gives no unit for the message.
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message=f"separate bodies of the casting model nearly touch: {gap} apart",
+        quantity="body_gap_m",
+        value=0.001,
+        unit="m",
+    )
+    path, _ = _save(tmp_path, [_record(warnings=(warning,))])
+    report = render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
+    assert f"nearly touch: {gap} apart<br>" in report
+    assert "quantity body_gap_m; value 0.001 m<" in report
+    assert "unconverted. The message of a warning names its own units.</p>" in report
+    assert "messages and values" not in report
 
 
 def test_for_print_prints_si_inline_and_drops_details_and_data_si(tmp_path: Path) -> None:
@@ -397,7 +419,9 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # Re-taken after the labels and their values got a minimum width on a narrow screen (#3201): a
 # diff of the rendered fixture with the old and the new rule showed that style line as the only
 # change; the print variant does not have it.
-_DEFAULT_REPORT_SHA256 = "e9ddc325fde56a481c4e01eac0186a75299d91db875633bec8eb427d9d4f84f4"
+# Re-taken after the units note left the units of a warning message to the message (#3246): a
+# diff of the rendered fixture against main showed the note under the title as the only change.
+_DEFAULT_REPORT_SHA256 = "6a9c2782349e57644b36d6c4c8d9c51c352c36648f235abd47bd1fcdabc21aab"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:

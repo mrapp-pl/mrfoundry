@@ -48,10 +48,10 @@ SI value is. It also says what is missing:
 > project and are therefore not in this report.
 
 It also names the three places that show stored values in SI, unconverted: the
-parameters of the workflow steps, the warnings (their messages and values) and the grid
-provenance. So a value can appear twice in different units, for example a given thinnest wall as
-`20 mm` in the analysis table and as `given_thinnest_wall_m=0.02 m` in the `analysis` workflow
-step.
+parameters of the workflow steps, the values of the warnings and the grid provenance. So a value
+can appear twice in different units, for example a given thinnest wall as `20 mm` in the analysis
+table and as `given_thinnest_wall_m=0.02 m` in the `analysis` workflow step. The message of a
+warning names its own units: millimeters and cm3, or m and m3 when an earlier version stored it.
 
 ### Project
 
