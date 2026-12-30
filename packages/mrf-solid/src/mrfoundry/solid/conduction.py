@@ -58,7 +58,7 @@ lies before it.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Final
@@ -230,6 +230,17 @@ class ConductionProblem:
             lambda number, cells: self.enthalpy_tables[number].temperature_k(flat[cells])
         )
 
+    def temperature_of_block_k(
+        self, block: tuple[slice, slice, slice], enthalpy_j_per_m3: FloatArray
+    ) -> FloatArray:
+        """The same for a block of cells alone, from the enthalpy of these cells."""
+        ids = self.material_ids[block]
+        result = np.zeros(ids.shape, dtype=np.float64)
+        for number, table in self.enthalpy_tables.items():
+            cells = ids == number
+            result[cells] = table.temperature_k(enthalpy_j_per_m3[cells])
+        return result
+
     def conductivity_w_per_m_k(self, temperature_k: FloatArray) -> FloatArray:
         """Conductivity of each cell; zero outside the domain."""
         flat = temperature_k.reshape(-1)
@@ -277,30 +288,39 @@ class StepLimit:
 
 
 def step_limit(problem: ConductionProblem) -> StepLimit:
-    """The step limit of ``problem`` (module docstring, "Step limit").
+    """The step limit of ``problem`` (module docstring, "Step limit")."""
+    shortest = StepLimit(float("inf"), None)
+    for begin, limits_s in step_limits_by_planes(problem):
+        own_s = limits_s.reshape(-1)
+        cell = int(np.argmin(own_s))
+        if own_s[cell] < shortest.time_step_s:
+            ids = problem.material_ids[begin : begin + len(limits_s)].reshape(-1)
+            shortest = StepLimit(float(own_s[cell]), int(ids[cell]))
+    return shortest
 
-    It works on a few planes along x at a time: its arrays would take more memory for the whole
-    grid than the time steps do.
+
+def step_limits_by_planes(problem: ConductionProblem) -> Iterator[tuple[int, FloatArray]]:
+    """The longest step that each cell allows, for a few planes along x at a time.
+
+    The arrays behind it would take more memory for the whole grid than the time steps do.
+
+    Yields:
+        The index of the first of the planes, and the limits of their cells: infinite where no heat
+        can flow and outside the domain.
     """
     planes, height, depth = problem.shape
     at_once = max(1, _LIMIT_BLOCK_CELLS // (height * depth))
-    shortest = StepLimit(float("inf"), None)
     for begin in range(0, planes, at_once):
         end = min(begin + at_once, planes)
         # With the planes next to them, whose cells take part in the conductances.
         first, last = max(begin - 1, 0), min(end + 1, planes)
         limits_s = _cell_step_limits_s(_planes_of(problem, first, last))
-        own_s = limits_s[begin - first : end - first].reshape(-1)
-        cell = int(np.argmin(own_s))
-        if own_s[cell] < shortest.time_step_s:
-            ids = problem.material_ids[begin:end].reshape(-1)
-            shortest = StepLimit(float(own_s[cell]), int(ids[cell]))
-    return shortest
+        yield begin, limits_s[begin - first : end - first]
 
 
 _LIMIT_BLOCK_CELLS: Final = 250_000
-"""Cells that :func:`step_limit` works on at a time, as far as whole planes allow. A software
-parameter: it changes the memory and no bit of the result."""
+"""Cells that :func:`step_limits_by_planes` works on at a time, as far as whole planes allow. A
+software parameter: it changes the memory and no bit of the result."""
 
 
 def _planes_of(problem: ConductionProblem, begin: int, end: int) -> ConductionProblem:
