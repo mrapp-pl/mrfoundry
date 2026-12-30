@@ -21,7 +21,7 @@ voxel grid, and the panel has no grid.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
@@ -251,7 +251,27 @@ class ModelPanel(QDockWidget):
             count = self._result.provenance.parameters.get("reader_triangles_turned")
             if count is not None:
                 message += " " + self.tr("Triangles turned: {count}.").format(count=count)
+        if warning.code is ImportWarningCode.NOT_WATERTIGHT and self._result is not None:
+            message += self._open_joint_text(self._result.provenance.parameters)
         return message
+
+    def _open_joint_text(self, parameters: Mapping[str, object]) -> str:
+        """Where the faces of a STEP solid do not meet, or nothing when the import found no gap."""
+        lengths_m = [
+            parameters.get(f"reader_open_joint_{name}_m") for name in ("gap", "x", "y", "z")
+        ]
+        gap, x, y, z = (
+            format_mm(length_m, decimal_point=self.decimal_point())
+            if isinstance(length_m, float)
+            else None
+            for length_m in lengths_m
+        )
+        if gap is None or x is None or y is None or z is None:
+            return ""
+        return " " + self.tr(
+            "Faces of the model do not meet near the point x = {x} mm, y = {y} mm, z = {z} mm: the "
+            "gap between them is {gap} mm wide there. Rebuild this joint in CAD."
+        ).format(x=x, y=y, z=z, gap=gap)
 
     def message_for_code(self, code: str) -> str | None:
         """Return the translated message of an import warning code, or ``None`` if unknown.
