@@ -790,8 +790,8 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Flat walls along the grid axes**: how thick the grid makes the walls between two flat faces along
   its axes. The line names the wall with the largest relative thickness error, with its true
   thickness, the thickness on the grid and its area, and says how much of the surface these walls
-  make up. Curved and oblique walls are not compared. It is information, not a warning: there is no
-  limit for it. Another line can propose an "Explicit voxel spacing" that fits these walls better.
+  make up. Curved and oblique walls are not compared. It is information, not a warning. From an
+  error of 0.5 % on, another line can propose an "Explicit voxel spacing" that fits these walls better.
   When a warning says that separate bodies nearly touch, that line is there only for a spacing below
   the narrowest gap, because any other could join the bodies. Without it, a finer spacing below the
   gap may still fit the walls better. A line that starts with "Flat walls missing on the grid" names
