@@ -69,6 +69,10 @@ another program changed in the file of the panel since it was loaded or saved, o
 panel did not write. It asks once for all of them, and also when it cannot read the file to find
 out. The file of the open project, whatever its name, and a name that ends in ``.mrcast``, the
 suffix of a project, are refused before any question, also through a link.
+
+After a save that failed or was refused, the panel looks at its own file, whichever file the save
+was for. When that file is gone or has another content, only the panel holds the inputs, so they
+count as unsaved until a save works.
 """
 
 from __future__ import annotations
@@ -409,7 +413,7 @@ class GatingInputPanel(QDockWidget):
         self._file_bytes: bytes | Unreadable | None = None
         """The content of the file when it was loaded or saved last."""
         self._changed_outside = False
-        """Whether a save found the file changed by another program and has not replaced it."""
+        """Whether a save found that another program changed or removed the file, and wrote none."""
         self._loading = False
         self._offered_gate_level_m: float | None = None
         self._mold_top: MoldOrientation | None = None
@@ -1707,7 +1711,14 @@ class GatingInputPanel(QDockWidget):
         """``message`` of the reader or the writer, which is not translated, with a word on that."""
         return self.tr("The reason, in English: {message}").format(message=message)
 
+    def _note_lost_file(self) -> None:
+        """Count the inputs as unsaved if the file of the panel does not hold them (any more)."""
+        if self._path is not None and present_bytes(self._path) != self._file_bytes:
+            self._changed_outside = True
+            self._refresh()
+
     def _show_not_saved(self, path: Path, reason: str) -> None:
+        self._note_lost_file()  # first: the message then stands beside "Unsaved changes"
         problem = self.tr("{name} was not saved.").format(name=path.name)
         self._show_error(self.tr("Cannot save gating inputs"), f"{problem}\n\n{reason}")
 

@@ -1227,6 +1227,12 @@ After Cancel, the form shows "Unsaved changes" if another program changed the fi
 nothing in the form. To take over the changes of the other program, close the form, answer Discard and
 open the file again.
 
+When a save of the gating inputs or of the simulation inputs fails, the panel or the form also looks at
+the file that it shows. If that file is gone, for example because its folder was renamed, or if it has
+another content or cannot be read, the inputs count as unsaved, even if you changed nothing: "Unsaved
+changes" appears, and the app asks before the inputs are dropped. This ends when a save works, to the
+same or to another file.
+
 ## Closing while the app works
 
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots, Check

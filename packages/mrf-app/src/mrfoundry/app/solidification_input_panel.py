@@ -9,7 +9,9 @@ calculated here and nothing is stored in the project.
 focus goes there. The file is written anew as a whole, so the panel asks first when that would lose
 comments, and with them the layout, or what another program changed in the file since it was opened
 or saved here. The file of the open project, a name that ends in ``.mrcast`` and the model of a body
-are refused.
+are refused. After a save that failed or was refused, the panel looks at its own file, whichever
+file the save was for. When that file is gone or has another content, only the form holds the
+inputs, so they count as unsaved until a save works.
 
 **Unsaved changes** are asked about before another file is opened and before the panel closes. Qt
 does not ask a widget when its parent closes: the owner calls
@@ -127,7 +129,7 @@ class SolidificationInputPanel(QWidget):
         self._newer_file: _NewerFile | None = None
         """What is known of a file that another program changed since, or ``None``."""
         self._changed_outside = False
-        """Whether a save found the file changed by another program and has not replaced it."""
+        """Whether a save found that another program changed or removed the file, and wrote none."""
         self._is_blocked = False
         self._focus_before_block: QWidget | None = None
 
@@ -630,7 +632,14 @@ class SolidificationInputPanel(QWidget):
         """``message`` of the reader or the writer, which is not translated, with a word on that."""
         return self.tr("The reason, in English: {message}").format(message=message)
 
+    def _note_lost_file(self) -> None:
+        """Count the inputs as unsaved if the file of the form does not hold them (any more)."""
+        if self._path is not None and _state_of(_present_bytes(self._path)) != self._file_state:
+            self._changed_outside = True
+            self._refresh()
+
     def _show_not_saved(self, path: Path, reason: str) -> None:
+        self._note_lost_file()  # first: the message then stands beside "Unsaved changes"
         problem = self.tr("{name} was not saved.").format(name=path.name)
         self._show_error(self.tr("Cannot save the inputs"), f"{problem}\n\n{reason}")
 
