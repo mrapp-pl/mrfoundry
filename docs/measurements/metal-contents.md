@@ -47,7 +47,8 @@ Last solidification time in s at h = 300 and 30 mm of sand, `full cells -> conte
 | **Highest minus lowest, % of the mean** | **15.6 -> 4.1** | **8.6 -> 1.4** | **7.1 -> 3.9** |
 
 The volume of the metal was off by up to 7.8 % at 5 mm and 1.7 % at 2.5 mm. With the contents it is that of the model
-up to rounding in all 18 runs. These castings are single bodies; for overlapping ones see [Limits](#limits).
+up to rounding in all 18 runs. Repeated through `run_solidification` with and without `metal_contents`, all 36 times came
+out the same within 0.1 s. These castings are single bodies; for overlapping ones see [Limits](#limits).
 
 **What is left in the housing** has another cause: in the oblique poses the metal was right before, and the time hardly
 changes. See [What is left](#what-is-left).
@@ -66,6 +67,9 @@ about 1 %). Root mean square over the poses, and in brackets the highest minus t
 | Housing | 1.67 mm | 4 | 3.0 % (6.2) | 2.5 % (1.6) | **1.4 % (1.4)** |
 | Wheel with riser | 2.5 mm | 5 | 4.9 % (6.1) | 3.9 % (8.8) | **2.4 % (4.8)** |
 
+- **The same through `run_solidification`,** at 2.5 mm in the six poses of the table above, with an alloy that melts within
+  1 K: bracket 3.4 % (8.2) without and 1.2 % (2.9) with the contents, housing 2.9 % (7.7) and 1.8 % (3.7). The poses are not
+  all those of this table.
 - **The bracket gains most, the housing least.** Against its fine run without contents (206.0 s) the housing at 2.5 mm
   has 2.0 % with and without the contents, so there the gain is within the doubt about the reference.
 - The small spread of the housing at 2.5 mm before both changes is chance: all six times were about 3 % too short. At
