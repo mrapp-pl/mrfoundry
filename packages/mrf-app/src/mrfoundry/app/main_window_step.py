@@ -29,8 +29,8 @@ from mrfoundry.app import background_jobs
 from mrfoundry.app.background_jobs import StepSchema
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem, file_suffix
-from mrfoundry.app.main_window_analysis import holds_earlier_analyses
 from mrfoundry.app.main_window_report import is_project_read_error
+from mrfoundry.app.main_window_unsaved import holds_earlier_analyses, note_file_error
 from mrfoundry.app.model_readers import STEP_SUFFIXES
 
 if TYPE_CHECKING:
@@ -150,6 +150,7 @@ def _show_step_export_error(
     (:func:`~mrfoundry.app.main_window_report.is_project_read_error`), the text names the
     project, not the STEP file.
     """
+    note_file_error(window, error)
     if project is not None and is_project_read_error(project, error):
         log_error(_log, f"project {project.name}", error)
         text = QCoreApplication.translate(

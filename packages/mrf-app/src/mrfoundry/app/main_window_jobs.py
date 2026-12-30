@@ -26,6 +26,7 @@ from mrfoundry.app.background_jobs import Job, JobWorker, ProgressJob, is_progre
 from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS
 from mrfoundry.app.main_window_project import JOB_SAVE_PROJECT
+from mrfoundry.app.main_window_save_as import JOB_SAVE_PROJECT_AS
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -306,7 +307,8 @@ def finish_job(window: "MainWindow") -> None:
         window.analysis_finished.emit(window._job_succeeded)
     if kind is not None:
         window.job_finished.emit(kind, window._job_succeeded)
-    if then is not None and kind == JOB_SAVE_PROJECT and window._job_succeeded:
+    saved = kind in (JOB_SAVE_PROJECT, JOB_SAVE_PROJECT_AS) and window._job_succeeded
+    if then is not None and saved:
         then()
 
 

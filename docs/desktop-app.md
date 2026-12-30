@@ -350,11 +350,28 @@ reading the file can also make the save (or **Save as**) fail. The title bar the
 as changed. Choose Cancel when the app asks, remove the cause and save again.
 
 After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
-model. Only the window still holds the earlier analyses, and opening the project again drops them
-without a question, unless one of the two dialogs above came before and nothing was saved since.
-**File > Save as...** with a new name keeps them: the window then holds the new file, so analyze
-again there. "Analyses not merged" says that the analyses of the other casting model are not in the
-new file; the other file stays as it is.
+model. Only the window still holds the earlier analyses. **File > Save as...** with a new name keeps
+them: the window then holds the new file, so analyze again there. "Analyses not merged" says that the
+analyses of the other casting model are not in the new file; the other file stays as it is.
+
+The app also asks "Unsaved changes" before it drops analyses listed in the window when it has found
+that the project file does not hold them:
+
+- **The file holds another casting model.** The app finds this when you analyze, save, or export a
+  report or a STEP file. The question is "The project file \<name> now holds another casting model, so
+  only this window still holds the analyses it lists. Save the project under another name to keep
+  them?" If you also changed a setting, it is "The project \<name> has unsaved changes, and its file
+  now holds another casting model. Save the project under another name to keep the changes?" and says
+  that saving keeps the analyses too. **Save as...** opens the dialog of [Save as](#save-as); after
+  the save, the app goes on with what you wanted to do. If you cancel that dialog or the save fails,
+  nothing is closed, opened or dropped. Discard drops the analyses.
+- **The file is gone.** The app finds this when you analyze or export. The question is the same as
+  after "Cannot show analysis", and Save writes the file again.
+- **The file lacks a listed analysis,** for example because another program put an older state back.
+  The app finds this when you export a report, and the question is again the same.
+
+The app does not ask after a save that worked, or once it has read the file and found all analyses in
+it.
 
 After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
 status bar then says what happened to the new analysis:
@@ -1037,21 +1054,25 @@ the dialog "Unsaved changes":
 The buttons are "Save and export" (the default; the report shows the edits and all analyses listed
 in the window), "Export saved version" (the report shows the file as it is, without the edits and
 without the analyses that the file lacks) and Cancel. The file dialog comes after this question;
-cancelling either one saves nothing. With "Save and export" the project is saved only after you have
+cancelling either one saves nothing. If the app has found that the file holds another casting model,
+the first button is **Save as...** instead, because **File > Save** would be refused (see
+[Analysis](#analysis)); after that save the export goes on with the new file. With "Save and export" the project is saved only after you have
 chosen the report file, and the report is written once the save has succeeded; if the save fails,
 its error dialog shows and nothing is exported.
 
 The report is rendered from the project file as it is on disk when the export runs, not from the
 copy the window holds. Analyses that another program added to the same casting model since the
 project was opened are therefore part of the report, and so are settings it changed. When the report
-then has another mold top, parting plane, alloy or project name than the window, or lacks the
-analysis shown, the report is written and the dialog "Report differs from the window" says so. It
+then has another mold top, parting plane, alloy or project name than the window, or lacks an
+analysis listed in the window, the report is written and the dialog "Report differs from the window" says so. It
 names each such setting with its value in the window and in the file, which is the one in the
-report. The window keeps what it shows, and the project file is not changed. **File > Save** takes
+report. It says if the analysis shown is missing, and names each other missing analysis with its date
+and voxel spacing. The window keeps what it shows, and the project file is not changed. **File > Save** takes
 over the settings changed only in the file (see [Save](#saving-and-the-mrcast-file)) and adds the
-analysis back; after that, set a value of the window again if you want it, save, and export the
+missing analyses back; after that, set a value of the window again if you want it, save, and export the
 report again. The dialog leaves out the unsaved changes you chose not to save with "Export saved
-version", and an analysis that "Analysis not in the report" already named.
+version", an analysis that "Analysis not in the report" already named, and analyses that are not
+shown if the question before the export said that some may be missing.
 
 If another program replaced the project file with another casting model since the project was
 opened, the export is refused with "The project file was replaced by another program. Reopen it,
@@ -1167,7 +1188,8 @@ fails or is cancelled, the window stays open), Discard closes without saving, Ca
 window open. When the project file may lack earlier analyses that the window lists (see
 [Analysis](#analysis)), the same dialog comes without unsaved changes too and asks "The project file
 \<name> may no longer hold all earlier analyses listed in this window. Save the project to keep
-them?": Save keeps them, Discard drops the ones that the file lacks. Unsaved inputs of the Gating
+them?": Save keeps them, Discard drops the ones that the file lacks. If the file holds another casting
+model, the dialog says so and offers **Save as...** instead of Save. Unsaved inputs of the Gating
 inputs panel, which are saved to a file of their own, are asked about in the same way, after the
 project if both have unsaved changes. The last question is about unsaved inputs in the
 [form of the solidification simulation](#the-form-of-the-input-file).

@@ -646,14 +646,19 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   as...** with a new file name: the new file holds them, and the window goes on with it. Right after
   this save, "Analyses not merged" says that the analyses of the other casting model are not in the
   new file; that is expected. Then analyze again. **File > Save** does not help, see [the next
-  entry](#save-says-the-file-holds-another-casting-model). Opening the project again without **Save
-  as...** shows the other casting model and drops the analyses of the window without a question.
+  entry](#save-says-the-file-holds-another-casting-model). If you close the window or open a project or
+  a model without that, the app asks "Unsaved changes": "The project file \<name> now holds another
+  casting model, so only this window still holds the analyses it lists. Save the project under another
+  name to keep them?" **Save as...** saves them to a new file, Discard drops them, and Cancel changes
+  nothing.
   Without analyses in the window, open the project again to work with the other casting model.
 
 ### Save says the file holds another casting model
 
 - **The dialog shows:** "Cannot save project" after **File > Save**, with the reason "The file on
-  disk now holds another casting model, so it was not overwritten."
+  disk now holds another casting model, so it was not overwritten." If the window lists analyses, the
+  reason is "The file on disk now holds another casting model, so it was not overwritten. To keep the
+  analyses listed in this window, save the project under another name (File > Save as)."
 - **Details:** `the file holds another casting model than the open project '<name>'; its
   analyses cannot be merged` (`mrf-workflow/src/mrfoundry/workflow/project_merge.py`,
   `ProjectMismatchError`).
@@ -665,8 +670,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   \<old> now holds another casting model, so its analyses are not in \<new>.", because analyses
   another program added to the open file cannot be taken over. The English **Details** message
   above is under **Show Details...** of that warning and in the log file.
-- **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
-  project.
+- **What to do:** do not overwrite the other file. Use **File > Save as...** with a new file name to
+  keep your work in a new project. If the window lists analyses, or a setting is not saved, the app
+  asks before it closes or opens something else, and offers **Save as...** there too.
 
 ### Save says that another program changed the project file
 
@@ -1053,7 +1059,8 @@ in the log file; `mrf report` prints it after `error:`.
 - "The output file must differ from the project file." (`the report file must differ from the
   project file: <path>`). Choose another name.
 - "The file was not found." after "The project \<name> could not be opened:" (`project file not
-  found: <path>`). The report is made from the saved file; save the project first. After "The report
+  found: <path>`). The report is made from the saved file; save the project first. If the window lists
+  analyses, the app asks "Unsaved changes" before it drops them. After "The report
   \<name> could not be written:" the same reason means that the folder of the report does not exist.
 - "The file is damaged or is not a valid mrFOUNDRY project." after "The project \<name> could not be
   opened:". The window still holds the project: use **File > Save as...** to write it to a new file
