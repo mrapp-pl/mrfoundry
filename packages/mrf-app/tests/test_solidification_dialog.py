@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import importlib
+import os
 import re
 import shutil
 import sys
@@ -676,6 +677,93 @@ def test_a_file_made_during_the_run_is_kept_and_the_window_says_so(
     assert "The results file out-2.h5 was written." in text
     assert "Another program made out.h5" in text
     assert dialog._written == bench.folder / "out-2.h5"
+    asked, opened = _view_results(monkeypatch, dialog, "No")
+    assert (asked, opened) == ([], [bench.folder / "out-2.h5"])
+
+
+def _view_results(
+    monkeypatch: pytest.MonkeyPatch,
+    dialog: SolidificationDialog,
+    answer: str,
+    during: Callable[[], object] = lambda: None,
+) -> tuple[list[str], list[Path]]:
+    """Press "View results"; the questions, each answered with ``answer``, and the opened files."""
+    opened: list[Path] = []
+    asked = _answer(monkeypatch, answer, during)
+    connection = dialog.results_requested.connect(opened.append)
+    dialog.show_results_button.click()
+    dialog.results_requested.disconnect(connection)
+    return asked, opened
+
+
+@pytest.mark.parametrize("change", ["size", "time"])
+def test_a_results_file_changed_after_the_run_is_opened_only_after_a_question(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    _run(qapp, dialog, bench)
+    summary = dialog.details_text.toPlainText()
+    before = bench.results.stat()
+    if change == "size":
+        bench.results.write_bytes(OLD)
+        os.utime(bench.results, ns=(before.st_atime_ns, before.st_mtime_ns))
+    else:
+        os.utime(bench.results, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+
+    for answer in ("No", "Yes"):
+        asked, opened = _view_results(monkeypatch, dialog, answer)
+        assert asked == [
+            "The results file out.h5 was changed after this simulation. It may hold another "
+            "simulation than the one that this window shows. Open it anyway?"
+        ]
+        assert opened == ([bench.results] if answer == "Yes" else [])
+        assert dialog.message_label.text() == RUN_IS_SAVED
+        assert dialog.details_text.toPlainText() == summary
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_results_file_written_through_a_link_opens_without_a_question(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    overwrite: bool,
+) -> None:
+    target = bench.folder / "target.h5"
+    try:
+        bench.results.symlink_to(target)
+    except OSError:
+        pytest.skip("this user cannot make links")
+    if overwrite:
+        target.write_bytes(OLD)
+        _answer(monkeypatch, "Yes")
+    _run(qapp, dialog, bench)
+    assert bench.results.is_symlink()
+
+    assert _view_results(monkeypatch, dialog, "No") == ([], [bench.results])
+    target.write_bytes(OLD)
+    asked, opened = _view_results(monkeypatch, dialog, "No")
+    assert (len(asked), opened) == (1, [])
+
+
+def test_a_deleted_results_file_is_left_to_the_player(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run(qapp, dialog, bench)
+    bench.results.unlink()
+    assert _view_results(monkeypatch, dialog, "No") == ([], [bench.results])
+
+
+def test_a_result_dropped_during_the_question_is_not_opened(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _run(qapp, dialog, bench)
+    bench.results.write_bytes(OLD)
+    asked, opened = _view_results(monkeypatch, dialog, "Yes", dialog._clear_result)
+    assert (len(asked), opened) == (1, [])
 
 
 def test_a_changed_input_file_needs_a_new_estimate(

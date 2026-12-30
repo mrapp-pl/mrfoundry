@@ -117,6 +117,7 @@ from mrfoundry.app.solidification_input_file import (
 )
 from mrfoundry.app.solidification_input_panel import SolidificationInputPanel
 from mrfoundry.app.solidification_job import (
+    FileMark,
     InputsChangedError,
     ProjectMissingError,
     ResultsNotSavedError,
@@ -125,6 +126,7 @@ from mrfoundry.app.solidification_job import (
     SolidificationRequest,
     SolidificationRunJob,
     _file_hash,
+    file_mark,
     solidification_run_job,
 )
 from mrfoundry.app.solidification_preview import (
@@ -942,8 +944,31 @@ class SolidificationDialog(QWidget):
             self._preview = None
 
     def _request_results(self) -> None:
-        if self._written is not None:
-            self.results_requested.emit(self._written)
+        """Ask to show the results file; first say so when it is not as the run wrote it."""
+        written, outcome = self._written, self._outcome
+        if written is None:
+            return
+        if outcome is not None and _was_changed(written, outcome.mark):
+            if not self._may_open_changed(written):
+                return
+            if outcome is not self._outcome:  # another project was opened during the question
+                return
+        self.results_requested.emit(written)
+
+    def _may_open_changed(self, results: Path) -> bool:
+        answer = QMessageBox.question(
+            self,
+            self.tr("Results file changed"),
+            plain_box_text(
+                self.tr(
+                    "The results file {name} was changed after this simulation. It may hold "
+                    "another simulation than the one that this window shows. Open it anyway?"
+                ).format(name=results.name)
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,  # it only opens a file
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     # -- the sheet ---------------------------------------------------------------------
 
@@ -1390,6 +1415,12 @@ class SolidificationDialog(QWidget):
             return
         self.progress_bar.setRange(0, progress.max_step_count)
         self.progress_bar.setValue(progress.step_count)
+
+
+def _was_changed(path: Path, mark: FileMark | None) -> bool:
+    """Whether ``path`` has another mark than ``mark``; ``False`` when one cannot be read."""
+    now = file_mark(path)
+    return mark is not None and now is not None and now != mark
 
 
 def _bring_to_front(window: QWidget) -> None:
