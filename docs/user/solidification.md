@@ -3,6 +3,7 @@
 This page explains how to simulate the freezing of a casting for the first time, from an STL file to
 the result, with the command `mrf solidify` in a terminal. The app does the same steps with the same
 input file: see [In the app](#in-the-app). [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
+[A worked example](solidification-example.md) is one complete case to repeat, with every file.
 
 Read this first:
 
@@ -27,6 +28,9 @@ Terms follow the [glossary](../GLOSSARY.md).
 
 ## Step 1: make the project
 
+Type the commands of this page in a terminal. In the Windows installation, first
+[make PowerShell find `mrf`](getting-started.md#call-mrf-in-powershell-on-windows).
+
 ```text
 mrf import casting.stl -o casting.mrcast --unit mm
 mrf set-alloy casting.mrcast --alloy ALLOY_ID --profile PROFILE_DIR
@@ -41,7 +45,16 @@ The mold top is needed only when a riser, the gating system or the casting has a
 
 ## Step 2: write the input file
 
-Copy this into `solidify.toml` and replace every `...`. The file cannot be read before that, so no
+There are two ways to the same file: fill in the form of the app, or write the file by hand.
+
+**With the form**, open the project in the app, choose **Analysis > Solidification simulation** and press
+**New file...** next to "Input file:". The fields have the units of the foundry, such as °C and mm; the app
+writes the file in SI units. No physical value is filled in for you, and what is missing or wrong is named
+below its field. **Save** asks where to put the file, and `mrf solidify` can read it too. The notes below
+on the values hold for the form as well. It has a field for each of them, with its unit beside it, so skip
+the table of units and what is said about blocks.
+
+**By hand**, copy this into `solidify.toml` and replace every `...`. The file cannot be read before that, so no
 value is used by accident.
 
 ```toml
@@ -125,7 +138,7 @@ the run needs about 7.5 GB there. A very short run can need as much for its esti
 window the command says how much memory these steps can take before it starts them. On a computer with
 less memory add a limit in MB, for example `--max-memory-mb 4000`. If the run needs more, the command
 stops with a message. It stops as early as it can, so the message can name a part of the memory only:
-"at least". The limit is not exact: while the grid of a casting with thin walls is made, the memory can
+`at least`. The limit is not exact: while the grid of a casting with thin walls is made, the memory can
 reach nearly twice the limit, and the program itself needs up to about 0.4 GB on top, most of it when
 the model is a STEP file. The line `estimate memory` leaves out the program itself, too.
 
@@ -250,18 +263,25 @@ How to read a pocket:
 
 ## In the app
 
-**Analysis > Solidification simulation** opens a window for the run. It has no fields for temperatures
-or materials: they stay in the input file of [step 2](#step-2-write-the-input-file). Make the project
-([step 1](#step-1-make-the-project)) and the input file first, then:
+**Analysis > Solidification simulation** opens a window for the run. Temperatures and materials stay in
+the input file of [step 2](#step-2-write-the-input-file), which has a form of its own. Make the project
+([step 1](#step-1-make-the-project)) first, then:
 
 1. Open the project. Set the alloy with **Material > Alloy** and, for an open top, the mold top with
    **Orientation > Mold top**, if the project does not have them yet. Save the project.
-2. Choose the input file. The foundry profile is the one of the app; you can choose another one for this
-   window.
+2. Choose the input file with **Choose input file...**, or make one with **New file...**. **Edit file...**
+   opens the chosen file in the form. A file that you save in the form becomes the input file of the window,
+   unless you have opened another project since then.
+   The estimate and the run read the saved file. While the form has unsaved changes of the chosen file,
+   neither can start: save the changes, or close the form and discard them. When you
+   save a file that you wrote by hand, the app asks before its comments are lost.
+   The foundry profile is the one of the app; you can choose another one for this window.
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
-   [step 3](#step-3-look-at-the-estimate). With an open top, check the line "Direction that is up" too: it
-   says whether the direction comes from the input file or is the mold top of the project.
+   [step 3](#step-3-look-at-the-estimate). The line "Casting volume in voxels" is the line
+   `casting volume on the voxel grid:` of that step. Without `spacing_m`, the line "Voxel size" says whether
+   the size comes from the thinnest wall, the cell budget or the cell limit. With an open top, check the line
+   "Direction that is up" too: it says whether the direction comes from the input file or is the mold top of the project.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
    begins, which can take some seconds.
    The estimate and the run use the number of threads of **Analysis > Computation settings**, by default all
@@ -271,12 +291,20 @@ or materials: they stay in the input file of [step 2](#step-2-write-the-input-fi
 5. **Stop and keep the result so far** ends the run after the current time step and writes the file, like
    Ctrl-C in the terminal. **Cancel without a result** writes nothing.
 6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
-   them. **View results** plays the temperature and the solid fraction of the metal in 3D. It shows the end
-   of the run only, unless the input file asks for more times with `output_times_s`.
+   them. A riser that was solid before the casting has a line of its own there, which says that it feeds
+   nothing from then on; it is the line `note on body ...:` of the command. **View results** plays the
+   temperature and the solid fraction of the metal in 3D. It shows the end of the run only, unless the input file asks for more times with `output_times_s`.
    The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
    at the time shown. It also works on a computer that cannot show the 3D view.
    The 3D view has keys that move the camera, see
    [The solidification results window](keyboard-shortcuts.md#the-solidification-results-window).
+7. **Save sheet...** writes the inputs and the result of the run to one page, as HTML or as a draft PDF, in
+   English. **Do this before you go on:** the sheet cannot be made later, because the results file does not
+   hold all that the page shows. A new estimate or run, another input file, profile or project, and the end
+   of the app drop it; **File > Save as** keeps it. You can also save it after a run that you ended early, and
+   after one whose results file could not be written. When the results file
+   could not be written, the app asks before it drops the sheet. If the project or the input file was changed after the run, the sheet is still that
+   of the run.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare

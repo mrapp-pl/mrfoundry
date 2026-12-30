@@ -184,7 +184,7 @@ def test_the_estimate_and_the_run_use_the_folder(
     dialog._results = bench.results
     dialog.start_button.click()
     helpers.wait_until(qapp, lambda: not dialog.is_busy)
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text().startswith("The results file out.h5 was written.\n")
     assert load_solidification_result(bench.results).end_time_s > 0.0
 
 
@@ -526,7 +526,7 @@ def test_the_mnemonics_differ_and_the_keyboard_reaches_the_row(
     switcher.set_language(language)
     texts = [button.text() for button in dialog.findChildren(QPushButton) if button.text()]
     keys = [found[1].casefold() for text in texts if (found := re.search("&(.)", text))]
-    assert len(texts) == len(keys) == len(set(keys)) == 9
+    assert len(texts) == len(keys) == len(set(keys)) == 12
 
     order: list[object] = []
     widget: QWidget | None = dialog.profile_button

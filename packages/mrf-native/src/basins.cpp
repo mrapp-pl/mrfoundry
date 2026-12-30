@@ -1,6 +1,6 @@
 // See basins.hpp.
 //
-// Both loops go through the grid in slabs of planes, which the threads share. The steepest ascent
+// The two loops over neighbors go through the grid in slabs of planes, which the threads share. The steepest ascent
 // is computed with the same operations as the NumPy version it replaced (kept in
 // tests/test_basins.py), so that two slopes are equal here exactly when they were equal there. The
 // passes need no arithmetic, only comparisons.
@@ -8,6 +8,8 @@
 #include "basins.hpp"
 
 #include <algorithm>
+#include <limits>
+#include <stdexcept>
 #include <utility>
 
 #include "parallel_blocks.hpp"
@@ -343,5 +345,42 @@ std::vector<BasinPass> basin_passes(const GridShape& shape, const std::int32_t* 
     all.shorten();
     return all.take();
 }
+
+template <typename Index>
+void basins_of_ways(const Index* next, std::size_t count, std::int32_t* basins) {
+    constexpr std::int32_t kOpen = -1;
+    constexpr std::int32_t kOnTheWay = -2;
+    std::int32_t ends = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (next[i] < 0 || static_cast<std::size_t>(next[i]) >= count) {
+            throw std::invalid_argument("a way leads out of the list of voxels");
+        }
+        if (static_cast<std::size_t>(next[i]) != i) {
+            basins[i] = kOpen;
+        } else if (ends == std::numeric_limits<std::int32_t>::max()) {
+            throw std::invalid_argument("the ways have too many ends");
+        } else {
+            basins[i] = ends++;
+        }
+    }
+    // Every voxel is passed twice at most: a way stops where another one has been before.
+    for (std::size_t first = 0; first < count; ++first) {
+        std::size_t i = first;
+        while (basins[i] == kOpen) {
+            basins[i] = kOnTheWay;
+            i = static_cast<std::size_t>(next[i]);
+        }
+        const std::int32_t end = basins[i];
+        if (end == kOnTheWay) {
+            throw std::invalid_argument("a way leads back to itself");
+        }
+        for (i = first; basins[i] == kOnTheWay; i = static_cast<std::size_t>(next[i])) {
+            basins[i] = end;
+        }
+    }
+}
+
+template void basins_of_ways(const std::int32_t*, std::size_t, std::int32_t*);
+template void basins_of_ways(const std::int64_t*, std::size_t, std::int32_t*);
 
 }  // namespace mrfoundry::native

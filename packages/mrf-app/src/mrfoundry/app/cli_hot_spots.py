@@ -535,7 +535,7 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
 
 
 def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
-    from mrfoundry.app.feeding_zone_rows import grids_joining_bodies
+    from mrfoundry.app.feeding_zone_rows import grids_joining_bodies, warning_count_at_h
 
     comparison = result.comparison
     coarse_spacing = result.study.coarse.field.grid.spacing_m
@@ -583,7 +583,7 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
     )
     if comparison.agrees:
         verdict, coarse = "converged", ""
-        at_h, doubtful = len(result.grid_warnings[0]), len(result.doubtful_warnings)
+        at_h, doubtful = warning_count_at_h(result), len(result.doubtful_warnings)
         if not result.is_confirmed:
             reason = (
                 f"{_warning_count(doubtful)} about the grid at h/2"
@@ -627,12 +627,14 @@ def _warning_count(count: int) -> str:
 
 def _named_grid_warnings(result: HotSpotConvergence) -> tuple[RuleWarning, ...]:
     """The warnings of the check; those about the grid at h/2, with its own zone numbers, say so."""
+    from mrfoundry.app.feeding_zone_rows import convergence_warnings
+
     _, fine = result.grid_warnings
     return tuple(
         warning.model_copy(update={"message": f"at h/2: {warning.message}"})
         if any(warning is other for other in fine)
         else warning
-        for warning in result.warnings
+        for warning in convergence_warnings(result)
     )
 
 

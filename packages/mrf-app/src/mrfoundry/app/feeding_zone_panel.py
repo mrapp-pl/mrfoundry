@@ -117,11 +117,13 @@ from mrfoundry.app.feeding_zone_rows import (
     POSITION_SEPARATOR,
     NeckComparisonRow,
     ZoneRow,
+    convergence_warnings,
     grids_joining_bodies,
     length_mm_text,
     neck_comparison_rows,
     neck_rows,
     position_mm_texts,
+    warning_count_at_h,
     without_old_volume_check,
     without_repeated_wall,
     zone_rows,
@@ -1067,12 +1069,9 @@ class FeedingZonePanel(QDockWidget):
             lines.append(self._joined_bodies_text(joining))
         if self._surface_turned:
             lines.append(self._turned_surface_text())
-        if comparison.agrees and result.is_confirmed and result.grid_warnings[0]:
-            lines.append(
-                self.tr("The grid at h has warnings: {count}.").format(
-                    count=len(result.grid_warnings[0])
-                )
-            )
+        at_h = warning_count_at_h(result)
+        if comparison.agrees and result.is_confirmed and at_h:
+            lines.append(self.tr("The grid at h has warnings: {count}.").format(count=at_h))
         if self._old_field:
             lines.append(self._new_fields_text())
         lines.append(self.stored_text())
@@ -1085,7 +1084,7 @@ class FeedingZonePanel(QDockWidget):
                     self._warning_line(
                         analysis_warning(w), subjects.get(id(w)), advice if id(w) in advised else ""
                     )
-                    for w in result.warnings
+                    for w in convergence_warnings(result)
                 ]
             )
         )

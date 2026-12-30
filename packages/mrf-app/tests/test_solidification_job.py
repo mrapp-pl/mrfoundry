@@ -7,6 +7,7 @@ machine.
 
 import errno
 import hashlib
+import html
 import importlib
 import logging
 import multiprocessing
@@ -30,6 +31,7 @@ from mrfoundry.app.background_jobs import JobWorker
 from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.report_export import ProjectReplacedError
 from mrfoundry.app.solidification_input_file import (
     SolidificationInputFileError,
     read_solidification_input_file,
@@ -39,6 +41,7 @@ from mrfoundry.app.solidification_job import (
     InputsChangedError,
     ProjectMissingError,
     ResultsFolderMissingError,
+    ResultsFolderNotWritableError,
     ResultsNotSavedError,
     SolidificationEstimate,
     SolidificationRequest,
@@ -46,6 +49,7 @@ from mrfoundry.app.solidification_job import (
     solidification_estimate_job,
     solidification_run_job,
 )
+from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.app.solidification_rows import solidification_rows
 from mrfoundry.app.solidification_sheet import SheetFailure, SolidificationSheet
 from mrfoundry.app.solidification_texts import stage_text
@@ -71,6 +75,7 @@ from mrfoundry.workflow import (
     MissingInputsError,
     RunProgress,
     SolidificationRun,
+    import_casting_model,
     run_solidification,
 )
 
@@ -446,6 +451,10 @@ def test_the_outcome_has_the_page_for_the_screen_and_for_a_pdf(bench: Bench) -> 
     loaded = load_project(bench.project)
     model = loaded.project.casting_model
     assert model is not None
+    imported = import_casting_model(
+        bench.folder / "cube.stl", "mm", registry=build_reader_registry()
+    )
+    assert imported.volume_m3 == pytest.approx((EDGE_MM / 1000.0) ** 3)
     sha256 = hashlib.sha256((bench.folder / "cube.stl").read_bytes()).hexdigest()
     for page, for_print in ((sheet.html, False), (sheet.print_html, True)):
         expected = render_solidification_page(
@@ -455,10 +464,12 @@ def test_the_outcome_has_the_page_for_the_screen_and_for_a_pdf(bench: Bench) -> 
             build_commit=versions[BUILD_COMMIT_KEY],
             app_version=versions[APP_VERSION_KEY],
             model_path=model.path,
+            model_source_file="cube.stl",
             model_sha256=sha256,
             model_length_unit="mm",
             model_scale_to_m=0.001,
             model_unit_assumed=False,
+            model_volume_m3=imported.volume_m3,
             for_print=for_print,
         )
         # The two runs were not prepared at the same moment.
@@ -466,6 +477,82 @@ def test_the_outcome_has_the_page_for_the_screen_and_for_a_pdf(bench: Bench) -> 
         assert _PREPARED_AT.search(page)
         assert sha256 in page
     assert sheet.html != sheet.print_html
+
+
+def _cells(page: str, label: str) -> list[str]:
+    """The texts of the cells after ``label`` in the only row that starts with it."""
+    (row,) = re.findall(rf"<tr><t[dh][^>]*>{re.escape(label)}</t[dh]>(.*?)</tr>", page)
+    return [
+        html.unescape(re.sub(r"<[^>]*>", "", cell)) for cell in re.findall(r"<td>(.*?)</td>", row)
+    ]
+
+
+def test_the_page_has_what_mrf_solidify_prints(
+    bench: Bench, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A round casting that the grid makes too large, with a riser that is solid before it."""
+    model = bench.folder / "round.stl"
+    trimesh.creation.cylinder(radius=21.0, height=33.0, sections=64).export(model)
+    trimesh.creation.box(bounds=((-10, -10, 16.5), (10, 10, 28.5))).export(bench.riser)
+    bench.project.unlink()
+    _make_project(bench, model)
+    curve = '\n[[thermocouples]]\nname = "\u015brodek"\nposition_m = [0.001, 0.002, 0.003]\n'
+    bench.write(INPUTS + curve)
+
+    page = _sheet(solidification_run_job(bench.estimate(), bench.results)(_no_stage).sheet).html
+
+    capsys.readouterr()
+    command = ("solidify", bench.project, "--inputs", bench.inputs, "--profile", bench.profile)
+    assert cli.main([*(str(arg) for arg in command), "--no-file", "--yes"]) == cli.EXIT_OK
+    printed = dict(
+        line.split(": ", 1) for line in capsys.readouterr().out.splitlines() if ": " in line
+    )
+
+    assert printed["note on body riser 1"].startswith("riser 'riser 1' was solid after ")
+    assert f"<li>{html.escape(printed['note on body riser 1'])}</li>" in page
+
+    x, y, z = printed["casting size on the voxel grid"].removesuffix(" mm").split(" x ")
+    assert _cells(page, "Size of its voxels") == [f"x {x} mm, y {y} mm, z {z} mm"]
+    volume, percent, model_volume = re.fullmatch(
+        r"(\S+) cm3, (\S+ %) from the model volume of (\S+) cm3",
+        printed["casting volume on the voxel grid"],
+    ).groups()  # type: ignore[union-attr]
+    assert float(percent.removesuffix(" %")) > 1.0
+    assert _cells(page, "Difference from the volume of the model") == [percent]
+    for label, text in (("Volume of its voxels", volume), ("Volume of the model", model_volume)):
+        (shown,) = _cells(page, label)
+        assert f"{float(shown.removesuffix(' cm3')):.4g}" == text
+
+    (row,) = re.findall("<tr><td>\u015brodek</td>.*?</tr>", page)
+    exact_k = [float(value) for value in re.findall(r'data-si="(\S+) K"', row)]
+    highest, last = (f"{k:.4g} K ({k - 273.15:.4g} degC)" for k in exact_k)
+    assert printed["thermocouple \u015brodek"] == (
+        f"in {fake.ALLOY}, highest {highest}, at the end {last}"
+    )
+    shown_c = [f"{k - 273.15:.6g} degC" for k in exact_k]
+    assert _cells(page, "\u015brodek")[-2:] == shown_c
+
+    assert "20 x 20 x 12 mm" in printed["input body riser 1"]
+    row = re.findall("<tr><td>riser 1</td>.*?</tr>", page)[-1]  # that of the bodies in the mold
+    texts = [re.sub(r"<[^>]*>", "", cell) for cell in re.findall(r"<td>(.*?)</td>", row)]
+    assert texts[1:5] == ["riser", fake.ALLOY, "no", "x 20 mm, y 20 mm, z 12 mm"]
+
+
+def test_the_page_names_the_file_that_was_imported(bench: Bench) -> None:
+    """The project keeps the model under a name of plain letters (#3201)."""
+    name = "\u0141o\u017cysko g\u00f3rne.stl"
+    (bench.folder / name).write_bytes((bench.folder / "cube.stl").read_bytes())
+    bench.project.unlink()
+    _make_project(bench, bench.folder / name)
+
+    sheet = _sheet(solidification_run_job(bench.estimate(), bench.results)(_no_stage).sheet)
+
+    stored = load_project(bench.project).project.casting_model
+    assert stored is not None
+    assert "\u0141" not in stored.path
+    for page in (sheet.html, sheet.print_html):
+        assert _cells(page, "Original file name") == [name]
+        assert _cells(page, "Model file") == [stored.path]
 
 
 def test_the_page_says_that_the_unit_of_an_stl_was_assumed(bench: Bench) -> None:
@@ -616,15 +703,19 @@ def test_a_cancel_before_the_start_starts_no_process(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job = bench.run_job()
+    started: list[object] = []
 
-    def fail(*args: object) -> None:
+    def start(*args: object) -> None:
+        # Noted, because a canceled job turns every error into ``JobCancelledError``.
+        started.append(args)
         raise AssertionError("a process was started")
 
-    monkeypatch.setattr("mrfoundry.app.child_jobs.SolverProcess", fail)
+    monkeypatch.setattr("mrfoundry.app.child_jobs.SolverProcess", start)
     assert job.cancel()
     assert not job.end_early()
     with pytest.raises(JobCancelledError):
         job(_no_stage)
+    assert started == []
     assert not bench.results.exists()
 
 
@@ -948,6 +1039,112 @@ def test_a_results_folder_that_goes_during_the_run_is_named(bench: Bench, overwr
     assert caught.value.outcome.rows.solid_after is not None
 
 
+@pytest.mark.parametrize("number", [errno.EACCES, errno.EPERM, errno.EROFS])
+def test_a_results_folder_that_cannot_be_written_is_named_before_the_run(
+    bench: Bench, number: int
+) -> None:
+    folder = bench.folder / "locked"
+    folder.mkdir()
+    job = solidification_run_job(bench.estimated, folder / "r.h5")
+    job._args = (job._job, number, None, *job._args)
+    job._job = helpers.with_refused_folders
+    stages: list[str] = []
+
+    with pytest.raises(ResultsFolderNotWritableError) as caught:
+        job(stages.append)
+
+    assert stages == []
+    assert caught.value.errno == number
+    assert caught.value.filename == str(folder)
+    assert ".mrf-" not in str(caught.value)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+    reason="needs permissions that hold for this user",
+)
+@pytest.mark.parametrize("mode", [0o500, 0o600])  # no new file; not even a search
+def test_a_results_folder_without_permission_is_named(bench: Bench, mode: int) -> None:
+    folder = bench.folder / "locked"
+    folder.mkdir()
+    folder.chmod(mode)
+    try:
+        with pytest.raises(ResultsFolderNotWritableError) as caught:
+            solidification_run_job(bench.estimated, folder / "r.h5")(_no_stage)
+    finally:
+        folder.chmod(0o700)
+
+    assert caught.value.filename == str(folder)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+def test_the_folder_that_cannot_be_written_has_the_name_that_was_chosen(tmp_path: Path) -> None:
+    real, chosen = tmp_path / "real", tmp_path / "chosen"
+    real.mkdir()
+    chosen.symlink_to(real)
+    link = tmp_path / "link.h5"
+    link.symlink_to(real / "r.h5")
+    denied = PermissionError(errno.EACCES, "denied", "x")
+
+    of_folder = solidification_job._not_writable(chosen / "r.h5", denied)
+    of_link = solidification_job._not_writable(link, denied)
+
+    assert of_folder is not None
+    assert of_folder.filename == str(chosen)
+    assert of_link is not None
+    assert of_link.filename == str(real)
+    assert solidification_job._not_writable(link, OSError(errno.EIO, "x")) is None
+
+
+@pytest.mark.parametrize("overwrite", [False, True])
+def test_a_results_folder_that_is_locked_during_the_run_is_named(
+    bench: Bench, overwrite: bool
+) -> None:
+    job = bench.run_job(overwrite=overwrite)
+    if overwrite:
+        job._args = (job._job, errno.EROFS, True, *job._args)
+        job._job = helpers.refuse_the_save
+    else:  # the folder is refused from the end of the simulation on
+        job._args = (job._job, helpers.SIMULATED, str(bench.release), *job._args)
+        job._job = helpers.hold
+        job._args = (job._job, errno.EROFS, str(bench.release), *job._args)
+        job._job = helpers.with_refused_folders
+
+    with pytest.raises(ResultsNotSavedError) as caught:
+        job(_when_held(bench.let_go))
+
+    assert type(caught.value.error) is ResultsFolderNotWritableError
+    assert caught.value.error.filename == str(bench.folder)
+    assert caught.value.outcome.rows.solid_after is not None
+    assert "<h3>Result</h3>" in _sheet(caught.value.outcome.sheet).html
+
+
+def test_a_results_file_that_cannot_be_replaced_is_not_blamed_on_its_folder(bench: Bench) -> None:
+    """As on Windows while another program has the old file open."""
+    before = bench.snapshot()
+    job = bench.run_job(overwrite=True)
+    job._args = (job._job, errno.EACCES, False, *job._args)
+    job._job = helpers.refuse_the_save
+
+    with pytest.raises(ResultsNotSavedError) as caught:
+        job(_no_stage)
+
+    assert type(caught.value.error) is PermissionError
+    assert bench.snapshot() == before
+    assert bench.folders() == ["profile"]
+
+
+def test_a_model_of_a_body_is_named_as_such_without_overwrite(bench: Bench) -> None:
+    before = bench.snapshot()
+    stages: list[str] = []
+
+    with pytest.raises(ValueError, match="must differ from the model of a body"):
+        solidification_run_job(bench.estimated, bench.riser)(stages.append)
+
+    assert stages == []
+    assert bench.snapshot() == before
+
+
 def test_an_error_in_the_temporary_folder_does_not_name_it(tmp_path: Path) -> None:
     class Report:
         def temporary_path(self, path: str) -> None:
@@ -1149,3 +1346,75 @@ def test_a_file_that_changes_while_it_is_read_is_refused(
     monkeypatch.setattr(solidification_job, "read_solidification_input_file", read_and_change)
     with pytest.raises(InputsChangedError):
         solidification_job._read(bench.request, _no_stage)
+
+
+# --- the casting model of the open project ------------------------------------------------------
+
+
+def _replace_by_another_casting(bench: Bench) -> None:
+    """Import a block over the project file, as ``mrf import --force`` in a terminal does."""
+    block = bench.folder / "block.stl"
+    trimesh.creation.box(bounds=((0, 0, 0), (80, 50, 20))).export(block)
+    for args in (
+        ("import", block, "-o", bench.project, "--unit", "mm", "--force"),
+        ("set-alloy", bench.project, "--alloy", fake.ALLOY, "--profile", bench.profile),
+    ):
+        assert cli.main([str(arg) for arg in args]) == cli.EXIT_OK
+
+
+def _held_request(bench: Bench) -> SolidificationRequest:
+    return replace(bench.request, held=load_project(bench.project))
+
+
+@pytest.mark.parametrize("make", [solidification_estimate_job, solidification_preview_job])
+def test_an_estimate_of_another_casting_than_the_open_one_is_refused(
+    bench: Bench, make: Callable[[SolidificationRequest], ChildJob[Any]]
+) -> None:
+    request = _held_request(bench)
+    _replace_by_another_casting(bench)
+    stages: list[str] = []
+
+    with pytest.raises(ProjectReplacedError):
+        make(request)(stages.append)
+
+    assert stages == []  # before the models of the bodies are read
+
+
+def test_no_run_starts_for_another_casting_than_the_estimated_one(bench: Bench) -> None:
+    estimate = solidification_estimate_job(_held_request(bench))(_no_stage)
+    without_held = replace(estimate, request=replace(estimate.request, held=None))
+    _replace_by_another_casting(bench)
+    stages: list[str] = []
+
+    with pytest.raises(ProjectReplacedError):
+        solidification_run_job(estimate, bench.results)(stages.append)
+    assert stages == []
+    with pytest.raises(InputsChangedError) as by_hash:  # the hashes alone refuse it too
+        solidification_run_job(without_held, bench.results)(stages.append)
+
+    assert by_hash.value.path == bench.project
+    assert STAGE_SOLIDIFICATION not in stages
+    assert not bench.results.exists()
+
+
+def test_other_settings_of_the_same_casting_are_estimated(bench: Bench) -> None:
+    request = _held_request(bench)
+    assert cli.main(["set-mold", str(bench.project), "--top", "+x"]) == cli.EXIT_OK
+
+    estimate = solidification_estimate_job(request)(_no_stage)
+
+    assert estimate.estimate is not None
+    assert estimate.missing == ()
+
+
+def test_a_request_keeps_only_the_casting_model_of_the_open_project(bench: Bench) -> None:
+    loaded = load_project(bench.project)
+    assert loaded.project.casting_model is not None
+    name = loaded.project.casting_model.path
+    held = replace(loaded, files={**loaded.files, "results/field.npz": b"large"})
+
+    request = replace(bench.request, held=held)
+
+    assert request.held is not None
+    assert dict(request.held.files) == {name: loaded.files[name]}
+    assert "held" not in repr(request)

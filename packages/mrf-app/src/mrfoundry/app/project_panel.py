@@ -8,10 +8,11 @@ estimate with its uncertainty, "not determined" when part of the solid is not re
 bodies nearly touch; see :mod:`mrfoundry.app.wall_text`), the solidification modulus of the
 whole casting in millimeters (ADR 0005; an en dash for analyses stored before it was computed, see
 :mod:`mrfoundry.app.modulus_text`), and the number of warnings that the Distance field panel
-lists for it (issue #2861). A modulus that a new analysis would correct has a warning sign
-(:meth:`ProjectPanel.modulus_notices`). The columns are as wide as their headers and contents, and
-the panel as wide as the columns. The values come in meters from the stored
-:class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only (rule 1).
+lists for it (issue #2861). A modulus that a new analysis would correct, or that a newer version of
+the program stored, has a warning sign (:meth:`ProjectPanel.modulus_notices`). The columns are as
+wide as their headers and contents, and the panel as wide as the columns. The values come in meters
+from the stored :class:`~mrfoundry.project.AnalysisRecord` and are converted here, for display only
+(rule 1).
 A click on a row, or Enter on the selected row, asks the window to show that analysis's
 stored distance field; the arrow keys only move the selection, so moving through the list reads
 no field and opens no message.
@@ -50,6 +51,7 @@ from mrfoundry.app.field_panel import (
 from mrfoundry.app.modulus_text import (
     current_modulus_version,
     modulus_texts,
+    newer_modulus_version,
     outdated_modulus_version,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
@@ -538,12 +540,14 @@ class ProjectPanel(QDockWidget):
         return "\n".join((tip, *self.modulus_notices(record)))
 
     def modulus_notices(self, record: AnalysisRecord) -> list[str]:
-        """Why the stored modulus is not to be used, and what to do; empty when it can be used.
+        """What is wrong with the stored modulus, and what to do; empty for a current modulus.
 
         It was computed with the model in another size, with an older method, or from triangles that
         the import turns today
-        (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`). The notices ask for
-        a new analysis, or the last one names the current analysis (:meth:`set_current_analysis`).
+        (:func:`~mrfoundry.app.analysis_version_text.predates_triangle_repair`). These notices ask
+        for a new analysis, or the last one names the current analysis
+        (:meth:`set_current_analysis`). The notice about a method of a newer version of the program
+        only asks to update it: the current analysis has a result of an older method.
         """
         if record.modulus is None:
             return []
@@ -555,12 +559,17 @@ class ProjectPanel(QDockWidget):
             notices.append(
                 format_other_size(size, advise=advise, decimal_point=self.decimal_point())
             )
-        # One notice asks for a new analysis: the one about the size, when there is one.
+        # One notice asks for a new analysis: the one about the size, when there is one, then the
+        # one about the triangles.
         asked = bool(instead) or size is not None
+        unturned = predates_triangle_repair(record)
         stored = outdated_modulus_version(record.modulus)
         if stored is not None:
-            notices.append(self.outdated_modulus_text(stored, named=asked))
-        if predates_triangle_repair(record):
+            notices.append(self.outdated_modulus_text(stored, named=asked or unturned))
+        newer = newer_modulus_version(record.modulus)
+        if newer is not None:
+            notices.append(self._newer_modulus_text(newer))
+        if unturned:
             notices.append(
                 self.tr(
                     "Stored before the program turned triangles that face the wrong way at import; "
@@ -572,7 +581,7 @@ class ProjectPanel(QDockWidget):
                     "the modulus can be wrong. Run the analysis again."
                 )
             )
-        if notices and instead:
+        if instead and (size is not None or stored is not None or unturned):
             notices.append(instead)
         return notices
 
@@ -601,6 +610,13 @@ class ProjectPanel(QDockWidget):
             )
         )
         return text.format(stored=stored_version, current=current_modulus_version())
+
+    def _newer_modulus_text(self, stored_version: str) -> str:
+        """The notice for a modulus of a newer version of the program, as in the field panel."""
+        return self.tr(
+            "Computed with a newer version of mrFOUNDRY (modulus method v{stored}, this program "
+            "v{current}). Update mrFOUNDRY."
+        ).format(stored=stored_version, current=current_modulus_version())
 
     def _row(self, record: AnalysisRecord) -> list[str]:
         wall = self.wall_cell_text(record)

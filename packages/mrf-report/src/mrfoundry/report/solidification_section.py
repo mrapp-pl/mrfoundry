@@ -5,9 +5,11 @@ The section is an HTML fragment rendered from objects that already exist in ``mr
 :class:`~mrfoundry.workflow.solidification.SolidificationRun` made with them. It is not part of the
 project report: a project does not store a solidification run.
 
-No number is calculated here. Every number comes from the inputs, the run or its provenance; the
-last place to freeze is looked up in the solidification times, and its position is the center that
-the grid gives for that voxel. The only arithmetic is the display conversion, with the exact SI
+Every number comes from the inputs, the run or its provenance; only the volume of the model comes
+from the caller. The last place to freeze is looked up in the solidification times, and its position
+is the center that the grid gives for that voxel. Three things are derived for display: the size of
+the box around the voxels of the casting, that of the model of another body, and the difference of
+the volume on the grid from that of the model. The rest is the display conversion, with the exact SI
 value next to it: lengths in mm, volumes in cm3, temperatures in degC, and a time from one minute on
 also in minutes. The temperatures in the tables of a material stay in K. Inputs without a conversion
 are shown exactly, results are rounded to six significant digits.
@@ -25,7 +27,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Final
 
 from mrfoundry.core.constants import is_placeholder_key
-from mrfoundry.core.units import k_to_degc, s_to_min
+from mrfoundry.core.units import display_zero, format_significant, k_to_degc, s_to_min
 from mrfoundry.report.digits import format_with_uncertainty_mm
 from mrfoundry.report.gating_section import (
     _DASH,
@@ -42,7 +44,15 @@ from mrfoundry.report.gating_section import (
     _positions,
     _rounded,
 )
-from mrfoundry.report.html import _exact, _mm, _scaled, _table, _volume, _warnings_block
+from mrfoundry.report.html import (
+    _FOR_PRINT,
+    _exact,
+    _mm,
+    _scaled,
+    _table,
+    _volume,
+    _warnings_block,
+)
 from mrfoundry.report.html import escape_bidi_closed as _e
 from mrfoundry.report.solidification_words import (
     BODY_ROLE_WORDS,
@@ -53,7 +63,15 @@ from mrfoundry.report.solidification_words import (
     SPACING_SOURCE_WORDS,
     TEMPERATURE_ORIGIN_WORDS,
 )
-from mrfoundry.workflow.solidification import BodyTimes, SolidificationInputs, SolidificationRun
+from mrfoundry.workflow.solidification import (
+    CASTING_BODY_NAME,
+    RISER_COMPARISON_LIMITS,
+    SEPARATE_CASTINGS_QUANTITY,
+    BodyTimes,
+    SolidificationInputs,
+    SolidificationRun,
+    compare_risers_with_casting,
+)
 
 __all__ = ["render_solidification_section"]
 
@@ -69,15 +87,17 @@ _MINUTES_FROM_S: Final = 60.0
 _ROUNDING_RTOL: Final = 1e-9
 """Relative difference of two numbers that is only rounding. A numerical parameter."""
 
+_NBSP: Final = "\N{NO-BREAK SPACE}"
+
 _AXES: Final = ("x", "y", "z")
 
 _LEFT_OUT: Final = (
-    "The curves of the thermocouples, the temperature fields and the time of every voxel are not "
-    "on this sheet.",
+    "Of a thermocouple, the sheet has the highest temperature and the one at the end of the run, "
+    "not the curve. The temperature fields and the time of every voxel are not on this sheet.",
     "The last place to freeze is one voxel. Other places can freeze at the same or nearly the same "
     "time, and the sheet does not name them.",
-    "The time of a body is that of its last voxel. It does not show whether a riser feeds the "
-    "casting.",
+    "The time of a body is that of its last voxel. The result names a riser that was solid before "
+    "the casting; that a riser is not named does not show that it feeds the casting.",
     "What was followed during the run, such as pockets cut off from every riser or the Niyama "
     "criterion, is not on this sheet; only its warnings are.",
 )
@@ -87,12 +107,18 @@ _InputRow = tuple[str, str, str]
 """Label (plain text), value and source (HTML)."""
 
 
-def render_solidification_section(inputs: SolidificationInputs, run: SolidificationRun) -> str:
+def render_solidification_section(
+    inputs: SolidificationInputs,
+    run: SolidificationRun,
+    *,
+    model_volume_m3: float | None = None,
+) -> str:
     """Return the HTML fragment that shows a solidification run.
 
-    The section has the warnings in full, the result, the inputs with their sources, the values of
-    the materials with their sources, the grid, the time step, the limits of the model and the
-    source keys of the run.
+    The section has the result with the number of warnings, the warnings in full, the inputs with
+    their sources, the values of the materials with their sources, the grid, the time step, the
+    limits of the model and the source keys of the run. The result comes first, because the warnings
+    of a run with many bodies can fill pages.
 
     The same arguments give the same text: no time, no file and no random number goes into it.
 
@@ -102,11 +128,16 @@ def render_solidification_section(inputs: SolidificationInputs, run: Solidificat
             ``inputs``. All of ``run.warnings`` are shown. A run does not know the warnings of
             reading the models of the other bodies, so the caller puts them there, as
             ``mrf solidify`` does.
+        model_volume_m3: The volume of the casting model,
+            :attr:`~mrfoundry.workflow.solidification.PreparedSolidification.model_volume_m3`. A
+            run does not record it. Without it, or when it is not positive, the section says that
+            it is not known.
 
     Raises:
         ValueError: The run was not made with ``inputs``: its record has another value for one of
             them. The surfaces of the bodies and the values of the materials are not compared; the
-            section shows those of the record. So not every mix-up is found: the caller must pass
+            section shows those of the record, and the sizes of the models of the other bodies are
+            those of ``inputs``. So not every mix-up is found: the caller must pass
             the inputs of the run.
     """
     _check_same_run(inputs, run)
@@ -116,15 +147,19 @@ def render_solidification_section(inputs: SolidificationInputs, run: Solidificat
         "<p><strong>The results of this simulation have not been compared with measured castings."
         "</strong> It is a simulation of the heat flow in the casting and the mold. Its limits are "
         "listed below.</p>",
-        _warnings_block(run.warnings),
         "<h3>Result</h3>",
+        _warning_count(run),
         _result_table(inputs, run),
+        _early_risers(run),
+        _warnings_block(run.warnings) if run.warnings else "",
         "<h3>Metal bodies</h3>",
         _bodies_table(run),
+        "<h3>Casting on the voxel grid</h3>",
+        _casting_table(run, model_volume_m3),
         "<h3>Inputs</h3>",
         _inputs_table(inputs, run),
         "<h3>Bodies in the mold</h3>",
-        _given_bodies_table(run),
+        _given_bodies_table(inputs, run),
         "<h3>Conditions on the outer sides</h3>",
         _outer_table(run),
         "<h3>Thermocouples</h3>",
@@ -232,6 +267,19 @@ def _plain(value: Any) -> Any:
 # --- result -----------------------------------------------------------------------------
 
 
+def _warning_count(run: SolidificationRun) -> str:
+    """How many warnings follow the result, or that there are none."""
+    count = len(run.warnings)
+    if not count:
+        return _warnings_block(())
+    what = "1 warning" if count == 1 else f"{count} warnings"
+    return (
+        f"<p><strong>This run has {what}.</strong> Read the result with "
+        f"{'it: it is' if count == 1 else 'them: they are'} in full after the result, under "
+        f'"Warnings ({count})".</p>'
+    )
+
+
 def _result_table(inputs: SolidificationInputs, run: SolidificationRun) -> str:
     result = run.result
     times_s = [region.last_solidification_time_s for region in run.regions]
@@ -255,6 +303,22 @@ def _result_table(inputs: SolidificationInputs, run: SolidificationRun) -> str:
             ("Last place to freeze", _NOT_SOLID if last_s is None else _last_place(run, last_s)),
             ("Voxels that were solid and melted again", _exact(result.remelted_cells)),
         ]
+    )
+
+
+def _early_risers(run: SolidificationRun) -> str:
+    """The risers that were solid before the casting, in the words of ``mrf solidify``."""
+    separate = any(warning.quantity == SEPARATE_CASTINGS_QUANTITY for warning in run.warnings)
+    lines = [
+        comparison.describe_early(separate_castings=separate)
+        for comparison in compare_risers_with_casting(run.bodies, run.result.end_time_s)
+    ]
+    early = [line for line in lines if line is not None]
+    if not early:
+        return ""
+    return (
+        "<p><strong>Solid before the casting:</strong></p>"
+        f'{_bullets(early)}<p class="note">{_e(RISER_COMPARISON_LIMITS)}</p>'
     )
 
 
@@ -291,8 +355,7 @@ def _bodies_table(run: SolidificationRun) -> str:
         ),
         print_split=3,
     )
-    sides = run.result.provenance["outer"]["sides"].values()
-    if any(side["kind"] == "symmetry_plane" for side in sides):
+    if _is_cut(run):
         table += (
             '<p class="note">A side of the model is a plane of symmetry: the volumes are those of '
             "the part that was simulated, not of the whole casting.</p>"
@@ -303,6 +366,62 @@ def _bodies_table(run: SolidificationRun) -> str:
         f'{table}<p class="note">The run ended before all metal was solid, so a body that was '
         "solid can still melt again later: its time may not be the last one.</p>"
     )
+
+
+def _is_cut(run: SolidificationRun) -> bool:
+    sides = run.result.provenance["outer"]["sides"].values()
+    return any(side["kind"] == "symmetry_plane" for side in sides)
+
+
+def _casting_table(run: SolidificationRun, model_volume_m3: float | None) -> str:
+    """The size and the volume of the voxels of the casting, next to the volume of its model."""
+    (casting,) = (body for body in run.bodies if body.name == CASTING_BODY_NAME)
+    volume_m3 = casting.volume_m3
+    if model_volume_m3 is None:
+        model = difference = "<strong>not known</strong>"
+    elif not model_volume_m3 > 0.0:  # such as that of a surface with its inside out
+        model = "<strong>not known: the surface of the model gives no positive volume</strong>"
+        difference = "<strong>not known</strong>"
+    else:
+        model = _volume(model_volume_m3)
+        difference = _difference((volume_m3 - model_volume_m3) / model_volume_m3)
+    table = _table(
+        [
+            ("Size of its voxels", _size(_voxels_size_m(run, casting))),
+            ("Volume of its voxels", _volume(volume_m3)),
+            ("Volume of the model", model),
+            ("Difference from the volume of the model", difference),
+        ]
+    )
+    if _is_cut(run):
+        table += (
+            '<p class="note">A side of the model is a plane of symmetry: the size and the volumes '
+            "are those of the part that was simulated, not of the whole casting.</p>"
+        )
+    return table
+
+
+def _voxels_size_m(run: SolidificationRun, casting: BodyTimes) -> list[float]:
+    """The box around the voxels of the casting, as ``casting_size_m`` of ``mrf-app`` gives it.
+
+    The input file and the window allow no other body of this category.
+    """
+    grid = run.result.domain
+    voxels = grid.mask_of(casting.category)
+    sizes_m = []
+    for axis, spacing_m in enumerate(grid.spacing_m):
+        others = tuple(other for other in range(3) if other != axis)
+        (layers,) = voxels.any(axis=others).nonzero()
+        sizes_m.append(float((layers[-1] - layers[0] + 1) * spacing_m) if layers.size else 0.0)
+    return sizes_m
+
+
+def _difference(fraction: float) -> str:
+    """A relative difference in percent with its sign and one decimal, as ``mrf solidify`` has it.
+
+    Adding 0.0 turns a rounded -0.0 into 0.0.
+    """
+    return _exact(fraction, shown=f"{round(100.0 * fraction, 1) + 0.0:+.1f} %")
 
 
 def _body_time(body: BodyTimes) -> str:
@@ -372,7 +491,20 @@ def _inputs_table(inputs: SolidificationInputs, run: SolidificationRun) -> str:
 def _output_times(times_s: Sequence[float], end_s: float) -> str:
     """The times in seconds alone, because a list with minutes would read as more times."""
     later = " (those after the end of the run were not reached)" if times_s[-1] > end_s else ""
-    return f"{_listed(_seconds(float(at)) for at in times_s)}{later}"
+    return f"{', '.join(_output_time(float(at)) for at in times_s)}{later}"
+
+
+def _output_time(time_s: float) -> str:
+    """A time of the list, which is running text for print too: there can be many of them.
+
+    For print, the exact value follows only when it is another number than the one shown, and no
+    line ends between a number and its unit.
+    """
+    if not _FOR_PRINT.get():
+        return _seconds(time_s)
+    shown = format_significant(display_zero(time_s))
+    exact = "" if float(shown) == time_s else f" ({time_s!r}{_NBSP}s)"
+    return f"{shown}{_NBSP}s{exact}"
 
 
 def _optional(label: str, value: Any, show: Any, otherwise: str) -> _InputRow:
@@ -413,19 +545,25 @@ def _sides(pairs: Iterable[Iterable[Any]], show: Any) -> str:
     )
 
 
-def _given_bodies_table(run: SolidificationRun) -> str:
+def _given_bodies_table(inputs: SolidificationInputs, run: SolidificationRun) -> str:
     used = run.provenance["inputs"]
+    # The inputs have no model of the casting, and _check_same_run has compared the others.
+    sizes = [
+        "see the casting on the voxel grid",
+        *(_size(body.surface_mesh.extent_m.tolist()) for body in inputs.bodies),
+    ]
     table = _columns(
-        ("Body", "Kind", "Material", "Open top", "Surface SHA-256"),
+        ("Body", "Kind", "Material", "Open top", "Size of the model", "Surface SHA-256"),
         (
             (
                 _e(body["name"]),
                 _e(BODY_ROLE_WORDS[body["role"]]),
                 _e(body["material"]),
                 "yes" if body["name"] in used["open_tops"] else "no",
+                size,
                 f"<code>{_e(body['surface_sha256'])}</code>",
             )
-            for body in used["bodies"]
+            for body, size in zip(used["bodies"], sizes, strict=True)
         ),
         print_split=4,
     )
@@ -479,8 +617,15 @@ def _thermocouples(run: SolidificationRun) -> str:
     points = run.result.thermocouples
     if not points:
         return "<p>No thermocouple was given.</p>"
-    return _header_table(
-        ("Thermocouple", "Position", "Material there", "Temperature read"),
+    return _columns(
+        (
+            "Thermocouple",
+            "Position",
+            "Material there",
+            "Temperature read",
+            "Highest temperature",
+            "Temperature at the end of the run",
+        ),
         (
             (
                 _e(point.name),
@@ -494,9 +639,12 @@ def _thermocouples(run: SolidificationRun) -> str:
                 "between voxel centers"
                 if point.interpolated
                 else "from whole voxels, because another material is near",
+                _temperature(float(point.temperature_k.max())),
+                _temperature(float(point.temperature_k[-1])),
             )
             for point in points
         ),
+        print_split=4,
     )
 
 
@@ -667,10 +815,7 @@ def _grid_table(run: SolidificationRun) -> str:
         [
             (
                 "Voxel size",
-                _listed(
-                    f"{name} {_length(edge_m)}"
-                    for name, edge_m in zip(_AXES, grid.spacing_m, strict=True)
-                ),
+                _size(grid.spacing_m),
             ),
             ("Voxel size set by", _e(SPACING_SOURCE_WORDS[run.provenance["spacing"]["source"]])),
             (
@@ -742,6 +887,10 @@ def _time(time_s: float) -> str:
     if time_s < _MINUTES_FROM_S:
         return _seconds(time_s)
     return f"{_seconds(time_s)}, or {_scaled(time_s, s_to_min(time_s), 's', 'min')}"
+
+
+def _size(size_m: Iterable[float]) -> str:
+    return _listed(f"{name} {_length(edge_m)}" for name, edge_m in zip(_AXES, size_m, strict=True))
 
 
 def _temperature(temperature_k: float) -> str:

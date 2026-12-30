@@ -301,7 +301,9 @@ the grid and of the modulus are explained in
 [troubleshooting.md](troubleshooting.md#analysis-warnings). After them come the warnings of the hot
 spot step, described below. The same text is listed once. [`mrf hot-spots`](../cli.md#mrf-hot-spots)
 prints the warnings of the analysis first too. When the distance field was stored by an older
-analysis version, a warning about that comes before all others. A stored warning about
+analysis version, a warning about that comes before all others. When a newer version of mrFOUNDRY
+stored it, one of the first warnings says so and asks you to update mrFOUNDRY; do not run the analysis again
+for it. A stored warning about
 the voxel volume is left out when an older modulus method gave it: it is about the stored modulus, and
 the hot spot step checks the volumes of its own moduli.
 
@@ -512,7 +514,9 @@ puts `at h/2:` in front of those about the finer grid. Warnings only about the c
 the result as it is, because the finer grid resolves those places; their number is given with the
 result. A warning that the thinnest wall may be estimated too large does not count either when the
 finer grid has enough voxels across the thinner section or narrow place that it names, as is common with a riser that
-is sunk into a block.
+is sunk into a block. Nor does one about a low pin or rib that only the finer grid names, because the
+coarser grid cannot contain it. When both grids have enough voxels across the section or place, the
+warning is listed for the grid at h only, and it is not in the number given with the result.
 
 A converged result is no proof either. In a test with 55 made-up castings, each at two voxel
 spacings, the check called 59 of the 110 results converged, and for 6 of these 59 a grid twice as

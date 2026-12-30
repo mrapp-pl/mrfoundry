@@ -86,6 +86,15 @@ def _newer(record: dict[str, Any]) -> None:
     record["version"] = str(int(record["version"]) + 1)
 
 
+def _newer_modulus(record: dict[str, Any]) -> None:
+    record["modulus"]["version"] = str(int(record["modulus"]["version"]) + 1)
+
+
+def _newer_both(record: dict[str, Any]) -> None:
+    _newer(record)
+    _newer_modulus(record)
+
+
 def _rewrite(source: Path, target: Path, model: bytes, *edits: Edit) -> Path:
     """``source`` with another model file; the first analyses get its hash and one edit each."""
     with zipfile.ZipFile(source) as archive:
@@ -501,7 +510,7 @@ def test_the_panels_say_it_and_ask_once_for_a_new_analysis(
         window.field_panel.info_text(),
         window.feeding_zone_panel.warnings_text(),
     ):
-        assert "Obliczono dla modelu w innym rozmiarze: siatka wokseli ma wymiary 0,06" in text
+        assert "Obliczono dla modelu w innym rozmiarze: siatka wokselowa ma wymiary 0,06" in text
         assert text.lower().count("uruchom analizę ponownie") == 1
 
 
@@ -570,6 +579,49 @@ def test_the_panels_ask_for_no_older_result_next_to_a_newer_version(
     for lines in (_tool_tip(window, 0), window.field_panel.info_text().splitlines()):
         assert PANEL_NOTE in lines
         assert not any(AGAIN in line.lower() for line in lines)
+    assert window.field_panel.info_text().count("Update mrFOUNDRY.") == 1
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize(
+    ("edit", "advice"), [(_newer_both, ""), (_newer_modulus, " Run the analysis again.")]
+)
+def test_the_size_keeps_its_advice_next_to_a_newer_modulus(
+    open_window: OpenWindow, make: Make, edit: Edit, advice: str
+) -> None:
+    """Only a newer distance analysis takes the advice away, as in the Distance field panel."""
+    window = open_window(make(edit))
+    assert window.show_stored_analysis(0)
+    size, newer = _tool_tip(window, 0)[1:]
+    assert size == f"{PANEL_NOTE}{advice}"
+    assert newer.startswith("Computed with a newer version of mrFOUNDRY (modulus method v")
+    assert {size, newer} <= set(window.field_panel.info_text().splitlines())
+
+
+@pytest.mark.gui
+def test_a_newer_modulus_in_another_size_names_the_current_analysis(
+    open_window: OpenWindow, make: Make
+) -> None:
+    project = make(_newer_both)
+    assert cli.main(["analyze", str(project), "--spacing-mm", "5"]) == cli.EXIT_OK
+    window = open_window(project)
+    assert window.show_stored_analysis(0)
+    size, newer, pointer = _tool_tip(window, 0)[1:]
+    assert size == PANEL_NOTE
+    assert "Update mrFOUNDRY." in newer
+    assert pointer == window.field_panel.current_analysis_text() != ""
+
+
+@pytest.mark.gui
+def test_the_hot_spots_name_the_size_first_and_then_the_newer_version(
+    qapp: "QApplication", open_window: OpenWindow, make: Make
+) -> None:
+    window = open_window(make(_newer))
+    _show_hot_spots(qapp, window, 0)
+    lines = window.feeding_zone_panel.warnings_text().splitlines()
+    assert lines[1] == f"• {PANEL_NOTE}"
+    assert lines[2].startswith("• The distance field was stored by a newer version of mrFOUNDRY")
+    assert not any(AGAIN in line.lower() for line in lines)
 
 
 @pytest.mark.gui

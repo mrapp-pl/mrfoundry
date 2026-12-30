@@ -25,8 +25,8 @@ back. The switch takes effect at once and is kept for the next start
    the status bar says "Ready. Showing a demo solid." See
    [Starting the app](../desktop-app.md#starting-the-app).
 
-The installer also installs the command-line tool `mrf.exe` in the same folder; it is not on
-`PATH` ([cli.md](../cli.md)).
+The installer also installs the command-line tool `mrf.exe` in the same folder:
+[how to call it](#call-mrf-in-powershell-on-windows).
 
 The window remembers its size, position and maximized state, and where each panel sits (docked
 or floating), when it closes, and opens the same way at the next start. Whether a panel is shown
@@ -165,7 +165,8 @@ Analyses are saved when they finish. The mold top, the parting plane and the all
 you start an analysis (**Analyze** saves a modified project first; if that save fails or is cancelled, no
 analysis starts), or when you press **File > Save** (status bar: "Project saved: \<file>"). If you quit or open another project with
 unsaved changes, the app asks "The project \<name> has unsaved changes. Save them?"
-([Saving](../desktop-app.md#saving-and-the-mrcast-file)).
+([Saving](../desktop-app.md#saving-and-the-mrcast-file)). It also asks when the project file
+[may lack earlier analyses](troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project).
 
 **File > Save as...** writes the project, unsaved changes included, to a new file in the dialog
 "Save project as" (the suffix `.mrcast` is added if missing); the window then works with the new
@@ -173,12 +174,13 @@ file, and the old file is not changed. The status bar says "Project saved: \<fil
 ([Save as](../desktop-app.md#save-as)). On Windows the shortcut of Save as is Ctrl+Shift+S, and
 the shortcut of **File > Quit** is Ctrl+Q; on other systems both use the system's standard keys
 ([Keyboard shortcuts](keyboard-shortcuts.md)). Quit and its shortcut are disabled while the app
-works, and Quit asks about unsaved changes as above.
+works, and Quit asks about saving, as described above.
 
 ## 7. Export the report
 
 **File > Export report...** writes the report of the project (HTML, or a draft PDF when you choose the PDF file type) **as saved in its file**. With unsaved
-changes the app asks first and offers "Save and export". The report file must differ from the project file
+changes, or when the file [may lack earlier analyses](troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project),
+the app asks first and offers "Save and export". The report file must differ from the project file
 ([Report](../desktop-app.md#report)). From a terminal the same report is
 `mrf report project.mrcast -o report.html` ([cli.md](../cli.md#mrf-report)). How to read it:
 [report.md](../report.md).
@@ -208,8 +210,8 @@ mrf export-step project.mrcast -o out.step
 ```
 
 Options (`--schema AP242`, `--solid`, `--force`), the checks and the exit codes:
-[mrf export-step](../cli.md#mrf-export-step). In the Windows installer the program is `mrf.exe`
-in the install folder.
+[mrf export-step](../cli.md#mrf-export-step). In the Windows installation, first
+[make PowerShell find `mrf`](#call-mrf-in-powershell-on-windows).
 
 ## 9. Open the project again
 
@@ -220,8 +222,8 @@ The next time, open the project in one of these ways:
   entry is removed from the list. **Clear list** empties it
   ([Open recent](../desktop-app.md#open-recent)).
 - Drop the `.mrcast` file on the window. It opens as with **File > Open project...**, and unsaved
-  changes of the open project are offered for saving first
-  ([Drag and drop](../desktop-app.md#drag-and-drop)).
+  changes of the open project, and earlier analyses that its file may lack, are offered for saving
+  first ([Drag and drop](../desktop-app.md#drag-and-drop)).
 - Double-click the `.mrcast` file: the installer registers the file type
   ([Starting the app](../desktop-app.md#starting-the-app)).
 
@@ -245,3 +247,25 @@ mrf export-step part.mrcast -o part-out.step
 ```
 
 All commands and their output: [cli.md](../cli.md).
+
+### Call mrf in PowerShell on Windows
+
+The installer does not add its folder to `PATH`, so Windows does not find `mrf` by its name. Open
+PowerShell and type one line first. After an installation for you only:
+
+```powershell
+Set-Alias mrf "$env:LOCALAPPDATA\Programs\mrFOUNDRY Cast Design\mrf.exe"
+```
+
+After an installation for all users:
+
+```powershell
+Set-Alias mrf "$env:ProgramFiles\mrFOUNDRY Cast Design\mrf.exe"
+```
+
+These are the folders that the installer suggests. If you chose another one, write its path instead,
+in quotation marks. `mrf --version` then shows whether it works. The line holds until you close the
+window.
+
+Go to the folder of your files with `cd`, and type the commands of this guide there. Where a page shows
+a `$` at the start of a command, leave it out.
