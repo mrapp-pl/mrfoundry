@@ -7,6 +7,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +27,7 @@ from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
+from mrfoundry.project import ProvenanceStep
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -1288,6 +1290,64 @@ def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindo
     )
 
 
+def _import_with_facets_off_by(panel: FeedingZonePanel, error_m: float) -> None:
+    """Change the feeding routes of ``panel`` to those of a STEP model with facets of this error."""
+    routes = panel._routes
+    assert routes is not None
+    field = routes.analysis.field
+    assert field.surface_mesh is not None
+    step = ProvenanceStep(
+        name="import",
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        parameters={"reader_linear_deflection_m": error_m},
+    )
+    mesh = field.surface_mesh.with_import("mm", step)
+    panel._routes = replace(
+        routes, analysis=replace(routes.analysis, field=replace(field, surface_mesh=mesh))
+    )
+
+
+@pytest.mark.parametrize(
+    ("other", "risers"),
+    [
+        (((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)), 1),  # an unfed zone
+        (((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)), 2),  # a gap at a riser zone
+        (((0.0402, 0.028, 0.0), (0.0822, 0.068, 0.04)), 1),  # a route across a gap
+    ],
+)
+def test_a_gap_that_counts_as_contact_says_so(
+    window: MainWindow,
+    other: tuple[tuple[float, float, float], tuple[float, float, float]],
+    risers: int,
+) -> None:
+    """A gap no wider than the error of the facets of a STEP model: the modulus takes it for
+    contact, so the warning about feeding says that no metal flows across it all the same."""
+    panel = _zones_of(window, (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), other), 4.0)
+    if risers == 1:
+        panel.select_zone(1)
+    else:
+        panel.zone_table.selectAll()
+    _wait_for_job(window, window.find_feeding_routes())
+    note = "cooling surface, but no metal flows across it."
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert note not in item
+    _import_with_facets_off_by(panel, 0.006)
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.endswith(note)
+    assert "Where a gap is at most 6 mm wide" in item
+    window.set_language("pl")
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.endswith("ale metal przez nią nie przepływa.")
+    # One narrow gap of several is enough.
+    routes = panel._routes
+    assert routes is not None
+    for route in routes.routes:
+        for gap in route.gaps:
+            wide = replace(gap, gap_m=0.01)
+            assert panel._contact_text(routes, replace(route, gaps=(wide, gap)))
+            assert not panel._contact_text(routes, replace(route, gaps=(wide,)))
+
+
 def test_padding_comes_with_the_riser_that_does_not_touch(window: MainWindow) -> None:
     """A cube of 60 mm is fed by one of 100 mm through a bar. Its own riser stands 20 mm above."""
     boxes = (
@@ -1317,6 +1377,10 @@ def test_padding_comes_with_the_riser_that_does_not_touch(window: MainWindow) ->
         in item
     )
     assert "do not pad a neck: merge them in CAD and repeat the analysis." in item
+    assert "takes it for contact" not in item
+    _import_with_facets_off_by(panel, 0.021)
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert "takes it for contact" in item
     window.set_language("pl")
     assert f"Jednak strefa {riser}, na której stoi nadlew, leży za szczeliną" in (
         panel.routes_warnings_text()
