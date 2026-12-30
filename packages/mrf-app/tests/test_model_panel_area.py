@@ -398,9 +398,20 @@ _BLOCK = _box((120, 80, 40), (60, 40, 20))
 _RISER_ON_TOP = _box((60, 60, 80), (60, 40, 80))
 _RISER_FROM_THE_BOTTOM = _box((60, 60, 120), (60, 40, 60))
 _VOID_IN_THE_BLOCK = _void((40, 20, 20), (60, 40, 20))
+_BLOCK_IN_THE_BLOCK = _box((40, 20, 20), (60, 40, 20))
+_RISER_BESIDE = _box((60, 60, 80), (155, 40, 40))  # 5 mm from the block
+# The block cut in two along a diagonal of its top, and a cube apart from it in the cut-off half.
+_WEDGE = trimesh.convex.convex_hull(
+    np.array([(x, y, z) for x, y in ((0, 0), (120, 0), (0, 80)) for z in (0, 40)], dtype=float)
+)
+_CUBE_BESIDE_THE_WEDGE = _box((20, 20, 20), (105, 65, 20))
 # Two equal triangles back to back: a closed shell that encloses nothing.
 _SHEET_BESIDE_THE_BLOCK = trimesh.Trimesh(
     [(200, 20, 40), (220, 20, 40), (200, 40, 40)], [(0, 1, 2), (0, 2, 1)], process=False
+)
+
+_SHEET_BESIDE_THE_WEDGE = trimesh.Trimesh(
+    [(95, 55, 20), (115, 55, 20), (95, 75, 20)], [(0, 1, 2), (0, 2, 1)], process=False
 )
 
 
@@ -447,6 +458,45 @@ def _with_wrong_normals(
             slice(6),
             ImportWarningCode.INCONSISTENT_WINDING,
             id="hollow, half of the block turned",
+        ),
+        pytest.param(
+            (_BLOCK, _BLOCK_IN_THE_BLOCK),
+            slice(6),
+            ImportWarningCode.INCONSISTENT_WINDING,
+            id="one inside another, half of the block turned",
+        ),
+        # Apart, but only the bounding boxes are compared, and those overlap.
+        pytest.param(
+            (_CUBE_BESIDE_THE_WEDGE, _WEDGE),
+            slice(6),
+            ImportWarningCode.INCONSISTENT_WINDING,
+            id="apart in overlapping boxes, half of one turned",
+        ),
+        pytest.param(
+            (_CUBE_BESIDE_THE_WEDGE, _WEDGE),
+            slice(12),
+            ImportWarningCode.INVERTED,
+            id="apart in overlapping boxes, one inside out",
+        ),
+        # The third body is apart from the two that touch.
+        pytest.param(
+            (_BLOCK, _RISER_BESIDE, _RISER_ON_TOP),
+            slice(12),
+            ImportWarningCode.INVERTED,
+            id="two of three touch, block inside out",
+        ),
+        # The void reaches the outside of its body, so 4 cm2 of each lie on each other.
+        pytest.param(
+            (_RISER_BESIDE, _BLOCK, _void((40, 20, 20), (20, 40, 20))),
+            slice(12),
+            ImportWarningCode.INVERTED,
+            id="void at the wall of a block, separate riser inside out",
+        ),
+        pytest.param(
+            (_RISER_BESIDE, _BLOCK, _VOID_IN_THE_BLOCK),
+            slice(12),
+            ImportWarningCode.INVERTED,
+            id="hollow block, separate riser inside out",
         ),
     ],
 )
@@ -498,6 +548,94 @@ def test_a_single_body_with_wrong_normals_keeps_the_area(
 ) -> None:
     panel.set_result(_with_wrong_normals(tmp_path, parts, turned, code))
     assert f"Surface area: {area} cm²" in panel.info_text()
+
+
+@pytest.mark.parametrize(
+    ("parts", "turned", "code", "area"),
+    [
+        # 352 cm2 of the block and 2 * (36 + 48 + 48) = 264 cm2 of the riser.
+        pytest.param(
+            (_BLOCK, _RISER_BESIDE),
+            slice(6),
+            ImportWarningCode.INCONSISTENT_WINDING,
+            "616",
+            id="half of the block turned",
+        ),
+        pytest.param(
+            (_BLOCK, _RISER_BESIDE),
+            slice(12),
+            ImportWarningCode.INVERTED,
+            "616",
+            id="block inside out",
+        ),
+        pytest.param(
+            (_BLOCK, _RISER_BESIDE),
+            slice(None),
+            ImportWarningCode.INVERTED,
+            "616",
+            id="both inside out",
+        ),
+        # 264 cm2 of the riser, 2 * 48 + (12 + 8 + 14.42) * 4 = 233.7 cm2 of the wedge, and 4 cm2 of
+        # both sides of the flat sheet, which is no body and may lie in the box of one.
+        pytest.param(
+            (_RISER_BESIDE, _WEDGE, _SHEET_BESIDE_THE_WEDGE),
+            slice(12),
+            ImportWarningCode.INVERTED,
+            "501.7",
+            id="flat sheet in the box of a wedge",
+        ),
+    ],
+)
+def test_bodies_clearly_apart_with_wrong_normals_keep_the_area(
+    panel: ModelPanel,
+    tmp_path: Path,
+    parts: tuple[Any, ...],
+    turned: slice,
+    code: ImportWarningCode,
+    area: str,
+) -> None:
+    """Bodies whose bounding boxes are apart cannot touch, whatever their normals."""
+    panel.set_result(_with_wrong_normals(tmp_path, parts, turned, code))
+    assert f"Surface area: {area} cm²" in panel.info_text()
+
+
+@pytest.mark.parametrize("axis", range(3))
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize(("tolerances", "withheld"), [(0.5, True), (2.0, False)])
+def test_the_boxes_must_be_apart_by_more_than_the_contact_tolerance(
+    axis: int, side: int, tolerances: float, withheld: bool
+) -> None:
+    first = trimesh.creation.box(extents=(0.1, 0.1, 0.1))
+    first.invert()
+
+    def beside(gap_m: float) -> SurfaceMesh:
+        second = trimesh.creation.box(extents=(0.1, 0.1, 0.1))
+        shift = np.zeros(3)
+        shift[axis] = side * (0.1 + gap_m)
+        second.apply_translation(shift)
+        both = trimesh.util.concatenate([first, second])
+        assert isinstance(both, trimesh.Trimesh)
+        return SurfaceMesh(np.asarray(both.vertices), np.asarray(both.faces))
+
+    mesh = beside(tolerances * beside(0.0).contact_tolerance_m)
+    assert touching_faces_module._bodies_may_meet(mesh) is withheld
+
+
+def test_the_import_job_keeps_the_answer_about_wrong_normals(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The boxes of a large model take long too, so the panel must not compare them again."""
+    result = _with_wrong_normals(
+        tmp_path, (_BLOCK, _RISER_BESIDE), slice(12), ImportWarningCode.INVERTED
+    )
+    touching_faces_module.precompute_touching_faces(result)
+
+    def fail(mesh: SurfaceMesh) -> bool:
+        raise AssertionError("the bodies were compared again")
+
+    monkeypatch.setattr(touching_faces_module, "_bodies_may_meet", fail)
+    panel.set_result(result)
+    assert "Surface area: 616 cm²" in panel.info_text()
 
 
 def test_the_import_job_finds_the_shells_that_the_panel_needs(

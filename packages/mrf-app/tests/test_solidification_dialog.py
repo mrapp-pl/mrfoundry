@@ -894,6 +894,166 @@ def test_a_results_folder_that_goes_during_the_run_is_named(
     assert "Result:" in details
 
 
+def _choose_results(monkeypatch: pytest.MonkeyPatch, path: Path) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_options: (str(path), ""))
+
+
+@pytest.mark.parametrize("number", [errno.EPERM, errno.EROFS])
+def test_a_results_folder_that_cannot_be_written_is_named_until_another_file_is_chosen(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    monkeypatch: pytest.MonkeyPatch,
+    number: int,
+) -> None:
+    folder = bench.folder / "locked"
+    folder.mkdir()
+    _estimate(qapp, dialog, bench)
+    estimate = dialog.details_text.toPlainText()
+    dialog._results = folder / "out.h5"
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", job_helpers.refuse_new_folders(number))
+        dialog.start()
+        _end(qapp, dialog)
+
+    text = (
+        "The results file cannot be written to the folder locked: there is no write permission, or "
+        "the disk is read-only. Choose another results file, then start the simulation."
+    )
+    assert dialog.message_label.text() == text
+    assert repr(str(folder)) in dialog.details_text.toPlainText()
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert "Pliku wyników nie można zapisać w folderze locked:" in dialog.message_label.text()
+    switcher.set_language("en")
+    qapp.processEvents()
+
+    for same in (folder / "out.h5", folder / "other.h5"):
+        _choose_results(monkeypatch, same)
+        assert dialog.choose_results()
+        assert dialog.message_label.text() == text  # the same folder
+
+    _choose_results(monkeypatch, bench.results)
+    assert dialog.choose_results()
+    assert dialog.message_label.text() == (
+        "Check the estimate, the warnings and the values, then start."
+    )
+    assert dialog.details_text.toPlainText() == estimate
+    dialog.start()
+    _end(qapp, dialog)
+    assert dialog.message_label.text() == RUN_IS_SAVED
+
+
+def test_a_model_of_a_body_is_no_place_for_the_result(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    riser = bench.folder / "riser.stl"
+    before = riser.read_bytes()
+    _estimate(qapp, dialog, bench)
+    dialog._results = riser
+
+    dialog.start()  # a question would fail the test
+    _end(qapp, dialog)
+
+    assert dialog.message_label.text() == (
+        "The results file must not replace the model of a body. Choose another results file."
+    )
+    assert riser.read_bytes() == before
+    _choose_results(monkeypatch, bench.results)
+    dialog.choose_results()
+    assert dialog.message_label.text().startswith("Check the estimate")
+
+
+def test_an_error_about_something_else_stays_when_another_results_file_is_chosen(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _choose_results(monkeypatch, bench.results)
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.folder / "out2.h5"
+    with bench.inputs.open("a", encoding="utf-8") as file:
+        file.write("\n# changed\n")
+    dialog.start()
+    _end(qapp, dialog)
+    message = dialog.message_label.text()
+    assert "was changed after the estimate" in message
+
+    assert dialog.choose_results()
+
+    assert dialog.message_label.text() == message
+
+
+def test_an_error_of_an_estimate_stays_when_another_results_file_is_chosen(
+    dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The project cannot be read and was chosen as the results file, too."""
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.project
+    dialog._error = PermissionError(errno.EACCES, "denied", str(bench.project))
+    message = dialog.message_text()
+    assert message == "Access to the file was denied."
+    _choose_results(monkeypatch, bench.results)
+
+    assert dialog.choose_results()
+
+    assert dialog.message_text() == message
+
+
+def test_a_run_whose_file_was_not_written_stays_when_another_results_file_is_chosen(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_run: object, path: object) -> None:
+        monkeypatch.setattr(Path, "mkdir", job_helpers.refuse_new_folders(errno.EROFS))
+        raise OSError(errno.EROFS, "Read-only file system", str(path))
+
+    monkeypatch.setattr(solidification_job, "save_solidification_run", fail)
+    _estimate(qapp, dialog, bench)
+    dialog._results = bench.results
+    dialog.start()
+    _end(qapp, dialog)
+    message, details = dialog.message_label.text(), dialog.details_text.toPlainText()
+    assert "The summary is below. The results file cannot be written to the folder work:" in message
+    assert "The sheet is all that you can still save of this simulation." in message
+    assert "All metal is solid after" in details
+
+    _choose_results(monkeypatch, bench.folder / "other.h5")
+    assert dialog.choose_results()
+
+    assert dialog.message_label.text() == message
+    assert dialog.details_text.toPlainText() == details
+    assert dialog.save_sheet_button.isEnabled()
+
+
+def test_which_errors_are_about_the_place_of_the_results_file(tmp_path: Path) -> None:
+    from mrfoundry.app.solidification_dialog_texts import error_message, is_about_old_place
+    from mrfoundry.solid import ResultsFileTooLargeError
+
+    results, beside = tmp_path / "out.h5", tmp_path / "other.h5"
+    elsewhere = tmp_path / "other" / "out.h5"
+    for about, is_folder in (
+        (FileExistsError(errno.EEXIST, "exists", str(results)), False),
+        (OSError(errno.ENOSPC, "full", str(tmp_path.resolve())), True),
+        (ValueError(f"the results file cannot be a folder: {results}"), False),
+        (solidification_job.ResultsFolderMissingError(errno.ENOENT, "x", str(tmp_path)), True),
+    ):
+        assert is_about_old_place(about, results, elsewhere)
+        assert is_about_old_place(about, results, beside) is not is_folder
+        assert not is_about_old_place(about, results, results)
+    for other in (
+        PermissionError(errno.EACCES, "denied", str(tmp_path / "in.toml")),
+        OSError(errno.ENOSPC, "full"),
+        ValueError("spacing_m must be positive"),
+        ResultsFileTooLargeError("the results file is large", size_bytes=2, limit_bytes=1),
+        RuntimeError("x"),
+    ):
+        assert not is_about_old_place(other, results, elsewhere)
+    # An input that cannot be read has the general text.
+    read = PermissionError(errno.EACCES, "denied", str(tmp_path / "in.toml"))
+    assert error_message(read, ".") == "Access to the file was denied."
+
+
 def test_a_missing_project_is_named(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, switcher: LanguageSwitcher
 ) -> None:
