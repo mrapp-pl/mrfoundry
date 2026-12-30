@@ -924,12 +924,12 @@ class _FillSource:
             center_m = origin_m + (np.asarray(index) + 0.5) * spacing_m
             return contacts.grows_faster(center_m, grid.max_spacing_m, EDGE_GROWTH_RATE)
 
-        def is_section(index: tuple[int, int, int]) -> float | None:
+        def taper_fall(index: tuple[int, int, int]) -> float | None:
             center_m = origin_m + (np.asarray(index) + 0.5) * spacing_m
             return contacts.taper_fall_m(center_m, grid.max_spacing_m, SECTION_GROWTH_RATE)
 
         return estimate_thinnest_wall(
-            grid, parallel=parallel, is_edge=is_edge, is_section=is_section
+            grid, parallel=parallel, is_edge=is_edge, taper_fall=taper_fall
         )
 
     def check(self, filled: MaterialFill, thin_section_m: float | None) -> FillCheck:

@@ -33,9 +33,11 @@ out.
 point, so it does not tell the narrow end from a point halfway. From a point on such a taper the
 depth falls by ``s`` per unit of the way against the direction of the fastest growth, until a
 further face closes the taper; there it falls faster. :meth:`SurfaceContacts.taper_fall_m` goes to
-that place. No step is longer than the depth, so each stays inside the inscribed ball and cannot
-reach a part on the other side of a gap. A taper that runs out to a sharp edge has no such place;
-nothing is followed there.
+that place. No step is longer than the depth, so without overlapping bodies each stays inside the
+inscribed ball and cannot reach a part on the other side of a gap. Where bodies overlap the depth can
+be taken too large (a triangle whose closest point is buried is left out); there the comparison of
+the fall with the rate stops the walk. A taper that runs out to a sharp edge has no such place and is
+not followed, except where an end face that leans over the edge stops the walk before it.
 
 **Fewer boundary tests.** On a finely divided curved body most triangles are contacts, and
 that boundary test would take most of the time. The generator only asks whether the rate is
@@ -320,6 +322,7 @@ class SurfaceContacts:
         if rate > limit:
             return None
         start = depth = step = float(contacts.distance_m.min())
+        # The end is found within half a voxel edge, less than the uncertainty of the estimate.
         while rate > 0.0 and step >= 0.5 * voxel_m:
             closer = point_m - step / rate * growth
             contacts = self._contacts(closer, voxel_m)
