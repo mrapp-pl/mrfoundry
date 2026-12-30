@@ -16,6 +16,8 @@ need both sides:
   (:func:`open_results`).
 - **No window is deleted under a job.** They are children of the main window, which refuses to close
   while the dialog calculates or a results file is read (:func:`close_refused_text`).
+- **No unsaved input is lost.** The form of the input file is a child of the dialog, which Qt does
+  not ask either, so the main window closes it first (:func:`close_input_form`).
 
 The dialog calculates with the number of threads of Analysis > Computation settings
 (:func:`threads_of_run`), which it asks for when a job starts.
@@ -48,6 +50,7 @@ __all__ = [
     "SolidificationWindows",
     "add_actions",
     "busy_text",
+    "close_input_form",
     "close_refused_text",
     "close_windows",
     "is_busy",
@@ -263,6 +266,12 @@ def close_refused_text(window: MainWindow) -> str:
     if is_reading(window):
         return window.close_refused_text()
     return ""
+
+
+def close_input_form(window: MainWindow) -> bool:
+    """Close the form of the input file, which asks about unsaved inputs; whether it is closed."""
+    dialog = window._solidification.dialog
+    return dialog is None or dialog.close_input_form()
 
 
 def close_windows(window: MainWindow) -> None:

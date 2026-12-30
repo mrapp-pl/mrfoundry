@@ -530,8 +530,8 @@ point_m = [0.12, 0.04, 0.02]
 ```
 
 Save the project too (**File > Save**): the command reads the mold top and the parting plane from the
-project file. Then run it in a terminal, in the folder of the two files. On Windows `mrf.exe` is in the
-installation folder and not on `PATH`, so give its full path instead of `mrf`.
+project file. Then run it in a terminal, in the folder of the two files. In the Windows installation, first
+[make PowerShell find `mrf`](getting-started.md#call-mrf-in-powershell-on-windows).
 
 ```text
 $ mrf gating block.mrcast --inputs gating.toml

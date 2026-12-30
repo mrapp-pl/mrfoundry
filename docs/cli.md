@@ -287,13 +287,16 @@ flat walls along the grid axes: largest thickness error 6.7 %: the wall from x =
 ...
 ```
 
-Only `mrf analyze` prints these lines. They are not stored, so `mrf info`, the app and the report do
-not show them.
+Of the commands only `mrf analyze` prints these lines. The desktop app shows the same figures in the
+[Distance field](desktop-app.md#distance-field) panel right after an analysis. They are not stored,
+so `mrf info`, the report and a stored analysis in the app do not have them.
 
 The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
-until it settles. Instead of an estimate it prints `not determined` when the grid does not
-resolve the whole solid, and `not found` when no voxel center lies inside the solid.
+until it settles. Instead of an estimate it prints `not determined (part of the solid is not resolved)`
+when the grid does not resolve the whole solid, `not determined (separate bodies nearly touch)` when the
+warnings name only a narrow gap between two bodies, and `not found` when no voxel center lies inside the
+solid.
 
 While it works, `mrf analyze` names each stage on stderr when the stage starts:
 
@@ -326,11 +329,13 @@ line that names the options to use follows them, for the first of these cases th
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
   `--thinnest-wall-mm`; a smaller one if it was given),
 - separate bodies nearly touch and the estimated thinnest wall could not be determined (close the
-  gap and merge them in CAD, or a `--spacing-mm` smaller than the narrowest gap),
+  gap and merge them in CAD, or a `--spacing-mm` smaller than the narrowest gap; when a grid that
+  fine needs more cells than the limit, neither the warning nor the hint advises it),
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
   given `--thinnest-wall-mm` or `--spacing-mm`).
 
-When the cell limit set the spacing, the hints say that a finer one is not possible instead.
+When the cell limit set the spacing, the hints say that a finer one is not possible instead. The hint
+about a gap too narrow for the limit stays as described above.
 
 With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
 for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
@@ -867,9 +872,11 @@ grid`. When the two grids agree but the one at h/2 has a warning, the line is `r
 found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
 resolves is missing on both. A warning that some metal could belong to several zones does not count
 here, nor does one about a section or a narrow place thinner than the estimated thinnest wall when the
-grid at h/2 has at least 4 voxels across it. With warnings only about the grid at h the line stays
-`result: converged` and ends with `(the
-grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
+grid at h/2 has at least 4 voxels across it. A low pin or rib that is named at h/2 but is too low
+for the grid at h (less than half a voxel edge tall) does not count either, when the grid at h can
+search for places of its width. With warnings only about the grid at h the line stays
+`result: converged` and ends with `(the grid at h has N warnings)`: the grid at h/2 resolves that
+part. The warnings about the grid at h/2
 start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
 separate bodies that have a gap between them in the model, a `result note:` line after the result
 says which grid does and that the result is about the joined shape: close the gap or resolve it
@@ -892,8 +899,9 @@ computer only and that a slower one takes longer. The time part has the
 meaning of the window's text: "the whole check took about L to H s on the measurement computer for
 shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles can take
 longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside
-voxels. It is for this command, which runs the check in its own process; the window gives a higher
-one, because it needs a child process for the check. For an analysis
+voxels. Both estimates are for this command, which runs the check in its own process; the window
+names a longer time and more memory, because it runs the check in a child process and its times were
+measured on a slower computer. For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
 lines can differ from those in the zone table, because the check measures them again, to the surface
 (unless two bodies face each other across less than one voxel diagonal). The convergence check

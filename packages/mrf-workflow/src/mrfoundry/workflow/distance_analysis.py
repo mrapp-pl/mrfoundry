@@ -315,8 +315,9 @@ def analyze_casting_model(
             :func:`~mrfoundry.workflow.hot_spots.analyze_hot_spots` refuses the cut mesh, but the
             convergence check, the mass and the gating would take it and give the values of
             the part. A whole model with a flat face on that side is doubled without a warning.
-        parallel: Number of threads of the exact distance to the surface, at least 1. The
-            distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        parallel: Number of threads of the exact distance to the surface and, in making the grid,
+            of the checks of narrow gaps and the search for thin places, at least 1. The distance
+            transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,
             :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage; before a
             second grid with :data:`STAGE_FINER_GRID`, and then :data:`STAGE_DISTANCE_FIELD` again.
@@ -622,8 +623,9 @@ def run_distance_analysis(
         thinnest_wall_m: Known thickness of the thinnest relevant wall, used as given
             instead of the estimate (for the spacing, when it is chosen, and for the check).
         now: Time of the analysis; the current UTC time when ``None``. Stored in UTC.
-        parallel: Number of threads of the exact distance to the surface, at least 1. The
-            distance transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        parallel: Number of threads of the exact distance to the surface and, in making the grid,
+            of the checks of narrow gaps and the search for thin places, at least 1. The distance
+            transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with a stage key before each stage: :data:`STAGE_MODEL_IMPORT`,
             then those of :func:`analyze_casting_model`, then :data:`STAGE_RESULTS_FILE`
             (writing the results and saving the project).

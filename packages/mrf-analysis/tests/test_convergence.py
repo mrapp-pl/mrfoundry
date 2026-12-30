@@ -11,6 +11,7 @@ import functools
 import json
 import math
 from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
@@ -30,6 +31,7 @@ from mrfoundry.analysis.inscribed_radius import inscribed_radius
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import Alignment, PlanePlacement, ReferencePlane
 from mrfoundry.mesh.alignment import Axis
+from mrfoundry.mesh.generate import GeneratedVoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.mesh.volume_attribution import VolumeMethod
 
@@ -182,6 +184,21 @@ def test_a_thread_count_that_is_not_an_integer_is_rejected_before_any_grid(
         convergence_study(t0.cube(0.05).mesh, 0.01, parallel=parallel)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="parallel must be at least 1"):
         convergence_study(t0.cube(0.05).mesh, 0.01, parallel=0)
+
+
+def test_both_grids_are_made_with_the_given_number_of_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #3147: the grids, with their checks of narrow gaps, were made with one thread.
+    threads: list[object] = []
+
+    def recording(*args: Any, **kwargs: Any) -> GeneratedVoxelGrid:
+        threads.append(kwargs.get("parallel"))
+        return generate_voxel_grid(*args, **kwargs)
+
+    monkeypatch.setattr(convergence, "generate_voxel_grid", recording)
+    convergence_study(t0.cube(0.05).mesh, 0.01, parallel=3)
+    assert threads == [3, 3]
 
 
 def test_rejects_invalid_input() -> None:

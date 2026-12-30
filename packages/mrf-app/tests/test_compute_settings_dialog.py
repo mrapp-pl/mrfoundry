@@ -273,13 +273,13 @@ def test_cancel_keeps_the_initial_choice(open_dialog: OpenDialog) -> None:
     [
         (
             "en",
-            "The distance field and the solidification simulation use this number of threads; "
-            "the other steps use one.",
+            "The distance field, the narrow gap checks of the analysis and the solidification "
+            "simulation use this number of threads; the other steps use one.",
         ),
         (
             "pl",
-            "Pole odległości i symulacja krzepnięcia używają tej liczby wątków; pozostałe kroki "
-            "używają jednego.",
+            "Pole odległości, sprawdzanie wąskich szczelin podczas analizy i symulacja "
+            "krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.",
         ),
     ],
 )

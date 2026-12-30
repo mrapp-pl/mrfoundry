@@ -90,6 +90,7 @@ _STATES: Final[Mapping[str, str]] = {
     "refined_to_cells": "finer than the thinnest wall needs, for the hot spots",
     "not_determined": "not determined",
     "solid_not_resolved": "not determined (part of the solid is not resolved)",
+    "bodies_nearly_touch": "not determined (separate bodies nearly touch)",
     "not_found": "not found",
     "not_measured": "not measured",
     "settled": "settled",

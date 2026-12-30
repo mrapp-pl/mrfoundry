@@ -260,6 +260,16 @@ line prints the reason itself after `error:`. The reason is one of:
   `overlapping bodies were not checked: the surface has N separate shells, ...`. The wall of a
   closed cavity inside a body is a separate shell too, so N can be larger than the number of
   bodies.
+- **Faces that do not meet:** for a STEP file the text can go on: "Faces of the model do not meet
+  near the point x = ... mm, y = ... mm, z = ... mm: the gap between them is ... mm wide there.
+  Rebuild this joint in CAD." The file describes the body as closed, but two of its faces miss each
+  other there, for example where the bend of a pipe meets the straight part. A check of the body in
+  a CAD program can still call it closed. Look at the place in CAD and build the joint there again.
+  Only the widest gap is given, so import the repaired model again: there can be more. A gap up to
+  about twice the distance that the triangles may have from the exact surface (0.1 % of the diagonal
+  of the model) can go without this text, and so can a gap in a body that also lacks a face. The
+  command line and the tooltip give the place in the length unit of the file
+  (`mrf-cad/src/mrfoundry/cad/step_open_joints.py`, `widest_open_joint`).
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
 are checked for watertightness one by one, so they do not cause this warning. An STL file rounds its
@@ -609,9 +619,11 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   says to save the project first (**File > Save**): another program may have replaced the file by an
   older one, and saving puts back the analyses that it lacks. If you do not save, the app asks
   "Unsaved changes" before it opens a project or a model, creates a new project or closes: Save keeps
-  the earlier analyses, Discard drops the ones that the file lacks. If the save fails too, for
-  example because the file is in use, choose Cancel when the app asks, remove the cause and save
-  again before you open the project.
+  the earlier analyses, Discard drops the ones that the file lacks. **File > Export report...** asks
+  too, because the report is made from the file: "Save and export" gives a report with all analyses
+  listed in the window, "Export saved version" one without those that the file lacks. If the save
+  fails too, for example because the file is in use, choose Cancel when the app asks, remove the
+  cause and save again before you open the project.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
@@ -815,12 +827,14 @@ them: "Distance field ready. Voxel spacing ... mm, warnings: N." The numbers the
 reliable. Each text names the remedy, except the one about the maximum distance (texts: `i18n/mrfoundry_app_pl.ts`, source column):
 
 - "Only N voxels across the thinnest wall (at least M are needed); the distance field may be
-  inaccurate." Use a finer spacing.
+  inaccurate. Give a finer voxel spacing." This helps with an estimated wall and with one that you
+  gave. It is not possible at the cell limit, see the next point.
 - "The cell limit forces a coarser voxel spacing of X mm." The model is too large for the
   requested resolution (limit: 100 million cells). A noticeably finer spacing is then not possible,
   also not by hand, so the other warnings say "The cell limit does not allow a finer voxel spacing." instead of
-  advising one. A gap between bodies that is not meant can be the reason why the program looked for
-  such a fine grid: close it in CAD.
+  advising one. Only the text about separate bodies that nearly touch (below) has a sentence of its
+  own when the gap is too narrow for the limit. A gap between bodies that is not meant can be the
+  reason why the program looked for such a fine grid: close it in CAD.
 - "The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined.
   Give the thinnest wall thickness or the voxel spacing explicitly." Tick one of them in
   "Analysis resolution". When the cell limit set the grid, the text is "The thinnest-wall estimate is
@@ -873,8 +887,11 @@ reliable. Each text names the remedy, except the one about the maximum distance 
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
   not when they only come close at an edge or a corner. If the bodies belong together, close the gap
   and merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
-  keeps the bodies apart. Bodies that touch or overlap are one casting already and do not give this
-  warning.
+  keeps the bodies apart. For a very narrow gap in a large model, such a grid needs more cells than
+  the limit of 100 million. The text then says "If the gap is meant, no voxel spacing within the cell
+  limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies."
+  A coarser grid can keep them apart by chance. Bodies that touch or overlap are one casting already
+  and do not give this warning.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
@@ -941,9 +958,10 @@ reliable. Each text names the remedy, except the one about the maximum distance 
   coordinates of the model are so large compared with the voxel spacing that rounding them, as an
   STL file does, may change which voxels lie inside the solid. Move the model nearer the origin in
   CAD, export it again and create the project again.
-- "A section of about T mm next to a thicker one is not counted as a wall ..." Nothing has
-  to be done when the grid has enough voxels across that section; `mrf analyze` then says so.
-  Otherwise give the thinnest wall if that section matters. When the warning also says how much of
+- "A section of about T mm next to a thicker one is not counted as a wall ..." When the message
+  says that the voxels are small enough for that section, do not give T as the thinnest wall: with
+  the automatic spacing that can make the grid coarser. Otherwise give the thinnest wall if that
+  section matters. When the warning also says how much of
   the surface lies on such sections, a share just above the limit is a close case, and a small thin
   place can be the reason.
 - "The metal is only about T mm thick at (x; y; z) mm ..." The thinnest-wall estimate misses that
@@ -1167,6 +1185,9 @@ number but not a zone label gives one `error:` line without the usage text, also
 - **Code:** `cli_hot_spots.py` (`_convergence_cell_limit_text`).
 
 ## STEP and the command line
+
+If Windows does not find `mrf` after the installation, see
+[how to call it in PowerShell](getting-started.md#call-mrf-in-powershell-on-windows).
 
 Errors of `mrf` are normally one line starting with `error:` and exit code 1; a wrong command line gives
 code 2, mostly with the usage text; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);

@@ -39,6 +39,10 @@ if _TESTS_DIRECTORY not in sys.path:
 helpers = importlib.import_module("solidification_dialog_helpers")
 job_helpers = helpers.job_helpers
 OLD = b"an older results file"
+RUN_IS_SAVED = (
+    "The results file out.h5 was written.\nSave the sheet now if you need it: it cannot be made "
+    "later from the results file."
+)
 
 
 @pytest.fixture(scope="module")
@@ -427,7 +431,7 @@ def test_a_run_shows_its_summary_all_warnings_and_its_file(
     outcome = dialog._outcome
     assert outcome is not None
     result = load_solidification_result(bench.results)
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
     text = dialog.details_text.toPlainText()
     assert "All metal is solid after" in text
     messages = {warning.message for warning in outcome.warnings}
@@ -525,7 +529,7 @@ def test_a_cancel_during_the_save_comes_too_late(
     _end(qapp, dialog)
 
     assert bench.results.exists()
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
 
 
 @pytest.mark.real_child_process
@@ -801,7 +805,7 @@ def test_a_results_folder_that_goes_during_the_run_is_named(
     _end(qapp, dialog)
 
     message = dialog.message_label.text()
-    assert "only the summary below is left. The folder results, chosen for the" in message
+    assert "was not written. The summary is below. The folder results, chosen for the" in message
     details = dialog.details_text.toPlainText()
     assert repr(str(folder)) in details
     assert ".mrf-" not in details
@@ -868,7 +872,7 @@ def _run(qapp: QApplication, dialog: SolidificationDialog, bench: Any) -> None:
     dialog._results = bench.results
     dialog.start()
     _end(qapp, dialog)
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
 
 
 def test_a_changed_project_drops_the_estimate(
@@ -910,9 +914,12 @@ def test_a_changed_project_keeps_the_result_and_says_that_it_is_older(
     _change(bench, mold_top="+x")
     _set_state(dialog, bench)
     lines = dialog.message_label.text().splitlines()
-    assert lines[0] == "The results file out.h5 was written."
-    assert lines[1].startswith(RESULT_IS_OLD)
-    assert lines[2:] == [ESTIMATE_IS_OLD]
+    assert lines[:2] == RUN_IS_SAVED.splitlines()
+    assert lines[2].startswith(RESULT_IS_OLD)
+    assert lines[3:] == [
+        "The sheet of this simulation does not show the change either.",
+        ESTIMATE_IS_OLD,
+    ]
     assert dialog.details_text.toPlainText() == summary
     assert not dialog.start_button.isEnabled()
     dialog.show_results_button.click()
@@ -932,7 +939,7 @@ def test_a_change_by_another_program_before_the_estimate_is_no_change_after_it(
 
     _set_state(dialog, bench)  # the main window reads it at last
 
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
     assert dialog.can_start
 
 
@@ -1043,20 +1050,20 @@ def _start_held(
 def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any
 ) -> None:
-    _activate(dialog)
     dialog.notes_label.setFocus()
-    stops = [qapp.focusWidget()]
+    stops = [dialog.focusWidget()]  # also when another window is active
     for _stop in range(20):
         _press(dialog, "Tab")
-        if qapp.focusWidget() is stops[0]:
+        if dialog.focusWidget() is stops[0]:
             break
-        stops.append(qapp.focusWidget())
+        stops.append(dialog.focusWidget())
 
     assert stops == [
         dialog.notes_label,
         dialog.project_edit,
         dialog.inputs_edit,
         dialog.inputs_button,
+        dialog.new_inputs_button,
         dialog.profile_edit,
         dialog.profile_button,
         dialog.results_edit,
@@ -1077,7 +1084,10 @@ def test_after_stop_the_focus_is_on_the_message(
     def keep(_old: object, new: object) -> None:
         gained.append(new)
 
-    _activate(dialog)  # Qt reports a change of the focus only in the active window
+    # Qt reports a change of the focus only in the active window. Not _activate(), which waits for
+    # the desktop: another window can become the active one right after that.
+    with pytest.deprecated_call():
+        qapp.setActiveWindow(dialog)
     qapp.focusChanged.connect(keep)
     _press_button(dialog.end_button)
     qapp.focusChanged.disconnect(keep)
@@ -1090,7 +1100,7 @@ def test_after_stop_the_focus_is_on_the_message(
     bench.let_go()
     _end(qapp, dialog)
     assert dialog.focusWidget() is dialog.message_label
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text() == RUN_IS_SAVED
 
 
 def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
@@ -1255,7 +1265,8 @@ def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
     shown = dialog.details_text.toPlainText()
     environment = "20 W/(m2*K), environment 300 K (26.85 °C)"
     for line in (
-        "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side)",
+        "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side); not used on "
+        "z_max, where the mold height above the open top replaces it",
         "Direction that is up: +Z, from the input file",
         "Mold above the open top: 0 mm",
         f"Open metal surface: {environment}, sources: Fake2000",
@@ -1327,6 +1338,39 @@ def test_the_direction_that_is_up_is_named_with_its_source(
     switcher.set_language("pl")
     qapp.processEvents()
     assert f"• Kierunek do góry: {polish}" in dialog.details_text.toPlainText().splitlines()
+
+
+@pytest.mark.parametrize(
+    ("mold_top", "english", "polish"),
+    [
+        ("-x", "not used on x_min, where", "nieużywana po stronie x_min, gdzie"),
+        (None, "not used on the upper side, where", "nieużywana po górnej stronie, gdzie"),
+    ],
+)
+def test_the_sand_thickness_says_where_the_mold_height_replaces_it(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    mold_top: MoldUpAxis | None,
+    english: str,
+    polish: str,
+) -> None:
+    if mold_top is not None:  # else the direction is a missing input
+        _change(bench, mold_top=mold_top)
+    bench.write(_OPEN_TOP + helpers.fake.INPUTS + _OPEN_METAL)
+
+    _estimate(qapp, dialog, bench)
+
+    def line(label: str) -> str:
+        shown = dialog.details_text.toPlainText().splitlines()
+        (found,) = [text for text in shown if text.startswith(f"• {label}: ")]
+        return found
+
+    assert line("Sand thickness").startswith(f"• Sand thickness: 20 mm on every side; {english}")
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert line("Grubość masy").startswith(f"• Grubość masy: 20 mm z każdej strony; {polish}")
 
 
 def test_without_an_open_top_the_direction_that_is_up_is_not_named(
@@ -1503,4 +1547,4 @@ def test_the_buttons_have_different_mnemonics(
     switcher.set_language(language)
     texts = [button.text() for button in dialog.findChildren(QPushButton) if button.text()]
     keys = [found[1].casefold() for text in texts if (found := re.search("&(.)", text))]
-    assert len(texts) == len(keys) == len(set(keys)) == 8
+    assert len(texts) == len(keys) == len(set(keys)) == 11

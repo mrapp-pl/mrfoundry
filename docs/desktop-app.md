@@ -122,7 +122,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 
 | Entry | What it does |
 | --- | --- |
-| **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it, after a question (see [Replacing files](#replacing-files)). The suffix `.mrcast` is added when missing. A STEP solid is also stored in the project (see [STEP solid](#step-solid)). If the open project has unsaved changes, "Unsaved changes" asks whether to save them, after these questions and just before the import. |
+| **New project from model...** | Asks for a casting model (STL or STEP), for the unit if it is an STL file, then for the project file ("Save the new project", suggested name: the model name with `.mrcast`). The model is imported and a new project is created and opened. Choosing an existing file replaces it, after a question (see [Replacing files](#replacing-files)). The suffix `.mrcast` is added when missing. A STEP solid is also stored in the project (see [STEP solid](#step-solid)). If the open project has unsaved changes, or its file may lack earlier analyses (see [Analysis](#analysis)), "Unsaved changes" asks whether to save, after these questions and just before the import. |
 | **Open project...** | Opens a `.mrcast` project: shows its casting model and lists its stored analyses. |
 | **Open recent** | Lists the projects opened, created or saved most recently, newest first. Disabled while the list is empty. See [Open recent](#open-recent). |
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
@@ -159,7 +159,8 @@ saved or saved as, newest first, by file name with a number; the status bar show
 of the highlighted entry. A project opened or saved again moves to the top and is listed once.
 
 Choosing an entry opens the project as **File > Open project...** opens a chosen file: unsaved
-changes of the open project are offered for saving first ("Unsaved changes"), and "Cannot open
+changes of the open project, and earlier analyses that its file may lack (see
+[Analysis](#analysis)), are offered for saving first ("Unsaved changes"), and "Cannot open
 project" says why a project cannot be opened. If the file no longer exists, "Project not found"
 says so and the entry is removed from the list. **Clear list** empties the list.
 
@@ -207,8 +208,9 @@ inputs" offers its values (see
 Dropping a file on the window opens it as the File menu does:
 
 - A project (`.mrcast`) opens as with **File > Open project...**: unsaved changes of the open
-  project are offered for saving first ("Unsaved changes"), "Cannot open project" says why a
-  project cannot be opened, and the project goes to [Open recent](#open-recent).
+  project, and earlier analyses that its file may lack (see [Analysis](#analysis)), are offered for
+  saving first ("Unsaved changes"), "Cannot open project" says why a project cannot be opened, and
+  the project goes to [Open recent](#open-recent).
 - A casting model (STL or STEP, by the same suffixes as the "Casting models" file filter)
   starts **File > New project from model...** with that file: the [STL unit
   question](#stl-unit-question) for an STL file, then "Save the new project".
@@ -346,9 +348,9 @@ the earlier analyses. **File > Save** adds the ones that the file lacks and keep
 save first, then open the project again. If the window lists earlier analyses, the app asks "Unsaved
 changes" before it opens a project or a model, creates a new project or closes, until a save works
 or another analysis ends with all of them in the file. Save keeps the earlier analyses; Discard
-drops the ones that the file lacks. What kept the app from reading the file can also make the save
-(or **Save as**) fail. The title bar then marks the project as changed. Choose Cancel when the app
-asks, remove the cause and save again.
+drops the ones that the file lacks. [Export report](#report) asks too. What kept the app from
+reading the file can also make the save (or **Save as**) fail. The title bar then marks the project
+as changed. Choose Cancel when the app asks, remove the cause and save again.
 
 After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses, and opening the project again drops them
@@ -381,10 +383,10 @@ failed" and "Analysis could not be stored".
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
 processor cores, the memory and the OpenCL devices of the computer, and asks for a number of
 threads: "All available threads" (the default) or "Number of threads:" with a whole number from 1
-to the number available. The distance field of the analysis and the solidification simulation run on
-that many threads; fewer leave more of the processor to other programs, and the results are the same
-([Threads](user/computer-resources.md#threads)). OK keeps the choice, also for the next start of
-the app; Cancel changes nothing.
+to the number available. The distance field, the narrow gap checks of the analysis and the
+solidification simulation run on that many threads; fewer leave more of the processor to other
+programs, and the results are the same ([Threads](user/computer-resources.md#threads)). OK keeps the
+choice, also for the next start of the app; Cancel changes nothing.
 
 **Analysis > Analyze**, **Check convergence (h/2)** and the estimate and the run of the
 [solidification simulation](#solidification-simulation) read the number when they start. If it
@@ -415,8 +417,9 @@ project freezes, as `mrf solidify` does. It needs a project and can stay open be
 It says: "Simulation of the heat flow, not compared with measured castings. Nothing is stored in the
 project: the result is only in the results file." [Solidification simulation](user/solidification.md) explains the input file and the result.
 
-- **Files.** "Choose input file..." takes the TOML file with the inputs. The window has no fields and
-  no default values for them. The foundry profile is that of **File > Foundry profile**, until you press
+- **Files.** "Choose input file..." takes the TOML file with the inputs. "New file..." and "Edit
+  file..." open the [form](#the-form-of-the-input-file) that makes and changes such a file. No physical
+  value has a default. The foundry profile is that of **File > Foundry profile**, until you press
   "Choose profile..."; that choice holds for this window only. "Choose results file..." takes the file
   to write; the app adds `.h5` to a name without a suffix.
   When another project is opened, both files have to be chosen again, so that no project is calculated
@@ -442,6 +445,21 @@ project: the result is only in the results file." [Solidification simulation](us
   kept and the result gets a number in its name, unless you had agreed to replace a file of that name; the
   window says so. If the results file cannot be written,
   the summary and the warnings are still shown.
+- **Save sheet...** writes the inputs and the result of the run to a page of its own, an HTML page or a draft
+  PDF, in English ([what it shows](report.md#sheet-of-one-solidification-run)). The suggested name is that of the
+  results file with `-sheet.html`, in the same folder. The file types and names work as in
+  [Report](#report). The sheet can only be made right after the run, so it can be saved only as long as the
+  window shows the result: "Save the sheet now if you need it: it cannot be made later from the results
+  file." Closing this window keeps the result; a new estimate or run, another input file, profile or project
+  and the end of the app do not.
+  The app asks about an unsaved sheet only when the results file of the run was not written, because the
+  sheet is then all that is left: "The results file of the last simulation was not written, and its sheet is
+  not saved. The sheet cannot be made later. Go on without it?" After No, the window keeps the result and the
+  input file that it had, also when the form has just saved another one. It does not ask when another project is
+  opened, after **File > Save as** or when **File > Foundry profile** changes the profile.
+  The button is disabled without a result, while the app calculates, and when no sheet could be made; the
+  window then gives the reason. The sheet never replaces a project, a file that the run read, its results file
+  or a file in the folders of the profile and the public materials.
 - **Missing files.** If the folder for the results file does not exist, before the start or at the end of
   the run, where the summary is still shown, the window says "The folder \<folder>, chosen for the results file, was not found. Create the
   folder or choose another results file, then start the simulation." If the project file is gone, it says
@@ -453,7 +471,8 @@ changes. The simulation reads the file, so save the project first." After a save
 analysis was stored in the project, it drops the estimate and asks for a new one. A save that leaves the file
 as it was keeps the estimate. The first save of a file from an older version changes the file. A result
 stays, with "View results". If the casting model, the mold top or the alloy is another one, the window says "The project was changed after this simulation. The result is for
-the project as it was before." The warnings, the missing inputs and the reasons of errors are in English, as
+the project as it was before." The sheet is still that of the simulation, too: "The sheet of this simulation
+does not show the change either." The warnings, the missing inputs and the reasons of errors are in English, as
 the command prints them.
 
 The installed program has no public materials, on which a foundry profile builds. There the window has
@@ -465,6 +484,34 @@ materials. Choose another one. The reason is below." When a material of the prof
 that the folder does not have, or contradicts it, the window says that the two do not fit together. A
 change in the folder after the estimate is not noticed: press **Estimate** again. The alloy of the project has to be set with
 [`mrf set-alloy`](user/solidification.md#step-1-make-the-project) there, because **Material > Alloy** has no alloys to offer.
+
+#### The form of the input file
+
+"New file..." opens the form with empty fields, and "Edit file..." opens the chosen input file in it. The
+form is a window of its own, "Inputs of the solidification simulation", and can stay open beside the
+others. If the chosen file cannot be read, the form does not show it, and a message gives the reason: "\<name>
+cannot be read, so the form does not show it. Correct the file in a text editor, or choose another one."
+
+- **Saving.** A file that you save in the form becomes the input file of the simulation window.
+  There are two exceptions. After another project was opened, a file from the form that was open before is
+  saved but not chosen. And when "New file..." or "Edit file..." asks about unsaved changes, saving them
+  does not replace the file that is chosen. The estimate is dropped, also when the file has the same name as before: "The input file
+  was saved after the estimate. Estimate again before you start." A result stays. If the content is another one, the window says
+  "The input file was changed after this simulation. The result is for the inputs as they were before." A
+  file with another name drops the result and the results file, too. The form never replaces the file of the
+  open project.
+- **Unsaved changes** are not in the file, so an estimate and a run would miss them. While the form has
+  unsaved changes of the chosen input file, neither can start, and the window of the simulation says "The
+  inputs in the form have unsaved changes. The simulation reads the file, so save or discard them first."
+  This also holds when the same file was chosen through another path or a link. To discard the changes,
+  close the form and answer Discard, or type the old values back. An estimate that is already shown
+  stays and can be started again after that; saving drops it. Unsaved changes of another file, or of
+  a new one that has no name yet, stop nothing.
+- **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
+  but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
+  this window does not close with unsaved changes."
+- **Closing** the form, the window of the simulation or the main window asks about unsaved changes: "The
+  inputs have unsaved changes. Save them?" Cancel keeps all of them open.
 
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
@@ -500,8 +547,9 @@ project (tool tip: "Open a project to choose the mold top.") and while the app w
 Choosing one turns the 3D view so that the mold top points up, and draws an arrow above the model
 pointing to it. The Project panel shows "Mold top: \<direction>" or "Mold top: not set". The
 choice marks the project as modified; it is written by **File > Save** (see
-[Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes is about to be
-replaced, the app asks "Unsaved changes" first.
+[Saving](#saving-and-the-mrcast-file)). When a project with unsaved changes, or one
+whose file may lack earlier analyses (see [Analysis](#analysis)), is about to be replaced, the app
+asks "Unsaved changes" first.
 
 A model or project that is opened is shown in the isometric view, with its mold top up, or +Z
 without a mold top. The viewing direction of the model before is not kept. The whole model is
@@ -679,9 +727,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   "(given)" when a thickness was supplied (in the dialog "Analysis resolution", or with
   `mrf analyze`). Without a given thickness, it reads "not
   determined (part of the solid is not resolved)" when the grid does not capture the whole
-  solid or closes a gap between two parts of it, because then no reliable figure exists, and
-  "not found" when no voxel center lies inside the solid, because the voxels are too large. The
-  uncertainty is rounded to one or two significant digits and the value to the same decimal place.
+  solid or closes a gap between two parts of it, because then no reliable figure exists, "not
+  determined (separate bodies nearly touch)" when the warnings name only a narrow gap
+  between two bodies, and "not found" when no voxel center lies inside the solid, because the
+  voxels are too large. The uncertainty is rounded to one or two significant digits and the value to the same
+  decimal place.
   The estimate can come from a coarser grid than the one shown: the program settles the wall first
   and then refines the grid for the hot spots.
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
@@ -692,6 +742,17 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   up to half a voxel diagonal smaller. The slice is colored by the distance at the voxel centers,
   from 0 at the surface up to the value in brackets, as the legend shows. An analysis stored by an
   older version shows only the largest distance at a voxel center.
+- **Flat walls along the grid axes**: how thick the grid makes the walls between two flat faces along
+  its axes. The line names the wall with the largest relative thickness error, with its true
+  thickness, the thickness on the grid and its area, and says how much of the surface these walls
+  make up. Curved and oblique walls are not compared. It is information, not a warning: there is no
+  limit for it. Another line can propose an "Explicit voxel spacing" that fits these walls better, and
+  one that starts with "Flat walls missing on the grid" names walls that lie between two voxel
+  centers. The figures are those of [`mrf analyze`](cli.md#mrf-analyze), which has more about them.
+  A project does not store them, so they are there only right after an analysis; a stored analysis
+  says "thickness error not known (calculated only during an analysis, not stored)". Run the analysis
+  again to see them. "the thickness error could not be calculated" means that only this comparison
+  failed, for example for lack of memory; the analysis itself is complete.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
   \<A> cm²)": V is the volume of the casting in cm³ (see [How the volume is
   taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A is the cooling area,
@@ -769,10 +830,11 @@ the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence o
 whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
-(zone, hot spot position, r, prominence, V, M, cooling surface, contact area, k = r/M,
-warnings), the necks between touching zones (with how much smaller or larger the true radius can be
-because of the grid) and the warnings: those of the shown analysis, as in the Distance field panel,
-then those of the step, the same text once. A warning that the distance field is of an older
+(zone, hot spot position, r and how much larger the true radius can be because of the grid,
+prominence, V, M, cooling surface, contact area, k = r/M, warnings), a line that says why when it is
+not known how much larger, the necks between touching zones (with how much smaller or larger the
+true radius can be because of the grid) and the warnings: those of the shown analysis, as in the
+Distance field panel, then those of the step, the same text once. A warning that the distance field is of an older
 analysis version comes before them.
 
 Two buttons work on the zones shown; both are disabled without zones and while the app works:
@@ -787,7 +849,9 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   that no difference was found but the finer grid has warnings, that the hot spots depend on the grid, or that only the necks do. The next line says when a grid
   of the check joins separate bodies that have a gap between them in the model. For an analysis from
   before the import turned triangles of the model, a line says not to take the result for the zones
-  shown. From 625 000 voxels in the metal or 2.5 x 10^6 cells in the box around the
+  shown. Below the text a table gives every compared neck, also when no difference was found: its
+  radius at h and h/2, the change, its limit and whether the grids agree. From 625 000 voxels in
+  the metal or 2.5 x 10^6 cells in the box around the
   solid, both at h, a question "Check
   convergence (h/2)" asks first. When the grid at h/2 would exceed the cell limit, the message
   "Convergence check failed" says so at once, without the question. The
@@ -868,8 +932,9 @@ status bar and in the project list.
   gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
-  them (the thin-section check); a section next to a thicker one is not counted as a wall; the metal
-  has a narrow place that the thinnest-wall estimate misses, given with its thickness and coordinates; the model
+  them (the thin-section check); a section next to a thicker one is not counted as a wall
+  (the text says when the grid needs no change for it); the metal has a narrow place that the
+  thinnest-wall estimate misses, given with its thickness and coordinates; the model
   lies far from the origin compared with the voxel spacing, so the same model stored with other
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; the volume of the modulus is counted in whole
@@ -980,14 +1045,25 @@ and shows only the analyses stored in the project. **Export without this analysi
 The app notices a program that replaces the file later only when it reads the file for the report,
 so it does not ask then, but says afterwards that the report lacks the analysis shown (see below).
 
-Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report.
-With unsaved changes the app therefore first asks, in the dialog "Unsaved changes": "The project
-\<name> has unsaved changes that the report would not show. Save them before exporting?" The
-buttons are "Save and export" (the default), "Export saved version" (the report shows the file
-as it was saved) and Cancel. The file dialog comes after this question; cancelling either one
-saves nothing. With "Save and export" the project is saved only after you have chosen the report
-file, and the report is written once the save has succeeded; if the save fails, its error dialog
-shows and nothing is exported.
+Edits that are not saved yet (mold top, parting plane, alloy) would be missing from the report, and
+so would earlier analyses that the window lists but the file lacks. The app therefore first asks, in
+the dialog "Unsaved changes":
+
+- With such edits: "The project \<name> has unsaved changes that the report would not show.
+  Save them before exporting?"
+- When the file may lack earlier analyses, after "Cannot show analysis" or "Analysis may not be
+  stored" (see [Analysis](#analysis)): "The project file \<name> may no longer hold all earlier
+  analyses listed in this window. The report would not show the missing ones. Save the project
+  before exporting?"
+- With both, the first question, followed by "Saving also keeps the earlier analyses listed in this
+  window, should the file no longer hold them."
+
+The buttons are "Save and export" (the default; the report shows the edits and all analyses listed
+in the window), "Export saved version" (the report shows the file as it is, without the edits and
+without the analyses that the file lacks) and Cancel. The file dialog comes after this question;
+cancelling either one saves nothing. With "Save and export" the project is saved only after you have
+chosen the report file, and the report is written once the save has succeeded; if the save fails,
+its error dialog shows and nothing is exported.
 
 The report is rendered from the project file as it is on disk when the export runs, not from the
 copy the window holds. Analyses that another program added to the same casting model since the
@@ -1058,7 +1134,8 @@ app adds a suffix afterwards (`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) an
 file exists, it asks again in a dialog "Replace file": "\<name> already exists. Do you want to
 replace it?" (preselected answer: No). Declining writes nothing. A name that was not changed gets no
 second question, except for the gating inputs in the cases below. The results file of a solidification
-simulation is different: the same dialog "Replace file" asks once, when you press "Start simulation".
+simulation is different: the same dialog "Replace file" asks once, when you press "Start simulation". For the
+sheet of a simulation it asks once too, after you have chosen the name.
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
 another program made to the file shown in the panel after it was loaded or saved there, and when
@@ -1112,5 +1189,11 @@ The window of the simulation does not close during its job either.
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
 changes": Save writes the project and closes the window once the save has succeeded (if it
 fails or is cancelled, the window stays open), Discard closes without saving, Cancel keeps the
-window open. Unsaved inputs of the Gating inputs panel, which are saved to a file of their own, are
-asked about in the same way, after the project if both have unsaved changes.
+window open. When the project file may lack earlier analyses that the window lists (see
+[Analysis](#analysis)), the same dialog comes without unsaved changes too and asks "The project file
+\<name> may no longer hold all earlier analyses listed in this window. Save the project to keep
+them?": Save keeps them, Discard drops the ones that the file lacks. Unsaved inputs of the Gating
+inputs panel, which are saved to a file of their own, are asked about in the same way, after the
+project if both have unsaved changes. The last questions are about the
+sheet of a [solidification simulation](#solidification-simulation) whose results file was not written,
+and about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).

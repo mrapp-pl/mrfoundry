@@ -293,15 +293,19 @@ from mrfoundry.mesh.fill_check import (
 )
 from mrfoundry.mesh.medial_growth import SurfaceContacts
 from mrfoundry.mesh.narrow_places import (
+    BALL_TOLERANCE,
     NARROW_PLACE_QUANTITY,
     NarrowPlace,
     narrow_place_warning,
     narrow_place_warning_on,
+    narrowest_low_place,
     narrowest_place,
 )
 from mrfoundry.mesh.near_bodies import (
     NearBodies,
     closed_gap_share_within_bodies,
+    gap_spacing_exceeds_limit,
+    narrowest_gap_mm,
     near_bodies,
     near_bodies_warning,
 )
@@ -953,19 +957,34 @@ class _FillSource:
             ordered=self.ordered,
         )
 
-    def narrow_place(self, estimate: WallEstimate, threads: int) -> NarrowPlace | None:
-        """A place of the mesh that is thinner than the estimate allows
-        (:mod:`mrfoundry.mesh.narrow_places`). The limit of an estimate without a stated
-        uncertainty is that of one with it."""
+    def narrow_places(
+        self, estimate: WallEstimate, spacing_m: tuple[float, float, float], threads: int
+    ) -> tuple[NarrowPlace | None, NarrowPlace | None]:
+        """A place of the mesh that is thinner than the estimate allows, and a thinner pin or rib
+        that is narrow only at its foot (:mod:`mrfoundry.mesh.narrow_places`). The limit of an
+        estimate without a stated uncertainty is that of one with it."""
         if self.inward_normals is None:
-            return None
-        return narrowest_place(
+            return None, None
+        limit_m = estimate.thickness_m - WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
+        place = narrowest_place(
             self.surface_mesh,
-            estimate.thickness_m - WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m,
+            limit_m,
             self.inward_normals,
             on_boundary=self.on_boundary,
             threads=threads,
         )
+        if place is not None:
+            # Within the tolerance of the ball it would be the same place, or one just as narrow.
+            limit_m = (1.0 - BALL_TOLERANCE) * place.thickness_m
+        low = narrowest_low_place(
+            self.surface_mesh,
+            limit_m,
+            self.inward_normals,
+            spacing_m,
+            on_boundary=self.on_boundary,
+            threads=threads,
+        )
+        return place, low
 
     def finer_grid_helps(self, grid: VoxelGrid, fill: FillCheck) -> bool:
         """Whether the grid lost part of the solid or a gap that a finer grid can bring back."""
@@ -1639,11 +1658,20 @@ def generate_voxel_grid(
                 w.quantity == HIDDEN_SECTION_QUANTITY for w in warnings[named_before:]
             ):
                 uncertainty = None
-            narrow = fill_source.narrow_place(estimate, parallel)
-            if narrow is not None:
+            place, low = fill_source.narrow_places(estimate, grid.spacing_m, parallel)
+            for narrow in (place, low):
+                if narrow is None:
+                    continue
                 # A section of the same thickness is the same place: the warning that also says
-                # where it is replaces the other one. Any other section keeps its warning.
+                # where it is replaces the other one. Any other section keeps its warning. Beside a
+                # low pin that is too small for the grid, the thickness has to agree more closely:
+                # within the error of the grid there could be any other section.
                 same_m = WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
+                if (
+                    narrow is low
+                    and narrow.thickness_m < min_voxels_across_wall * estimate.spacing_m
+                ):
+                    same_m = 2.0 * BALL_TOLERANCE * narrow.thickness_m  # each can be off by it
                 warnings = [
                     w
                     for w in warnings
@@ -1764,7 +1792,19 @@ def generate_voxel_grid(
             )
         )
 
-    near_warning = near_bodies_warning(near, grid.spacing_m, finer_possible=finer_possible)
+    near_warning = near_bodies_warning(
+        near,
+        grid.spacing_m,
+        finer_possible=finer_possible,
+        gap_spacing_possible=not near
+        or not gap_spacing_exceeds_limit(
+            narrowest_gap_mm(near),
+            bounds,
+            alignment,
+            padding_voxels=padding_voxels,
+            max_cells=max_cells,
+        ),
+    )
     if near_warning is not None:
         warnings.append(near_warning)
 

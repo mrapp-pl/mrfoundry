@@ -11,10 +11,15 @@ import importlib.util
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from PySide6.QtWidgets import QApplication, QWidget
 
 TOOL = Path(__file__).resolve().parents[1] / "bench_gui.py"
 CHILD_TIMEOUT_S = 120.0
@@ -118,6 +123,60 @@ def test_profile_writes_a_parsable_dump_and_leaves_the_json_unchanged(
     keys = json.loads(profiled.out).keys()
     assert keys == json.loads(plain.out).keys()
     assert "profile" not in keys
+
+
+def _main_windows() -> list[QWidget]:
+    """The main windows that are alive in this process, hidden ones too."""
+    from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
+
+    return [widget for widget in QApplication.topLevelWidgets() if isinstance(widget, MainWindow)]
+
+
+@pytest.mark.gui
+def test_no_main_window_is_left_after_the_measurement(qapp: QApplication) -> None:
+    tool = _load_tool()
+    before = _main_windows()  # another test of this process may have left one
+    tool.measure(repeat=2, view_3d=False)
+    assert [window for window in _main_windows() if window not in before] == []
+
+
+@pytest.mark.gui
+def test_no_main_window_is_left_after_a_measurement_that_raises(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _load_tool()
+    before = _main_windows()
+    alive_at_failure: list[QWidget] = []
+
+    def fail(*args: object, **kwargs: object) -> None:
+        alive_at_failure.extend(window for window in _main_windows() if window not in before)
+        raise RuntimeError("the measurement failed")
+
+    monkeypatch.setattr(tool, "run_interaction", fail)
+    with pytest.raises(RuntimeError, match="the measurement failed"):
+        tool.measure(repeat=1, view_3d=False)
+    assert len(alive_at_failure) == 1
+    assert [window for window in _main_windows() if window not in before] == []
+
+
+@pytest.mark.gui
+def test_a_window_whose_job_still_runs_is_not_deleted(
+    qapp: QApplication,
+    monkeypatch: pytest.MonkeyPatch,
+    dispose_window: Callable[[QApplication, QWidget], None],
+) -> None:
+    """Deleting it would destroy a running thread, which ends the process."""
+    tool = _load_tool()
+    before = _main_windows()
+    monkeypatch.setattr(tool, "_WAIT_TIMEOUT_S", 0.0)
+    with pytest.raises(TimeoutError, match="did not finish"):
+        tool.measure(repeat=1, view_3d=False)
+    left = [window for window in _main_windows() if window not in before]
+    for window in left:
+        dispose_window(qapp, window)
+    assert len(left) == 1
 
 
 def test_profile_covers_import_and_open_project_only() -> None:

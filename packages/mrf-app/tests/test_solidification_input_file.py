@@ -24,6 +24,8 @@ from mrfoundry.app.solidification_input_file import (
     write_solidification_input_file,
 )
 from mrfoundry.core.constants import TODO_SOURCE
+from mrfoundry.geometry import ImportWarning, ImportWarningCode, SurfaceMesh
+from mrfoundry.geometry.model_readers import ReaderRegistry, SurfaceMeshReadResult
 from mrfoundry.solid import (
     Adiabatic,
     Convection,
@@ -305,6 +307,42 @@ def test_the_warnings_of_a_body_name_it(tmp_path: Path) -> None:
     warnings = given.load_bodies(build_reader_registry()).warnings
     assert warnings
     assert all(warning.message.startswith("b: ") for warning in warnings)
+
+
+def test_a_file_name_with_a_digit_leaves_the_numbers_of_a_warning_alone(tmp_path: Path) -> None:
+    trimesh.creation.box(extents=(50, 50, 50)).export(tmp_path / "5.stl")
+    text = BODY.replace("b.stl", "5.stl") + 'unit = "m"'
+    given = read_solidification_input_file(_write(tmp_path, text))
+    (warning,) = given.load_bodies(build_reader_registry()).warnings
+    assert warning.message.startswith(
+        "b: the model's bounding-box diagonal is 86602.5 mm when read in 'm', outside the "
+    )
+    assert "5.stl" not in warning.message
+
+
+class _WarningReader:
+    """Reads any ``.5`` file as a box, with a warning that has the name of the file as a number."""
+
+    name = "fake"
+    suffixes = frozenset({".5"})
+    declares_units = True
+
+    def read(self, path: Path, source_unit: str | None) -> SurfaceMeshReadResult:
+        box = trimesh.creation.box(extents=(0.1, 0.1, 0.1))
+        return SurfaceMeshReadResult(
+            mesh=SurfaceMesh.from_arrays(box.vertices, box.faces, source_unit="m"),
+            source_unit="m",
+            scale_to_m=1.0,
+            reader=self.name,
+            warnings=(ImportWarning(ImportWarningCode.IMPLAUSIBLE_SIZE, f"{path.name} mm"),),
+        )
+
+
+def test_the_text_of_an_import_warning_is_not_changed(tmp_path: Path) -> None:
+    (tmp_path / "1.5").write_bytes(b"any")
+    given = read_solidification_input_file(_write(tmp_path, BODY.replace("b.stl", "1.5")))
+    (warning,) = given.load_bodies(ReaderRegistry([_WarningReader()])).warnings
+    assert warning.message == "b: 1.5 mm"
 
 
 @pytest.mark.parametrize(

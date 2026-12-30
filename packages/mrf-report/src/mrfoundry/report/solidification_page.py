@@ -10,8 +10,8 @@ read in, the build commit and the app version, as the page of a gating calculati
 A PDF has no tooltips. For it, ``for_print=True`` gives the print variant: the exact SI value is in
 the text, in parentheses after the number.
 
-No number is calculated here. Every text from the caller goes through
-:func:`~mrfoundry.report.html.escape_bidi_closed`.
+The page calculates no number of its own; the section says which it derives for display. Every text
+from the caller goes through :func:`~mrfoundry.report.html.escape_bidi_closed`.
 
 Importing this module loads the solver, so the package does not import it (#2690).
 """
@@ -42,6 +42,7 @@ def render_solidification_page(
     model_length_unit: str | None = None,
     model_scale_to_m: float | None = None,
     model_unit_assumed: bool | None = None,
+    model_volume_m3: float | None = None,
     for_print: bool = False,
 ) -> str:
     """Return the HTML document of a solidification run.
@@ -67,6 +68,9 @@ def render_solidification_page(
         model_scale_to_m: Length of one ``model_length_unit`` in meters.
         model_unit_assumed: Whether the import assumed that unit, because the file has none and
             the user gave none. A run does not record it.
+        model_volume_m3: The volume of the casting model, as
+            :func:`~mrfoundry.report.solidification_section.render_solidification_section` takes
+            it. A run does not record it.
         for_print: Return the variant for a renderer without tooltips (a PDF), as
             :func:`~mrfoundry.report.html.render_html` does. The default is the page for a screen.
 
@@ -93,7 +97,7 @@ def render_solidification_page(
                 f"{_EXACT_VALUE_NOTE_PRINT if for_print else _EXACT_VALUE_NOTE}</p>",
                 "<h2>Casting model</h2>",
                 _table(_model_rows(model, unit_assumed=model_unit_assumed)),
-                render_solidification_section(inputs, run),
+                render_solidification_section(inputs, run, model_volume_m3=model_volume_m3),
                 "<h2>Software versions</h2>",
                 _table(_version_rows(run, build_commit=build_commit, app_version=app_version)),
                 _DOCUMENT_END,
