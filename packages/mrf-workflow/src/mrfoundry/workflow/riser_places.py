@@ -311,8 +311,8 @@ class _Casting:
         coarse: bool = False,
     ) -> tuple[_Array, _Array, _Array, float]:
         """The columns, the rows, the largest radius of a base around each cell, and the cell, for
-        the part of the faces at most ``reach_m`` beside ``target`` along both axes. The cell is 0 when
-        the zone has no metal under the faces there."""
+        the part of the faces at most ``reach_m`` beside ``target`` along both axes. The cell is 0
+        when the zone has no metal under the faces there."""
         low = np.maximum(level.low, target[:2] - reach_m)
         high = np.minimum(level.high, target[:2] + reach_m)
         if np.any(high <= low):
