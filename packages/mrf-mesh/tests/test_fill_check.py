@@ -306,6 +306,31 @@ def test_the_surface_share_follows_the_area_of_the_lost_part() -> None:
     assert fill.unresolved_surface_fraction == pytest.approx(thin_area / total_area, abs=0.01)
 
 
+def test_the_faces_between_two_voids_do_not_make_the_lost_share_smaller() -> None:
+    """A block with two voids that overlap, and a plate thinner than a voxel. The faces of one void
+    within the other one have no metal on either side: they are no surface of the casting."""
+    boxes: list[Box] = [
+        ((0.0, 0.0, 0.0), (0.14, 0.14, 0.14)),
+        ((0.02, 0.02, 0.02), (0.12, 0.12, 0.1)),
+        ((0.03, 0.03, 0.04), (0.11, 0.11, 0.12)),
+        ((0.0, 0.0, 0.1802), (0.14, 0.14, 0.1842)),
+    ]
+    bodies = [t0.boxes_union_mesh([box]) for box in boxes]
+    first = np.cumsum([0, *(len(body.vertices) for body in bodies)])
+    faces = [body.faces[:, ::-1] if k in (1, 2) else body.faces for k, body in enumerate(bodies)]
+    mesh = SurfaceMesh.from_arrays(
+        np.concatenate([body.vertices for body in bodies]),
+        np.concatenate([rows + k for rows, k in zip(faces, first, strict=False)]),
+        merge_vertices=False,
+    )
+    lost_m2 = 2 * 0.14**2 + 4 * 0.14 * 0.004
+    # The second void stands out of the first one by 20 mm.
+    voids_m2 = 2 * 0.1**2 + 4 * 0.1 * 0.08 + 4 * 0.08 * 0.02
+    surface_m2 = lost_m2 + 6 * 0.14**2 + voids_m2
+    warnings = _fill_warnings(generate_voxel_grid(mesh, 0.01))
+    assert warnings[UNRESOLVED_SURFACE_QUANTITY] == pytest.approx(lost_m2 / surface_m2, abs=0.003)
+
+
 @pytest.mark.parametrize("volume", [0.0, -1.0, math.nan, math.inf])
 def test_check_fill_rejects_a_bad_mesh_volume(volume: float) -> None:
     solid = t0.cube(0.1)

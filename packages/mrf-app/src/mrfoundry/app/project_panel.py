@@ -4,9 +4,9 @@ The file lines also show the mold top, the parting plane and the alloy (``Projec
 Each stored analysis is one row: when it ran (local time, or UTC labeled "UTC" when the
 stored time cannot be shown in local time), the voxel spacing (one number,
 or its range with the three edges in the tool tip), the thinnest wall in millimeters (an
-estimate with its uncertainty, "not determined" when part of the solid is not resolved; see
-:mod:`mrfoundry.app.wall_text`), the solidification modulus of the whole casting in
-millimeters (ADR 0005; an en dash for analyses stored before it was computed, see
+estimate with its uncertainty, "not determined" when part of the solid is not resolved or separate
+bodies nearly touch; see :mod:`mrfoundry.app.wall_text`), the solidification modulus of the
+whole casting in millimeters (ADR 0005; an en dash for analyses stored before it was computed, see
 :mod:`mrfoundry.app.modulus_text`), and the number of warnings that the Distance field panel
 lists for it (issue #2861). A modulus that a new analysis would correct has a warning sign
 (:meth:`ProjectPanel.modulus_notices`). The columns are as wide as their headers and contents, and

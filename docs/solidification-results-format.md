@@ -78,7 +78,7 @@ Scalar datasets with one text of fixed length, UTF-8, strict JSON: no `NaN` or `
 |---|---|
 | `run_json` | Everything that is neither an array, a warning nor the provenance; see below. |
 | `warnings_json` | A list of the warnings (`mrfoundry.core.validity.RuleWarning`), each with `code` (a value of `WarningCode` in the same module), `message`, `quantity`, `value` (or `null`) and `valid_range` (`null`, or `min`, `max` and `unit`). A non-finite number is the text `"Infinity"`, `"-Infinity"` or `"NaN"`. |
-| `provenance_json` | `SolidificationResult.provenance`: the solver, the resolved materials, the initial and outer conditions and the settings of the run. |
+| `provenance_json` | `SolidificationResult.provenance`: the solver, the domain with its grid and the sand around the metal, the resolved materials, the initial and outer conditions and the settings of the run; see below. |
 | `workflow_provenance_json` | `SolidificationResult.workflow_provenance`: what the workflow knew and the solver does not; see below. Missing in a file saved with `save_solidification_result` from a result of the solver. |
 
 The names in `run_json`:
@@ -88,6 +88,16 @@ The names in `run_json`:
 - `thermocouples`: one object per curve with `name`, `position_m`, `cell`, `material` and `interpolated`. If `interpolated` is `true`, the temperature is interpolated between cell centers to `position_m` (within half a cell of a side of the box, where no center lies beyond the point, it is the value of the nearest centers); if it is `false`, a cell of another material or outside the domain is near and the curve is that of the whole cell.
 - `time_step`: `time_step_s`, `limit_s` (a number, or the text `"Infinity"` when no heat can flow), `safety_factor`, `limiting_material` (or `null`) and `step_count`.
 - `end_time_s`, `remelted_cells`, `assumptions` and `source_keys`.
+
+The names in `domain` of `provenance_json` that say which grid and which mold the run had. Lists of three are in the order x, y, z:
+
+- `shape`, `spacing_m` and `origin_m`: the number of cells, the voxel size that was used and the minimum corner.
+- `generation`: how the domain was built. Every run of the workflow has it; a run of the solver on a `MaterialDomain` that was built in another way does not. Some of its names:
+  - `sand_thickness_m`: the sand thickness that was asked for, as a pair (minimum side, maximum side) for each axis, also when one value was given for all sides.
+  - `sand_cells`: the sand that was used, in whole cells, as the same pairs. Times `spacing_m` it is the thickness in the run.
+  - `mold_above_open_top_m`: the height of the mold above the highest open top that was asked for, or `null`. If it is given, it replaces `sand_thickness_m` on that side, and `sand_cells` follows from it.
+  - `max_cells`: the limit of the number of cells.
+  - `bodies`, `open_tops` and `cut_faces`: what became of each body, of each open top and of each metal face on a side without sand, all with the name of the body.
 
 The names in `workflow_provenance_json`, all of them required:
 
@@ -159,8 +169,17 @@ What the checks do not cover: whether the values are plausible (a temperature of
 - **Which body each cell belongs to.** `bodies` gives the time of each riser, but the fields do not say which cells are its own: risers of one material share a material ID.
 - **The results of observers**, such as the regions of `LiquidRegions` and the fields of `Niyama`. The warnings and the provenance in the file still name them. The caller has to store the results.
 - **The warnings and the provenance of the workflow, if the file was saved with `save_solidification_result(run.result, ...)`.** Such a file can look clean although the run said that its result is not reliable. Use `save_solidification_run`.
-- The rest of `SolidificationRun`: the times of the regions, the wall-clock times, the estimated duration, and from its provenance the time of the run, the tool versions, the profile, the grid, the limits, the sand thickness and the hashes of the other bodies.
+- The rest of `SolidificationRun`: the times of the regions, the wall-clock times, the estimated duration, and from its provenance:
+  - the time of the run;
+  - the tool versions, except those of `mrf-solid` and `mrf-mesh`, which are in `solver` and `domain.generator` of `provenance_json`;
+  - the entry `profile` (id, revision and whether it is a draft), although source keys and warnings can name the profile and its revision, and a warning can say that it is a draft;
+  - whether the materials come from the caller, the profile or the public data (`materials_from`);
+  - the voxel size that was asked for, what set the voxel size, and the mold type;
+  - the grid of the casting alone, from which the voxel size comes, with the thinnest wall, given or estimated, and its uncertainty. A warning can still mention the wall, and the grid of the run is in the file (section 3);
+  - the limits of the time steps, the memory and the duration. The limit of the cells is in the file (section 3);
+  - the source unit, the scale and the reader of the model file, and the rest of the record of its import, such as the number of triangles;
+  - the hashes of the surfaces of the other bodies.
 - The name of the project and the name and path of the model file. A file that is passed on should not give them away.
 - How a `.mrcast` project refers to a results file is not defined yet.
 
-**Names that are in the file.** The id of the foundry profile can be in the file, in source keys (`profile:<id>@...`) and in warnings, and it can name the foundry. It stays because it is the link to the source of a value. The names of the bodies are there too, in `bodies` of `workflow_provenance`, and they can be in warnings and in the provenance of the solver. Before you pass a file on, look for both in `warnings`, `provenance` and `workflow_provenance` of the loaded result.
+**Names that are in the file.** The id of the foundry profile can be in the file, in source keys (`profile:<id>@...`) and in warnings, and it can name the foundry. It stays because it is the link to the source of a value. The names of the bodies are in every file of a workflow run: those of all bodies in `domain.generation` of `provenance_json` (`bodies`, `open_tops` and `cut_faces`), those of the metal bodies also in `bodies` of `workflow_provenance_json`, and they can be in warnings. The names of the thermocouples are in `run_json`. Before you pass a file on, look for all of these in `warnings`, `provenance`, `workflow_provenance` and `thermocouples` of the loaded result. The provenance also holds the materials of the run with every text of their entries, such as descriptions, notes and laboratories, and the inputs that section 3 names, such as the sand thickness.
