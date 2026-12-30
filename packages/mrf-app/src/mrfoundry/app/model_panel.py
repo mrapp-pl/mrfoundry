@@ -21,16 +21,15 @@ voxel grid, and the panel has no grid.
 
 from __future__ import annotations
 
-import math
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
 
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QDockWidget, QVBoxLayout, QWidget
 
 from mrfoundry.app.field_panel import format_mm
+from mrfoundry.app.mesh_numbers import MeshNumbers, format_quantity
 from mrfoundry.app.model_unit import model_import_warnings, unit_was_assumed
-from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.number_text import C_DECIMAL_POINT
 from mrfoundry.app.side_panel import (
     SelectableLabel,
     WrapAnywhereLabel,
@@ -38,17 +37,8 @@ from mrfoundry.app.side_panel import (
     plain_tool_tip,
     set_scrollable_body,
 )
-from mrfoundry.app.touching_faces import (
-    TouchingFaces,
-    kept_touching_faces,
-    warnings_settle_the_area,
-)
 from mrfoundry.core.units import m2_to_cm2, m3_to_cm3
-from mrfoundry.geometry import (
-    VOLUME_UNRELIABLE_CODES,
-    ImportWarning,
-    ImportWarningCode,
-)
+from mrfoundry.geometry import ImportWarning, ImportWarningCode
 from mrfoundry.project import LoadedProject, Project, Provenance
 from mrfoundry.workflow import ImportResult
 
@@ -58,76 +48,6 @@ __all__ = [
 ]
 
 _PANEL_MIN_WIDTH_PX = 260
-_DISPLAY_DIGITS = 4
-
-
-def format_quantity(value: float, decimal_point: str = C_DECIMAL_POINT) -> str:
-    """Format a surface area or volume for display, never in exponent notation.
-
-    Small values keep four significant digits (``0.5``, ``12.34``, ``1235`` for 1234.56);
-    the integer part is always shown in full (12345.6 is ``12346``, 1234567 is
-    ``1234567``), so an ordinary casting does not show ``1.235e+04``. Trailing zeros are
-    dropped. ``decimal_point`` is the decimal separator of the UI language.
-    """
-    if not math.isfinite(value):
-        return str(value)
-    if value == 0.0:
-        return "0"
-    decimals = max(0, _DISPLAY_DIGITS - 1 - math.floor(math.log10(abs(value))))
-    text = f"{value:.{decimals}f}"
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return localize_number(text, decimal_point)
-
-
-@dataclass(frozen=True)
-class _MeshNumbers:
-    """The mesh quantities the panel shows, read once per imported result.
-
-    ``extent_m`` goes through all vertices at every read.
-    ``SurfaceMesh.is_watertight``, ``area_m2`` and ``volume_m3`` cost seconds for a large
-    mesh unless a job computed them on the worker thread (``precompute_properties``), and so
-    does the touching-face test (:mod:`mrfoundry.app.touching_faces`).
-    ``volume_m3`` is ``None`` when the panel does not show a volume (a surface that is not
-    watertight, or an import warning that makes the volume unreliable), so it is not read.
-    ``area_m2`` is ``None`` when separate bodies touch or overlap (module docstring), so the
-    mesh area would count surface inside the material, and when the touching-face test stopped
-    at its work limit (``touching_check_stopped``), so the mesh area may count such surface.
-    It is also ``None`` when the surface runs through itself. ``runs_through_itself`` is set only
-    when that is the reason to give: when separate bodies overlap too, the overlap is named.
-    """
-
-    extent_m: tuple[float, float, float]
-    is_watertight: bool
-    area_m2: float | None
-    touching_check_stopped: bool
-    runs_through_itself: bool
-    volume_m3: float | None
-
-    @classmethod
-    def of(cls, result: ImportResult) -> _MeshNumbers:
-        """Read the quantities of ``result.mesh`` once each."""
-        mesh = result.mesh
-        is_watertight = mesh.is_watertight
-        codes = {w.code for w in result.warnings}
-        overlapping = ImportWarningCode.OVERLAPPING_SHELLS in codes
-        self_crossing = ImportWarningCode.SELF_CROSSING in codes
-        touching = TouchingFaces.NOT_FOUND
-        if is_watertight and not warnings_settle_the_area(result):
-            touching = kept_touching_faces(mesh)
-        area_reliable = (
-            not overlapping and not self_crossing and touching is TouchingFaces.NOT_FOUND
-        )
-        volume_reliable = is_watertight and codes.isdisjoint(VOLUME_UNRELIABLE_CODES)
-        x_m, y_m, z_m = (float(edge_m) for edge_m in mesh.extent_m)
-        return cls(
-            extent_m=(x_m, y_m, z_m),
-            is_watertight=is_watertight,
-            area_m2=mesh.area_m2 if area_reliable else None,
-            touching_check_stopped=touching is TouchingFaces.STOPPED,
-            runs_through_itself=self_crossing and not overlapping,
-            volume_m3=mesh.volume_m3 if volume_reliable else None,
-        )
 
 
 def _project_of(result: ImportResult) -> LoadedProject:
@@ -156,7 +76,7 @@ class ModelPanel(QDockWidget):
         self._unit_assumed = False
         self._warnings: list[ImportWarning] = []
         """The import warnings of the model; see :meth:`_read_unit_origin`."""
-        self._numbers: tuple[ImportResult, _MeshNumbers] | None = None
+        self._numbers: tuple[ImportResult, MeshNumbers] | None = None
         """The quantities of ``_numbers[0].mesh``; see :meth:`_mesh_numbers`."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
@@ -207,13 +127,13 @@ class ModelPanel(QDockWidget):
         self._unit_assumed = unit_was_assumed(loaded, result)
         self._warnings = model_import_warnings(loaded, result)
 
-    def _mesh_numbers(self) -> _MeshNumbers | None:
+    def _mesh_numbers(self) -> MeshNumbers | None:
         """Return the quantities of the current result, read once per result object."""
         result = self._result
         if result is None:
             return None
         if self._numbers is None or self._numbers[0] is not result:
-            self._numbers = (result, _MeshNumbers.of(result))
+            self._numbers = (result, MeshNumbers.of(result))
         return self._numbers[1]
 
     # -- texts -------------------------------------------------------------------------
@@ -331,7 +251,27 @@ class ModelPanel(QDockWidget):
             count = self._result.provenance.parameters.get("reader_triangles_turned")
             if count is not None:
                 message += " " + self.tr("Triangles turned: {count}.").format(count=count)
+        if warning.code is ImportWarningCode.NOT_WATERTIGHT and self._result is not None:
+            message += self._open_joint_text(self._result.provenance.parameters)
         return message
+
+    def _open_joint_text(self, parameters: Mapping[str, object]) -> str:
+        """Where the faces of a STEP solid do not meet, or nothing when the import found no gap."""
+        lengths_m = [
+            parameters.get(f"reader_open_joint_{name}_m") for name in ("gap", "x", "y", "z")
+        ]
+        gap, x, y, z = (
+            format_mm(length_m, decimal_point=self.decimal_point())
+            if isinstance(length_m, float)
+            else None
+            for length_m in lengths_m
+        )
+        if gap is None or x is None or y is None or z is None:
+            return ""
+        return " " + self.tr(
+            "Faces of the model do not meet near the point x = {x} mm, y = {y} mm, z = {z} mm: the "
+            "gap between them is {gap} mm wide there. Rebuild this joint in CAD."
+        ).format(x=x, y=y, z=z, gap=gap)
 
     def message_for_code(self, code: str) -> str | None:
         """Return the translated message of an import warning code, or ``None`` if unknown.

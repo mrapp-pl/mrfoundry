@@ -1,12 +1,13 @@
 """The estimate and the run of a solidification simulation as jobs in a child process.
 
-There is no window for them yet. A dialog gives the paths that ``mrf solidify`` takes too, as a
-:class:`SolidificationRequest`, and gets two jobs:
+The window for them is :class:`~mrfoundry.app.solidification_dialog.SolidificationDialog`. It gives
+the paths that ``mrf solidify`` takes too, as a :class:`SolidificationRequest`, and gets two jobs:
 
 * :func:`solidification_estimate_job` gives a :class:`SolidificationEstimate`: what the run will
   take, its warnings and every missing input at once. It starts no run and writes nothing.
 * :func:`solidification_run_job` takes that estimate, simulates, writes the results file and gives a
-  :class:`SolidificationOutcome` with the display texts, not the fields, which are in the file.
+  :class:`SolidificationOutcome` with the display texts and the page of the run, not the fields,
+  which are in the file.
 
 Both are a :class:`~mrfoundry.app.child_jobs.ChildJob`, so
 :class:`~mrfoundry.app.background_jobs.JobWorker` runs and cancels them. The child reads all files
@@ -30,6 +31,12 @@ all the same, :class:`ResultsNotSavedError` still has the texts and warnings of 
 other error with ``job.save_allowed``, such as a child that was killed during the save, the file can
 be there although ``job.stored`` is ``False``.
 
+**The page.** The child makes the sheet of the run (:mod:`mrfoundry.app.solidification_sheet`)
+before the go-ahead, because only the child has the run and its inputs, so
+:class:`ResultsNotSavedError` has it too. An exception there loses neither the run nor its results
+file: the outcome then says why there is no page, and this process logs the traceback of the child,
+which has no log of its own.
+
 **The same inputs.** The run compares the project, the input file, the models that it names and the
 content of the profile with those of the estimate, and raises :class:`InputsChangedError` when one
 is another: the user agreed to the estimate of the old ones. The public materials are not compared.
@@ -43,6 +50,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import logging
 import os
 import secrets
 import shutil
@@ -80,6 +88,11 @@ from mrfoundry.app.solidification_input_file import (
     read_solidification_input_file,
 )
 from mrfoundry.app.solidification_rows import SolidificationRows, solidification_rows
+from mrfoundry.app.solidification_sheet import (
+    SheetFailure,
+    SolidificationSheet,
+    make_solidification_sheet,
+)
 from mrfoundry.app.solver_process import JobReport, _picklable, _rebuild_error
 from mrfoundry.core.materials import load_materials
 from mrfoundry.core.profile import ProfileResolver, load_profile
@@ -114,6 +127,8 @@ __all__ = [
     "solidification_estimate_job",
     "solidification_run_job",
 ]
+
+_log = logging.getLogger(__name__)
 
 STAGE_BODY_IMPORT = "body_import"
 """Stage key: read the models of the bodies besides the casting, such as risers and cores."""
@@ -196,18 +211,24 @@ class SolidificationOutcome:
         warnings: every warning of the run, also those of the estimate.
         results: the file that was written, which can have a number in its name (module
             docstring); ``None`` only in a :class:`ResultsNotSavedError`.
+        requested_results: the results file that was asked for. After a failed save, the file of an
+            earlier run can still be there.
+        sheet: the finished page of the run, or why there is none.
+            :func:`~mrfoundry.app.solidification_sheet.write_solidification_sheet` writes it.
     """
 
     rows: SolidificationRows
     warnings: tuple[AnalysisWarning, ...]
+    sheet: SolidificationSheet | SheetFailure
     results: Path | None
+    requested_results: Path
 
 
 class ResultsNotSavedError(RuntimeError):
     """The simulation is done, but its results file could not be written.
 
     Attributes:
-        outcome: the display texts and warnings of the run; the fields are lost.
+        outcome: the display texts, warnings and page of the run; the fields are lost.
         error: why the file was not written.
     """
 
@@ -263,7 +284,13 @@ class SolidificationRunJob(ChildJob[SolidificationOutcome]):
             elif self._on_progress is not None:
                 self._on_progress(message)
 
-        return super().__call__(report)
+        try:
+            outcome = super().__call__(report)
+        except ResultsNotSavedError as error:
+            _log_sheet_failure(error.outcome)
+            raise
+        _log_sheet_failure(outcome)
+        return outcome
 
     def end_early(self) -> bool:
         """End the simulation after its current time step and keep the result, from any thread.
@@ -321,6 +348,14 @@ def solidification_run_job(
         decimal_point=decimal_point,
         on_progress=on_progress,
     )
+
+
+def _log_sheet_failure(outcome: SolidificationOutcome) -> None:
+    sheet = outcome.sheet
+    if isinstance(sheet, SheetFailure):
+        _log.error(
+            "no page of the solidification run was made: %s\n%s", sheet.reason, sheet.traceback
+        )
 
 
 def _unchanged[R](received: R) -> R:
@@ -386,10 +421,21 @@ def _run_job(
             )
     prepared = _prepare(request, read, report)
     _require_room(results, prepared, read.given)
+    # Those of ``prepared``. Made before the run, so that an error here cannot lose it.
+    inputs = read.given.to_inputs(read.bodies.bodies)
     run = prepared.run(report_stage=report, report_progress=report, stop_requested=end.poll)
     # This job has read the models of the bodies, so the run does not know their warnings.
     run = replace(run, warnings=(*read.bodies.warnings, *run.warnings))
-    outcome = SolidificationOutcome(solidification_rows(run, decimal_point), run.warnings, None)
+    sheet = make_solidification_sheet(
+        read.project, inputs, run, model_volume_m3=prepared.model_volume_m3
+    )
+    outcome = SolidificationOutcome(
+        solidification_rows(run, decimal_point),
+        run.warnings,
+        sheet,
+        results=None,
+        requested_results=results,
+    )
 
     report.wait_for_go_ahead()
     report(STAGE_RESULTS_FILE)

@@ -2,6 +2,7 @@
 
 import pytest
 
+from mrfoundry.analysis.hot_spot_convergence import NeckComparison
 from mrfoundry.analysis.hot_spots import ZoneConnection
 from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_QUANTITY
 from mrfoundry.app.cli_hot_spots import _zone_line
@@ -11,6 +12,7 @@ from mrfoundry.app.feeding_zone_rows import (
     POSITION_SEPARATOR,
     ZoneRow,
     length_mm_text,
+    neck_comparison_rows,
     neck_rows,
     position_mm_texts,
     without_repeated_wall,
@@ -159,6 +161,45 @@ def test_neck_rows() -> None:
     assert [row.cells() for row in rows] == [("1", "2", "12.5"), ("2", "3", "4")]
     assert neck_rows(()) == ()
     assert neck_rows((ZoneConnection(1, 2, 0.0125),), decimal_point=",")[0].neck_radius_mm == "12,5"
+
+
+def _compared(
+    radii_m: tuple[float | None, float | None],
+    ways_m: tuple[float, float],
+    limit_m: float | None = 0.0025,
+) -> NeckComparison:
+    return NeckComparison(
+        coarse_zones=(1, 2),
+        fine_zones=(3, 1),
+        coarse_radius_m=radii_m[0],
+        fine_radius_m=radii_m[1],
+        coarse_way_m=ways_m[0],
+        fine_way_m=ways_m[1],
+        coarse_range_m=None,
+        fine_range_m=None,
+        limit_m=limit_m,
+    )
+
+
+def test_neck_comparison_rows() -> None:
+    both, through, one, unlimited = neck_comparison_rows(
+        (
+            _compared((0.0125, 0.012), (0.0125, 0.012)),
+            _compared((0.0125, None), (0.0125, 0.013)),
+            _compared((None, 0.004), (0.0, 0.004)),
+            _compared((0.0125, 0.012), (0.0125, 0.012), limit_m=None),
+        )
+    )
+    assert both.cells() == ("1-2", "3-1", "12.5", "12", "-0.5", "2.5")
+    assert both.way_mm is None
+    assert through.cells() == ("1-2", "3-1", "12.5", MISSING, "0.5", "2.5")
+    assert through.way_mm == ("12.5", "13")
+    assert one.cells() == ("1-2", "3-1", MISSING, "4", "4", MISSING)
+    assert one.way_mm is None
+    assert unlimited.limit_mm == MISSING
+    assert neck_comparison_rows(()) == ()
+    (row,) = neck_comparison_rows((_compared((0.0125, None), (0.0125, 0.013)),), ",", MISSING_ASCII)
+    assert row.cells() == ("1-2", "3-1", "12,5", "-", "0,5", "2,5")
 
 
 @pytest.mark.parametrize("value_m", [float("nan"), float("inf")])

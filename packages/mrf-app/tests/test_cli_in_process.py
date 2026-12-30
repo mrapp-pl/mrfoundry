@@ -43,7 +43,7 @@ def analyzed_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return project
 
 
-def test_import_prints_the_model_in_si_units(
+def test_import_prints_the_model_in_mm_cm2_and_cm3(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stl = _block_stl(tmp_path / "block.stl")
@@ -54,7 +54,11 @@ def test_import_prints_the_model_in_si_units(
     assert f"created {project}" in captured.out
     assert "project: My block" in captured.out
     assert "watertight: yes" in captured.out
-    assert f"volume: {np.prod(BLOCK_M):.6g} m3" in captured.out
+    x_mm, y_mm, z_mm = (1000.0 * side_m for side_m in BLOCK_M)
+    assert f"size: {x_mm:g} x {y_mm:g} x {z_mm:g} mm\n" in captured.out
+    area_cm2 = 2.0 * (x_mm * y_mm + y_mm * z_mm + x_mm * z_mm) / 100.0
+    assert f"surface area: {area_cm2:g} cm2\n" in captured.out
+    assert f"volume: {x_mm * y_mm * z_mm / 1000.0:g} cm3\n" in captured.out
     assert captured.err == ""
 
 
@@ -98,7 +102,7 @@ def test_import_withholds_the_volume_of_a_model_with_an_inverted_body(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # Issue #242, finding 2: a 100 mm cube and a separate 80 mm cube with inward normals. The
-    # signed volume of the surface (0.000488 m3) is wrong and must not be printed as the volume.
+    # signed volume of the surface (488 cm3) is wrong and must not be printed as the volume.
     cube = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]])
     inverted = trimesh.creation.box(bounds=[[0.2, 0.0, 0.0], [0.28, 0.08, 0.08]])
     inverted = trimesh.Trimesh(inverted.vertices, inverted.faces[:, ::-1], process=False)
@@ -113,7 +117,7 @@ def test_import_withholds_the_volume_of_a_model_with_an_inverted_body(
     assert "watertight: yes" in captured.out
     assert "volume: not available (see the warnings)" in captured.out
     # Without the path of the temporary folder, which can contain any text.
-    assert "0.000488" not in captured.out.replace(str(tmp_path), "")
+    assert "488" not in captured.out.replace(str(tmp_path), "")
 
 
 def test_import_refuses_to_overwrite_without_force(
@@ -463,8 +467,8 @@ def test_grid_shape_and_settled_text_tolerate_a_missing_or_odd_grid(
 def test_import_prints_a_small_volume_without_an_exponent(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A 40 cm3 part (4e-05 m3) is printed as a plain decimal, not as ``4e-05``."""
-    extents_m = np.array([0.04, 0.04, 0.025])
+    """A part of 0.00004 cm3 is printed as a plain decimal, not as ``4e-05``."""
+    extents_m = np.array([0.0004, 0.0004, 0.00025])
     block = trimesh.creation.box(extents=extents_m)
     stl = tmp_path / "small.stl"
     trimesh.Trimesh(np.asarray(block.vertices) + extents_m / 2, block.faces, process=False).export(
@@ -473,8 +477,8 @@ def test_import_prints_a_small_volume_without_an_exponent(
     code = cli.main(["import", str(stl), "--unit", "m", "-o", str(tmp_path / "out.mrcast")])
     out = capsys.readouterr().out
     assert code == cli.EXIT_OK
-    assert "volume: 0.00004 m3\n" in out
-    assert "size: 0.04 x 0.04 x 0.025 m\n" in out
+    assert "volume: 0.00004 cm3\n" in out
+    assert "size: 0.4 x 0.4 x 0.25 mm\n" in out
     # Without the path of the temporary folder, which can contain "e-0" (issue #1825).
     assert "e-0" not in out.replace(str(tmp_path), "")
 

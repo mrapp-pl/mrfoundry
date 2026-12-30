@@ -62,10 +62,11 @@ created demo-t0/cube.mrcast
 project: cube
 reader: step
 source unit: mm
-size: 0.1 x 0.1 x 0.1 m
+size: 100 x 100 x 100 mm
 triangles: 12
 watertight: yes
-volume: 0.001 m3
+surface area: 600 cm2
+volume: 1000 cm3
 solid: cad/cube.step
 ```
 
@@ -120,7 +121,7 @@ solid: cad/cube.step
 schema: AP214
 validity check: passed
 read-back check: passed
-volume: 0.001 m3
+volume: 1000 cm3
 wrote demo-t0/cube-ap242.step
 schema: AP242
 ```
@@ -143,7 +144,7 @@ note: cylinder.stl carries no length unit; assuming 'mm' (use --unit)
 created demo-t0/cylinder-stl.mrcast
 reader: stl
 triangles: 1024
-volume: 0.000785319 m3
+volume: 785.3 cm3
 ```
 
 Import the exact solid from STEP instead. Its `volume:` line is a mesh volume too: `mrf
@@ -164,10 +165,10 @@ $ uv run mrf export-step demo-t0/cylinder.mrcast -o demo-t0/cylinder-out.step
 created demo-t0/cylinder.mrcast
 reader: step
 triangles: 212
-volume: 0.000783627 m3
+volume: 783.6 cm3
 solid: cad/cylinder.step
 wrote demo-t0/cylinder-out.step
-volume: 0.000785398 m3
+volume: 785.4 cm3
 ```
 
 Talking point: both mesh volumes are below the exported solid's, and the STEP import's is the

@@ -23,11 +23,13 @@ from mrfoundry.mesh.fill_check import (
     thin_section_warnings,
 )
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
     HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
     WallEstimate,
@@ -143,7 +145,7 @@ def test_the_warnings_about_the_estimate_name_the_spacing_only_when_it_can_be_fi
 ) -> None:
     estimate = WallEstimate(
         max_distance_m=0.02,
-        spacing_m=0.001,
+        spacing_m=0.0025,  # 3.2 voxels across the hidden section
         thickness_m=0.04,
         hidden_max_distance_m=0.004,
         hidden_thickness_m=0.008,
@@ -160,8 +162,17 @@ def test_the_warnings_about_the_estimate_name_the_spacing_only_when_it_can_be_fi
 
 
 # A low boss on a block has a ridge that is not counted, a short web between two flanges has none.
+# The faces of the tapered boss lean too much for a narrow place on the surface.
 LOW_BOSS = _mesh(
     (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.07, 0.06, 0.08))),
+)
+TAPERED_BOSS = SurfaceMesh.from_arrays(
+    np.where(
+        LOW_BOSS.vertices_m[:, 2:] > 0.079,
+        (0.05, 0.04, 0.0) + LOW_BOSS.vertices_m * (0.6, 0.6, 1.0) - (0.03, 0.024, 0.0),
+        LOW_BOSS.vertices_m,
+    ),
+    LOW_BOSS.faces,
 )
 SHORT_WEB = _mesh(
     (
@@ -173,13 +184,23 @@ SHORT_WEB = _mesh(
 
 
 @pytest.mark.parametrize(
-    ("mesh", "max_cells", "share"), [(LOW_BOSS, 50_000, False), (SHORT_WEB, 10_000, True)]
+    ("mesh", "max_cells", "quantity"),
+    [
+        (TAPERED_BOSS, 50_000, HIDDEN_SECTION_QUANTITY),
+        (LOW_BOSS, 50_000, NARROW_PLACE_QUANTITY),
+        (SHORT_WEB, 10_000, NARROW_PLACE_QUANTITY),
+    ],
 )
-def test_a_section_that_is_not_counted_at_the_cell_limit_asks_only_for_the_wall(
-    mesh: SurfaceMesh, max_cells: int, share: bool
+def test_a_section_that_is_not_counted_at_the_cell_limit_does_not_ask_for_a_finer_grid(
+    mesh: SurfaceMesh, max_cells: int, quantity: str
 ) -> None:
     limited = generate_voxel_grid(mesh, max_cells=max_cells)
     messages = {w.quantity: w.message for w in limited.warnings}
-    assert set(messages) == {CELL_LIMIT_QUANTITY, HIDDEN_SECTION_QUANTITY}
-    assert ("% of the surface" in messages[HIDDEN_SECTION_QUANTITY]) == share
-    assert messages[HIDDEN_SECTION_QUANTITY].endswith(EXPLICIT_WALL_ADVICE)
+    assert set(messages) == {CELL_LIMIT_QUANTITY, quantity}
+    advice = {
+        # At least 5 voxels across them, so the warnings ask for nothing (issue #3044).
+        HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED,
+        NARROW_PLACE_QUANTITY: PLACE_RESOLVED,
+    }
+    assert messages[quantity].endswith(advice[quantity])
+    assert _advises_finer(limited.warnings) == set()

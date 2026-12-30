@@ -37,14 +37,23 @@ Estimate
 
 The *time steps* follow from the step limit and the end time: an upper bound when the run may stop
 earlier because all metal is solid. The *memory* is that of the solver with the native step
-(:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), checked before
-any of it is taken, of the body numbers of the metal cells, which the domain holds already, and of
-the observers. Each observer says how much it holds at most (:class:`EstimatedObserver`). The sum
-is as a rule somewhat too high, because the solver and the observers do not need their most at the
-same time. The *duration* is measured: the first :data:`TRIAL_STEPS` steps are computed without
-observers, timed and thrown away. An observer with a method ``step_duration_s(domain)``, such as
+(:data:`NATIVE_RUN_BYTES_PER_CELL`) or with another one (:data:`RUN_BYTES_PER_CELL`), of the body
+numbers of the metal cells, which the domain holds already, and of the observers. Each observer says
+how much it holds at most (:class:`EstimatedObserver`). The sum is as a rule somewhat too high,
+because the solver and the observers do not need their most at the same time. The *duration* is
+measured: the first :data:`TRIAL_STEPS` steps are computed without observers, timed and thrown away.
+An observer with a method ``step_duration_s(domain)``, such as
 :class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
 others is not counted. The duration depends on the machine and on what else runs on it.
+
+This trial is on the whole domain, so the preparation itself takes up to the memory of the run;
+output times add memory in the run only. ``report_trial`` of :func:`prepare_solidification` is told
+the memory before the trial starts. A run above ``max_memory_bytes`` is refused as early as that is
+known: before a pass of the grid of the casting and before the box of a body is filled
+(:data:`~mrfoundry.mesh.generate.FILL_BYTES_PER_CELL`), before the cells of the domain are filled,
+and before the trial. How much a pass of the grid takes beyond its fill depends on the casting and
+is not checked: measured up to 30 bytes per cell in all, for thin walls, and up to 293 MB for the
+surface samples of the fill check, whatever the grid.
 
 Time step
 ---------
@@ -151,6 +160,7 @@ from mrfoundry.analysis.distance_analysis import STAGE_GRID_GENERATION
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.materials import Layer, MaterialKind, ResolvedMaterial, ThermalModel
 from mrfoundry.core.profile import ProfileQuery, ProfileResolver, ResolutionLayer
+from mrfoundry.core.units import m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import metal_bodies
@@ -168,16 +178,19 @@ from mrfoundry.mesh.alignment import COUNT_RTOL
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.generate import (
     CELL_LIMIT_QUANTITY,
+    FILL_BYTES_PER_CELL,
     MAX_CELLS,
     WALL_ESTIMATE_QUANTITY,
     finer_spacing_possible,
 )
 from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID, fitting_spacing_m
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, narrow_place_warning_on
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
     HIDDEN_SECTION_QUANTITY,
     MIN_VOXELS_ACROSS_WALL,
+    hidden_section_warning_on,
     wall_count_band_voxels,
 )
 from mrfoundry.project import AnalysisWarning, LoadedProject, load_project
@@ -259,6 +272,7 @@ __all__ = [
     "SolidificationRun",
     "SpacingSource",
     "StopRequest",
+    "TrialReporter",
     "compare_risers_with_casting",
     "prepare_solidification",
     "run_solidification",
@@ -539,13 +553,16 @@ class EstimatedObserver(StepObserver, Protocol):
 class RunEstimate:
     """What a run will take (module docstring, "Estimate").
 
-    ``None`` stands for a figure that was not worked out because the memory alone is above its
-    limit.
+    ``None`` stands for a figure that was not worked out because the memory was found to be above
+    its limit before.
 
     Attributes:
         cells: cells of the domain.
-        metal_cells: those of them that hold metal.
-        memory_bytes: peak memory of the run with its observers.
+        metal_cells: those of them that hold metal; ``None`` when the run is refused before they
+            are known.
+        memory_bytes: peak memory of the run with its observers. Without ``metal_cells`` it is a
+            part of it: that of the run without its metal and observers or, when a voxel grid or the
+            box of a body is too large, the cells and the memory to fill that one.
         time_step_s: length of a time step.
         time_steps: number of time steps up to the end time.
         limiting_material: material of the cell that sets the step limit.
@@ -555,7 +572,7 @@ class RunEstimate:
     """
 
     cells: int
-    metal_cells: int
+    metal_cells: int | None
     memory_bytes: int
     time_step_s: float | None = None
     time_steps: int | None = None
@@ -587,6 +604,7 @@ class RunProgress:
 
 
 type RunProgressReporter = Callable[[RunProgress], None]
+type TrialReporter = Callable[[RunEstimate], None]
 type StopRequest = Callable[[], bool]
 
 
@@ -637,13 +655,17 @@ class RunRefusedError(ValueError):
     """
 
     def __init__(
-        self, estimate: RunEstimate, exceeded: Sequence[str], settings: RunSettings
+        self,
+        estimate: RunEstimate,
+        exceeded: Sequence[str],
+        settings: RunSettings,
+        remedy: str | None = None,
     ) -> None:
         self.estimate = estimate
         self.exceeded = tuple(exceeded)
         super().__init__(
             f"the solidification run was not started: {'; '.join(exceeded)}. "
-            f"{_remedy(estimate, settings)}{_early_stop(estimate, settings)}"
+            f"{remedy or _remedy(estimate, settings)}{_early_stop(estimate, settings)}"
         )
 
 
@@ -977,11 +999,14 @@ class PreparedSolidification:
         domain: the domain of casting and mold.
         estimate: what the run will take.
         spacing_source: what set the voxel spacing.
+        model_volume_m3: volume of the casting model (:attr:`ImportResult.volume_m3`); ``None``
+            when it is not known, as for a run on a surface without a project.
     """
 
     domain: GeneratedMaterialDomain
     estimate: RunEstimate
     spacing_source: SpacingSource
+    model_volume_m3: float | None
     _inputs: SolidificationInputs
     _materials: Mapping[str, ResolvedMaterial]
     _pour: _Temperature
@@ -1086,6 +1111,7 @@ def run_solidification(
     observers: Sequence[EstimatedObserver] = (),
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
+    report_trial: TrialReporter | None = None,
     report_progress: RunProgressReporter | None = None,
     stop_requested: StopRequest | None = None,
     now: datetime | None = None,
@@ -1106,6 +1132,7 @@ def run_solidification(
         observers=observers,
         check_cancelled=check_cancelled,
         report_stage=report_stage,
+        report_trial=report_trial,
         now=now,
     )
     return prepared.run(
@@ -1127,6 +1154,7 @@ def prepare_solidification(
     observers: Sequence[EstimatedObserver] = (),
     check_cancelled: CancelCheck | None = None,
     report_stage: StageReporter | None = None,
+    report_trial: TrialReporter | None = None,
     now: datetime | None = None,
 ) -> PreparedSolidification:
     """Check the inputs, build the domain and estimate the run with its observers.
@@ -1140,6 +1168,9 @@ def prepare_solidification(
         update_step: makes the implementation of the time step (module docstring, "Time step").
         check_cancelled: called before every stage and trial step; raises to stop.
         report_stage: called with the key of each stage before it starts.
+        report_trial: called once with the cells and the memory of the run, after the check of
+            the memory limit and before the trial steps take most of that memory. The figures of
+            the time are still ``None``. An exception it raises stops the preparation.
         now: time of the run for the provenance; the current UTC time when left out.
 
     Raises:
@@ -1154,6 +1185,7 @@ def prepare_solidification(
         mrfoundry.project.ProjectFileError: the project file cannot be read.
         mrfoundry.geometry.model_readers.ModelImportError: the stored model cannot be read.
     """
+    _check_callable(report_trial=report_trial)
     observers = _checked_observers(observers)
     limits = RunLimits() if limits is None else limits
     created_at = (now if now is not None else datetime.now(UTC)).astimezone(UTC)
@@ -1208,12 +1240,16 @@ def prepare_solidification(
             max_cells=max_cells,
         )
 
+    searching = inputs.spacing_m is None and inputs.thinnest_wall_m is None
     try:
         grid = generate_voxel_grid(
             mesh,
             inputs.spacing_m,
             thinnest_wall_m=inputs.thinnest_wall_m,
             max_cells=limits.max_cells,
+            check_cell_count=lambda cells: _refuse_large_grid(
+                cells, limits, inputs, searching=searching
+            ),
         )
     except CellLimitError as error:
         if inputs.spacing_m is None:
@@ -1236,6 +1272,14 @@ def prepare_solidification(
         )
     stages.start(STAGE_MATERIAL_DOMAIN)
 
+    def check_memory(cells: int) -> None:
+        memory = cells * _run_bytes_per_cell(inputs, given, update_step)
+        _refuse_above(RunEstimate(cells, None, memory), limits, inputs.settings)
+
+    def check_body(name: str, cells: int) -> None:
+        remedy = "A smaller body or a coarser spacing_m takes less memory"
+        _refuse_large_fill(f"the box of body {name!r}", cells, limits, inputs.settings, remedy)
+
     def domain_on(grid: GeneratedVoxelGrid) -> GeneratedMaterialDomain:
         return generate_material_domain(
             domain_bodies,
@@ -1247,6 +1291,8 @@ def prepare_solidification(
             mold_above_open_top_m=inputs.mold_above_open_top_m,
             max_cells=limits.max_cells,
             finer_possible=source != "cell_limit",
+            check_cell_count=check_memory,
+            check_body_cells=check_body,
         )
 
     too_large: CellLimitError | None = None
@@ -1276,13 +1322,14 @@ def prepare_solidification(
 
     stages.start(STAGE_RUN_ESTIMATE)
     estimate, input_warnings = _estimate(
-        domain, inputs, given, limits, update_step, observers, check_cancelled
+        domain, inputs, given, limits, update_step, observers, check_cancelled, report_trial
     )
     stages.stop()
 
+    domain, on_grid = _casting_checked_once(domain, grid.warnings)
     warnings = [
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
-        *(_rule_warning(w) for w in (*given.warnings, *grid.warnings)),
+        *(_rule_warning(w) for w in (*given.warnings, *on_grid)),
         *(_rule_warning(w) for w in _uncut_casting_warnings(domain)),
         *(_rule_warning(w) for w in _mold_height_warnings(domain)),
         *(_rule_warning(w) for w in separate),
@@ -1293,6 +1340,7 @@ def prepare_solidification(
         domain=domain,
         estimate=estimate,
         spacing_source=source,
+        model_volume_m3=None if imported is None else imported.volume_m3,
         _inputs=inputs,
         _materials=given.materials,
         _pour=given.pour,
@@ -1379,16 +1427,44 @@ def _finer_grid(
         thinnest_wall_m=inputs.thinnest_wall_m,
         max_cells=limits.max_cells,
         finer_possible=source != "cell_limit",
+        check_cell_count=lambda cells: _refuse_large_grid(cells, limits, inputs),
     )
-    # A section that is not counted as a wall matters for the spacing only. On a fine grid that is
-    # every small difference in thickness, as of a draft.
+    # A section or a narrow place that the estimate leaves out matters for the spacing only. On a
+    # fine grid that is every small difference in thickness, as of a draft.
     enough_m = MIN_VOXELS_ACROSS_WALL * grid.grid.max_spacing_m
     warnings = tuple(
         w
         for w in grid.warnings
-        if w.quantity != HIDDEN_SECTION_QUANTITY or w.value is None or w.value < enough_m
+        if w.quantity not in (HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY)
+        or w.value is None
+        or w.value < enough_m
     )
     return replace(grid, spacing_mode="auto", warnings=warnings)
+
+
+def _casting_checked_once(
+    domain: GeneratedMaterialDomain, on_grid: Sequence[RuleWarning]
+) -> tuple[GeneratedMaterialDomain, list[RuleWarning]]:
+    """The domain and the warnings of the grid without those that both give for the casting.
+
+    The domain checks the casting on the same grid again and puts its name in front. The text of
+    the grid can go on with a denser grid to use, so the domain takes that text: the solver gives
+    the warnings of the domain with its result.
+    """
+    left = list(on_grid)
+    warnings = []
+    for warning in domain.warnings:
+        same = [
+            w
+            for w in left
+            if f"body {CASTING_BODY_NAME!r}: {w.message}".startswith(warning.message)
+        ]
+        for w in same[:1]:
+            left.remove(w)
+            named = f"body {CASTING_BODY_NAME!r}: {w.message}"
+            warning = warning.model_copy(update={"message": named})
+        warnings.append(warning)
+    return replace(domain, warnings=tuple(warnings)), left
 
 
 def _coarser_grid(
@@ -1435,24 +1511,28 @@ def _coarser_grid(
             "one; without that "
         )
     wanted_m, used_m = max(first.requested_spacing_m), grid.grid.max_spacing_m
+    used_text, wanted_text = outside_limit_texts(m_to_mm(used_m), m_to_mm(wanted_m), side="above")
     limited = RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=CELL_LIMIT_QUANTITY,
         value=used_m,
         valid_range=ValidityRange(min=0.0, max=wanted_m, unit="m"),
         message=(
-            f"{limit} forces a voxel spacing of {used_m:.6g} m instead of {wanted_m:.6g} m"
+            f"{limit} forces a voxel spacing of {used_text} mm instead of {wanted_text} mm"
             f"{because}a finer one is not possible for this model"
         ),
     )
     # The wall comes from the first grid, so whether it is reliable does too.
-    on_wall = [
-        w.model_copy(
-            update={"message": w.message.replace(EXPLICIT_INPUT_ADVICE, EXPLICIT_WALL_ADVICE)}
-        )
-        for w in first.warnings
-        if w.quantity in (WALL_ESTIMATE_QUANTITY, HIDDEN_SECTION_QUANTITY)
-    ]
+    # Whether a hidden section or a narrow place is resolved is told for the grid that is used.
+    on_wall = []
+    for w in first.warnings:
+        if w.quantity == HIDDEN_SECTION_QUANTITY:
+            on_wall.append(hidden_section_warning_on(w, grid.grid.spacing_m, finer_possible=False))
+        elif w.quantity == NARROW_PLACE_QUANTITY:
+            on_wall.append(narrow_place_warning_on(w, grid.grid.max_spacing_m))
+        elif w.quantity == WALL_ESTIMATE_QUANTITY:
+            message = w.message.replace(EXPLICIT_INPUT_ADVICE, EXPLICIT_WALL_ADVICE)
+            on_wall.append(w.model_copy(update={"message": message}))
     return replace(
         grid,
         spacing_mode="auto",
@@ -2147,16 +2227,14 @@ def _estimate(
     update_step: UpdateStepFactory,
     observers: Sequence[EstimatedObserver],
     check_cancelled: CancelCheck | None,
+    report_trial: TrialReporter | None,
 ) -> tuple[RunEstimate, tuple[RuleWarning, ...]]:
     """Estimate the run and refuse it above a limit; with the warnings of the solver about the
     inputs, which its trial finds."""
     cells = domain.domain.cell_count
     metal_cells = sum(domain.domain.cells_of(n) for n in domain.domain.table.metal_ids)
-    # The state at the end is stored after the last step, when the memory of the step is free.
-    model = given.materials[given.alloy_id].material.thermal_model
-    fields = len(inputs.settings.output_times_s) * (1 if model is ThermalModel.ENTHALPY else 2)
     memory = (
-        cells * (_bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * fields)
+        cells * _run_bytes_per_cell(inputs, given, update_step)
         + metal_cells * METAL_BYTES_PER_CELL
         + (0 if domain.body_ids is None else domain.body_ids.nbytes)
         + sum(_observer_memory_bytes(observer, domain.domain) for observer in observers)
@@ -2164,6 +2242,8 @@ def _estimate(
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
     # The trial takes the memory of the run, so this comes first.
     _refuse_above(estimate, limits, inputs.settings)
+    if report_trial is not None:
+        report_trial(estimate)
 
     trial = _Trial(update_step, check_cancelled)
     try:
@@ -2200,6 +2280,48 @@ def _estimate(
     return estimate, trial.input_warnings
 
 
+def _refuse_large_fill(
+    what: str, cells: int, limits: RunLimits, settings: RunSettings, remedy: str
+) -> None:
+    """Refuse the run if to fill the ``cells`` of ``what`` takes more than the memory limit."""
+    memory = cells * FILL_BYTES_PER_CELL
+    if limits.max_memory_bytes is not None and memory > limits.max_memory_bytes:
+        exceeded = (
+            f"{what} has {cells} cells, and to fill it takes at least {memory} bytes of memory, "
+            f"above the limit of {limits.max_memory_bytes} bytes; the run itself can need more"
+        )
+        estimate = RunEstimate(cells, None, memory)
+        raise RunRefusedError(estimate, [exceeded], settings, remedy=remedy)
+
+
+def _refuse_large_grid(
+    cells: int, limits: RunLimits, inputs: SolidificationInputs, *, searching: bool = False
+) -> None:
+    """Refuse the run if a pass of the grid of the casting takes more than the memory limit.
+
+    ``searching``: the pass belongs to the search for the thinnest wall, whose grids can be much
+    finer than that of the run.
+    """
+    what, remedy = "the voxel grid of the casting", "A coarser spacing_m takes less memory"
+    if searching:
+        what = "a voxel grid that the search for the thinnest wall needs"
+        remedy = (
+            "Give a spacing_m that is coarse enough, or thinnest_wall_m if you know the wall: "
+            "then there is no search"
+        )
+    _refuse_large_fill(what, cells, limits, inputs.settings, remedy)
+
+
+def _run_bytes_per_cell(
+    inputs: SolidificationInputs, given: _Given, update_step: UpdateStepFactory
+) -> int:
+    """Memory of the run for every cell, metal or not: the time steps and the output times."""
+    # The state at the end is stored after the last step, when the memory of the step is free.
+    model = given.materials[given.alloy_id].material.thermal_model
+    fields = len(inputs.settings.output_times_s) * (1 if model is ThermalModel.ENTHALPY else 2)
+    return _bytes_per_cell(update_step) + OUTPUT_BYTES_PER_CELL * fields
+
+
 def _bytes_per_cell(update_step: UpdateStepFactory) -> int:
     """Peak memory of a run per cell with this step; that of the NumPy step for an unknown one."""
     if isinstance(update_step, partial):  # one of a partial is a single one too
@@ -2228,8 +2350,10 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSetting
     # The run may stop long before its end time; how long it takes until then is not known.
     about = "at most about" if settings.stop_when_solid else "about"
     if limits.max_memory_bytes is not None and estimate.memory_bytes > limits.max_memory_bytes:
+        # Before the domain is filled, the memory for its metal and the observers is not known.
+        needs = "needs about" if estimate.metal_cells is not None else "needs at least about"
         exceeded.append(
-            f"it needs about {estimate.memory_bytes} bytes of memory for {estimate.cells} cells, "
+            f"it {needs} {estimate.memory_bytes} bytes of memory for {estimate.cells} cells, "
             f"above the limit of {limits.max_memory_bytes} bytes"
         )
     steps = estimate.time_steps

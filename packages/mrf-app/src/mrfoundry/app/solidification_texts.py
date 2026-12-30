@@ -1,7 +1,8 @@
 """Texts of a solidification run for a window, in the language of the user interface.
 
 They stand around the numbers of :mod:`mrfoundry.app.solidification_rows`: the stages, the
-estimate, the progress and the summary. There is no window for the run yet; the functions need only
+estimate, the progress and the summary. :mod:`mrfoundry.app.solidification_dialog` and
+:mod:`mrfoundry.app.solidification_results_window` show them; the functions need only
 :class:`~PySide6.QtCore.QCoreApplication`, no widget. ``mrf solidify`` prints its own English lines.
 The rows must be made with the decimal separator of the language
 (:func:`mrfoundry.app.languages.language_decimal_point`).

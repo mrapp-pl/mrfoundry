@@ -137,9 +137,10 @@ The numbers a first session needs:
 
 - "Voxel spacing": the edge lengths of one voxel along x, y and z.
 - "Thinnest wall": the thickness of the thinnest wall, marked "(estimate)" when the app estimated
-  it (with its uncertainty after ±, unless the estimate is fewer than four voxels across) or
-  "(given)" when you entered it. "not found" or "not determined (part of the solid is not
-  resolved)" means that the voxel grid gives no reliable figure.
+  it (with its uncertainty after ±, unless the estimate is fewer than four voxels across or a
+  warning names a narrow place that is thinner) or "(given)" when you entered it. "not found" or
+  "not determined" means that the voxel grid gives no reliable figure. The reason stands in
+  brackets: "part of the solid is not resolved" or "separate bodies nearly touch".
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning.
 - "Maximum distance": the largest distance from a voxel center inside the casting to its surface. It
@@ -163,7 +164,8 @@ Analyses are saved when they finish. The mold top, the parting plane and the all
 you start an analysis (**Analyze** saves a modified project first; if that save fails or is cancelled, no
 analysis starts), or when you press **File > Save** (status bar: "Project saved: \<file>"). If you quit or open another project with
 unsaved changes, the app asks "The project \<name> has unsaved changes. Save them?"
-([Saving](../desktop-app.md#saving-and-the-mrcast-file)).
+([Saving](../desktop-app.md#saving-and-the-mrcast-file)). It also asks when the project file
+[may lack earlier analyses](troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project).
 
 **File > Save as...** writes the project, unsaved changes included, to a new file in the dialog
 "Save project as" (the suffix `.mrcast` is added if missing); the window then works with the new
@@ -171,12 +173,13 @@ file, and the old file is not changed. The status bar says "Project saved: \<fil
 ([Save as](../desktop-app.md#save-as)). On Windows the shortcut of Save as is Ctrl+Shift+S, and
 the shortcut of **File > Quit** is Ctrl+Q; on other systems both use the system's standard keys
 ([Keyboard shortcuts](keyboard-shortcuts.md)). Quit and its shortcut are disabled while the app
-works, and Quit asks about unsaved changes as above.
+works, and Quit asks about saving, as described above.
 
 ## 7. Export the report
 
 **File > Export report...** writes the report of the project (HTML, or a draft PDF when you choose the PDF file type) **as saved in its file**. With unsaved
-changes the app asks first and offers "Save and export". The report file must differ from the project file
+changes, or when the file [may lack earlier analyses](troubleshooting.md#the-analysis-finished-but-it-could-not-be-stored-in-the-project),
+the app asks first and offers "Save and export". The report file must differ from the project file
 ([Report](../desktop-app.md#report)). From a terminal the same report is
 `mrf report project.mrcast -o report.html` ([cli.md](../cli.md#mrf-report)). How to read it:
 [report.md](../report.md).
@@ -218,8 +221,8 @@ The next time, open the project in one of these ways:
   entry is removed from the list. **Clear list** empties it
   ([Open recent](../desktop-app.md#open-recent)).
 - Drop the `.mrcast` file on the window. It opens as with **File > Open project...**, and unsaved
-  changes of the open project are offered for saving first
-  ([Drag and drop](../desktop-app.md#drag-and-drop)).
+  changes of the open project, and earlier analyses that its file may lack, are offered for saving
+  first ([Drag and drop](../desktop-app.md#drag-and-drop)).
 - Double-click the `.mrcast` file: the installer registers the file type
   ([Starting the app](../desktop-app.md#starting-the-app)).
 

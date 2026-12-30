@@ -239,9 +239,20 @@ def _on_save_failed(
 ) -> None:
     """Ask about settings changed on both sides, or show why the project was not saved."""
     if not isinstance(error, SettingConflictError):
+        mark_analyses_unsaved(window)
         window._show_project_error(path, error, saving=True)
     elif ask_setting_conflicts(window, path, error.conflicts):
         window._retry_job = partial(_start_save, window, then, error.conflicts)
+
+
+def mark_analyses_unsaved(window: "MainWindow") -> None:
+    """Count the earlier analyses as an unsaved change when the file may lack them.
+
+    Call it when a save has failed. After an analysis whose project was not read back, perhaps
+    only the window holds them, and its dialog advised to save the project to keep them.
+    """
+    if window._file_may_lack_analyses:
+        window._set_modified(True)
 
 
 def ask_setting_conflicts(
@@ -318,8 +329,10 @@ def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
     a newer import step of it, for example after ``mrf import --unit`` in another program. When the
     file holds the shown analysis again after another program had overwritten it, the window no
     longer says that it is not stored. What the status bar said about the file after an analysis
-    that ended with an error is not repeated either: ``loaded`` is newer.
+    that ended with an error is not repeated either: ``loaded`` is newer. The
+    file then also holds every listed analysis; if not, the caller marks the project as changed.
     """
+    window._file_may_lack_analyses = False
     if window._analysis_failure in FAILURES_ABOUT_THE_FILE:
         window._analysis_failure = None
     window._loaded_project = loaded

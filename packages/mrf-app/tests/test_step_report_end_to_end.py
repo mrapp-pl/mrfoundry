@@ -24,10 +24,12 @@ from typing import Any, NamedTuple
 import pytest
 
 from mrfoundry.app.cli import main
+from mrfoundry.app.wall_text import format_with_uncertainty_mm
 from mrfoundry.cad import make_box_with_cylinder, write_step
 from mrfoundry.core.units import format_significant, m2_to_cm2, m3_to_cm3, m_to_mm
 
-SPACING_MM = 6.0
+SPACING_MM = 7.5
+"""At this spacing the estimate has an uncertainty and one warning (a hidden section)."""
 # format_significant keeps 6 significant digits, so a shown value is this close to the exact one.
 DISPLAY_REL_TOL = 1e-5
 MODEL_NAME = "odlew żeliwny.step"
@@ -245,8 +247,13 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     assert wall_m is not None
     assert wall_uncertainty_m is not None
     wall = rows["Thinnest wall"]
-    _mm(wall, wall_m, 0)
-    _mm(wall, wall_uncertainty_m, 1)
+    # Rounded to the uncertainty, as in the command; the exact values stay in ``data-si``.
+    shown = format_with_uncertainty_mm(wall_m, wall_uncertainty_m)
+    for span, number, stored_m in zip(
+        wall.spans, shown, (wall_m, wall_uncertainty_m), strict=False
+    ):
+        assert span.si == span.title == f"{stored_m!r} m"
+        assert span.text == f"{number} mm"
     assert wall.text == (
         f"{wall.spans[0].text} ± {wall.spans[1].text} (estimated, "
         f"{format_significant(record['voxels_across_thinnest_wall'], 3)} voxels across)"

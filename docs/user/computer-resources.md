@@ -7,8 +7,8 @@ it checks before a large analysis. Measured memory use and times are on a separa
 In short:
 
 - The computations run on the processor. No computation uses the graphics card.
-- The distance field of the analysis uses all available processor threads unless you choose fewer in
-  the app.
+- The distance field of the analysis and, in the app, the solidification simulation use all available
+  processor threads unless you choose fewer in the app.
 - The program limits the number of cells of the voxel grid. It does not compare the grid with the
   memory of your computer.
 
@@ -43,28 +43,40 @@ available memory and the names of the OpenCL devices too.
 
 ## Threads
 
-**What uses them.** One step of the analysis runs on several threads, also in the convergence check:
-the distance field, which measures the distance from each voxel to the surface of the casting. On a
-fine grid of a model with many triangles it is the longest step. The distance transforms, in the
-estimate of the thinnest wall and in the distance field of a model whose separate bodies nearly
-touch, always run on one thread, because more threads made them slower on most of the grids measured
-on one Linux computer ([measurements](../measurements/edt-threads.md)). So do not expect half the
+**What uses them.** Two parts of the analysis run on several threads. The first is the distance
+field, which measures the distance from each voxel to the surface of the casting. On a fine grid of a
+model with many triangles it is the longest step. The second part belongs to making the voxel grid:
+it looks for thin places, and in a model of several bodies for narrow gaps, between separate bodies
+and between bodies that touch or overlap. The convergence check runs both parts on several threads
+too. The distance transforms, in the estimate of the thinnest wall and in the distance field of a
+model with gaps narrower than one voxel diagonal between its bodies, always run on one thread,
+because more threads made them slower on most of the grids measured on one Linux computer ([measurements](../measurements/edt-threads.md)). So do not expect half the
 time from twice the threads. The result of the analysis does not depend on the number of threads.
+
+In the app, the [solidification simulation](solidification.md#in-the-app) runs on several threads as
+well, for the estimate and for the run. Its result does not depend on the number of threads either.
+Here too, do not expect half the time from twice the threads. While other programs keep the
+processor busy, more threads can bring nothing.
 
 **The setting.** In the app, **Analysis > Computation settings** has the box "Threads" with "All
 available threads" (the default) and "Number of threads:", a whole number from 1 to the number
 available. On Windows the number available is the number of logical cores. On Linux it is the number
 of processors this process may run on, which can be lower. Fewer threads leave more of the processor
 to other programs. The app remembers the choice and uses it from the next **Analysis > Analyze** or
-**Check convergence (h/2)** on. If the stored number is higher than this computer allows, the
-analysis uses the available threads; the dialog says so, and the log file has a warning.
+**Check convergence (h/2)** on, and from the next estimate of a solidification simulation on. If the
+number changes after an estimate, the solidification window asks for a new one, because the estimated
+duration is measured with that number. If the stored number is higher than this computer allows, the
+analysis and the simulation use the available threads; the dialog says so, and the log file has a
+warning.
 
 **The command line.** `mrf analyze`, `mrf run`, `mrf hot-spots` and `mrf mesh` have no option for
 the number of threads and do not read the choice made in the app: `mrf analyze` and `mrf run` use
-all available threads, as does the check of `mrf hot-spots --convergence`, and `mrf mesh`, which
-computes no distance field, runs on one. If you run `mrf` or the app from the source code, the
-environment variable `PYTHON_CPU_COUNT` of Python sets how many threads count as available;
-`mrf hardware` then prints that number as `logical cores` too.
+all available threads, as does the check of `mrf hot-spots --convergence`. `mrf mesh` computes no
+distance field; it uses all available threads only to look for thin places and, in a model of
+several bodies, for narrow gaps, and one for the rest. `mrf solidify` does not read the choice either: it runs on
+one thread unless you give another number with `--threads`. If you run `mrf` or the app from the
+source code, the environment variable `PYTHON_CPU_COUNT` of Python sets how many threads count as
+available; `mrf hardware` then prints that number as `logical cores` too.
 
 ## Which device computes
 
@@ -91,7 +103,7 @@ still need more memory than your computer has free.
   `mrf` prints an `error:` line. The program never changes a spacing you entered to fit the limit.
 - With the automatic spacing or a given thinnest wall, the program takes a coarser spacing that
   fits and warns. The app says "The cell limit forces a coarser voxel spacing of \<spacing> mm.";
-  `mrf` prints a `warning:` line with the spacing in meters. The result is then less accurate than
+  `mrf` prints a `warning:` line with the spacing in millimeters. The result is then less accurate than
   you asked for; read the other warnings as well. None of the warnings in the
   app, `mrf analyze` or `mrf hot-spots` then advises a finer spacing, because the limit does not
   allow one. For an analysis that an earlier version stored, `mrf hot-spots`, a report and the
@@ -117,7 +129,8 @@ estimate of the time and memory and asks whether to continue. The estimate comes
 on other computers, not from the memory of yours
 ([Hot spots and feeding zones](hot-spots-and-feeding-zones.md#in-the-desktop-app)). The convergence
 check builds a second grid at half the spacing, about eight times as many cells, so it can reach the
-cell limit when the analysis did not. It then fails with a message that says so.
+cell limit when the analysis did not. The app then says so at once, without the question, and does not
+start the check.
 
 **To keep the memory use low:**
 

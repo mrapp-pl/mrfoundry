@@ -45,6 +45,7 @@ from mrfoundry.mesh.fill_check import (
     thin_section_warnings,
 )
 from mrfoundry.mesh.generate import DEFAULT_ALIGNMENT, WALL_ESTIMATE_QUANTITY
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
@@ -115,7 +116,7 @@ def _back_wall_warning_only(generated: GeneratedVoxelGrid) -> None:
     ``test_a_section_without_a_ridge_is_warned_about``).
     """
     (warning,) = generated.warnings
-    assert warning.quantity == HIDDEN_SECTION_QUANTITY
+    assert warning.quantity == NARROW_PLACE_QUANTITY
     assert warning.value == pytest.approx(BACK_WALL_M, rel=1e-6)
     assert generated.thinnest_wall_m is not None
     assert generated.thinnest_wall_m == pytest.approx(2.0 * SLOT_INSCRIBED_RADIUS_M, abs=0.002)
@@ -189,9 +190,9 @@ def test_an_explicit_spacing_too_coarse_for_a_web_warns() -> None:
     quantities = [w.quantity for w in generated.warnings]
     assert VOXELS_ACROSS_WALL_QUANTITY not in quantities
     # The web is thinner than the flange the estimate gives, and has too few voxels.
-    assert quantities == [HIDDEN_SECTION_QUANTITY, THIN_SECTION_QUANTITY]
-    hidden, warning = generated.warnings
-    assert hidden.value == pytest.approx(0.008, rel=1e-6)
+    assert quantities == [NARROW_PLACE_QUANTITY, THIN_SECTION_QUANTITY]
+    narrow, warning = generated.warnings
+    assert narrow.value == pytest.approx(0.008, rel=1e-6)
     assert warning.value is not None
     assert warning.value > UNRESOLVED_SURFACE_TOLERANCE
     assert FINER_INPUT_ADVICE in warning.message
@@ -320,7 +321,7 @@ def test_a_section_without_a_ridge_is_warned_about() -> None:
     assert generated.thinnest_wall_m > thickness_m + 2.0 * generated.grid.max_spacing_m
     assert thickness_m / generated.grid.max_spacing_m >= MIN_VOXELS_ACROSS_WALL
     (warning,) = generated.warnings
-    assert warning.quantity == HIDDEN_SECTION_QUANTITY
+    assert warning.quantity == NARROW_PLACE_QUANTITY
     assert warning.value == pytest.approx(thickness_m, rel=1e-6)
     assert warning.valid_range is not None
     assert warning.valid_range.min == generated.thinnest_wall_m
@@ -378,12 +379,12 @@ def test_the_order_of_the_triangles_does_not_decide_about_a_thinner_section() ->
         messages.add(warning.message)
     (message,) = messages
     found = re.search(
-        r"\(([\d.]+)% of the surface lies on sections thinner than ([\d.]+) m, at", message
+        r"\(([\d.]+)% of the surface lies on sections thinner than ([\d.]+) mm, at", message
     )
     assert found is not None, message
     # Measured: 1.4 %. The samples miss a little of the wedge at its sharp edges.
     assert float(found[1]) == pytest.approx(1.54, abs=0.2)
-    assert float(found[2]) == pytest.approx(0.03287, abs=1e-5)
+    assert float(found[2]) == pytest.approx(32.87, abs=1e-2)
     assert message.count("at most 1% is tolerated") == 1
 
 
@@ -930,9 +931,9 @@ def _thin_section_warning(generated: GeneratedVoxelGrid) -> str:
 
 
 def _proposed_edge_m(message: str) -> float:
-    match = re.search(r"voxel edges of at most (\S+) m", message)
+    match = re.search(r"voxel edges of at most (\S+) mm", message)
     assert match is not None
-    return float(match.group(1))
+    return float(match.group(1)) / 1000.0
 
 
 @pytest.mark.parametrize("min_voxels", [3.0, 4.0, 7.0])
@@ -1062,7 +1063,7 @@ def test_the_result_carries_the_proposed_edge_of_the_warning() -> None:
     # (issue #1700).
     generated = generate_voxel_grid(_web(0.008, 0.012), 0.004)
     message = _thin_section_warning(generated)
-    assert generated.denser_spacing_m == _proposed_edge_m(message)
+    assert generated.denser_spacing_m == pytest.approx(_proposed_edge_m(message), rel=1e-12)
     assert generated.denser_spacing_confirmed is True
     assert "is within this tolerance" in message
     generation = generated.to_provenance()["generation"]
@@ -1076,7 +1077,7 @@ def test_the_result_says_that_the_proposed_edge_is_not_confirmed(
     monkeypatch.setattr(generate, "MAX_ESTIMATE_PASSES", 1)
     generated = generate_voxel_grid(_prism(math.radians(44.0), 0.05, 0.0125), 0.0015)
     message = _thin_section_warning(generated)
-    assert generated.denser_spacing_m == _proposed_edge_m(message)
+    assert generated.denser_spacing_m == pytest.approx(_proposed_edge_m(message), rel=1e-12)
     assert generated.denser_spacing_confirmed is False
     assert "may need a further refinement" in message
     assert generated.to_provenance()["generation"]["denser_spacing_confirmed"] is False

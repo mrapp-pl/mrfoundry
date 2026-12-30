@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _WAIT_TIMEOUT_S = 120.0
 _Boxes = tuple[tuple[tuple[float, float, float], tuple[float, float, float]], ...]
@@ -196,6 +196,7 @@ def _command_lines(row: list[str]) -> list[str]:
             "Result: the feeding depends on the grid (zones: 4).",
             "Wynik: zasilanie zależy od siatki (strefy: 4).",
             id="the route changes",
+            marks=pytest.mark.real_child_process,
         ),
         pytest.param(
             _WEBS,
@@ -280,6 +281,7 @@ def test_the_app_compares_the_routes_as_the_command_does(
     assert _cells(panel.route_comparison_table) == shown
 
 
+@pytest.mark.real_child_process
 def test_equal_routes_are_not_confirmed_when_a_grid_has_a_warning(
     window: MainWindow, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -323,6 +325,89 @@ def test_the_warning_of_a_changed_route_names_the_zone_and_the_hot_spot_on_the_w
     line = panel.route_comparison_warnings_label.text().splitlines()[-1]
     assert line.startswith("• Strefa 4: Po zmniejszeniu rozmiaru woksela o połowę ")
     assert "Większy niedobór pochodzi od gorącego węzła 1 po drodze" in line
+
+
+def test_the_warning_of_a_changed_route_names_its_cause(
+    window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.analysis.feeding_convergence import (
+        OneGridContact,
+        OneGridZone,
+        RouteChange,
+        RouteChangeCause,
+        RouteComparison,
+    )
+
+    _zones(window, tmp_path, _PLATE, 4.5, 13)
+    panel = _compared(window, 3)
+    result = _comparison(panel)
+    (changed,) = (route for route in result.routes if route.warning is not None)
+    assert changed.change == RouteChange(RouteChangeCause.EQUAL_WAYS)
+
+    # The panel writes its own sentence and does not read the English one of the analysis.
+    def unread(_self: object) -> str:
+        raise AssertionError("the panel reads the English text of the cause")
+
+    monkeypatch.setattr(RouteChange, "text", property(unread))
+    monkeypatch.setattr(RouteComparison, "cause", property(unread))
+
+    def line(change: RouteChange | None) -> str:
+        routes = tuple(
+            dataclasses.replace(route, change=change) if route is changed else route
+            for route in result.routes
+        )
+        panel.set_routes(panel.routes, dataclasses.replace(result, routes=routes))
+        return panel.route_comparison_warnings_label.text().splitlines()[-1]
+
+    cases = (
+        (
+            RouteChange(RouteChangeCause.EQUAL_WAYS),
+            "The route changed because two ways to a riser are nearly equally wide.",
+            "Droga zmieniła się, bo dwie drogi do nadlewu są prawie równie szerokie.",
+        ),
+        (
+            RouteChange(
+                RouteChangeCause.ONE_GRID_ZONES, zones=(OneGridZone(1, "h"), OneGridZone(5, "h/2"))
+            ),
+            "The route changed because not every zone of the two routes exists on both grids: "
+            "1 only at h, [5 at h/2].",
+            "Droga zmieniła się, bo nie każda strefa tych dwóch dróg istnieje na obu siatkach: "
+            "1 tylko przy h, [5 przy h/2].",
+        ),
+        (
+            RouteChange(
+                RouteChangeCause.ONE_GRID_CONTACTS,
+                contacts=(OneGridContact((1, 4), "h"), OneGridContact((3, 4), "h/2")),
+            ),
+            "The route changed because not all neighboring zones of the two routes touch on both "
+            "grids: 1 and 4 only at h, 3 and 4 only at h/2.",
+            "Droga zmieniła się, bo nie wszystkie sąsiednie strefy tych dwóch dróg stykają się na "
+            "obu siatkach: 1 i 4 tylko przy h, 3 i 4 tylko przy h/2.",
+        ),
+    )
+    for language, start, guess, past in (
+        (
+            "en",
+            "The route changed",
+            " This can happen when two ways to a riser are nearly equally wide.",
+            " The larger deficit comes from hot spot 1 on the way,",
+        ),
+        (
+            "pl",
+            "Droga zmieniła się",
+            " Może tak być, gdy dwie drogi do nadlewu są prawie równie szerokie.",
+            " Większy niedobór pochodzi od gorącego węzła 1 po drodze,",
+        ),
+    ):
+        window.set_language(language)
+        plain = line(None)
+        assert start not in plain
+        # The guess at a cause stands only where the panel does not name the cause.
+        assert plain.count(guess) == 1
+        before, after = plain.replace(guess, "").split(past)
+        for change, english, polish in cases:
+            sentence = english if language == "en" else polish
+            assert line(change) == f"{before} {sentence}{past}{after}"
 
 
 def test_another_choice_of_risers_removes_the_routes_and_the_comparison(
@@ -391,7 +476,6 @@ def test_risers_chosen_during_a_check_do_not_get_the_results_of_others(
     assert panel.route_comparison is None
 
 
-@pytest.mark.usefixtures("child_jobs_in_thread")
 @pytest.mark.parametrize("check_first", [True, False])
 def test_the_comparison_does_not_run_in_the_thread_of_the_window(
     window: MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, check_first: bool

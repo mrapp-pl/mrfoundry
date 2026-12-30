@@ -276,7 +276,9 @@ def test_analysis_jobs_store_and_return_an_analysis(
     assert stored.run.record.name == stored.loaded.project.analyses[0].name
 
     in_memory = analysis_worker.analyze_model(opened.result.mesh, AUTOMATIC, _Stages())
-    assert in_memory.analysis.max_distance_m == pytest.approx(stored.run.record.max_distance_m)
+    assert in_memory.result.analysis.max_distance_m == pytest.approx(
+        stored.run.record.max_distance_m
+    )
 
 
 def test_analysis_job_refuses_a_project_file_replaced_during_the_calculation(

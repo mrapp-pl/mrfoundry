@@ -36,6 +36,7 @@ from mrfoundry.mesh.fill_check import (
     UNRESOLVED_SURFACE_QUANTITY,
     VOLUME_DEVIATION_QUANTITY,
 )
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, VOXELS_ACROSS_WALL_QUANTITY
 from mrfoundry.project import (
     AnalysisInputRef,
@@ -92,6 +93,7 @@ _WARNINGS = [
     _warning(UNRESOLVED_GAP_QUANTITY, 0.125),
     _warning(THIN_SECTION_QUANTITY, 0.125),
     _warning(HIDDEN_SECTION_QUANTITY, 0.0125),
+    _warning(NARROW_PLACE_QUANTITY, 0.0125),
     _warning(BODY_GAP_QUANTITY, None, valid_min=0.0125),
     _warning(MODULUS_VOLUME_DEVIATION_QUANTITY, 0.125, valid_max=0.025),
     _warning(MODULUS_UNATTRIBUTED_SURFACE_QUANTITY, 0.125),

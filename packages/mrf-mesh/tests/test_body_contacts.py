@@ -303,6 +303,9 @@ def test_the_width_of_a_gap_counts_in_voxels_across_it(
     assert list(found) == [
         md.BODY_GAP_CLOSED_QUANTITY if quantity else md.BODY_WITHOUT_METAL_QUANTITY
     ]
+    if quantity:
+        voxel = " x ".join(f"{1000.0 * h:.3g}" for h in spacing_m)
+        assert f"narrower than a voxel ({voxel} mm)" in found[md.BODY_GAP_CLOSED_QUANTITY].message
 
 
 def test_an_inverted_body_has_its_gap_reported() -> None:

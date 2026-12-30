@@ -5,14 +5,12 @@ uses the same functions, so both show the same digits. The words around the numb
 translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.project_panel`).
 
 * An **estimated** thinnest wall is shown with its stated uncertainty, ``38.3 ± 2.4`` mm.
-  The rounding of the uncertainty depends on its first three significant digits: 100 to 354
-  keep two significant digits, 355 to 949 keep one, and 950 to 999 round up to the next power
-  of ten with two digits (0.95 is ``1.0``). The value is rounded to the same decimal place. This is
-  a common convention (the rounding rule of the Particle Data Group's Review of Particle
-  Physics), so an uncertainty of millimeters never comes with two decimals. An estimate of
+  The rounding is that of :func:`mrfoundry.report.digits.format_with_uncertainty_mm`, which the
+  report uses too, so an uncertainty of millimeters never comes with two decimals. An estimate of
   fewer than four voxels has no stated uncertainty (it may come from a step of the voxelized
   surface) and shows the value alone, next to the warning that the grid is too coarse and
-  the estimate unreliable; so do analyses stored before the uncertainty was recorded.
+  the estimate unreliable; so do analyses stored before the uncertainty was recorded. Nor has an
+  estimate one when a warning names a narrow place of the metal thinner than it allows.
 * A **given** thinnest wall is shown as given, without an uncertainty.
 * The **voxels across** the thinnest wall that the analysis flags as too few (the warning
   ``VOXELS_ACROSS_WALL_QUANTITY``) are never shown as the minimum: :func:`voxel_count_below`
@@ -27,7 +25,9 @@ translated in the app (:mod:`mrfoundry.app.field_panel`, :mod:`mrfoundry.app.pro
 * A thinnest wall is **not determined** when the grid does not resolve the whole solid (the
   fill-check warnings of :mod:`mrfoundry.mesh.fill_check`): the estimate cannot see a wall
   that vanished from the grid, so no figure is shown. This also covers analyses stored
-  before the generator left such an estimate out.
+  before the generator left such an estimate out. When the warnings name only a
+  narrow gap between two bodies, the text names the bodies instead
+  (:func:`wall_hidden_by_near_bodies`).
 
 Values come in meters and are converted to millimeters here, for display only (rule 1).
 """
@@ -36,10 +36,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Final
 
 from mrfoundry.core.units import format_significant, m_to_mm
+from mrfoundry.core.validity import RuleWarning
 from mrfoundry.mesh.fill_check import (
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
@@ -58,6 +58,7 @@ __all__ = [
     "voxel_count_flagged",
     "voxels_across_significant_text",
     "voxels_across_wall_text",
+    "wall_hidden_by_near_bodies",
     "wall_not_determined",
 ]
 
@@ -83,11 +84,6 @@ _VOXEL_COUNT_DECIMALS: Final = 2
 
 _VOXEL_COUNT_DIGITS: Final = 3
 """Significant digits of a voxel count in the ``mrf`` command, and of one too small for decimals."""
-
-# The rounding convention of the module docstring: the first three significant digits of
-# the uncertainty decide whether it keeps two significant digits or one.
-_TWO_DIGITS_BELOW: Final = 355
-_ROUND_UP_FROM: Final = 950
 
 
 def format_length_mm(length_m: float) -> str:
@@ -117,57 +113,15 @@ def format_length_mm(length_m: float) -> str:
     return plain.rstrip("0").rstrip(".") if "." in plain else plain
 
 
-def _decimals(uncertainty_mm: float) -> int:
-    """Decimal places of the rounded uncertainty (may be negative: tens, hundreds)."""
-    exponent = math.floor(math.log10(uncertainty_mm))
-    leading = int(uncertainty_mm / 10.0 ** (exponent - 2) + 1e-9)
-    if leading >= _ROUND_UP_FROM:
-        # 950 to 999 become 1000: two significant digits of the next power of ten.
-        return -exponent
-    if leading < _TWO_DIGITS_BELOW:
-        return 1 - exponent
-    return -exponent
-
-
-def _rounded(value: float, decimals: int) -> str:
-    """``value`` rounded half up to ``decimals`` places (negative: to tens, hundreds).
-
-    The precision of the decimal context is raised to every digit of the result, so a large
-    value or many decimals (1e30 to a thousandth) are not an ``InvalidOperation``.
-    """
-    exact = Decimal(repr(value))
-    step = Decimal(1).scaleb(-decimals)
-    # Digits before the point, after it, and one for a carry (999.5 rounds to 1000).
-    digits = max(exact.adjusted(), 0) + 1 + max(decimals, 0) + 1
-    with localcontext() as context:
-        context.prec = max(context.prec, digits)
-        rounded = exact.quantize(step, rounding=ROUND_HALF_UP)
-    return f"{rounded:f}" if decimals > 0 else str(int(rounded))
-
-
 def format_with_uncertainty_mm(value_m: float, uncertainty_m: float) -> tuple[str, str]:
-    """Return the value and its uncertainty as millimeter texts (module docstring).
+    """Return the value and its uncertainty as millimeter texts, with the digits of the report.
 
-    Every finite value and uncertainty whose millimeters are finite too gives a text, also
-    an absurd one: 1e30 m with an uncertainty of 1 mm keeps all its 34 digits before the
-    point, and an uncertainty of 1e-300 m shows about 300 decimals.
-
-    Raises:
-        ValueError: ``uncertainty_m`` is not positive and finite, ``value_m`` is not finite,
-            or either is too large to be converted to millimeters (above about 1.8e305 m).
+    See :func:`mrfoundry.report.digits.format_with_uncertainty_mm`, also for the ``ValueError``.
     """
-    if not (math.isfinite(uncertainty_m) and uncertainty_m > 0.0):
-        raise ValueError(f"uncertainty must be positive and finite, got {uncertainty_m!r}")
-    if not math.isfinite(value_m):
-        raise ValueError(f"value must be finite, got {value_m!r}")
-    value_mm, uncertainty_mm = m_to_mm(value_m), m_to_mm(uncertainty_m)
-    if not (math.isfinite(value_mm) and math.isfinite(uncertainty_mm)):
-        raise ValueError(
-            f"value {value_m!r} m or uncertainty {uncertainty_m!r} m is too large "
-            "to be shown in millimeters"
-        )
-    decimals = _decimals(uncertainty_mm)
-    return _rounded(value_mm, decimals), _rounded(uncertainty_mm, decimals)
+    # Imported here: a calculation in a child process loads this module, but not the report.
+    from mrfoundry.report import digits
+
+    return digits.format_with_uncertainty_mm(value_m, uncertainty_m)
 
 
 def wall_not_determined(
@@ -175,7 +129,10 @@ def wall_not_determined(
     thinnest_wall_source: str | None,
     warnings: Iterable[AnalysisWarning],
 ) -> bool:
-    """Whether the thinnest wall is not determined: part of the solid is not resolved.
+    """Whether the thinnest wall is not determined, for either reason.
+
+    Part of the solid is not resolved, or separate bodies nearly touch
+    (:func:`wall_hidden_by_near_bodies` tells which).
 
     Applies to estimated walls only (also to an estimate stored with a value before the
     generator left such estimates out); a given wall is shown as given.
@@ -188,6 +145,17 @@ def wall_not_determined(
     if thinnest_wall_m is None and NEAR_BODIES_QUANTITY in quantities:
         return True
     return bool(quantities & UNRESOLVED_SOLID_QUANTITIES)
+
+
+def wall_hidden_by_near_bodies(warnings: Iterable[AnalysisWarning | RuleWarning]) -> bool:
+    """Whether the warnings name only bodies that nearly touch as the reason for no thinnest wall.
+
+    The grid cannot show the narrow gap between them. The warnings that part of the solid is not
+    resolved leave this gap out, so that reason would contradict the warnings. (A narrow slot in one
+    body can add to the gap and stay below the limit of its own warning.)
+    """
+    quantities = {w.quantity for w in warnings}
+    return NEAR_BODIES_QUANTITY in quantities and not quantities & UNRESOLVED_SOLID_QUANTITIES
 
 
 def voxel_count_below(value: float, minimum: float | None) -> str:

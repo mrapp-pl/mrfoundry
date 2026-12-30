@@ -16,6 +16,11 @@ need both sides:
   (:func:`open_results`).
 - **No window is deleted under a job.** They are children of the main window, which refuses to close
   while the dialog calculates or a results file is read (:func:`close_refused_text`).
+- **No unsaved input is lost.** The form of the input file is a child of the dialog, which Qt does
+  not ask either, so the main window closes it first (:func:`close_input_form`).
+
+The dialog calculates with the number of threads of Analysis > Computation settings
+(:func:`threads_of_run`), which it asks for when a job starts.
 
 Both classes are imported when they are first needed: they load the solver, and the program should
 not start later for it.
@@ -31,7 +36,9 @@ from PySide6.QtCore import QCoreApplication
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFileDialog
 
+from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.cli_profile import public_layer
+from mrfoundry.app.compute_settings import ThreadChoice, load_compute_settings, threads_to_use
 from mrfoundry.app.profile_setting import load_profile_dir
 
 if TYPE_CHECKING:
@@ -43,6 +50,7 @@ __all__ = [
     "SolidificationWindows",
     "add_actions",
     "busy_text",
+    "close_input_form",
     "close_refused_text",
     "close_windows",
     "is_busy",
@@ -52,6 +60,7 @@ __all__ = [
     "open_results_dialog",
     "retranslate_actions",
     "show_dialog",
+    "threads_of_run",
     "update_state",
 ]
 
@@ -172,6 +181,7 @@ def show_dialog(window: MainWindow) -> None:
             window,
             decimal_point=window.decimal_point,
             has_public_materials=_has_public_materials(),
+            threads=lambda: threads_of_run(window),
         )
         dialog.busy_changed.connect(lambda: _on_busy_changed(window))
         dialog.results_requested.connect(lambda path: open_results(window, path))
@@ -179,6 +189,13 @@ def show_dialog(window: MainWindow) -> None:
     window.parting_plane_panel.commit_pending_input()  # it can change the project
     update_state(window)
     bring_to_front(windows.dialog)
+
+
+def threads_of_run(window: MainWindow) -> ThreadChoice:
+    """The threads of a simulation that starts now: the stored choice, at most those available."""
+    return threads_to_use(
+        load_compute_settings(window._settings), available_threads=analysis_threads()
+    )
 
 
 def _has_public_materials() -> bool:
@@ -249,6 +266,12 @@ def close_refused_text(window: MainWindow) -> str:
     if is_reading(window):
         return window.close_refused_text()
     return ""
+
+
+def close_input_form(window: MainWindow) -> bool:
+    """Close the form of the input file, which asks about unsaved inputs; whether it is closed."""
+    dialog = window._solidification.dialog
+    return dialog is None or dialog.close_input_form()
 
 
 def close_windows(window: MainWindow) -> None:

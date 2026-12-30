@@ -79,7 +79,7 @@ from mrfoundry.core.profile import (
     ProfileResolver,
     load_profile,
 )
-from mrfoundry.core.units import format_significant, k_to_degc, m_to_mm, min_to_s
+from mrfoundry.core.units import format_significant, k_to_degc, m3_to_cm3, m_to_mm, min_to_s
 from mrfoundry.project import load_project
 
 if TYPE_CHECKING:
@@ -297,7 +297,10 @@ def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
         "--max-memory-mb",
         type=positive_length,
         metavar="N",
-        help="do not start a run that is estimated to need more memory, in MB (10^6 bytes)",
+        help=(
+            "do not start a run that is estimated to need more memory, in MB (10^6 bytes); making "
+            "the voxel grid of thin walls can take nearly twice as much before the run is refused"
+        ),
     )
     parser.add_argument(
         "--threads",
@@ -390,6 +393,7 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
             *input_lines(given, bodies.bodies, prepared.domain.open_tops),
             *material_lines(given, prepared.domain.domain, resolver.materials),
             f"casting size on the voxel grid: {_size(casting_size_m(prepared.domain.domain))}",
+            f"casting volume on the voxel grid: {_grid_volume(prepared)}",
             f"voxel size: {' x '.join(spacing_mm_texts(prepared.domain.domain))} mm"
             + _SPACING_SOURCE_TEXTS[prepared.spacing_source],
             *estimate_lines(
@@ -448,6 +452,7 @@ def _prepare(
         MissingInputsError,
         RunLimits,
         RunRefusedError,
+        format_megabytes,
         prepare_solidification,
     )
 
@@ -471,6 +476,12 @@ def _prepare(
             update_step=partial(NativeUpdateStep, threads=args.threads),
             observers=() if regions is None else (regions,),
             report_stage=lambda stage: print_progress(_stage_text(stage), err),
+            report_trial=lambda estimate: print_progress(
+                "trying a few steps, which takes up to "
+                f"{format_megabytes(estimate.memory_bytes)[0]} MB of memory "
+                "(--max-memory-mb sets a limit)...",
+                err,
+            ),
         )
     except MissingInputsError as exc:
         raise ValueError(_missing_text(exc.missing, inputs_path, args)) from exc
@@ -1064,6 +1075,9 @@ def input_lines(
         sand = f"{sand} mm (minimum / maximum side)"
     else:
         sand = f"{_shown(m_to_mm(thickness))} mm on every side"
+    if given.mold_above_open_top_m is not None and open_tops:
+        upper = f"{'xyz'[open_tops[0].axis]}_{'max' if open_tops[0].upwards else 'min'}"
+        sand += f"; not used on {upper}, where the mold height above the open top replaces it"
     assert given.end_time_s is not None  # the same
     lines = [
         f"input pour temperature: {_given_temperature(given.pour_temperature_k)}",
@@ -1191,6 +1205,25 @@ def estimate_lines(rows: EstimateRows, *, may_end_earlier: bool) -> list[str]:
         f"estimate time steps: {most}{rows.time_steps} of {rows.time_step_s} s",
         f"estimate duration: {most}about {_time(rows.duration)} on this computer",
     ]
+
+
+def _grid_volume(prepared: PreparedSolidification) -> str:
+    """The volume of the voxels of the casting, and how far it is from that of its model."""
+    from mrfoundry.app.mesh_numbers import format_quantity
+    from mrfoundry.app.modulus_text import deviation_percent
+    from mrfoundry.workflow.solidification import CASTING_BODY_NAME
+
+    # The grid ends outside all metal, and no other body takes a cell from the casting.
+    (casting,) = (body for body in prepared.domain.bodies if body.name == CASTING_BODY_NAME)
+    volume_m3 = casting.cell_count * prepared.domain.domain.cell_volume_m3
+    # Written as in the line "casting:" of the result, the model volume as mrf info writes it.
+    text = f"{format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS)} cm3"
+    model_m3 = prepared.model_volume_m3
+    if model_m3 is None or model_m3 <= 0.0:  # as mrf info withholds it
+        return f"{text}; volume of the model not available (see the warnings)"
+    deviation = deviation_percent((volume_m3 - model_m3) / model_m3, limit=None)
+    model = f"{format_quantity(m3_to_cm3(model_m3))} cm3"
+    return f"{text}, {deviation} % from the model volume of {model}"
 
 
 def _outcome(rows: SolidificationRows) -> str:

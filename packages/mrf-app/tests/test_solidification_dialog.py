@@ -1,7 +1,8 @@
 """The window that estimates and starts a solidification simulation.
 
-Every value is FICTITIOUS. The jobs are the real ones in a child process; one that must be at a
-certain point is held there, so no test depends on the speed of the machine.
+Every value is FICTITIOUS. The jobs are the real ones, in a child process where the test is marked
+``real_child_process`` and in the worker thread elsewhere. One that must be at a certain point is
+held there, so no test depends on the speed of the machine.
 """
 
 from __future__ import annotations
@@ -26,11 +27,11 @@ from mrfoundry.solid import load_solidification_result
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE
 
 if TYPE_CHECKING:
-    from PySide6.QtWidgets import QApplication, QWidget
+    from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
 
     from mrfoundry.app.solidification_dialog import SolidificationDialog
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 _TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
 if _TESTS_DIRECTORY not in sys.path:
@@ -440,6 +441,7 @@ def test_a_run_shows_its_summary_all_warnings_and_its_file(
     assert opened == [bench.results]
 
 
+@pytest.mark.real_child_process
 def test_the_progress_is_shown_and_an_early_end_keeps_the_result(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -463,6 +465,7 @@ def test_the_progress_is_shown_and_an_early_end_keeps_the_result(
     assert "out.h5 was written" in dialog.message_label.text()
 
 
+@pytest.mark.real_child_process
 def test_a_cancel_asks_once_the_simulation_has_begun_and_leaves_no_file(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -487,6 +490,7 @@ def test_a_cancel_asks_once_the_simulation_has_begun_and_leaves_no_file(
     assert dialog.start_button.isEnabled()  # the estimate still holds
 
 
+@pytest.mark.real_child_process
 def test_a_cancel_of_the_preparation_does_not_ask(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -504,6 +508,7 @@ def test_a_cancel_of_the_preparation_does_not_ask(
     assert "Canceled." in dialog.message_label.text()
 
 
+@pytest.mark.real_child_process
 def test_a_cancel_during_the_save_comes_too_late(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -523,6 +528,7 @@ def test_a_cancel_during_the_save_comes_too_late(
     assert dialog.message_label.text() == "The results file out.h5 was written."
 
 
+@pytest.mark.real_child_process
 def test_the_window_does_not_close_during_a_job(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -566,6 +572,7 @@ def test_a_file_is_replaced_only_after_a_question(
     assert (bench.results.read_bytes() == OLD) is (answer == "No")
 
 
+@pytest.mark.real_child_process
 def test_a_file_made_during_the_run_is_kept_and_the_window_says_so(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -619,6 +626,7 @@ def test_a_missing_project_file_needs_a_new_estimate(
 @pytest.mark.parametrize(
     ("kind", "reason"), [("full", "not enough free disk space"), ("too large", "would need up to")]
 )
+@pytest.mark.real_child_process
 def test_a_failed_save_still_shows_the_summary(
     qapp: QApplication,
     dialog: SolidificationDialog,
@@ -649,6 +657,7 @@ def test_a_failed_save_still_shows_the_summary(
     assert not dialog.show_results_button.isEnabled()
 
 
+@pytest.mark.real_child_process
 def test_a_child_killed_during_the_save_leaves_it_open_whether_the_file_is_there(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -680,6 +689,7 @@ def test_a_run_does_not_start_when_the_project_goes_during_the_question(
     assert bench.results.read_bytes() == OLD
 
 
+@pytest.mark.real_child_process
 def test_a_job_that_ends_during_the_question_keeps_its_result(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -704,6 +714,7 @@ def test_a_job_that_ends_during_the_question_keeps_its_result(
     assert dialog.can_start
 
 
+@pytest.mark.real_child_process
 def test_a_second_run_begins_without_the_state_of_the_first(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -773,6 +784,7 @@ def test_a_missing_results_folder_is_named_before_the_run(
     assert "Nie znaleziono folderu gone, wybranego dla pliku" in dialog.message_label.text()
 
 
+@pytest.mark.real_child_process
 def test_a_results_folder_that_goes_during_the_run_is_named(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -813,6 +825,7 @@ def test_a_missing_project_is_named(
     assert "Nie znaleziono projektu cube.mrcast." in dialog.message_label.text()
 
 
+@pytest.mark.real_child_process
 def test_a_canceled_estimate_says_nothing_about_a_results_file(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any
 ) -> None:
@@ -968,6 +981,10 @@ def test_an_error_goes_when_the_project_is_changed(
 
 
 # -- the keyboard ------------------------------------------------------------------------------
+#
+# After a job these tests ask ``dialog.focusWidget()``, not ``hasFocus()``: another window can be
+# active by then, and ``hasFocus()`` is false in that case (so on the Windows CI, where several
+# test runs share one desktop).
 
 
 def _activate(window: QWidget) -> None:
@@ -977,12 +994,12 @@ def _activate(window: QWidget) -> None:
     assert QTest.qWaitForWindowActive(window), "the keys need an active window"
 
 
-def _press(qapp: QApplication, key: str) -> None:
-    """Press ``key`` in the widget that has the focus."""
+def _press(window: QWidget, key: str) -> None:
+    """Press ``key`` in the widget of ``window`` that has the focus when the window is active."""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    focused = qapp.focusWidget()
+    focused = window.focusWidget()
     assert focused is not None
     QTest.keyClick(focused, getattr(Qt.Key, f"Key_{key}"))
 
@@ -991,18 +1008,19 @@ def _select_all(label: QWidget) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    assert label.hasFocus()
+    assert label.window().focusWidget() is label
     QTest.keyClick(label, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
     QTest.keyRelease(label, Qt.Key.Key_Control)
 
 
-def _press_button(qapp: QApplication, button: QWidget) -> None:
+def _press_button(button: QWidget) -> None:
     """Go to ``button`` with Tab and press the space bar."""
+    window = button.window()
     for _stop in range(20):
-        if button.hasFocus():
-            _press(qapp, "Space")
+        if window.focusWidget() is button:
+            _press(window, "Space")
             return
-        _press(qapp, "Tab")
+        _press(window, "Tab")
     pytest.fail("Tab does not reach the button")
 
 
@@ -1018,7 +1036,7 @@ def _start_held(
     _estimate(qapp, dialog, bench)
     dialog._results = bench.results
     _activate(dialog)
-    _press_button(qapp, dialog.start_button)
+    _press_button(dialog.start_button)
     helpers.wait_until(qapp, lambda: _is_held(dialog))
 
 
@@ -1029,7 +1047,7 @@ def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
     dialog.notes_label.setFocus()
     stops = [qapp.focusWidget()]
     for _stop in range(20):
-        _press(qapp, "Tab")
+        _press(dialog, "Tab")
         if qapp.focusWidget() is stops[0]:
             break
         stops.append(qapp.focusWidget())
@@ -1039,6 +1057,7 @@ def test_tab_reaches_the_note_and_the_message_in_the_order_of_the_window(
         dialog.project_edit,
         dialog.inputs_edit,
         dialog.inputs_button,
+        dialog.new_inputs_button,
         dialog.profile_edit,
         dialog.profile_button,
         dialog.results_edit,
@@ -1052,25 +1071,26 @@ def test_after_stop_the_focus_is_on_the_message(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _start_held(qapp, dialog, bench, monkeypatch, job_helpers.PROGRESS)
-    assert dialog.message_label.hasFocus()  # since the start
+    assert dialog.focusWidget() is dialog.message_label  # since the start
     asked = _answer(monkeypatch, "Yes")
     gained: list[object] = []
 
     def keep(_old: object, new: object) -> None:
         gained.append(new)
 
+    _activate(dialog)  # Qt reports a change of the focus only in the active window
     qapp.focusChanged.connect(keep)
-    _press_button(qapp, dialog.end_button)
+    _press_button(dialog.end_button)
     qapp.focusChanged.disconnect(keep)
 
     assert gained == [dialog.end_button, dialog.message_label]  # never "Cancel", not even briefly
     assert dialog.message_label.text().startswith("Stopping after the current time step.")
-    _press(qapp, "Space")
-    _press(qapp, "Space")
+    _press(dialog, "Space")
+    _press(dialog, "Space")
     assert asked == []
     bench.let_go()
     _end(qapp, dialog)
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
     assert dialog.message_label.text() == "The results file out.h5 was written."
 
 
@@ -1081,23 +1101,23 @@ def test_after_an_estimate_its_cancel_and_an_error_the_focus_is_on_the_message(
     _activate(dialog)
     dialog.notes_label.setFocus()
 
-    _press_button(qapp, dialog.estimate_button)
-    assert dialog.message_label.hasFocus()
-    _press_button(qapp, dialog.cancel_button)
-    assert dialog.message_label.hasFocus()
+    _press_button(dialog.estimate_button)
+    assert dialog.focusWidget() is dialog.message_label
+    _press_button(dialog.cancel_button)
+    assert dialog.focusWidget() is dialog.message_label
     _end(qapp, dialog)
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
     assert "The estimate was canceled." in dialog.message_label.text()
 
-    _press_button(qapp, dialog.estimate_button)
+    _press_button(dialog.estimate_button)
     _end(qapp, dialog)
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
     assert dialog.message_label.text().startswith("Check the estimate")
 
     bench.write("unknown_key = 1\n" + helpers.INPUTS)
-    _press_button(qapp, dialog.estimate_button)
+    _press_button(dialog.estimate_button)
     _end(qapp, dialog)
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
     assert "cannot be used" in dialog.message_label.text()
 
 
@@ -1110,7 +1130,7 @@ def test_a_button_that_goes_at_the_end_of_the_run_gives_the_focus_to_the_message
     bench.let_go()
     _end(qapp, dialog)
 
-    assert dialog.message_label.hasFocus()
+    assert dialog.focusWidget() is dialog.message_label
 
 
 def test_a_focus_that_the_user_has_put_elsewhere_stays(
@@ -1119,12 +1139,12 @@ def test_a_focus_that_the_user_has_put_elsewhere_stays(
     _start_held(qapp, dialog, bench, monkeypatch, job_helpers.PROGRESS)
     dialog.details_text.setFocus()
     dialog.end_early()
-    assert dialog.details_text.hasFocus()
+    assert dialog.focusWidget() is dialog.details_text
 
     bench.let_go()
     _end(qapp, dialog)
 
-    assert dialog.details_text.hasFocus()
+    assert dialog.focusWidget() is dialog.details_text
 
 
 def test_the_progress_leaves_a_message_that_is_being_read(
@@ -1151,7 +1171,7 @@ def test_the_progress_leaves_a_message_that_is_being_read(
     monkeypatch.setattr(solidification_dialog, "_READING_TIME_S", 1000.0)
     dialog._progress = None
     dialog._update()
-    assert label.hasFocus()
+    assert dialog.focusWidget() is label
     assert not dialog.end_button.isEnabled()
     assert report(0) == label.text()  # the first progress is shown at once
     assert dialog.end_button.isEnabled()
@@ -1236,7 +1256,8 @@ def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
     shown = dialog.details_text.toPlainText()
     environment = "20 W/(m2*K), environment 300 K (26.85 °C)"
     for line in (
-        "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side)",
+        "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side); not used on "
+        "z_max, where the mold height above the open top replaces it",
         "Direction that is up: +Z, from the input file",
         "Mold above the open top: 0 mm",
         f"Open metal surface: {environment}, sources: Fake2000",
@@ -1310,6 +1331,39 @@ def test_the_direction_that_is_up_is_named_with_its_source(
     assert f"• Kierunek do góry: {polish}" in dialog.details_text.toPlainText().splitlines()
 
 
+@pytest.mark.parametrize(
+    ("mold_top", "english", "polish"),
+    [
+        ("-x", "not used on x_min, where", "nieużywana po stronie x_min, gdzie"),
+        (None, "not used on the upper side, where", "nieużywana po górnej stronie, gdzie"),
+    ],
+)
+def test_the_sand_thickness_says_where_the_mold_height_replaces_it(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    mold_top: MoldUpAxis | None,
+    english: str,
+    polish: str,
+) -> None:
+    if mold_top is not None:  # else the direction is a missing input
+        _change(bench, mold_top=mold_top)
+    bench.write(_OPEN_TOP + helpers.fake.INPUTS + _OPEN_METAL)
+
+    _estimate(qapp, dialog, bench)
+
+    def line(label: str) -> str:
+        shown = dialog.details_text.toPlainText().splitlines()
+        (found,) = [text for text in shown if text.startswith(f"• {label}: ")]
+        return found
+
+    assert line("Sand thickness").startswith(f"• Sand thickness: 20 mm on every side; {english}")
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert line("Grubość masy").startswith(f"• Grubość masy: 20 mm z każdej strony; {polish}")
+
+
 def test_without_an_open_top_the_direction_that_is_up_is_not_named(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any
 ) -> None:
@@ -1380,6 +1434,101 @@ def test_the_window_follows_the_language(
     assert "bez wyniku" in dialog.cancel_button.text()
 
 
+def _read_field(edit: QLineEdit) -> tuple[str, str]:
+    """The value and the description that a screen reader gets for a field."""
+    from PySide6.QtGui import QAccessible
+
+    interface = QAccessible.queryAccessibleInterface(edit)
+    assert interface is not None
+    return interface.text(QAccessible.Text.Value), interface.text(QAccessible.Text.Description)
+
+
+def test_a_screen_reader_hears_not_chosen_only_for_an_empty_field(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, switcher: LanguageSwitcher
+) -> None:
+    always_chosen = {
+        dialog.project_edit: str(bench.project),
+        dialog.profile_edit: str(bench.profile),
+    }
+
+    def check(inputs: Path | None, results: Path | None, not_chosen: str) -> None:
+        files = {dialog.inputs_edit: inputs, dialog.results_edit: results}
+        for edit, path in files.items():
+            assert _read_field(edit) == (("", not_chosen) if path is None else (str(path), ""))
+            assert edit.placeholderText() == ("" if path else not_chosen)  # what the field shows
+        for edit, text in always_chosen.items():
+            assert _read_field(edit) == (text, "")
+
+    for language, not_chosen in (("en", "not chosen"), ("pl", "nie wybrano")):
+        switcher.set_language(language)
+        qapp.processEvents()
+        check(None, None, not_chosen)
+
+        dialog._results = bench.results
+        dialog.set_inputs(bench.inputs)
+        check(bench.inputs, bench.results, not_chosen)
+
+        second = bench.folder / "second.toml"
+        dialog.set_inputs(second)  # drops the results file
+        check(second, None, not_chosen)
+
+        # A change of the language in the open window, with a file and without one.
+        for other, text in (("pl", "nie wybrano"), ("en", "not chosen"), (language, not_chosen)):
+            switcher.set_language(other)
+            qapp.processEvents()
+            check(second, None, text)
+
+        # Another project drops the input file; the first one is back for the next language.
+        _set_state(dialog, bench, project=bench.folder / "another.mrcast")
+        assert _read_field(dialog.inputs_edit) == ("", not_chosen)
+        _set_state(dialog, bench)
+
+    _set_state(dialog, bench, project=None, profile=None)
+    for edit in always_chosen:
+        assert _read_field(edit) == ("", "nie wybrano")
+
+
+def test_the_description_is_right_already_when_the_text_of_the_field_changes(
+    dialog: SolidificationDialog, bench: Any
+) -> None:
+    heard: list[tuple[str, str]] = []
+    dialog.inputs_edit.textChanged.connect(lambda: heard.append(_read_field(dialog.inputs_edit)))
+
+    dialog.set_inputs(bench.inputs)
+    _set_state(dialog, bench, project=bench.folder / "another.mrcast")
+
+    assert heard == [(str(bench.inputs), ""), ("", "not chosen")]
+
+
+def test_a_screen_reader_hears_the_chosen_folder_of_the_public_materials(
+    qapp: QApplication,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    monkeypatch: pytest.MonkeyPatch,
+    dispose_window: Callable[[QApplication, QWidget], None],
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    from mrfoundry.app.solidification_dialog import SolidificationDialog
+
+    folder = str(bench.folder)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_args: folder)
+    dialog = SolidificationDialog(has_public_materials=False)
+    _set_state(dialog, bench)
+    for language, not_chosen in (("pl", "nie wybrano"), ("en", "not chosen")):
+        switcher.set_language(language)
+        qapp.processEvents()
+        assert _read_field(dialog.public_edit) == ("", not_chosen)
+
+    dialog.choose_public_materials()
+
+    for language in ("en", "pl"):
+        switcher.set_language(language)
+        qapp.processEvents()
+        assert _read_field(dialog.public_edit) == (str(Path(folder)), "")
+    dispose_window(qapp, dialog)
+
+
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_the_buttons_have_different_mnemonics(
     dialog: SolidificationDialog, switcher: LanguageSwitcher, language: str
@@ -1389,4 +1538,4 @@ def test_the_buttons_have_different_mnemonics(
     switcher.set_language(language)
     texts = [button.text() for button in dialog.findChildren(QPushButton) if button.text()]
     keys = [found[1].casefold() for text in texts if (found := re.search("&(.)", text))]
-    assert len(texts) == len(keys) == len(set(keys)) == 8
+    assert len(texts) == len(keys) == len(set(keys)) == 10
