@@ -6,6 +6,7 @@ native step as well: see test_solidification_solver.py.
 
 import math
 from dataclasses import replace
+from itertools import pairwise
 
 import numpy as np
 import pytest
@@ -20,6 +21,7 @@ from mrfoundry.solid import (
     ThermalState,
     conduction,
 )
+from mrfoundry.solid.cell_box import BoxHeat, CellBox
 from mrfoundry.solid.conduction import AXES, ConductivityTable, OuterFaces, step_limit
 
 type Array = NDArray[np.float64]
@@ -281,3 +283,144 @@ def test_a_number_of_threads_that_is_no_integer_is_refused() -> None:
     problem = random_problem(np.random.default_rng(0), (3, 3, 3))
     with pytest.raises(TypeError, match="threads must be an integer"):
         NativeUpdateStep(problem, threads=2.5)  # type: ignore[arg-type]
+
+
+# --- the step apart for a box and the cells around it -------------------------------------
+
+
+def random_box(rng: np.random.Generator, shape: tuple[int, int, int]) -> CellBox:
+    """Any box of the grid, often with sides on those of the grid."""
+    ends = [sorted(rng.choice(count + 1, 2, replace=False).tolist()) for count in shape]
+    x, y, z = ends
+    return CellBox((x[0], y[0], z[0]), (x[1], y[1], z[1]))
+
+
+def nan_state(shape: tuple[int, int, int]) -> ThermalState:
+    return ThermalState(np.full(shape, math.nan), np.full(shape, math.nan))
+
+
+def copied(state: ThermalState) -> ThermalState:
+    return ThermalState(state.enthalpy_j_per_m3.copy(), state.temperature_k.copy())
+
+
+def assert_same(ours: ThermalState, theirs: ThermalState, cells: NDArray[np.bool_]) -> None:
+    np.testing.assert_array_equal(ours.enthalpy_j_per_m3[cells], theirs.enthalpy_j_per_m3[cells])
+    np.testing.assert_array_equal(ours.temperature_k[cells], theirs.temperature_k[cells])
+
+
+def assert_same_heat(ours: BoxHeat, theirs: BoxHeat) -> None:
+    for one, other in zip(ours, theirs, strict=True):
+        assert (one is None) == (other is None)
+        if one is not None and other is not None:
+            np.testing.assert_array_equal(one, other)
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+@pytest.mark.parametrize("seed", range(12))
+@pytest.mark.parametrize("shape", [*SHAPES, (4, 40, 40), (30, 9, 41)])
+def test_a_box_and_the_cells_around_it_give_the_bits_of_the_numpy_step(
+    shape: tuple[int, int, int], seed: int
+) -> None:
+    rng = np.random.default_rng([seed, *shape, 5])
+    problem = random_problem(rng, shape, outside=0.2 if seed else 0.0)
+    box = random_box(rng, shape)
+    in_domain = problem.material_ids != 0
+    in_box = np.zeros(shape, dtype=np.bool_)
+    in_box[box.slices] = True
+    start = random_state(rng, problem)
+    time_step_s = float(rng.uniform(0.1, 0.3)) * step_limit(problem).time_step_s
+    reference = NumpyUpdateStep(problem).split(box)
+    steps = [NativeUpdateStep(problem, threads=threads).split(box) for threads in (1, 2, 5)]
+
+    # Three short steps in the box, then one as long as them around it.
+    expected_heat = box.no_heat(shape)
+    old = start
+    states = [start]
+    outer_j = 0.0
+    for _ in range(3):
+        new = copied(start)
+        outer_j += reference.advance_box(old, new, time_step_s, expected_heat)
+        states.append(new)
+        old = new
+    after = nan_state(shape)
+    outer_j += reference.advance_around(start, after, 3.0 * time_step_s, expected_heat)
+    assert np.all(np.isnan(after.enthalpy_j_per_m3[in_box]))
+
+    totals_j = []
+    for step in steps:
+        heat = box.no_heat(shape)
+        total_j = 0.0
+        for old, expected in pairwise(states):
+            new = nan_state(shape)
+            total_j += step.advance_box(old, new, time_step_s, heat)
+            assert_same(new, expected, in_domain & in_box)
+            assert np.all(np.isnan(new.temperature_k[~in_box]))
+            assert np.all(np.isnan(new.enthalpy_j_per_m3[~in_box]))
+        assert_same_heat(heat, expected_heat)
+        new = nan_state(shape)
+        # The cells of the box do not count, whatever they hold.
+        blank = copied(start)
+        blank.enthalpy_j_per_m3[in_box] = blank.temperature_k[in_box] = math.nan
+        total_j += step.advance_around(blank, new, 3.0 * time_step_s, heat)
+        assert_same(new, after, in_domain & ~in_box)
+        assert np.all(np.isnan(new.temperature_k[in_box]))
+        assert np.all(np.isnan(new.enthalpy_j_per_m3[in_box]))
+        assert_same_heat(heat, expected_heat)
+        totals_j.append(total_j)
+    assert len(set(totals_j)) == 1
+    scale_j = 3.0 * time_step_s * math.fsum(np.abs(outer_heat_rates_w(problem, start)))
+    assert abs(totals_j[0] - outer_j) <= 1e-9 * scale_j
+
+    # What the outer faces let in is what the cells of both parts hold more.
+    whole = in_domain & in_box
+    last = np.where(whole, states[-1].enthalpy_j_per_m3, after.enthalpy_j_per_m3)[in_domain]
+    before = start.enthalpy_j_per_m3[in_domain]
+    largest = max(float(np.max(np.abs(before))), float(np.max(np.abs(last))))
+    tolerance_j = 16 * EPS * (largest + 5e9) * last.size * problem.cell_volume_m3
+    assert abs(math.fsum(last - before) * problem.cell_volume_m3 - outer_j) <= tolerance_j
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+def test_one_step_of_both_parts_is_the_step_of_the_grid_up_to_rounding() -> None:
+    rng = np.random.default_rng(9)
+    shape = (14, 15, 16)
+    problem = random_problem(rng, shape)
+    box = CellBox((3, 0, 5), (9, 6, 16))
+    old, whole, apart = random_state(rng, problem), nan_state(shape), nan_state(shape)
+    time_step_s = 0.5 * step_limit(problem).time_step_s
+    NumpyUpdateStep(problem).advance(old, whole, time_step_s)
+    step, heat = NativeUpdateStep(problem).split(box), box.no_heat(shape)
+    step.advance_box(old, apart, time_step_s, heat)
+    step.advance_around(old, apart, time_step_s, heat)
+    inside = problem.material_ids != 0
+    np.testing.assert_allclose(
+        apart.enthalpy_j_per_m3[inside], whole.enthalpy_j_per_m3[inside], rtol=0, atol=1e-4
+    )
+
+
+def test_a_box_that_does_not_fit_is_refused() -> None:
+    problem = random_problem(np.random.default_rng(0), (5, 6, 7))
+    old, new = random_state(np.random.default_rng(1), problem), nan_state((5, 6, 7))
+    box = CellBox((1, 1, 0), (3, 4, 7))
+    heat = box.no_heat((5, 6, 7))
+    with pytest.raises(ValueError, match="lie in the grid"):
+        NativeUpdateStep(problem).split(CellBox((1, 1, 0), (3, 4, 8))).advance_box(
+            old, new, 1e-3, (*(None,) * 6,)
+        )
+    with pytest.raises(ValueError, match="for each side of the box with cells beyond"):
+        NativeUpdateStep(problem).split(box).advance_box(old, new, 1e-3, (*(None,) * 6,))
+    wrong = (heat[2], *heat[1:])
+    with pytest.raises(ValueError, match="one value for each face"):
+        NativeUpdateStep(problem).split(box).advance_box(old, new, 1e-3, wrong)
+    x_sides = next(side for side in heat if side is not None)
+    for shared in (
+        (x_sides, x_sides, *heat[2:]),
+        (old.temperature_k.reshape(-1)[: x_sides.size].reshape(x_sides.shape), *heat[1:]),
+    ):
+        for advance in ("advance_box", "advance_around"):
+            with pytest.raises(ValueError, match="must not share memory with the fields or each"):
+                getattr(NativeUpdateStep(problem).split(box), advance)(old, new, 1e-3, shared)
+    x_sides.flags.writeable = False
+    with pytest.raises(ValueError, match="must be writable"):
+        NativeUpdateStep(problem).split(box).advance_box(old, new, 1e-3, heat)
+    assert np.all(np.isnan(new.temperature_k))

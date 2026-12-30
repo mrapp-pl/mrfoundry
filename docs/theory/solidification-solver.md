@@ -309,7 +309,8 @@ guarantees it.
 The step is `safety_factor * dt_max`, with a factor of at most 1. The default is
 `DEFAULT_SAFETY_FACTOR = 0.5` in `conditions.py`. The caller can give `time_step_s` instead;
 `_time_step` in `solver.py` refuses one above the limit. All steps have the same length, only the
-last one may be shorter, so that the run ends at the end time. The bounds above already hold at the
+last one may be shorter, so that the run ends at the end time (in the mold away from the metal,
+[several can be taken as one](#longer-steps-in-the-mold)). The bounds above already hold at the
 full limit. The smaller factor is there against **swinging** inside the bounds.
 
 Take an endless row of equal cells whose temperatures alternate between hot and cold. At factor 1
@@ -348,6 +349,38 @@ sand showed no lasting swing, and with steep sand the solidification times chang
 most. The run therefore has no warning for it. If a curve does go up and down from step to step,
 repeat the run with a smaller factor. A finer grid makes the difference between neighbors smaller,
 and with it the added term.
+
+## Longer steps in the mold
+
+The step limit belongs to the cell that conducts best for its heat capacity, which is metal or a
+chill. Sand allows a step about ten times as long, and most cells are sand. Since version 6 the run
+therefore takes its short steps only in a **box** of cells around all metal (with one more layer,
+and with every cell whose own limit is too short), and one **long step** for all cells around the box
+in place of several short ones.
+
+During a long step the box sees the cells just outside it at their temperatures from its start, and
+the heat through the sides of the box is added up. Then the cells around take one step with that
+heat. So no heat is lost at the sides, and the heat balance closes as before.
+
+**The bounds of the temperatures still hold.** In every short step a cell of the box is within the
+proof above, with neighbors that lie in the range. A cell `P` around the box receives in the long
+step `dt` at most `dt * (sum of its largest K) * (T_hi - T_P)`, because its neighbors stay at most at
+`T_hi` the whole time. From there the proof is the same, as long as `dt` is within the limit of `P`.
+The run uses the same safety factor for both kinds of steps.
+
+**The price is a small error in time:** the sand next to the box answers up to one long step late, so
+the metal freezes slightly too early. It matters most early in the run, so a long step is also never
+longer than 1 % of the time since pouring. The [measured](../measurements/long-mold-steps.md)
+difference is below 0.06 % in 14 cases of blocks and thin plates, and up to 0.34 % for thin plates in
+sand that warms through. That is less than the grid error below. No bound is proved for every
+casting.
+
+- Where long steps would save less than 10 % of the work, for example with little sand around the
+  metal, the run takes equal steps as before. `RunSettings(long_mold_steps=False)` always does.
+- An output time does not change the steps. It gets the state of a long step that ends there.
+- The curve of a thermocouple in the sand around the box is a straight line within a long step.
+- The provenance of the result (`time_step.long_mold_steps`) names the box, the number of short steps
+  in a long one, and how many long steps the run took.
 
 ## Heat balance
 

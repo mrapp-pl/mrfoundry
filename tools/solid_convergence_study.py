@@ -436,7 +436,10 @@ def run_solver(
         generated if whole else domain,
         solver_materials(*media, contact_w_per_m2_k),
         initial=InstantFill(pour_temperature_k=POUR_K, mold_temperature_k=MOLD_K),
-        settings=RunSettings(END_TIME_S, safety_factor=safety_factor, stop_when_solid=True),
+        # Nor with longer steps in the mold: docs/measurements/long-mold-steps.md measures those.
+        settings=RunSettings(
+            END_TIME_S, safety_factor=safety_factor, stop_when_solid=True, long_mold_steps=False
+        ),
         outer=OuterConditions(open_metal=Adiabatic()),
         thermocouples=[
             Thermocouple(f"probe {index}", (float(x), float(y), float(z)))
