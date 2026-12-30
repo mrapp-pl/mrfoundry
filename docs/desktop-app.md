@@ -602,7 +602,9 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   file was changed again since, the form keeps those inputs and says "Another program changed \<name> after it
   was read here." If the file cannot be read, it says "Another program changed \<name>, and the file cannot be
   read now. The reason, in English: \<reason>" In both cases it adds "The form shows the inputs from before
-  that change." until you change something in it. This also holds when the same file was chosen through
+  that change." until you change something in it. When the file cannot be read, also because it is gone,
+  only the form has the inputs. They then count as unsaved ("Unsaved changes") until the
+  [file has them again](#replacing-files) or a save works. This also holds when the same file was chosen through
   another path or a link. A form that shows another file does not change.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
   but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
@@ -629,6 +631,26 @@ second. A window does not follow its file: it keeps the run that it has read. It
 that cannot be read gives
 a message in that window. The 3D view of such a window has keys that move the camera, see
 [The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
+
+**A file of an older solver.** The solver is the part of the program that calculates the temperatures, and
+it has a version number of its own. When it changes, the same inputs can give other times. The window then
+says below the player: "An older version of the solver calculated this run. Its times and temperatures can
+differ from those of today. Run the simulation again." Do not compare runs of different solver versions:
+run the older one again with the same inputs. The note appears for
+
+- every file of solver version 1, 2 or 3, and every file that does not say its version;
+- a file of version 4 with round or inclined walls. Version 5 corrects the contact between metal and mold
+  there. Three castings with such walls were solid 2.1 to 3.4 % later with version 5; one with all walls along
+  the grid was solid at the same time. The program cannot see the shape of the walls in the file. It compares
+  the area of the voxel faces with that of the metal surface, so the note can also appear where the
+  times hardly change: when a step of the casting does not lie on the edge of a voxel, or when the voxels
+  close a narrow gap. A file of version 4 that does not give these areas has the note, too.
+
+It does not appear for a file of version 5: version 6 changed the times by less than 0.4 % in all cases that
+were measured. Runs of these two versions are the exception: they can be compared.
+
+An old warning in the list below, that the voxel faces have a larger area than the surface, was true for
+that run. It stays there. The sheet of a run names the version of the solver method.
 
 The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
 plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
@@ -904,9 +926,10 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
   metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
   near it, which is missing from A. If so, the next line gives the two values between which the
-  modulus lies and the share of the surface that is missing. For the other models, mostly those
-  drawn as several bodies, V is "counted in whole voxels", and a warning gives the reason and what
-  to do.
+  modulus lies and the share of the surface that is missing. For a model drawn as several
+  bodies that overlap, V can be "from the part of every voxel that is metal, estimated where bodies
+  overlap (see the warnings)"; a warning then gives the accuracy. For the other models V is "counted
+  in whole voxels", and a warning gives the reason and what to do.
 - **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
   volume of the model, in percent with its sign, with the tolerance. The modulus carries this error.
 - **For comparison only, r/k**: the maximum distance divided by 1 (plate), 2 (cylinder) and 3
@@ -948,8 +971,8 @@ columns "Step", "State" and "Reason", read only. What each state means is descri
 Appears at the bottom after Analysis > Find hot spots. It shows a note that the method is
 geometric (overheating at corners, cores and chills are not modeled), the label "Not stored in
 the project yet", a summary line ("Feeding zones: \<count>. Minimum prominence of a hot spot:
-\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact or counted in
-whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
+\<threshold> mm. \<volumes> Computed in \<seconds> s.", where the volumes are exact, estimated
+where bodies of the model overlap, or counted in whole voxels), the check box "Show markers in the 3D view" (a semi-transparent sphere and
 the zone number at each hot spot; choosing a table row makes its sphere opaque and puts its
 number, in white, on a black frame), the zone table
 (zone, hot spot position, r and how much larger the true radius can be because of the grid,
@@ -1063,9 +1086,10 @@ status bar and in the project list.
   precision may give a different voxel mask (move the model nearer the origin); the modulus is
   unreliable, may be too large, or is undefined; part of the cooling area lies in gaps narrower than a
   voxel between bodies that the voxel grid joins, so the modulus is too small if the bodies touch there
-  (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the
-  modulus is counted in whole
-  voxels, for example because the model is drawn as several bodies; the surface is so large for the voxel spacing that
+  (join them into one in CAD; a finer voxel spacing does not correct this); the volume of the modulus
+  is counted in whole voxels, for example because voids overlap; bodies of the model overlap, so the
+  volume is estimated in part (the warning says how accurate it is); the surface is so large for the
+  voxel spacing that
   the area of a small feeding zone is less certain; the bodies of the surface mesh cannot be told
   apart, so faces inside the casting can count as cooling surface. Most say what to do, for example to
   give a finer voxel spacing, which you can do in the dialog "Analysis resolution" (Analysis >
@@ -1304,6 +1328,13 @@ gone, for example because its folder was renamed, or if it has another content o
 inputs count as unsaved, even if you changed nothing: "Unsaved changes" appears, and the app asks before
 the inputs are dropped. This ends when a save works, to the same or to another file, or when a later
 save fails but the file has the inputs again.
+
+The form of the simulation inputs does the same when an estimate or a run finds that the file is gone or
+cannot be read. While its inputs count as unsaved for one of these reasons, it looks at the file again when you
+come back to the app from another program, when you go to another window of the app, and before it asks
+about unsaved changes. If the file has the inputs again, they no longer count as unsaved, and an estimate
+can start. Other comments or another layout do not matter then, except after a save that failed or that you
+canceled. If the file has other inputs, the form keeps its own until you save or discard them.
 
 ## Closing while the app works
 

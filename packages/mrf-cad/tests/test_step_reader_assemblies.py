@@ -39,6 +39,7 @@ from OCP.XCAFDoc import XCAFDoc_DocumentTool
 from mrfoundry.cad import StepReader
 from mrfoundry.geometry.model_readers import SurfaceMeshReadResult
 from mrfoundry.geometry.surface_mesh import ImportWarningCode
+from mrfoundry.mesh import VolumeMethod
 from mrfoundry.workflow import analyze_casting_model
 
 # Box edge lengths in millimeters (the unit the files are written in) and in meters.
@@ -416,10 +417,12 @@ def test_modulus_of_cylinders_on_the_same_base_circle_is_that_of_the_higher_one(
 
     assert result.mesh.is_watertight
     assert _codes(result) == [ImportWarningCode.OVERLAPPING_SHELLS]
-    # The voxels count the volume where bodies overlap, so it is not exact, and a warning says so.
-    assert modulus.warnings
+    # The volume is that of the union, although the bodies overlap (issue #1070), so there is
+    # nothing to warn about. What is left of the error is the facets of the round face.
+    assert modulus.volume_method is VolumeMethod.CUT_CELL_FRACTIONS
+    assert modulus.warnings == ()
     exact_m = radius_mm * height_mm / (2.0 * (radius_mm + height_mm)) * 1e-3
-    assert modulus.modulus_m == pytest.approx(exact_m, rel=2e-2)
+    assert modulus.modulus_m == pytest.approx(exact_m, rel=3e-3)
 
 
 @pytest.mark.parametrize("angle_deg", [0.0, 180.0], ids=["same mesh", "turned"])

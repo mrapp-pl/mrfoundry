@@ -51,7 +51,9 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.analysis.modulus import (
     MODULUS_CONTACT_GAPS_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.app.modulus_text import outdated_modulus_version
@@ -410,16 +412,21 @@ def _wall_count_key(warning: AnalysisWarning) -> tuple[str | None, float | None]
 def without_old_volume_check(
     stored: Iterable[AnalysisWarning], modulus: ModulusRecord | None
 ) -> list[AnalysisWarning]:
-    """``stored`` without the check of the voxel volume by an older modulus method.
+    """``stored`` without what an older modulus method says about its volume.
 
-    ``stored`` and ``modulus`` belong to one stored analysis. The warning gives the error of that
-    modulus, which is not among the results of the hot spot step. The step checks the volume of
-    its own moduli with the current method and warns itself when it is off, so the old warning
-    would give an error that these moduli do not have.
+    ``stored`` and ``modulus`` belong to one stored analysis. The warnings give the error of that
+    modulus, or say that its volume is counted in whole voxels. It is not among the results of the
+    hot spot step, which takes the volume of its own moduli with the current method and warns
+    itself, so the old warnings would give errors that these moduli do not have.
     """
     if outdated_modulus_version(modulus) is None:
         return list(stored)
-    return [w for w in stored if w.quantity != MODULUS_VOLUME_DEVIATION_QUANTITY]
+    old = {
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        MODULUS_VOLUME_SAMPLED_QUANTITY,
+        *MODULUS_VOLUME_COUNTED_QUANTITIES.values(),
+    }
+    return [w for w in stored if w.quantity not in old]
 
 
 def without_repeated_wall(
