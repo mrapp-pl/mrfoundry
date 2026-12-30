@@ -553,8 +553,8 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   \<name> can no longer be read as a project, so perhaps only this window still holds the analyses it
   lists. Save the project under another name to keep them?" **Save as...** saves them to a new file,
   Discard drops them, and Cancel changes nothing. The app asks only after it has found the damage, for
-  example when you analyzed, saved or exported; an estimate of the simulation does not count. If the project is not open, restore the file from a
-  copy; analyses made after that copy are lost.
+  example when you analyzed, saved, exported or estimated a simulation. If the project is not open,
+  restore the file from a copy; analyses made after that copy are lost.
 
 ### The project file cannot be read
 
@@ -624,16 +624,22 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   If the file is gone or damaged and you do not save first, the next **Analyze** stops with
   "Analysis failed" and the same reason.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
-  project \<name>, but the project could not be read back", the result is not lost. Do not run the
-  analysis again: open the project again to see it. If the window lists earlier analyses, the dialog
-  says to save the project first (**File > Save**): another program may have replaced the file by an
-  older one, and saving puts back the analyses that it lacks. If you do not save, the app asks
-  "Unsaved changes" before it opens a project or a model, creates a new project or closes: Save keeps
-  the earlier analyses, Discard drops the ones that the file lacks. **File > Export report...** asks
-  too, because the report is made from the file: "Save and export" gives a report with all analyses
-  listed in the window, "Export saved version" one without those that the file lacks. If the save
-  fails too, for example because the file is in use, choose Cancel when the app asks, remove the
-  cause and save again before you open the project.
+  project \<name>, but the project could not be read back", read what the dialog says next. If
+  it says that **File > Save** would be refused, the file can no longer be read as a project, for
+  example because it was damaged right after the save. Then use **File > Save as...** with a new file
+  name, as in [The project file is damaged](#the-project-file-is-damaged), and run the analysis again
+  there.
+
+  In all other cases the result is not lost. Do not run the analysis again: open the project again
+  to see it. If the window lists earlier analyses, the dialog says to save the project first (**File
+  > Save**): another program may have replaced the file by an older one, and saving puts back the
+  analyses that it lacks. If you do not save, the app asks "Unsaved changes" before it opens a
+  project or a model, creates a new project or closes: Save keeps the earlier analyses, Discard
+  drops the ones that the file lacks. **File > Export report...** asks too, because the report is
+  made from the file: "Save and export" gives a report with all analyses listed in the window,
+  "Export saved version" one without those that the file lacks. If the save fails too, for example
+  because the file is in use, choose Cancel when the app asks, remove the cause and save again
+  before you open the project.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
@@ -898,6 +904,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
     A body so thin that no voxel center lies in it is missing from the grid and also counts as
     kept apart.
 
+  In a STEP model the text can add that the modulus takes a narrow gap for contact. The entry about
+  the error of the facets, below, explains it.
+
   Which of these it is depends on where the voxel centers lie, so it can change with the voxel
   spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
@@ -973,8 +982,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   real, the modulus shown is too large, and the warning gives the one with that surface. The
   warning comes when that surface is more than 1 % of the whole. The distance field and the
   feeding routes do not follow this rule: bodies that touch nowhere stay separate there, and the
-  warning that they nearly touch can appear as well. Join bodies that belong together into one in
-  the CAD program.
+  warning that they nearly touch can appear as well. That warning and those of the feeding routes
+  then say both: no metal flows across the gap, but the modulus takes it for contact. Join
+  bodies that belong together into one in the CAD program.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See

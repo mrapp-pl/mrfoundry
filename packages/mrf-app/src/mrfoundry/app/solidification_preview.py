@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import tempfile
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
@@ -200,6 +201,9 @@ class SolidificationPreview:
         prepared: the rest; ``None`` when inputs are missing.
         casting: what was read from the project.
         project: the project that was read, without its files.
+        preparation_s: wall-clock time of reading the files and preparing the model, without the
+            start of the child process. A run does the same again before its first time step, and
+            ``estimate`` does not count it. ``None`` when inputs are missing.
     """
 
     estimate: SolidificationEstimate
@@ -208,6 +212,7 @@ class SolidificationPreview:
     prepared: PreparedValues | None
     casting: SimulatedCasting
     project: LoadedProject
+    preparation_s: float | None
 
 
 def solidification_preview_job(request: SolidificationRequest) -> ChildJob[SolidificationPreview]:
@@ -229,9 +234,11 @@ def _preview_job(
     tempfile.tempdir = temporary_folder
     _name_temporary_paths(report, request.project)
 
+    start_s = time.perf_counter()
     read = _read(request, report)
     warnings = read.bodies.warnings
     prepared: PreparedSolidification | None = None
+    preparation_s: float | None = None
     missing = missing_inputs(
         read.project,
         read.given,
@@ -245,6 +252,7 @@ def _preview_job(
         except MissingInputsError as error:  # a contact, which only the grid shows
             missing = error.missing
         else:
+            preparation_s = time.perf_counter() - start_s
             warnings = (*warnings, *prepared.warnings)
     values = None
     if prepared is not None:
@@ -281,6 +289,7 @@ def _preview_job(
         prepared=values,
         casting=simulated_casting(read.project),
         project=replace(read.project, files={}),
+        preparation_s=preparation_s,
     )
 
 

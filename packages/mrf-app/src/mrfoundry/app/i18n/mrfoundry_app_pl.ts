@@ -516,6 +516,10 @@
         <translation>Jednak strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema oddzielnymi bryłami. Jeśli ma zasilać ten odlew, nie pogrubiaj przewężenia: połącz bryły w programie CAD i powtórz analizę.</translation>
     </message>
     <message>
+        <source>Where a gap is at most {width} mm wide, the error of the facets of this model, the modulus takes it for contact: its surface does not count as cooling surface, but no metal flows across it.</source>
+        <translation>Tam, gdzie szczelina ma najwyżej {width} mm, czyli nie więcej niż błąd siatki trójkątów tego modelu, moduł krzepnięcia liczy ją jako styk: jej powierzchnia nie wchodzi do powierzchni oddawania ciepła, ale metal przez nią nie przepływa.</translation>
+    </message>
+    <message>
         <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
         <translation>Ta strefa zasilania leży w części odlewu bez nadlewu, więc nie jest zasilana. Strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema oddzielnymi bryłami, które siatka wokselowa rozdziela. Jeśli tworzą jeden odlew, połącz je w programie CAD i powtórz analizę. Jeśli szczelina jest zamierzona, dodaj nadlew do tej strefy.</translation>
     </message>
@@ -1389,6 +1393,10 @@
     <message>
         <source>Bodies kept apart do not feed each other.</source>
         <translation>Bryły rozdzielone nie zasilają się nawzajem.</translation>
+    </message>
+    <message>
+        <source>Where a gap is at most {width} mm wide, the error of the facets of this model, the modulus takes it for contact: its surface does not count as cooling surface, but no metal flows across it.</source>
+        <translation>Tam, gdzie szczelina ma najwyżej {width} mm, czyli nie więcej niż błąd siatki trójkątów tego modelu, moduł krzepnięcia liczy ją jako styk: jej powierzchnia nie wchodzi do powierzchni oddawania ciepła, ale metal przez nią nie przepływa.</translation>
     </message>
     <message>
         <source>Where two bodies face each other across less than one voxel diagonal ({diagonal} mm), the distances in the whole casting can be too large by up to about that, and by more next to the gap.</source>
@@ -3874,6 +3882,14 @@ Wynik przepadł.</translation>
     <message>
         <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
 {reason}
+File &gt; Save would be refused now, so save the project under another name (File &gt; Save as). The new file holds all that this window lists, but not the new analysis: run the analysis again there.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Polecenie Plik &gt; Zapisz zostałoby teraz odrzucone, więc zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako). Nowy plik zawiera wszystko, co jest wymienione w tym oknie, ale bez nowej analizy: uruchom tam analizę jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
 Save the project first, then open it again to see the result. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
         <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
 {reason}
@@ -5165,8 +5181,12 @@ Powód, po angielsku: {reason}</translation>
         <translation>Oszacowanie:</translation>
     </message>
     <message>
-        <source>The memory is that of the simulation only. The program needs several hundred MB more.</source>
-        <translation>To pamięć samej symulacji. Program potrzebuje kilkuset MB więcej.</translation>
+        <source>Before the simulation, the model is prepared again. That comes on top of the duration: about {duration}, as for this estimate.</source>
+        <translation>Przed symulacją model jest przygotowywany ponownie. Ten czas trzeba dodać do czasu obliczeń: około {duration}, jak przy tym oszacowaniu.</translation>
+    </message>
+    <message>
+        <source>The memory is that of the simulation only. The program needs several hundred MB more, and much more for a model with many triangles: more than 3 GB for 1.3 million triangles in a measurement.</source>
+        <translation>To pamięć samej symulacji. Program potrzebuje kilkuset MB więcej, a dla modelu z wieloma trójkątami znacznie więcej: w pomiarze ponad 3 GB dla 1,3 miliona trójkątów.</translation>
     </message>
     <message>
         <source>Material values:</source>

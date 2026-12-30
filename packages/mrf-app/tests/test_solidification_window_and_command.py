@@ -284,6 +284,48 @@ def test_the_estimate_says_what_set_the_voxel_size_as_the_command_does(
     assert in_polish == in_english.removesuffix(english).replace(".", ",") + polish
 
 
+@pytest.mark.parametrize(
+    ("preparation_s", "english", "polish"),
+    [(7.6, "7.6 s", "7,6 s"), (72.0, "72 s (1.2 min)", "72 s (1,2 min)")],
+)
+def test_the_estimate_says_that_the_preparation_comes_on_top_of_the_duration(
+    bench: Any,
+    switcher: LanguageSwitcher,
+    capsys: pytest.CaptureFixture[str],
+    preparation_s: float,
+    english: str,
+    polish: str,
+) -> None:
+    bench.write(fake.INPUTS)
+    request = SolidificationRequest(bench.project, bench.inputs, bench.profile)
+    preview = solidification_preview_job(request)(lambda _stage: None)
+    changed = replace(preview, preparation_s=preparation_s)
+
+    for language, duration, text, memory in (
+        (
+            "en",
+            "• Duration on this computer: ",
+            "• Before the simulation, the model is prepared again. That comes on top of the "
+            f"duration: about {english}, as for this estimate.",
+            "more than 3 GB for 1.3 million triangles",
+        ),
+        (
+            "pl",
+            "• Czas obliczeń na tym komputerze: ",
+            "• Przed symulacją model jest przygotowywany ponownie. Ten czas trzeba dodać do czasu "
+            f"obliczeń: około {polish}, jak przy tym oszacowaniu.",
+            "ponad 3 GB dla 1,3 miliona trójkątów",
+        ),
+    ):
+        switcher.set_language(language)
+        lines = preview_lines(changed, language_decimal_point(language))
+        assert lines[lines.index(text) - 1].startswith(duration)  # next to it, and apart from it
+        assert len([line for line in lines if memory in line]) == 1
+
+    # The command prepares the model only once.
+    assert not [line for line in _command(bench, capsys, "--estimate-only") if "again" in line]
+
+
 def test_the_window_has_a_text_for_everything_that_can_set_the_voxel_size(
     bench: Any, switcher: LanguageSwitcher
 ) -> None:

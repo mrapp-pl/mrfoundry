@@ -243,4 +243,5 @@ The comparison is not in the results file, because it follows from the times the
 - A `SymmetryPlane` on a side with sand is right only when the mold holds the mirror image of the casting at the same distance on the other side of the plane.
 - Insulating and exothermic covers of an open riser are not modeled, and neither is radiation.
 - On curved and oblique walls the heat transfer coefficient is reduced to make up for the larger area of the voxel faces. The correction is an average over about 2 voxels, so it is less exact at edges, and it is missing where the triangles of a metal body are not consistently oriented (the run warns).
+- The check of the area after that correction leaves out the slits between metal bodies that touch on a curved face, where the grid closes them and they are no wider than the error that a STEP import recorded for its facets; `contact_gap_area_m2` of the interface says how much was left out. An STL file records no such error, so the run can warn that the area is too small when bodies of STL files touch on a curved face, although it is right.
 - The results stay in memory; nothing is stored in the project.
