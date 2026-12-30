@@ -394,6 +394,110 @@ def test_an_overlap_warning_keeps_its_note_when_the_check_would_stop(
     assert _WITHHELD in panel.info_text()
 
 
+_BLOCK = _box((120, 80, 40), (60, 40, 20))
+_RISER_ON_TOP = _box((60, 60, 80), (60, 40, 80))
+_RISER_FROM_THE_BOTTOM = _box((60, 60, 120), (60, 40, 60))
+_VOID_IN_THE_BLOCK = _void((40, 20, 20), (60, 40, 20))
+
+
+def _with_wrong_normals(
+    tmp_path: Path, parts: tuple[Any, ...], turned: slice, code: ImportWarningCode
+) -> ImportResult:
+    """``parts`` as one model with the ``turned`` triangles reversed (the first 12: the block)."""
+    joined = trimesh.util.concatenate(list(parts))
+    assert isinstance(joined, trimesh.Trimesh)
+    faces = np.array(joined.faces)
+    faces[turned] = faces[turned, ::-1]
+    result = _import(
+        tmp_path / "turned.stl", trimesh.Trimesh(joined.vertices, faces, process=False)
+    )
+    assert result.mesh.is_watertight
+    assert [w.code for w in result.warnings] == [code]
+    return result
+
+
+@pytest.mark.parametrize(
+    ("parts", "turned", "code"),
+    [
+        pytest.param(
+            (_BLOCK, _RISER_FROM_THE_BOTTOM),
+            slice(6),
+            ImportWarningCode.INCONSISTENT_WINDING,
+            id="overlapping, half of the block turned",
+        ),
+        pytest.param(
+            (_BLOCK, _RISER_ON_TOP),
+            slice(6),
+            ImportWarningCode.INCONSISTENT_WINDING,
+            id="touching, half of the block turned",
+        ),
+        pytest.param(
+            (_BLOCK, _RISER_ON_TOP),
+            slice(12),
+            ImportWarningCode.INVERTED,
+            id="touching, block inside out",
+        ),
+    ],
+)
+def test_several_bodies_with_wrong_normals_withhold_the_area(
+    panel: ModelPanel,
+    tmp_path: Path,
+    parts: tuple[Any, ...],
+    turned: slice,
+    code: ImportWarningCode,
+) -> None:
+    """The search for contacts means nothing for such normals, so nobody knows of a contact."""
+    panel.set_result(_with_wrong_normals(tmp_path, parts, turned, code))
+    lines = [line for line in panel.info_text().splitlines() if line.startswith("Surface area")]
+    assert lines == [_NOT_CHECKED]
+
+
+@pytest.mark.parametrize(
+    ("parts", "turned", "code", "area"),
+    [
+        pytest.param(
+            (_BLOCK,), slice(6), ImportWarningCode.INCONSISTENT_WINDING, "352", id="half turned"
+        ),
+        pytest.param((_BLOCK,), slice(12), ImportWarningCode.INVERTED, "352", id="inside out"),
+        # 352 cm2 outside and 2 * (4 * 2 + 4 * 2 + 2 * 2) = 40 cm2 of the void.
+        pytest.param(
+            (_BLOCK, _VOID_IN_THE_BLOCK),
+            slice(24),
+            ImportWarningCode.INVERTED,
+            "392",
+            id="hollow, inside out",
+        ),
+    ],
+)
+def test_a_single_body_with_wrong_normals_keeps_the_area(
+    panel: ModelPanel,
+    tmp_path: Path,
+    parts: tuple[Any, ...],
+    turned: slice,
+    code: ImportWarningCode,
+    area: str,
+) -> None:
+    panel.set_result(_with_wrong_normals(tmp_path, parts, turned, code))
+    assert f"Surface area: {area} cm²" in panel.info_text()
+
+
+def test_the_import_job_finds_the_shells_that_the_panel_needs(
+    panel: ModelPanel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shells of a large model take long, so the panel must not search them again."""
+    result = _with_wrong_normals(
+        tmp_path, (_BLOCK, _RISER_ON_TOP), slice(6), ImportWarningCode.INCONSISTENT_WINDING
+    )
+    touching_faces_module.precompute_touching_faces(result)
+
+    def fail(mesh: SurfaceMesh) -> None:
+        raise AssertionError("the shells were searched again")
+
+    monkeypatch.setattr("mrfoundry.geometry.shells._find_shells", fail)
+    panel.set_result(result)
+    assert _NOT_CHECKED in panel.info_text()
+
+
 def _turned_plates_apart() -> tuple[Any, Any]:
     """Two bodies apart, with triangles in one plane whose bounding boxes overlap."""
     turn = trimesh.transformations.rotation_matrix(np.pi / 4, (0, 0, 1))  # type: ignore[no-untyped-call]
