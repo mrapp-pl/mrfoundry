@@ -7,8 +7,10 @@ new one, or names them when that fails.
 
 import dataclasses
 import errno
+import json
 import re
 import time
+import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,7 +22,12 @@ from mrfoundry.app import analysis_worker, background_jobs, child_jobs, cli
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.solver_process import JobCrashedError
-from mrfoundry.project import LoadedProject, load_project, save_project
+from mrfoundry.project import (
+    CURRENT_SCHEMA_VERSION,
+    LoadedProject,
+    load_project,
+    save_project,
+)
 from mrfoundry.workflow import load_distance_field, run_distance_analysis
 
 if TYPE_CHECKING:
@@ -1144,7 +1151,13 @@ def boxes(monkeypatch: pytest.MonkeyPatch) -> _Boxes:
         return QMessageBox.StandardButton[boxes.answer]
 
     monkeypatch.setattr(QMessageBox, "exec", click)
+
+    def warning(_parent: object, title: str, text: str, *_args: object) -> object:
+        boxes.shown.append((title, text))
+        return QMessageBox.StandardButton.Ok
+
     monkeypatch.setattr(QMessageBox, "question", question)
+    monkeypatch.setattr(QMessageBox, "warning", warning)
     return boxes
 
 
@@ -1540,6 +1553,13 @@ def test_the_export_does_not_name_analyses_the_user_was_asked_about(
     ]
 
 
+def _export_no_solid(
+    path: Path, _held: LoadedProject, _output: Path, _schema: str, _report_stage: object
+) -> LoadedProject:
+    """Read the project as ``background_jobs.export_step`` does, but write no STEP file."""
+    return load_project(path)
+
+
 def test_a_step_export_that_worked_has_found_the_right_casting_model(
     window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1549,8 +1569,262 @@ def test_a_step_export_that_worked_has_found_the_right_casting_model(
     _use_the_file(window, monkeypatch, _ANALYZE)
     project.write_bytes(complete)
     # The box has no solid: the job is replaced, its handler is the real one.
-    monkeypatch.setattr(background_jobs, "export_step", lambda _p, _h, output, _s, _r: output)
-    _use_the_file(window, monkeypatch, _STEP)
+    monkeypatch.setattr(background_jobs, "export_step", _export_no_solid)
     boxes.shown.clear()
+    _use_the_file(window, monkeypatch, _STEP)
+    assert _leave(window, monkeypatch, "open project")
+    _finish_job(window)
+    assert boxes.shown == []
+    assert _rows(window) == 1
+
+
+def test_the_window_asks_once_a_step_export_has_read_an_older_state(
+    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #3282: the export read the file and said nothing about the missing analysis."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    monkeypatch.setattr(background_jobs, "export_step", _export_no_solid)
+    _use_the_file(window, monkeypatch, _STEP)
+    assert boxes.shown == []
+    assert "solid.step" in window.statusBar().currentMessage()
+
+    assert not _leave(window, monkeypatch, "open project")
+    assert boxes.shown == [(_UNSAVED, _IN_DOUBT.format(name=project.name))]
+    boxes.answer = "Save"
+    assert _leave(window, monkeypatch, "open project")
+    _finish_job(window)  # the save
+    _finish_job(window)  # the project again
+    assert _rows(window) == 1
+    assert _spacings_mm(load_project(project)) == [5.0]
+
+
+_NO_PROJECT_QUESTION = (
+    "The project file {name} can no longer be read as a project, so perhaps only this window still "
+    "holds the analyses it lists. Save the project under another name to keep them?"
+)
+_NO_PROJECT_CHANGES = (
+    "The project {name} has unsaved changes, and its file can no longer be read as a project. Save "
+    "the project under another name to keep the changes?"
+)
+_REOPEN_IT = "open again"
+_DAMAGED, _FOLDER, _NEWER = "damaged", "folder", "newer"
+
+
+def _spoil(project: Path, how: str) -> None:
+    """Another program leaves something under the name of the project that is no project."""
+    if how == _DAMAGED:
+        project.write_bytes(project.read_bytes()[:200])
+    elif how == _NEWER:
+        with zipfile.ZipFile(project) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+        content = json.loads(entries["project.json"])
+        content["schema_version"] = CURRENT_SCHEMA_VERSION + 1
+        entries["project.json"] = json.dumps(content).encode()
+        with zipfile.ZipFile(project, "w") as archive:
+            for name, data in entries.items():
+                archive.writestr(name, data)
+    else:
+        project.unlink()
+        project.mkdir()
+
+
+def _find_it(window: "MainWindow", monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    if action != _REOPEN_IT:
+        _use_the_file(window, monkeypatch, action)
+        return
+    assert window.project_path is not None
+    assert window.open_project(window.project_path)
+    _finish_job(window)
+
+
+@pytest.mark.parametrize("how", [_DAMAGED, _FOLDER, _NEWER])
+@pytest.mark.parametrize("action", [_ANALYZE, _REPORT, _PDF, _STEP, _FILE_SAVE, _REOPEN_IT])
+def test_the_window_asks_once_it_has_found_no_readable_project(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    action: str,
+) -> None:
+    """Issue #3282: the window reported the damaged file, then dropped the analyses silently."""
+    _analyze(window, _COARSE)
+    _spoil(project, how)
+    _find_it(window, monkeypatch, action)
+    assert len(boxes.shown) == 1  # why the action failed
+    boxes.shown.clear()
+
+    for way in ("close", "open project", "new project"):
+        assert not _leave(window, monkeypatch, way)
+    assert boxes.shown == [(_UNSAVED, _NO_PROJECT_QUESTION.format(name=project.name))] * 3
+    assert "Save as..." in boxes.buttons
+
+    boxes.answer = "Save as..."
+    kept = project.with_name("kept.mrcast")
+    _choose_file(monkeypatch, kept)
+    assert _leave(window, monkeypatch, "new project")
+    _finish_job(window)  # Save as
+    _finish_job(window)  # the new project
+    assert _spacings_mm(load_project(kept)) == [5.0]
+    assert _rows(window) == 0
+    assert not window._could_lose_changes
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_the_questions_say_that_the_file_is_no_readable_project(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    changed: bool,
+) -> None:
+    _analyze(window, _COARSE)
+    _spoil(project, _DAMAGED)
+    _use_the_file(window, monkeypatch, _FILE_SAVE)
+    assert not window.is_modified  # the next analysis would first try the refused save
+    text = tr(_NO_PROJECT_QUESTION)
+    if changed:
+        assert window.set_mold_top("+z")
+        text = f"{tr(_NO_PROJECT_CHANGES)}\n\n{tr(_NOTE)}"
+    boxes.shown.clear()
+
+    assert not _leave(window, monkeypatch, "close")
+    assert not window.export_report_dialog()
+    assert boxes.shown == [(tr(_UNSAVED), text.format(name=project.name))] * 2
+    assert tr(_SAVE_AS).replace("&", "") in boxes.buttons
+    assert tr(_EXPORT_SAVED) not in boxes.buttons  # that export would be refused
+
+
+@pytest.mark.parametrize("recent", [False, True])
+def test_the_window_asks_after_the_missing_project_was_opened_again(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    recent: bool,
+) -> None:
+    _analyze(window, _COARSE)
+    project.unlink()
+    if recent:  # File > Open recent finds the missing file itself
+        assert not window.open_recent_project(project)
+        assert boxes.titles == ["Project not found"]
+    else:
+        _find_it(window, monkeypatch, _REOPEN_IT)
+    boxes.shown.clear()
+
     assert not _leave(window, monkeypatch, "close")
     assert boxes.shown == [(_UNSAVED, _IN_DOUBT.format(name=project.name))]
+    boxes.answer = "Save"
+    assert _leave(window, monkeypatch, "new project")
+    _finish_job(window)  # the save
+    _finish_job(window)  # the new project
+    assert _spacings_mm(load_project(project)) == [5.0]
+
+
+@pytest.mark.parametrize("how", [_DAMAGED, _FOLDER, "missing"])
+def test_a_failed_attempt_to_open_another_project_changes_nothing(
+    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    _analyze(window, _COARSE)
+    other = project.with_name("other.mrcast")
+    if how != "missing":
+        other.write_bytes(project.read_bytes())
+        _spoil(other, how)
+    assert window.open_project(other)
+    _finish_job(window)
+    assert len(boxes.shown) == 1
+    if how == "missing":
+        assert not window.open_recent_project(other)
+        del boxes.shown[1:]
+    assert not window._could_lose_changes
+    assert not window._file_is_no_project
+    assert window.project_path == project
+    assert _leave(window, monkeypatch, "open project")
+    _finish_job(window)
+    assert len(boxes.shown) == 1
+
+
+@pytest.mark.parametrize("how", [_DAMAGED, _FOLDER])
+@pytest.mark.parametrize("action", [_ANALYZE, _FILE_SAVE, _REOPEN_IT])
+def test_without_analyses_a_file_that_is_no_project_leads_to_no_question(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    action: str,
+) -> None:
+    _spoil(project, how)
+    _find_it(window, monkeypatch, action)
+    boxes.shown.clear()
+    assert not window._could_lose_changes
+    assert _leave(window, monkeypatch, "new project")
+    _finish_job(window)
+    assert boxes.shown == []
+
+
+@pytest.mark.parametrize("action", [_REPORT, _FILE_SAVE, _REOPEN_IT])
+def test_nothing_is_asked_once_the_damaged_file_was_put_back_and_read(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    _analyze(window, _COARSE)
+    complete = project.read_bytes()
+    _spoil(project, _DAMAGED)
+    _use_the_file(window, monkeypatch, _ANALYZE)
+    project.write_bytes(complete)
+    boxes.shown.clear()
+    _find_it(window, monkeypatch, action)
+    assert _leave(window, monkeypatch, "open project")
+    _finish_job(window)
+    assert boxes.shown == []
+    assert _rows(window) == 1
+
+
+@pytest.mark.parametrize("action", [_ANALYZE, _REPORT, _FILE_SAVE, _REOPEN_IT])
+def test_a_file_that_cannot_be_reached_says_nothing_about_its_content(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    _analyze(window, _COARSE)
+
+    def no_access(*_args: Any, **_kwargs: Any) -> None:
+        raise PermissionError(errno.EACCES, "Permission denied", str(project))
+
+    with monkeypatch.context() as patch:
+        for name in ("load_project", "read_project_once"):
+            patch.setattr(background_jobs, name, no_access)
+        patch.setattr(child_jobs, "run_distance_analysis", no_access)
+        _find_it(window, monkeypatch, action)
+    assert len(boxes.shown) == 1
+    assert not window._could_lose_changes
+
+
+def test_a_project_too_large_to_write_says_nothing_about_a_readable_file(
+    window: "MainWindow", project: Path
+) -> None:
+    """The size errors are project file errors too, but here not about what is in the file."""
+    from mrfoundry.app.main_window_unsaved import note_file_error
+    from mrfoundry.project import ArchiveTooLargeError
+    from mrfoundry.workflow import AnalysisTooLargeToStoreError
+
+    _analyze(window, _COARSE)
+    size = project.stat().st_size
+    note_file_error(window, AnalysisTooLargeToStoreError(3 * 10**9, 2 * 10**9))
+    note_file_error(window, ArchiveTooLargeError("too large", size_bytes=9, limit_bytes=10**9))
+    assert not window._could_lose_changes
+    assert not window._file_is_no_project
+
+    # The same error from reading: the file itself is over the limit.
+    note_file_error(window, ArchiveTooLargeError("too large", size_bytes=size, limit_bytes=1))
+    assert window._could_lose_changes
+    assert window._file_is_no_project

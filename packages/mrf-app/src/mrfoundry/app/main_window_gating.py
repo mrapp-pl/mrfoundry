@@ -94,6 +94,7 @@ from mrfoundry.app.error_texts import describe_error, log_error, show_error_dial
 from mrfoundry.app.gating_input_panel import GatingInputPanel
 from mrfoundry.app.gating_result_panel import GatingResultPanel
 from mrfoundry.app.ingate_picking import IngatePicker, Point
+from mrfoundry.app.main_window_profile import refresh_profile
 from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT, JOB_IMPORT, JOB_OPEN_PROJECT
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.recent_projects import read_setting
@@ -123,6 +124,7 @@ __all__ = [
     "model_replaced",
     "on_ingate_placed",
     "on_placing_changed",
+    "open_gating_inputs",
     "place_ingates",
     "place_panels_after_restore",
     "retranslate_gating_actions",
@@ -365,6 +367,16 @@ def retranslate_gating_actions(window: MainWindow) -> None:
             "(available when the panel Gating calculation has a result)",
         )
     )
+
+
+def open_gating_inputs(window: MainWindow) -> None:
+    """Show the input panel for a menu entry, with the values of the foundry profile as it is now.
+
+    The profile directory can have been changed since the last check, and the simulation reads it
+    at every estimate.
+    """
+    refresh_profile(window)
+    show_gating_inputs(window)
 
 
 def show_gating_inputs(window: MainWindow) -> str:

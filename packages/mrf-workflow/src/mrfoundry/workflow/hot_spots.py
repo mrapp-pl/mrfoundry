@@ -69,7 +69,9 @@ modulus. When the thick part of the zone alone has a clearly higher modulus, the
 the quantity :data:`~mrfoundry.analysis.zone_block.ZONE_BLOCK_MODULUS_QUANTITY`
 (:mod:`mrfoundry.analysis.zone_block`). The modulus of the zone itself stays that of the whole.
 When more than :data:`~mrfoundry.analysis.hot_spots.MAX_SEPARATE_ZONE_WARNINGS` zones warn, the
-list of the whole casting has one warning for all of them, and every zone keeps its own.
+list of the whole casting has one warning for all of them, and every zone keeps its own. The same
+holds for surface in narrow gaps between bodies that counts as contact
+(:func:`~mrfoundry.analysis.hot_spots.contact_gap_zones_warning`).
 
 Shape-factor descriptor
 -----------------------
@@ -135,16 +137,19 @@ from mrfoundry.analysis.hot_spots import (
     HotSpot,
     HotSpotAnalysis,
     ZoneConnection,
+    contact_gap_zones_warning,
     find_hot_spots,
     with_one_for_all,
     zone_moduli,
 )
 from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     RegionModulus,
     VolumeAttribution,
     region_reference_volume_m3,
+    surface_contact_gap_m,
 )
 from mrfoundry.analysis.zone_block import (
     ZONE_BLOCK_MODULUS_QUANTITY,
@@ -421,7 +426,11 @@ def analyze_hot_spots(
     unique = dict.fromkeys(
         (
             *hot_spots.warnings,
-            *(w for modulus in moduli for w in modulus.warnings),
+            *with_one_for_all(
+                (w for modulus in moduli for w in modulus.warnings),
+                MODULUS_CONTACT_GAPS_QUANTITY,
+                lambda: contact_gap_zones_warning(moduli, surface_contact_gap_m(mesh)),
+            ),
             *volume_warnings,
             *with_one_for_all(
                 thick_parts.values(),

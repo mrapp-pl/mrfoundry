@@ -207,7 +207,7 @@ line prints the reason itself after `error:`. The reason is one of:
 | `STEP file places a shape with a transformation OCCT does not apply correctly (N found, first: ...); the geometry would be wrong: <path>` | The file places a shape with a `MAPPED_ITEM` or an assembly placement (`REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`) that scales or mirrors it, or whose transformation is written in a form OCCT does not read (for example as a complex entity, with a 2D operator or a 2D origin, or as a relationship that is not exactly the kind OCCT expects). OCCT would build the shape with the wrong size, orientation or position, or leave a part of the assembly out, so the file is refused. The file itself need not be damaged. Export the model from CAD without a scaled or mirrored placement, or as one part instead of an assembly, or export it as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_damage.py` (`_reject_damaged_files`), `step_placements.py` (`_placement_operator_problems`, `_operator_problems`, `_mapped_shape_problems`, `_component_problems`) |
 | `STEP file has faces that OCCT reads on the wrong side of their edges (N found, first: ...); the shape and its volume would be wrong, so export the model as STL instead: <path>` | OCCT, the library that reads STEP files, confuses the two sides of an edge on a closed surface, mostly on a ball with a hole or a boss that crosses its seam (the line on a ball where its surface starts and ends). A hole could be read as filled. mrFOUNDRY compares each such face with the file and reads the file again with other settings, and then without the curves that the file gives in the parameters of each surface; this message means that no attempt gave a shape that agrees with the file. It is seen mostly with two or more holes or bosses on one seam. A file with several bodies can also be refused although each body can be read alone, because one attempt has to suit all of them. The file itself need not be damaged. In rare cases a face much narrower than a micrometer, left over from a boolean operation, causes the message too; remove it in CAD. The message names the kind of the first such face. Export the model from CAD as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_face_sides.py` (`transfer_on_right_side`) |
 | `STEP file could not be read within N s; the reader was stopped ...: <path>` | OCCT did not finish reading the file within the time limit (`STEP_READ_TIMEOUT_S`, 300 s). On some damaged files OCCT never finishes. The app and `mrf` cannot set a longer limit. Export the file again from CAD, or export the model as STL instead (the STL reader has no time limit). An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
-| `the STEP reader stopped unexpectedly (exit code N); OCCT cannot read the file: <path>` | OCCT crashed while reading the file, which is usually damaged. The program itself keeps running. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
+| `the STEP reader stopped unexpectedly (exit code N); OCCT cannot read the file: <path>` or `the STEP reader process was ended before it finished (exit code N); a lack of memory is a possible cause, and the file need not be damaged: <path>` | mrFOUNDRY reads STEP files in a separate process, and that process ended during the read. The program itself keeps running. The first message means that OCCT crashed while reading the file, which is usually damaged: export the file again from CAD. In rare cases a lack of memory causes such a crash too. The second one means that the system or another program ended the process, or that it ran out of memory (Windows). Linux ends a process when memory runs out, but mrFOUNDRY cannot tell who ended it: close other programs and open the file again. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
 | `the STEP reader process could not start (exit code N), so the file was not read: <path>` (unless N is negative, followed by ``. In a Python script the usual cause is a missing `if __name__ == "__main__":` around the main code``) | mrFOUNDRY reads STEP files in a separate process, and that process ended before it opened the file. So the message says nothing about the file, which need not be damaged. A negative exit code (Linux and macOS) means that a signal ended the process, for example for lack of memory: close other programs and open the file again. If you call mrFOUNDRY from a Python script of your own, put the main code of the script under `if __name__ == "__main__":`. In the app and in `mrf` the sentence about a Python script does not apply. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
 | `OCCT cannot read the file (...): <path>` | OCCT reported an error of its own while it read the file, which is usually damaged. The parentheses hold the type and the text of that error. Export the file again from CAD. If the type is `Standard_OutOfMemory`, the computer ran out of memory: close other programs and open the file again. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_picklable`) |
 | `the shape read from the STEP file could not be restored (...); export the file again from CAD: <path>` or `the shape read from the STEP file could not be restored: <path>` | OCCT read the file, but the shape it made could not be passed on to the program, for example because a number in the file is damaged and extremely large. The parentheses hold the type and the text of the error of OCCT. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_shape_from_brep`) |
@@ -444,7 +444,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Details:** `<file> uses project schema version N, but this version of mrFOUNDRY supports up
   to version M; update mrFOUNDRY to open it`
 - **Cause:** the file was written by a newer release (`NewerSchemaVersionError`).
-- **What to do:** install the newer release.
+- **What to do:** install the newer release. If the project is still open in the window, first use **File > Save as...**
+  with a new file name, as in [The project file is damaged](#the-project-file-is-damaged): it keeps
+  the analyses that the window lists.
 
 ### The project cannot be upgraded
 
@@ -546,8 +548,13 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **What to do:** if the project is still open in the window, do not restore a copy yet. **File >
   Save** fails with this same reason, but **File > Save as...** with a new file name writes a
   complete project with all analyses that the window lists. "Analyses not merged" then says that the
-  damaged file could not be read; that is expected. If the project is not open, restore the file
-  from a copy; analyses made after that copy are lost.
+  damaged file could not be read; that is expected. If you close the window or open a project or a
+  model without that, and the window lists analyses, the app asks "Unsaved changes": "The project file
+  \<name> can no longer be read as a project, so perhaps only this window still holds the analyses it
+  lists. Save the project under another name to keep them?" **Save as...** saves them to a new file,
+  Discard drops them, and Cancel changes nothing. The app asks only after it has found the damage, for
+  example when you analyzed, saved or exported; an estimate of the simulation does not count. If the project is not open, restore the file from a
+  copy; analyses made after that copy are lost.
 
 ### The project file cannot be read
 
@@ -573,6 +580,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   limit of M bytes (while reading '...')` (`ArchiveTooLargeError`).
 - **Cause:** the limit on the uncompressed size is 2 GiB (`DEFAULT_MAX_UNCOMPRESSED_BYTES` in
   `archive.py`); it protects against decompression bombs.
+- **What to do:** If the project is still open in the window, first use **File > Save as...**
+  with a new file name, as in [The project file is damaged](#the-project-file-is-damaged): it keeps
+  the analyses that the window lists.
 
 ### The analysis finished, but its result is too large to store
 
@@ -961,6 +971,18 @@ reliable. Each text names the remedy, except the one about the maximum distance 
   most places there is no warning, so its absence does not prove that the bodies are joined. The
   modulus of a feeding zone next to such a gap is too small in the same way, without a warning of
   its own.
+- "An older modulus method warned of cooling area in closed gaps between bodies of this model. ..."
+  stands with the feeding zones of an analysis that an earlier version stored. The zones have the
+  modulus of today, so the values of the old warning do not fit them. Run the analysis again.
+- "N % of the surface lies in gaps between bodies that are no wider than the error of
+  the facets of this model. ..." Only for STEP models. Two bodies that touch along a curved face get
+  facets that do not fit exactly, with gaps up to a thousandth of the diagonal of the model between
+  them. The program takes gaps that narrow for contact, so their surface does not cool. If a gap is
+  real, the modulus shown is too large, and the warning gives the one with that surface. The
+  warning comes when that surface is more than 1 % of the whole. The distance field and the
+  feeding routes do not follow this rule: bodies that touch nowhere stay separate there, and the
+  warning that they nearly touch can appear as well. Join bodies that belong together into one in
+  the CAD program.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See

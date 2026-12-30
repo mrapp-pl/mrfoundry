@@ -424,6 +424,9 @@ def run_solver(
         sand_thickness_m=sand_m,
         sand_material="fictitious_sand",
     )
+    # This study measures the scheme without the factors of the contact area, which the domain has
+    # since solver version 5: tools/contact_area_study.py measures those.
+    generated = replace(generated, contact_area=None)
     domain, keep = keep_part(generated.domain, ("all",) * 3 if whole else body.keep)
     # The middle of the cylinder and the plate lies on a face of the kept layer, off its center;
     # nothing changes along those axes.

@@ -58,6 +58,8 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_ERROR_QUANTITY
 from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
+    MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -67,6 +69,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
 )
+from mrfoundry.analysis.stored_analysis import OLDER_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     GRID_CHECKS_QUANTITY,
@@ -140,6 +143,7 @@ from mrfoundry.mesh.material_domain import (
     BODY_GAP_OPENED_QUANTITY,
     BODY_ORIENTATION_QUANTITY,
     BODY_WITHOUT_METAL_QUANTITY,
+    CONTACT_AREA_RATIO_QUANTITY,
     CUT_BODY_QUANTITY,
     CUT_GAP_QUANTITY,
     DISPUTED_CELLS_QUANTITY,
@@ -1658,6 +1662,52 @@ class FieldPanel(QDockWidget):
                 modulus=self.mm(given_m) if given_m is not None else "?",
                 joined=self.mm(warning.value),
             )
+        if warning.quantity == OLDER_CLOSED_GAPS_QUANTITY:
+            return self.tr(
+                "An older modulus method warned of cooling area in closed gaps between bodies "
+                "of this model. Gaps no wider than the error of its facets count as contact "
+                "now. Run the analysis again to see whether wider ones are left: if the bodies "
+                "touch there, the solidification modulus is too small."
+            )
+        if warning.quantity == MODULUS_CONTACT_GAPS_QUANTITY and warning.value:
+            given_m = warning.valid_min
+            if not given_m:
+                return self.tr(
+                    "All of the surface here lies in gaps between bodies that are no wider than "
+                    "the error of the facets of this model. They count as contact, so there is no "
+                    "cooling area and no modulus. If the gaps are real, the solidification modulus "
+                    "is {with_gaps} mm. Join bodies that touch into one in the CAD program."
+                ).format(with_gaps=self.mm(warning.value))
+            share = self.number(f"{100.0 * (1.0 - warning.value / given_m):.1f}")
+            return self.tr(
+                "{share} % of the surface lies in gaps between bodies that are no "
+                "wider than the error of the facets of this model. They count as contact, so this "
+                "surface is not in the cooling area. If the gaps are real, the solidification "
+                "modulus of {modulus} mm is too large: with that surface it is {with_gaps} mm. "
+                "Join bodies that touch into one in the CAD program."
+            ).format(
+                share=share,
+                modulus=self.mm(given_m),
+                with_gaps=self.mm(warning.value),
+            )
+        if warning.quantity == MODULUS_CONTACT_GAPS_ZONES_QUANTITY and warning.value is not None:
+            if warning.value >= 1.0:
+                return self.tr(
+                    "All of the surface of many feeding zones lies in gaps between bodies that "
+                    "are no wider than the error of the facets of this model. They count as "
+                    "contact, so these zones have no cooling area and no modulus. Join bodies "
+                    "that touch into one in the CAD program. The last column of the zone table "
+                    "shows the text for each zone when you point at it."
+                )
+            return self.tr(
+                "Surface of many feeding zones lies in gaps between bodies that are no wider "
+                "than the error of the facets of this model. They count as contact, so this "
+                "surface is not in the cooling area. If the gaps are real, the moduli of "
+                "these zones are too large: with that surface each is lower by its share, by "
+                "up to {share} %. A zone without other surface has no modulus. Join bodies "
+                "that touch into one in the CAD program. The last column of the zone table "
+                "shows the text for each zone when you point at it."
+            ).format(share=self.number(f"{warning.value * 100.0:.1f}"))
         counted = volume_count_reason((warning,))
         if counted is not None:
             return self._counted_volume_text(counted)
@@ -1981,8 +2031,17 @@ class FieldPanel(QDockWidget):
             return self.tr(
                 "The triangles of a body are not consistently oriented, so overlapping parts of it "
                 "cancel out. If it is a metal body, the surface of the metal towards the mold is "
-                "not known either. Repair the model."
+                "not known either, and the solidification times of curved and oblique walls can be "
+                "too short. Repair the model."
             )
+        if warning.quantity == CONTACT_AREA_RATIO_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The voxel faces between the metal and the mold have {ratio} times the area of the "
+                "metal surface, also after the correction for curved and oblique walls. A "
+                "solidification simulation takes the heat transfer coefficient there wrong by "
+                "this factor. Give a finer voxel spacing."
+            ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
+        # Results of older versions still have this one and the one on its uncertainty below.
         if warning.quantity == INTERFACE_AREA_RATIO_QUANTITY and warning.value is not None:
             return self.tr(
                 "The voxel faces between the metal and the mold have {ratio} times the area of the "

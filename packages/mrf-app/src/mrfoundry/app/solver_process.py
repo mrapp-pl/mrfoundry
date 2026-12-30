@@ -52,6 +52,8 @@ from multiprocessing.reduction import ForkingPickler
 from types import FrameType, MappingProxyType
 from typing import Any, Final, Literal
 
+from mrfoundry.core.current_folder import FolderForStart
+
 __all__ = [
     "PROCESS_NAME",
     "JobCancelledError",
@@ -418,6 +420,7 @@ def _run_job(
 
 
 def _child_main(
+    _folder: None,
     connection: Connection,
     job: Callable[..., Any],
     args: tuple[Any, ...],
@@ -430,7 +433,8 @@ def _child_main(
     after a job that loaded SciPy, 0.45 s after one that loaded OCP (#2793). The exit functions
     still run: the one of :mod:`multiprocessing` ends the STEP reader, others remove temporary
     files. Nothing else is cleaned up, so a job must end its threads and close its files before it
-    returns: a thread still running is stopped, and its work is lost.
+    returns: a thread still running is stopped, and its work is lost. ``_folder`` is what arrives
+    of the :class:`~mrfoundry.core.current_folder.FolderForStart`.
     """
     _run_job(connection, job, args, below_normal_priority, go_ahead)
     atexit._run_exitfuncs()
@@ -611,6 +615,9 @@ class SolverProcess[R]:
     call :meth:`close`, to end the child when its owner is done with it. The child also
     ends when the program exits, and by itself when the parent process dies.
 
+    The child has the current folder of this program, or another one if that was deleted. A path
+    in ``args`` must therefore be absolute (:func:`mrfoundry.core.current_folder.absolute_path`).
+
     Args:
         job: a picklable function defined at module level, ``job(report, *args) -> R``.
         args: the further, picklable, arguments of ``job``.
@@ -644,13 +651,14 @@ class SolverProcess[R]:
         go_ahead_there, go_ahead_here = _SPAWN_CONTEXT.Pipe(duplex=False)
         self._connection = here
         self._go_ahead = go_ahead_here
+        folder = FolderForStart()
         self._process = _SPAWN_CONTEXT.Process(
             target=_child_main,
-            args=(there, job, args, below_normal_priority, go_ahead_there),
+            args=(folder, there, job, args, below_normal_priority, go_ahead_there),
             name=PROCESS_NAME,
         )
         try:
-            with _sigint_held_back_for_start():
+            with folder, _sigint_held_back_for_start():
                 self._process.start()
                 self._pid = self._process.pid
                 with _LIVE_PROCESSES_LOCK:

@@ -20,6 +20,8 @@ only the reader registry for the analysis of a project loads.
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import os
 import sys
 import tempfile
@@ -44,6 +46,7 @@ from mrfoundry.app.solver_process import (
     JobReport,
     SolverProcess,
 )
+from mrfoundry.core.current_folder import absolute_path
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (
@@ -232,12 +235,17 @@ def project_analysis_in_child[R](
     It is the only job that writes a file. As in ``analysis_worker.analyze_project``, the file must
     hold the casting model of ``held``, checked before the analysis starts and by the workflow
     right before it saves. ``finish`` gets the run and the figures of :func:`flat_walls_of`, and
-    reads the project back.
+    reads the project back, from the ``project_path`` of the run.
+
+    A relative ``project`` is taken against the current folder of this moment. If that was deleted,
+    the job raises :class:`FileNotFoundError`.
     """
     model = held.project.casting_model
     # The child compares only the model, so the stored fields of the project are not sent.
     files = {name: held.files[name] for name in held.files if model and name == model.path}
     slim = replace(held, files=files)
+    with contextlib.suppress(FileNotFoundError):  # no current folder: the child refuses the path
+        project = absolute_path(project)
     args = (project, slim, spacing_m, thinnest_wall_m, threads, _temporary_folder())
 
     def finish_pair(result: tuple[DistanceAnalysisRun, FlatWallsText | None]) -> R:
@@ -263,6 +271,10 @@ def _analyze_and_store_job(
     threads: int,
     temporary_folder: str | None,
 ) -> tuple[DistanceAnalysisRun, FlatWallsText | None]:
+    if not project.is_absolute():
+        # The current folder of the parent was deleted. In that of this process the path could
+        # name another project.
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(project))
     # The folder a thread of the parent uses. Looking for one writes a file to try it, which a
     # cancel at that moment would leave behind.
     tempfile.tempdir = temporary_folder

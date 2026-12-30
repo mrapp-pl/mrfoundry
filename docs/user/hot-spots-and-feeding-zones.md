@@ -81,7 +81,8 @@ plate, has 450 cm³ and 486 cm², of which 90 cm² are the cut face, so its modu
 too small. On a grid of 2 mm the inscribed radius at the hot spot falls from 29 mm to 17 mm.
 
 If you only have a half, mirror it in CAD and join the two halves into one body before the import;
-even a small gap between them makes both cut faces casting surface again. The same holds for a
+even a small gap between them makes both cut faces casting surface again. (In a STEP model, a gap no
+wider than the error of its facets counts as contact, with a warning.) The same holds for a
 quarter or any other sector: build the whole casting from it first.
 
 ## How to read the table
@@ -140,8 +141,9 @@ The program gives 9.64 mm and 9.86 mm. Before modulus method version 8 it counte
 or not at all and gave 10.20 mm and 9.59 mm: up to 6 % off, and the smaller cube had the larger
 modulus.
 
-Separate bodies of a model, with mold between them, keep their own metal and their own surface, also
-where the gap is so narrow that one voxel holds metal of both. Before modulus method version 9 the
+Separate bodies of a model, with mold between them, keep their own metal and their own surface (in a
+STEP model without the surface in gaps no wider than the error of its facets, which count as contact:
+see [troubleshooting](troubleshooting.md)), also where the gap is so narrow that one voxel holds metal of both. Before modulus method version 9 the
 metal in such a voxel went to one zone: two equal 60 mm cubes with a gap of 0.5 mm had zone moduli
 of 10.73 mm and 9.27 mm instead of 10 mm each. A gap that the grid loses can still join two bodies
 into one zone, or put the border of two zones inside a body. The warning "Separate bodies of the
@@ -172,8 +174,8 @@ counted, and the modulus was too small. The import warns about such a body, beca
 wrong.
 
 Voids that overlap or touch, such as a cavity drawn from two shells, cool the metal around them only.
-Two voids that touch on a curved face whose facets do not match are an exception, as for bodies: the
-narrow slits between the facets count in part.
+Two voids that touch on a curved face whose facets do not match are an exception: the narrow slits
+between the facets count in part, as they do for two such bodies in an STL model.
 Before modulus method version 14 the surface of one void inside the other counted too: a void of 30 mm
 radius drawn twice in a cube of 100 mm, one copy turned by 90°, gave a cooling area that was 16 % too
 large and a modulus that was too small.
@@ -374,7 +376,7 @@ calculate the modulus of the thick part by hand. No warning is no proof that the
 out evenly: equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
 
 **Many zones with the same warning.** When more than four zones have one of the last two warnings,
-the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
+or the one about surface in gaps between bodies that are no wider than the error of the facets, the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
 7, 8 and 375 more)") and the largest value in the text. Nothing is lost: every zone still counts its warning
 in the last column of the zone table, and the text for that zone appears when you point at the
 number. [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence

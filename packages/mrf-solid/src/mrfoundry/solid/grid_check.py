@@ -53,9 +53,10 @@ does one in which nothing is cold enough to make the metal solid.
 
 * It speaks for the *last* solidification time. A region that is solid earlier had a thinner layer
   at that time, so its times are less exact.
-* The larger area of the voxel faces on a curved or oblique surface makes the times too short where
-  the contact has a resistance: 24 % for a sphere at 288 W/(m2 K). A finer grid does not help
-  there (issue #2408).
+* A plain :class:`~mrfoundry.mesh.MaterialDomain` has no factors for the contact area. The larger
+  area of the voxel faces on a curved or oblique surface then makes the times too short where the
+  contact has a resistance: 24 % for a sphere at 288 W/(m2 K). A finer grid does not help there
+  (issue #2408).
 * With a layer below 4 voxels in a chill the times were wrong by up to
   :data:`LARGEST_ERROR_NEXT_TO_A_CHILL`, too short or too long, for plates between fictitious
   chills. The number of voxels across the wall gives no safe limit here either: with 8 of them the

@@ -1337,6 +1337,33 @@ def test_ctrl_c_keeps_the_result_so_far_and_ends_as_interrupted(
     assert signal.getsignal(signal.SIGINT) is before
 
 
+def test_ctrl_c_after_the_last_metal_was_solid_says_that_the_result_is_whole(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop_when_solid(self: object, progress: RunProgress) -> None:
+        if progress.solid_share == 1.0:
+            signal.raise_signal(signal.SIGINT)
+
+    # A report after every step, so that one comes between the last metal and the end of the run.
+    monkeypatch.setattr("mrfoundry.workflow.solidification.PROGRESS_INTERVAL_S", 0.0)
+    monkeypatch.setattr(cli_solidify._ProgressLine, "show", stop_when_solid)
+    bench.write("stop_when_solid = false\n" + INPUTS)
+    code, out, err = bench.solidify("-o", bench.results, "--yes")
+    assert code == 130
+    assert err.splitlines()[-1] == "error: interrupted"
+    lines = _lines(out)
+    assert lines["result"] == (
+        "all metal was solid, but the run was stopped by Ctrl-C before its end time"
+    )
+    assert "INCOMPLETE" not in out
+    assert out.endswith(f"wrote {bench.results}\n")
+    stored = load_solidification_result(bench.results)
+    assert stored.stopped_by_caller
+    solid_after_s = float(np.nanmax(stored.solidification_time_s))
+    assert lines["all metal solid after"].startswith(f"{solid_after_s:.4g} s")
+    assert solid_after_s <= stored.end_time_s < 1000.0
+
+
 def test_an_ignored_ctrl_c_stays_ignored(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # as in a background job of a shell
     monkeypatch.setattr(
