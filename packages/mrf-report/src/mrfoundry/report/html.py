@@ -52,6 +52,7 @@ from mrfoundry.project import (
     load_project_bytes,
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
+from mrfoundry.report.digits import format_with_uncertainty_mm
 
 __all__ = ["SOURCE_KEYS", "escape_bidi_closed", "render_html", "render_project_file"]
 
@@ -82,19 +83,29 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 """
 
 # Screen only: text may wrap anywhere (``overflow-wrap`` above), so on a narrow screen a fixed
-# label column would squeeze the value column to a few characters. Left out of the print
-# variant because Qt's QTextDocument applies a ``screen`` media rule without its width test,
-# which would change the PDF.
-_SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
+# label column would squeeze the value column to a few characters. Without any width a long value
+# squeezes the labels instead, until they break inside a word. So a label, the only ``<th>`` of its
+# row, keeps the width of its longest usual word, and its value, the only ``<td>``, that of a usual
+# number: the label would take the width from it, until a number breaks between its digits. Longer
+# text, such as a file name, still wraps anywhere and cannot widen the page.
+# Left out of the print variant because Qt's QTextDocument applies a ``screen`` media rule without
+# its width test, which would change the PDF.
+_SCREEN_CSS = (
+    "@media screen and (max-width:40rem){th{width:auto}"
+    "th:only-of-type{min-width:7.5rem}td:only-of-type{min-width:5rem}}\n"
+)
 
-# Browser print only (a browser's own "Print" of the HTML report): a table row or a red warning
-# block is not split across pages, and a heading stays on the page of the content after it. Each
+# Browser print only (a browser's own "Print" of the HTML report): a table row or a single warning
+# is not split across pages, and a heading stays on the page of the content after it. A red warning
+# block can go on over the next page: it is a table with one row, so the rule of the rows is taken
+# back for it. Moved as a whole, a long block left the page before it nearly empty (#3167). Each
 # rule is given twice, as ``break-*`` and as the older ``page-break-*`` that older browsers read.
 # Left out of the print variant (the source of the PDF) so its output stays as before. A closed
 # ``<details>`` (the grid provenance) prints as its summary line only: CSS cannot open it.
 _BROWSER_PRINT_CSS = (
-    "@media print{tr,.warnings{break-inside:avoid;page-break-inside:avoid}"
-    "h1,h2,h3{break-after:avoid;page-break-after:avoid}}\n"
+    "@media print{tr,.warnings li{break-inside:avoid;page-break-inside:avoid}"
+    ".warnings tr{break-inside:auto;page-break-inside:auto}"
+    "h1,h2,h3,h4{break-after:avoid;page-break-after:avoid}}\n"
 )
 
 # Print only: Qt's QTextDocument reads a ``rem`` length as zero, so the ``th,td`` padding of
@@ -125,6 +136,12 @@ _PREDATES_TRIANGLE_REPAIR: ContextVar[Callable[[AnalysisRecord], bool] | None] =
     "mrf_report_predates_triangle_repair", default=None
 )
 
+# Tells whether a check of the voxel grid was added after an analysis was stored, or ``None`` (then
+# no note), as above.
+_PREDATES_GRID_CHECKS: ContextVar[Callable[[AnalysisRecord], bool] | None] = ContextVar(
+    "mrf_report_predates_grid_checks", default=None
+)
+
 # The number in the report of the analysis that the notes about an older one name, or ``None``
 # (then they ask for a new one). Which analysis is current is known to the caller, not here.
 _CURRENT_ANALYSIS_NUMBER: ContextVar[int | None] = ContextVar(
@@ -147,12 +164,13 @@ def render_project_file(
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
+    predates_grid_checks: Callable[[AnalysisRecord], bool] | None = None,
     current_analysis_number: int | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print``, the two current versions, ``predates_triangle_repair`` and
-    ``current_analysis_number`` are passed to :func:`render_html`.
+    ``for_print``, the two current versions, ``predates_triangle_repair``,
+    ``predates_grid_checks`` and ``current_analysis_number`` are passed to :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
     the same bytes, so a file replaced during the call cannot make them disagree.
@@ -177,6 +195,7 @@ def render_project_file(
         current_modulus_version=current_modulus_version,
         current_analysis_version=current_analysis_version,
         predates_triangle_repair=predates_triangle_repair,
+        predates_grid_checks=predates_grid_checks,
         current_analysis_number=current_analysis_number,
     )
 
@@ -189,6 +208,7 @@ def render_html(
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
+    predates_grid_checks: Callable[[AnalysisRecord], bool] | None = None,
     current_analysis_number: int | None = None,
 ) -> str:
     """Return the HTML report of ``loaded``.
@@ -211,6 +231,10 @@ def render_html(
     triangles that face the wrong way, on a model that has some; such an analysis gets a note to
     run it again. ``None`` (the default) adds no note.
 
+    ``predates_grid_checks`` tells whether a check of the voxel grid was added after an analysis was
+    stored, so that a warning can be missing. Such an analysis gets a note to run it again, unless a
+    note about another version is there. ``None`` (the default) adds no note.
+
     ``current_analysis_number`` is the number in the report of an analysis that is current. The
     notes about an older one then name it instead of asking to run the analysis again. ``None`` (the
     default) names none.
@@ -223,6 +247,7 @@ def render_html(
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
     analysis_token = _CURRENT_ANALYSIS_VERSION.set(current_analysis_version)
     repair_token = _PREDATES_TRIANGLE_REPAIR.set(predates_triangle_repair)
+    checks_token = _PREDATES_GRID_CHECKS.set(predates_grid_checks)
     number_token = _CURRENT_ANALYSIS_NUMBER.set(current_analysis_number)
     digests_token = _MEMBER_DIGESTS.set({})
     try:
@@ -230,6 +255,7 @@ def render_html(
     finally:
         _MEMBER_DIGESTS.reset(digests_token)
         _CURRENT_ANALYSIS_NUMBER.reset(number_token)
+        _PREDATES_GRID_CHECKS.reset(checks_token)
         _PREDATES_TRIANGLE_REPAIR.reset(repair_token)
         _CURRENT_ANALYSIS_VERSION.reset(analysis_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
@@ -242,7 +268,9 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         _document_start(f"{_e(project.name)} - mrFOUNDRY report"),
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
-        "the stored records of the project and are not recomputed. " + _units_note() + "</p>",
+        f"the stored records of the project and are not recomputed. {_NOT_STORED_NOTE} "
+        + _units_note()
+        + "</p>",
         _summary_section(loaded),
         _import_section(loaded),
     ]
@@ -264,6 +292,14 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
     parts.append(_DOCUMENT_END)
     return "\n".join(parts)
 
+
+# What the program computes and the project file has no place for (``Project`` and
+# ``AnalysisRecord`` in mrf-project). Shorten the list when a new schema stores one of them.
+_NOT_STORED_NOTE: Final = (
+    "The report holds only what the project stores: hot spots, feeding zones, necks, feeding "
+    "routes, solidification times, riser sizes, gating results and the casting yield are not "
+    "stored in the project and are therefore not in this report."
+)
 
 _DOCUMENT_END: Final = "</body></html>\n"
 
@@ -333,7 +369,7 @@ def _import_section(loaded: LoadedProject) -> str:
         out.append(
             "<h3>Workflow steps</h3>"
             + _table_open()
-            + "<tr><th>Step</th><th>Time</th><th>Details</th></tr>"
+            + _header_row(("Step", "Time", "Details"), group_for_pdf=False)
         )
         for step in steps:
             params = ", ".join(_step_parameter(k, v) for k, v in step.parameters.items())
@@ -401,6 +437,38 @@ def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     ]
 
 
+def _grid_checks_note(record: AnalysisRecord, loaded: LoadedProject) -> list[tuple[str, str]]:
+    """The note that a warning can be missing, when no note about another version is there.
+
+    It names the current analysis only when that one has all checks.
+    """
+    predates = _PREDATES_GRID_CHECKS.get()
+    modulus = _CURRENT_MODULUS_VERSION.get()
+    if (
+        predates is None
+        or not predates(record)
+        or _analysis_note(record)
+        or _triangle_repair_note(record)
+        or (
+            modulus is not None
+            and record.modulus is not None
+            and (record.modulus.is_older_than(modulus) or record.modulus.is_newer_than(modulus))
+        )
+    ):
+        return []
+    number = _CURRENT_ANALYSIS_NUMBER.get()
+    analyses = loaded.project.analyses
+    named = number is not None and not (number <= len(analyses) and predates(analyses[number - 1]))
+    return [
+        (
+            "Analysis note",
+            "stored before a check of the voxel grid was added, so a warning can be missing; the "
+            "missing check does not change the numbers; "
+            + (_new_analysis_advice() if named else "run the analysis again"),
+        )
+    ]
+
+
 def _assumed_unit_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     """The note for an old analysis of a STEP model that may have been read in the wrong size.
 
@@ -434,6 +502,7 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         *_assumed_unit_note(record),
         *_analysis_note(record),
         *_triangle_repair_note(record),
+        *_grid_checks_note(record, loaded),
         ("Run at (UTC)", _e(record.created_at.isoformat())),
         ("Input model", f"<code>{_e(record.input_model.path)}</code>"),
         ("Input model SHA-256", f"<code>{_e(record.input_model.sha256)}</code>"),
@@ -869,8 +938,11 @@ def _assumptions_section(loaded: LoadedProject) -> str:
             for who, what, value, field in rows
         )
         out.append(
-            _table_open() + "<tr><th>Applies to</th><th>Assumption</th><th>Value</th>"
-            f"<th>Stored field</th></tr>{body}</table>"
+            _table_open()
+            + _header_row(
+                ("Applies to", "Assumption", "Value", "Stored field"), group_for_pdf=False
+            )
+            + f"{body}</table>"
         )
     else:
         out.append("<p>No casting model and no analysis is stored in this project.</p>")
@@ -940,7 +1012,8 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
         wall = _e(source)
         uncertainty = record.thinnest_wall_uncertainty_m
         if source == "estimated" and uncertainty is not None:
-            wall += f", uncertainty ± {_mm(uncertainty)}"
+            _, shown = _wall_numbers(record)
+            wall += f", uncertainty ± {_mm(uncertainty, number=shown)}"
     generation = record.grid.get("generation")
     mode = generation.get("spacing_mode") if isinstance(generation, dict) else None
     spacing = {"explicit": "explicit (given)", "auto": "automatic"}.get(str(mode), _NOT_RECORDED)
@@ -1004,8 +1077,17 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
     ]
     if rows:
         out.append(
-            _table_open() + "<tr><th>Analysis</th><th>Quantity</th><th>Literature source</th>"
-            "<th>Method and validation</th><th>Validity range</th></tr>"
+            _table_open()
+            + _header_row(
+                (
+                    "Analysis",
+                    "Quantity",
+                    "Literature source",
+                    "Method and validation",
+                    "Validity range",
+                ),
+                group_for_pdf=False,
+            )
             + "".join(rows)
             + "</table>"
         )
@@ -1171,20 +1253,30 @@ def _table_open() -> str:
     return f"<table{attributes}>"
 
 
+def _header_row(names: Iterable[str], *, group_for_pdf: bool = True) -> str:
+    """The header row in a ``<thead>``, which a browser and the PDF repeat after a page break.
+
+    ``group_for_pdf=False`` leaves the ``<thead>`` out of the print variant, the source of the PDF.
+    """
+    row = "<tr>" + "".join(f"<th>{_e(name)}</th>" for name in names) + "</tr>"
+    return f"<thead>{row}</thead>" if group_for_pdf or not _FOR_PRINT.get() else row
+
+
 def _units_note() -> str:
     if _FOR_PRINT.get():
         return (
             "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact "
             "stored SI value (m, m2 or m3) of each converted number is printed in "
-            "parentheses after it. The parameters of the workflow steps, the warnings "
-            "(messages and values) and the grid provenance are stored values and are shown "
-            "in SI, unconverted."
+            "parentheses after it. The parameters of the workflow steps, the values of the "
+            "warnings and the grid provenance are stored values and are shown in SI, "
+            "unconverted. The message of a warning names its own units."
         )
     return (
         "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
         "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
-        "each value. The parameters of the workflow steps, the warnings (messages and "
-        "values) and the grid provenance are stored values and are shown in SI, unconverted."
+        "each value. The parameters of the workflow steps, the values of the warnings and the "
+        "grid provenance are stored values and are shown in SI, unconverted. The message of a "
+        "warning names its own units."
     )
 
 
@@ -1364,8 +1456,8 @@ def _step_parameter(key: str, value: object) -> str:
     return f"{_isolated(key)}={_exact(value, '' if suffix is None else _PARAMETER_UNITS[suffix])}"
 
 
-def _mm(length_m: float) -> str:
-    return _scaled(length_m, m_to_mm(length_m), "m", "mm")
+def _mm(length_m: float, *, number: str | None = None) -> str:
+    return _scaled(length_m, m_to_mm(length_m), "m", "mm", number=number)
 
 
 def _orientation(reference: CastingModelRef) -> str:
@@ -1476,6 +1568,22 @@ def _voxel_count(voxels: float, record: AnalysisRecord) -> str:
     return text
 
 
+def _wall_numbers(record: AnalysisRecord) -> tuple[str, str] | tuple[None, None]:
+    """The numbers of an estimated thinnest wall and its uncertainty in millimeters.
+
+    Rounded to the uncertainty, as in the ``mrf`` command and the app. ``(None, None)`` keeps the
+    usual digits of the report: for a wall that is not an estimate, one without an uncertainty
+    above zero, and a length too large for millimeters.
+    """
+    wall_m, uncertainty_m = record.thinnest_wall_m, record.thinnest_wall_uncertainty_m
+    if record.thinnest_wall_source != "estimated" or wall_m is None or not uncertainty_m:
+        return None, None
+    try:
+        return format_with_uncertainty_mm(wall_m, uncertainty_m)
+    except ValueError:
+        return None, None
+
+
 def _wall(record: AnalysisRecord) -> str:
     # Only without such a warning is a missing wall "not found".
     if _wall_not_determined(record):
@@ -1488,10 +1596,11 @@ def _wall(record: AnalysisRecord) -> str:
         if voxels is None
         else f", {_exact(voxels, shown=_voxel_count(voxels, record))} voxels across"
     )
-    value = _mm(record.thinnest_wall_m)
+    wall_number, uncertainty_number = _wall_numbers(record)
+    value = _mm(record.thinnest_wall_m, number=wall_number)
     uncertainty = record.thinnest_wall_uncertainty_m
     if uncertainty is not None:
-        value = f"{value} ± {_mm(uncertainty)}"
+        value = f"{value} ± {_mm(uncertainty, number=uncertainty_number)}"
     source = record.thinnest_wall_source
     shown = _NOT_RECORDED if source is None else _e(source)
     return f"{value} ({shown}{across})"

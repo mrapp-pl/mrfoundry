@@ -1,21 +1,34 @@
 """Display rows of the feeding-zone table (mrfoundry.app.feeding_zone_rows)."""
 
+from types import SimpleNamespace
+from typing import cast
+
 import pytest
 
+from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
 from mrfoundry.analysis.hot_spots import ZoneConnection
 from mrfoundry.app.feeding_zone_rows import (
     MISSING,
     MISSING_ASCII,
     POSITION_SEPARATOR,
     ZoneRow,
+    convergence_warnings,
     length_mm_text,
+    neck_comparison_rows,
     neck_rows,
     position_mm_texts,
+    warning_count_at_h,
     without_repeated_wall,
     zone_row,
     zone_rows,
 )
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import FeedingZone
 
@@ -159,6 +172,45 @@ def test_neck_rows() -> None:
     assert neck_rows((ZoneConnection(1, 2, 0.0125),), decimal_point=",")[0].neck_radius_mm == "12,5"
 
 
+def _compared(
+    radii_m: tuple[float | None, float | None],
+    ways_m: tuple[float, float],
+    limit_m: float | None = 0.0025,
+) -> NeckComparison:
+    return NeckComparison(
+        coarse_zones=(1, 2),
+        fine_zones=(3, 1),
+        coarse_radius_m=radii_m[0],
+        fine_radius_m=radii_m[1],
+        coarse_way_m=ways_m[0],
+        fine_way_m=ways_m[1],
+        coarse_range_m=None,
+        fine_range_m=None,
+        limit_m=limit_m,
+    )
+
+
+def test_neck_comparison_rows() -> None:
+    both, through, one, unlimited = neck_comparison_rows(
+        (
+            _compared((0.0125, 0.012), (0.0125, 0.012)),
+            _compared((0.0125, None), (0.0125, 0.013)),
+            _compared((None, 0.004), (0.0, 0.004)),
+            _compared((0.0125, 0.012), (0.0125, 0.012), limit_m=None),
+        )
+    )
+    assert both.cells() == ("1-2", "3-1", "12.5", "12", "-0.5", "2.5")
+    assert both.way_mm is None
+    assert through.cells() == ("1-2", "3-1", "12.5", MISSING, "0.5", "2.5")
+    assert through.way_mm == ("12.5", "13")
+    assert one.cells() == ("1-2", "3-1", MISSING, "4", "4", MISSING)
+    assert one.way_mm is None
+    assert unlimited.limit_mm == MISSING
+    assert neck_comparison_rows(()) == ()
+    (row,) = neck_comparison_rows((_compared((0.0125, None), (0.0125, 0.013)),), ",", MISSING_ASCII)
+    assert row.cells() == ("1-2", "3-1", "12,5", "-", "0,5", "2,5")
+
+
 @pytest.mark.parametrize("value_m", [float("nan"), float("inf")])
 def test_non_finite_neck_radius_is_missing(value_m: float) -> None:
     assert neck_rows((ZoneConnection(1, 2, value_m),))[0].neck_radius_mm == MISSING
@@ -276,3 +328,73 @@ def test_wall_counts_are_compared_as_they_read(
 def test_wall_counts_without_a_requirement_are_compared_as_they_read() -> None:
     stored = [_wall_warning(2.0, None), _wall_warning(2.0)]
     assert without_repeated_wall(stored, [_wall_warning(2.0000000949949026, None)]) == stored[1:]
+
+
+_RESOLVED = {HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED, NARROW_PLACE_QUANTITY: PLACE_RESOLVED}
+
+
+def _estimate_warning(quantity: str, resolved: bool, thickness_m: float = 0.01) -> RuleWarning:
+    end = f"so {_RESOLVED[quantity]}" if resolved else "if it is relevant, give its thickness"
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=thickness_m, message=f"thin; {end}"
+    )
+
+
+def _check(
+    coarse: list[RuleWarning], fine: list[RuleWarning], spacing_m: float = 0.002
+) -> HotSpotConvergence:
+    """A check with the spacing h = ``spacing_m``: 4 voxels are 8 mm at 2 mm."""
+    grid = SimpleNamespace(max_spacing_m=spacing_m)
+    result = SimpleNamespace(
+        warnings=(*coarse, *fine),
+        grid_warnings=(tuple(coarse), tuple(fine)),
+        study=SimpleNamespace(coarse=SimpleNamespace(field=SimpleNamespace(grid=grid))),
+    )
+    return cast(HotSpotConvergence, result)
+
+
+@pytest.mark.parametrize("quantity", [HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY])
+def test_a_warning_about_the_estimate_alone_is_listed_for_one_grid(quantity: str) -> None:
+    # Issue #3248. The two warnings of a pair are equal, so only their identity tells them apart.
+    resolved, unresolved = (_estimate_warning(quantity, enough) for enough in (True, False))
+    again, still_unresolved = resolved.model_copy(), unresolved.model_copy()
+
+    both = _check([resolved], [again])
+    (listed,) = convergence_warnings(both)
+    assert listed is resolved
+    assert warning_count_at_h(both) == 0
+
+    only_fine = _check([unresolved], [again], 0.004)
+    assert convergence_warnings(only_fine) == (unresolved, again)
+    assert warning_count_at_h(only_fine) == 1
+
+    neither = _check([unresolved], [still_unresolved], 0.006)
+    assert convergence_warnings(neither) == (unresolved, still_unresolved)
+    assert warning_count_at_h(neither) == 1
+
+    # Without one at h, nothing else tells it.
+    assert convergence_warnings(_check([], [again])) == (again,)
+
+
+@pytest.mark.parametrize("quantity", [HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY])
+def test_a_place_that_only_the_finer_grid_resolves_stays_next_to_a_repeated_one(
+    quantity: str,
+) -> None:
+    # 10 mm have 5 voxels at h and 6 mm only 3; at h/2 both have enough.
+    wide, thin = (_estimate_warning(quantity, *of) for of in ((True, 0.01), (False, 0.006)))
+    wide_again, thin_resolved = (_estimate_warning(quantity, True, m) for m in (0.01, 0.006))
+    check = _check([wide, thin], [wide_again, thin_resolved])
+    assert convergence_warnings(check) == (wide, thin, thin_resolved)
+    assert warning_count_at_h(check) == 1
+
+
+def test_warnings_about_something_else_stay_for_both_grids() -> None:
+    section = _estimate_warning(HIDDEN_SECTION_QUANTITY, True)
+    place = _estimate_warning(NARROW_PLACE_QUANTITY, True)
+    # A section at h does not tell about a place at h/2.
+    assert convergence_warnings(_check([section], [place])) == (section, place)
+    # Another quantity stays on both grids and counts at h, also with the same end of its text.
+    other = section.model_copy(update={"quantity": VOXELS_ACROSS_WALL_QUANTITY})
+    check = _check([section, other], [section.model_copy(), other.model_copy()])
+    assert convergence_warnings(check) == (section, other, other)
+    assert warning_count_at_h(check) == 1

@@ -63,6 +63,7 @@ from mrfoundry.app.cli_analysis import print_progress
 from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK, EXIT_USAGE, positive_length
 from mrfoundry.app.cli_gating import _require_replaceable, _same_file
 from mrfoundry.app.cli_profile import public_layer
+from mrfoundry.app.cli_sources import warning_texts_with_one_source_line
 from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import (
@@ -78,7 +79,7 @@ from mrfoundry.core.profile import (
     ProfileResolver,
     load_profile,
 )
-from mrfoundry.core.units import format_significant, k_to_degc, m_to_mm, min_to_s
+from mrfoundry.core.units import format_significant, k_to_degc, m3_to_cm3, m_to_mm, min_to_s
 from mrfoundry.project import load_project
 
 if TYPE_CHECKING:
@@ -86,20 +87,22 @@ if TYPE_CHECKING:
     # ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.app.solidification_input_file import SolidificationInputFile
     from mrfoundry.app.solidification_rows import EstimateRows, SolidificationRows, TimeCell
+    from mrfoundry.core.validity import RuleWarning
+    from mrfoundry.geometry import ImportWarning
     from mrfoundry.geometry.model_readers import ReaderRegistry
     from mrfoundry.mesh import GeneratedMaterialDomain, MaterialDomain, OpenTop
-    from mrfoundry.project import LoadedProject
+    from mrfoundry.project import AnalysisWarning, LoadedProject
     from mrfoundry.solid import LiquidRegions, OuterCondition
     from mrfoundry.workflow import (
         CutOffPockets,
         MoldAssemblyBody,
         PreparedSolidification,
-        RunEstimate,
         RunProgress,
         RunRefusedError,
         SolidificationRun,
         SourcedValue,
     )
+    from mrfoundry.workflow.solidification import SpacingSource
 
 __all__ = [
     "add_solidify_parser",
@@ -140,6 +143,14 @@ _PROPERTIES: Final[Mapping[str, str]] = {
 
 _ONLY_CHECKED: Final = ("liquidus_temperature_k", "solidus_temperature_k")
 """Properties that a run only checks when the alloy has a ``solid_fraction`` table."""
+
+_SPACING_SOURCE_TEXTS: Final[Mapping[SpacingSource, str]] = {
+    "given": "",
+    "thinnest_wall": " (from the thinnest wall)",
+    "cell_budget": " (from the cell budget)",
+    "cell_limit": " (from the cell limit)",
+}
+"""What set the voxel size, after it in its line."""
 
 _LOST_FIELDS: Final = (
     "without a results file (-o) the curves of the thermocouples and the fields at output_times_s "
@@ -184,6 +195,17 @@ _MAX_POCKET_LINES: Final = 10
 """Pockets that are printed; the number of the others is said."""
 
 _KELVIN: Final = re.compile(r"\d K\b")
+
+_SOURCE_FIELDS: Final[Mapping[str, tuple[str, str]]] = {
+    "pour_temperature_k": ("pour temperature", "pour_temperature_k"),
+    "mold_temperature_k": ("mold temperature", "mold_temperature_k"),
+}
+"""For the quantity of a warning about a missing source: the name of the value on its ``input`` line
+and its field in the input file."""
+
+_SOURCE_REMEDY: Final = (
+    "enter the BibTeX key of the source in the source_keys of the field in parentheses"
+)
 
 _RESULT_DIGITS: Final = 4
 """Digits of a calculated temperature, as of the times and volumes in the rows."""
@@ -276,7 +298,10 @@ def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
         "--max-memory-mb",
         type=positive_length,
         metavar="N",
-        help="do not start a run that is estimated to need more memory, in MB (10^6 bytes)",
+        help=(
+            "do not start a run that is estimated to need more memory, in MB (10^6 bytes); making "
+            "the voxel grid of thin walls can take nearly twice as much before the run is refused"
+        ),
     )
     parser.add_argument(
         "--threads",
@@ -358,15 +383,11 @@ def run_solidify(args: argparse.Namespace, out: TextIO | None, err: TextIO) -> i
 
     def show_before_run(ready: PreparedSolidification | RunRefusedError) -> tuple[str, ...]:
         """Print what is known before the run and return the warnings printed."""
-        shown = _unique(warning.message for warning in (*bodies.warnings, *ready.warnings))
+        shown = _shown_texts([*bodies.warnings, *ready.warnings])
         _print_warnings(shown, err)
         assert resolver is not None  # without one, the materials are missing
         assert resolver.materials is not None  # the same
-        printer.show(
-            _lines_before_run(
-                given, bodies.bodies, ready.domain, resolver.materials, ready.estimate
-            )
-        )
+        printer.show(_lines_before_run(given, bodies.bodies, ready, resolver.materials))
         return shown
 
     regions = _regions_to_follow(bodies.bodies) if args.pockets else None
@@ -432,6 +453,7 @@ def _prepare(
         MissingInputsError,
         RunLimits,
         RunRefusedError,
+        format_megabytes,
         prepare_solidification,
     )
 
@@ -455,6 +477,12 @@ def _prepare(
             update_step=partial(NativeUpdateStep, threads=args.threads),
             observers=() if regions is None else (regions,),
             report_stage=lambda stage: print_progress(_stage_text(stage), err),
+            report_trial=lambda estimate: print_progress(
+                "trying a few steps, which takes up to "
+                f"{format_megabytes(estimate.memory_bytes)[0]} MB of memory "
+                "(--max-memory-mb sets a limit)...",
+                err,
+            ),
         )
     except MissingInputsError as exc:
         raise ValueError(_missing_text(exc.missing, inputs_path, args)) from exc
@@ -646,6 +674,14 @@ def _unique(texts: Iterable[str]) -> tuple[str, ...]:
     Two inputs can have the same warning, such as two temperatures of one draft profile.
     """
     return tuple(dict.fromkeys(_in_file_words(text) for text in texts))
+
+
+def _shown_texts(
+    warnings: Iterable[AnalysisWarning | ImportWarning | RuleWarning],
+) -> tuple[str, ...]:
+    """The texts of ``warnings`` to print, with one line for the temperatures without a source."""
+    lines = warning_texts_with_one_source_line(warnings, _SOURCE_FIELDS, remedy=_SOURCE_REMEDY)
+    return _unique(text for _, text in lines)
 
 
 def _print_warnings(texts: Sequence[str], err: TextIO) -> None:
@@ -952,7 +988,7 @@ class _ProgressLine:
 
 def warning_texts(run: SolidificationRun) -> tuple[str, ...]:
     """The warnings of ``run`` in the words of the input file, each once."""
-    return _unique(warning.message for warning in run.warnings)
+    return _shown_texts(run.warnings)
 
 
 # --- text -----------------------------------------------------------------------------------
@@ -974,7 +1010,10 @@ def _stage_text(stage: str) -> str:
 
 
 def _time(cell: TimeCell) -> str:
-    return f"{cell.seconds} s" + (f" ({cell.minutes} min)" if cell.minutes is not None else "")
+    for number, unit in ((cell.minutes, "min"), (cell.hours, "h"), (cell.days, "days")):
+        if number is not None:
+            return f"{cell.seconds} s ({number} {unit})"
+    return f"{cell.seconds} s"
 
 
 def _shown(value: float) -> str:
@@ -1027,12 +1066,13 @@ def _condition(condition: OuterCondition) -> str:
 def input_lines(
     given: SolidificationInputFile,
     bodies: Sequence[MoldAssemblyBody],
-    open_tops: Sequence[OpenTop],
+    open_tops: Sequence[OpenTop] | None,
 ) -> list[str]:
     """The inputs of the file, before the run, so that a wrong unit shows there.
 
     ``bodies`` are the loaded models of ``given.bodies``. ``open_tops`` are those of the
     domain. They tell which direction is up; without one it changes nothing and is not named.
+    ``None`` stands for a run refused before its domain is made, where that is not known.
     """
     thickness = given.sand_thickness_m
     assert thickness is not None  # missing_inputs has named it otherwise
@@ -1044,6 +1084,11 @@ def input_lines(
         sand = f"{sand} mm (minimum / maximum side)"
     else:
         sand = f"{_shown(m_to_mm(thickness))} mm on every side"
+    if given.mold_above_open_top_m is not None and open_tops is None:  # it needs an open top
+        sand += "; not used above the open top, where the mold height replaces it"
+    elif given.mold_above_open_top_m is not None and open_tops:
+        upper = f"{'xyz'[open_tops[0].axis]}_{'max' if open_tops[0].upwards else 'min'}"
+        sand += f"; not used on {upper}, where the mold height above the open top replaces it"
     assert given.end_time_s is not None  # the same
     lines = [
         f"input pour temperature: {_given_temperature(given.pour_temperature_k)}",
@@ -1164,18 +1209,29 @@ def _temperature_range(low_k: float, high_k: float) -> str:
 def _lines_before_run(
     given: SolidificationInputFile,
     bodies: Sequence[MoldAssemblyBody],
-    domain: GeneratedMaterialDomain,
+    ready: PreparedSolidification | RunRefusedError,
     materials: Mapping[str, ResolvedMaterial],
-    estimate: RunEstimate,
 ) -> list[str]:
+    """The inputs, the materials and the estimate of a run that is ready or refused.
+
+    Of a run refused before its domain is made only the inputs are known: which materials and
+    contacts it has follows from the domain, and its estimate is about one grid or a part of the
+    memory, as the error says.
+    """
     from mrfoundry.app.solidification_rows import casting_size_m, estimate_rows, spacing_mm_texts
 
+    if ready.domain is None:
+        return input_lines(given, bodies, None)
+    domain = ready.domain.domain
+    assert ready.spacing_source is not None  # known with the domain
     return [
-        *input_lines(given, bodies, domain.open_tops),
-        *material_lines(given, domain.domain, materials),
-        f"casting size in voxels: {_size(casting_size_m(domain.domain))}",
-        f"voxel size: {' x '.join(spacing_mm_texts(domain.domain))} mm",
-        *estimate_lines(estimate_rows(estimate), may_end_earlier=given.stop_when_solid),
+        *input_lines(given, bodies, ready.domain.open_tops),
+        *material_lines(given, domain, materials),
+        f"casting size on the voxel grid: {_size(casting_size_m(domain))}",
+        f"casting volume on the voxel grid: {_grid_volume(ready.domain, ready.model_volume_m3)}",
+        f"voxel size: {' x '.join(spacing_mm_texts(domain))} mm"
+        + _SPACING_SOURCE_TEXTS[ready.spacing_source],
+        *estimate_lines(estimate_rows(ready.estimate), may_end_earlier=given.stop_when_solid),
     ]
 
 
@@ -1196,6 +1252,24 @@ def estimate_lines(rows: EstimateRows, *, may_end_earlier: bool) -> list[str]:
         f"estimate time steps: {most}{rows.time_steps} of {rows.time_step_s} s",
         f"estimate duration: {most}about {_time(rows.duration)} on this computer",
     ]
+
+
+def _grid_volume(domain: GeneratedMaterialDomain, model_m3: float | None) -> str:
+    """The volume of the voxels of the casting, and how far it is from that of its model."""
+    from mrfoundry.app.mesh_numbers import format_quantity
+    from mrfoundry.app.modulus_text import deviation_percent
+    from mrfoundry.workflow.solidification import CASTING_BODY_NAME
+
+    # The grid ends outside all metal, and no other body takes a cell from the casting.
+    (casting,) = (body for body in domain.bodies if body.name == CASTING_BODY_NAME)
+    volume_m3 = casting.cell_count * domain.domain.cell_volume_m3
+    # Written as in the line "casting:" of the result, the model volume as mrf info writes it.
+    text = f"{format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS)} cm3"
+    if model_m3 is None or model_m3 <= 0.0:  # as mrf info withholds it
+        return f"{text}; volume of the model not available (see the warnings)"
+    deviation = deviation_percent((volume_m3 - model_m3) / model_m3, limit=None)
+    model = f"{format_quantity(m3_to_cm3(model_m3))} cm3"
+    return f"{text}, {deviation} % from the model volume of {model}"
 
 
 def _outcome(rows: SolidificationRows) -> str:

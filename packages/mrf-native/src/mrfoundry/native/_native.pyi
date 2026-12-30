@@ -1,5 +1,7 @@
 """Type stub of the compiled nanobind module (src/native.cpp). Keep the two in sync."""
 
+from typing import Any
+
 import numpy as np
 from numpy.typing import NDArray
 
@@ -69,6 +71,41 @@ class TriangleBvh:
             TypeError: ``points_m`` is not a float64 array, or ``threads`` is not an int.
             ValueError: Wrong shape, a coordinate that is not finite or above 2**240 m, or
                 ``threads`` out of range.
+        """
+
+    def nearest_in_grid(
+        self,
+        mask: NDArray[np.bool_],
+        x_m: NDArray[np.float64],
+        y_m: NDArray[np.float64],
+        z_m: NDArray[np.float64],
+        *,
+        least_m: float = 0.0,
+        threads: int = 1,
+    ) -> tuple[NDArray[np.float32], NDArray[np.int32]]:
+        """Return the answers of :meth:`nearest` for the voxels of a grid.
+
+        They are the same to the last bit, but found faster: voxels that are close together share
+        the search for the triangles near them.
+
+        Args:
+            mask: The voxels to work on, shape ``(nx, ny, nz)``.
+            x_m: The coordinates of the voxel centers on the first axis, not decreasing.
+            y_m: The same on the second axis.
+            z_m: The same on the third axis.
+            least_m: The smallest distance to return.
+            threads: Number of threads to use, 1 to 1024. It does not change the result.
+
+        Returns:
+            ``(distance_m, triangle)``, both of shape ``(nx * ny * nz,)`` in C order: the distances
+            rounded to float32 (infinite above its range), 0 outside ``mask``, and the rows of
+            ``faces``, -1 outside.
+
+        Raises:
+            TypeError: An argument is not an array, or has another dtype.
+            ValueError: Wrong shape, an array that is not C-contiguous, centers that
+                decrease, are not finite or are above 2**240 m, or ``least_m`` or ``threads`` out
+                of range.
         """
 
 class ConductionStep:
@@ -208,3 +245,125 @@ class ColumnPieces:
     ) -> NDArray[np.float64]:
         """Return the integral of ``z - plane`` over the part of a piece below a plane, for every
         pair of a row in the pieces and a height. ValueError when there is no such piece."""
+
+def steepest_ascent(
+    values_m: NDArray[np.float64],
+    mask: NDArray[np.bool_],
+    bodies: NDArray[np.int32] | None,
+    distances_m: NDArray[np.float64],
+    *,
+    threads: int = 1,
+) -> NDArray[np.uint8]:
+    """Return, for every voxel of the mask in C order, the neighbor to which the values rise most
+    steeply.
+
+    The 26 neighbors are numbered in the order of their offsets, from ``(-1, -1, -1)`` to
+    ``(1, 1, 1)``. The slope is the difference of the values divided by the distance. Of equal
+    slopes the first wins; 255 means that no neighbor is higher. The codes do not depend on the
+    number of threads.
+
+    Args:
+        values_m: A value for every voxel, shape ``(nx, ny, nz)``. A voxel outside the mask counts
+            as 0, whatever it holds.
+        mask: The voxels inside the solid.
+        bodies: The body of every voxel, or ``None``. Only a neighbor in the same body counts.
+        distances_m: The distance to each of the 26 neighbors.
+        threads: Number of threads.
+
+    Raises:
+        TypeError: An argument is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, or a bad number of threads.
+    """
+
+def basin_passes(
+    basins: NDArray[np.int32], values_m: NDArray[np.float64], *, threads: int = 1
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64]]:
+    """Return ``(first, second, value)`` for every two basins that have neighboring voxels.
+
+    ``value`` is the highest pass: the largest ``min(values_m[u], values_m[v])`` over the
+    neighboring voxels ``u`` and ``v`` of the two. ``first < second``, and the rows are in the
+    order of ``(first, second)``. They do not depend on the number of threads.
+
+    Args:
+        basins: The basin of every voxel, shape ``(nx, ny, nz)``, negative outside the solid.
+        values_m: A value for every voxel. Only those next to another basin are read; they must
+            be finite. When 0.0 and -0.0 tie for the highest pass, either can be returned.
+        threads: Number of threads.
+
+    Raises:
+        TypeError: An argument is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, or a bad number of threads.
+    """
+
+def basins_of_ways(next: NDArray[np.integer[Any]]) -> NDArray[np.int32]:
+    """Return, for every voxel, the number of the end of its way.
+
+    The way of the voxel ``i`` leads to ``next[i]`` and on, to a voxel that points to itself. These
+    ends are numbered from 0 in the order of their voxels.
+
+    Args:
+        next: The next voxel on the way of each, int32 or int64, shape ``(n,)``.
+
+    Raises:
+        TypeError: ``next`` is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, or a way that leaves the list
+            or leads back to itself.
+    """
+
+def cover_with_spheres(
+    level: NDArray[np.uint8],
+    radii_m: NDArray[np.float64],
+    spacing_m: NDArray[np.float64],
+    doubt: float,
+    *,
+    threads: int = 1,
+) -> NDArray[np.uint8]:
+    """Return, for every voxel in C order, whether its center lies in one of many spheres.
+
+    3 means yes and 0 no. 2 means in doubt: for the sphere that reaches the voxel best, the squared
+    distance and the squared radius differ by at most ``doubt`` times the square of the largest
+    radius. The work does not depend on the number or the size of the spheres, and the result does
+    not depend on the number of threads.
+
+    Args:
+        level: 0 for a voxel that is no center, ``i`` for the center of a sphere with the radius
+            ``radii_m[i - 1]``; shape ``(nx, ny, nz)``.
+        radii_m: The radii.
+        spacing_m: The voxel edges along the three axes.
+        doubt: Width of the band in doubt, from 0 to less than 1.
+        threads: Number of threads.
+
+    Raises:
+        TypeError: An argument is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, a level without a radius, or a
+            number out of range.
+    """
+
+def climb_to_covered(
+    values_m: NDArray[np.float64],
+    mask: NDArray[np.bool_],
+    codes: NDArray[np.uint8],
+    distances_m: NDArray[np.float64],
+    least_slope: float,
+    covered: NDArray[np.uint8],
+) -> NDArray[np.uint8]:
+    """Return, for every voxel in C order, what its steepest ascent meets.
+
+    The way of a voxel ends at a voxel without a higher neighbor, or where the slope is below
+    ``least_slope``. The result is the largest value of ``covered`` on it, both ends included, up to
+    the first 3. Voxels outside the mask keep their value of ``covered``.
+
+    Args:
+        values_m: A value for every voxel, shape ``(nx, ny, nz)``.
+        mask: The voxels inside the solid.
+        codes: The neighbor of the steepest ascent of every voxel of the mask, as
+            :func:`steepest_ascent` returns it for these values.
+        distances_m: The distance to each of the 26 neighbors.
+        least_slope: The least slope that the way follows, above 0.
+        covered: What :func:`cover_with_spheres` returns, in the shape of the grid.
+
+    Raises:
+        TypeError: An argument is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, a code that leads out of the
+            mask, or a number out of range.
+    """

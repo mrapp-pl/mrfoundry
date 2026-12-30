@@ -355,13 +355,15 @@ def test_the_entry_has_a_text_and_a_tip_in_both_languages(window: "MainWindow") 
     action = window.compute_settings_action
     assert action.text() == "&Computation settings..."
     assert action.statusTip() == (
-        "Choose how many processor threads the distance field of the analysis uses"
+        "Choose how many processor threads the distance field, the narrow gap checks and the "
+        "solidification simulation use"
     )
     window.set_language("pl")
     try:
         assert action.text() == "&Ustawienia obliczeń..."
         assert action.statusTip() == (
-            "Wybierz, ilu wątków procesora używa pole odległości w analizie"
+            "Wybierz, ilu wątków procesora używają pole odległości, sprawdzanie wąskich szczelin "
+            "i symulacja krzepnięcia"
         )
     finally:
         window.set_language("en")

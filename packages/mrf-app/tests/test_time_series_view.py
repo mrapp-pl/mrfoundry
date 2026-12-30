@@ -10,6 +10,7 @@ and NaN outside, except where a test says otherwise.
 from __future__ import annotations
 
 import itertools
+import os
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -17,6 +18,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pytest
+import pyvista as pv
 
 from mrfoundry.mesh import VoxelGrid
 
@@ -355,6 +357,17 @@ def shown_player(
     dispose_window(qapp, view)
 
 
+def _activate_at_once(view: TimeSeriesView) -> None:
+    """Make ``view`` the active window for Qt, until Qt processes events again.
+
+    The player asks its controls ``hasFocus()``, which is false while another window is active.
+    """
+    from PySide6.QtWidgets import QApplication
+
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(view)
+
+
 def _read(widget: QWidget) -> tuple[str, str, str]:
     """The name, value and description a screen reader gets for a control."""
     from PySide6.QtGui import QAccessible
@@ -472,6 +485,7 @@ def test_playing_takes_the_focus_from_the_slider(
     # The value of a slider with the focus would be read out for every frame.
     # That includes the step from the last frame back to the first.
     view.set_frame(4)
+    _activate_at_once(view)
     view.slider.setFocus()
     focused: list[bool] = []
     view.frame_changed.connect(lambda _index: focused.append(view.slider.hasFocus()))
@@ -493,8 +507,193 @@ def test_tab_reaches_the_color_range(qapp: QApplication, shown_player: TimeSerie
     view = shown_player
     view.speed_combo.setFocus()
     QTest.keyClick(view.speed_combo, Qt.Key.Key_Tab)
-    assert view.range_label.hasFocus()
+    assert view.focusWidget() is view.range_label  # also when another window is active
     assert _read(view.range_label)[0] == "Color range over all frames: 0\u20134 1"
+
+
+# -- values of the shown frame -------------------------------------------------------
+
+
+def _solidification_series(quantity: str) -> Any:
+    """Three frames of a quantity as the results window shows it, in degrees Celsius or percent."""
+    from mrfoundry.app.solidification_results_window import _DisplayedSeries
+    from mrfoundry.app.solidification_series import TEMPERATURE, FieldSeries
+
+    grid = _grid()
+    start, step = (900.0, -100.0) if quantity == TEMPERATURE else (0.0, 0.25)
+    frames = []
+    for number in range(3):
+        values = start + step * (number + np.arange(grid.mask.size).reshape(_SHAPE) / 8.0)
+        frames.append(np.where(grid.mask, values, np.nan))
+    unit = "K" if quantity == TEMPERATURE else "1"
+    series = FieldSeries(quantity, unit, grid, (0.0, 1.0, 2.0), tuple(frames))
+    return _DisplayedSeries(series, lambda name: name)
+
+
+@pytest.mark.parametrize("with_plotter", [True, False])
+@pytest.mark.parametrize(
+    ("quantity", "unit"), [("temperature", "\N{DEGREE SIGN}C"), ("solid_fraction", "%")]
+)
+def test_the_lowest_and_highest_value_follow_the_frame(
+    qapp: QApplication, quantity: str, unit: str, with_plotter: bool
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    source = _solidification_series(quantity)
+    view = _view(source)[0] if with_plotter else TimeSeriesView(source)
+    texts = []
+    for index in (0, 2, 1):
+        view.set_frame(index)
+        values = source.frame_values(index)[source.grid.mask]
+        text = view.frame_values_label.text()
+        assert text == (
+            f"Metal voxels in this frame: lowest {values.min():.4g} {unit}, "
+            f"highest {values.max():.4g} {unit}"
+        )
+        drawn = view.shown_values()
+        assert (drawn is not None) == with_plotter
+        if drawn is not None:
+            assert (drawn.min(), drawn.max()) == (values.min(), values.max())
+        texts.append(text)
+    assert len(set(texts)) == 3
+    view.clear()
+
+
+def test_only_known_values_inside_the_solid_count_for_the_frame(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    grid = _grid()
+    some = np.where(grid.mask, 300.0, -9999.0)  # outside the solid: not shown
+    some[0, 0, 0] = np.nan
+    some[0, 1, 0] = np.inf
+    some[2, 1, 1] = 310.0
+    none = np.where(grid.mask, np.nan, 5.0)
+    view, _ = _view(InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], [some, none]))
+    label = view.frame_values_label
+    assert label.text() == "Metal voxels in this frame: lowest 300 K, highest 310 K"
+    view.set_frame(1)
+    assert label.text() == "Metal voxels in this frame: no values."
+
+
+def test_the_values_of_a_frame_have_the_digits_of_the_color_range(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    grid = _grid()
+    # Metal at one temperature, up to rounding errors: they are not shown as values.
+    plateau = np.full(_SHAPE, 526.85)
+    plateau[0, 0, 0] += 5e-13
+    assert plateau.min() < plateau.max()
+    series = InMemoryTimeSeries("t", "K", grid, [0.0, 1.0], [plateau, np.full(_SHAPE, 300.0)])
+    view, _ = _view(series)
+    label = view.frame_values_label
+    assert view.range_label.text() == "Color range over all frames: 300\u2013526.9 K"
+    assert label.text() == "Metal voxels in this frame: lowest 526.9 K, highest 526.9 K"
+
+    # The color range needs more digits here, so the frame gets them too.
+    close = np.full(_SHAPE, 700.01)
+    close[0, 0, 0] = 700.02
+    view, _ = _view(InMemoryTimeSeries("t", "K", grid, [0.0], [close]))
+    label = view.frame_values_label
+    assert label.text() == "Metal voxels in this frame: lowest 700.01 K, highest 700.02 K"
+
+
+def test_the_controls_stay_in_place_when_the_text_gets_longer(
+    qapp: QApplication, dispose_window: Callable[[QApplication, QWidget], None]
+) -> None:
+    from PySide6.QtWidgets import QVBoxLayout, QWidget
+
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries, TimeSeriesView
+
+    values = (700.0, 545.8, 700.0)
+    frames = [np.full(_SHAPE, value) for value in values]
+    view = TimeSeriesView(InMemoryTimeSeries("t", "K", _grid(), [0.0, 1.0, 2.0], frames))
+    metrics = view.frame_values_label.fontMetrics()
+    short = metrics.horizontalAdvance(view.frame_values_text())
+    view.set_frame(1)
+    long = metrics.horizontalAdvance(view.frame_values_text())
+    assert short < long
+    # As in the results window, the player gets only the height that it needs.
+    window = QWidget()
+    outer = QVBoxLayout(window)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.addWidget(view)
+    outer.addStretch(1)
+    window.show()
+    view_layout = view.layout()
+    assert view_layout is not None
+    margins = view_layout.contentsMargins()
+    # The short text fits on one row, the long one does not.
+    window.resize((short + long) // 2 + margins.left() + margins.right(), 400)
+    places = []
+    for index in range(3):
+        view.set_frame(index)
+        qapp.processEvents()
+        places.append((view.play_button.y(), view.frame_values_label.height()))
+    assert len(set(places)) == 1
+    assert places[0][1] >= 2 * metrics.height()
+    view.clear()
+    dispose_window(qapp, window)
+
+
+def test_a_player_without_frames_has_no_line_of_values(qapp: QApplication) -> None:
+    from PySide6.QtCore import Qt
+
+    from mrfoundry.app.time_series_view import InMemoryTimeSeries
+
+    view, _ = _view(InMemoryTimeSeries("t", "K", _grid(), [], []))
+    assert view.frame_values_label.text() == ""
+    assert not view.frame_values_label.focusPolicy() & Qt.FocusPolicy.TabFocus
+
+
+def test_tab_reaches_the_values_of_the_frame(
+    qapp: QApplication, shown_player: TimeSeriesView
+) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    view = shown_player
+    view.set_frame(3)
+    view.slider.setFocus()
+    QTest.keyClick(view.slider, Qt.Key.Key_Tab)
+    assert view.focusWidget() is view.frame_values_label  # also when another window is active
+    assert _read(view.frame_values_label)[0] == (
+        "Metal voxels in this frame: lowest 3 1, highest 3 1"
+    )
+
+
+def test_playing_takes_the_focus_from_the_values_of_the_frame(
+    qapp: QApplication, shown_player: TimeSeriesView
+) -> None:
+    view = shown_player
+    # Its text would be read out for every frame, also for the step back to the first one.
+    view.set_frame(4)
+    _activate_at_once(view)
+    view.frame_values_label.setFocus()
+    focused: list[bool] = []
+    view.frame_changed.connect(lambda _index: focused.append(view.frame_values_label.hasFocus()))
+    view.play()
+    assert view.frame_index == 0
+    assert focused == [False]
+    assert view.play_button.hasFocus()
+
+
+def test_playing_reads_the_values_of_each_frame_once(qapp: QApplication) -> None:
+    series = _series(5)
+    reads: list[int] = []
+
+    class Counted:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(series, name)
+
+        def frame_values(self, index: int) -> Any:
+            reads.append(index)
+            return series.frame_values(index)
+
+    view, _ = _view(Counted())
+    reads.clear()
+    view.set_frame(1)
+    view.set_frame(2)
+    assert reads == [1, 2]  # for drawing; the text needs no values
 
 
 # -- color range ---------------------------------------------------------------------
@@ -1021,7 +1220,115 @@ def test_the_player_outlives_a_deleted_3d_view(qapp: QApplication) -> None:
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
+# -- color bar over the casting ------------------------------------------------------
+
+
+class _OffScreenPlotter(pv.Plotter):
+    """A plotter that renders without a window, with the Qt calls TimeSeriesView makes."""
+
+    def isVisible(self) -> bool:
+        return True
+
+    def width(self) -> int:
+        return int(self.window_size[0])
+
+    def height(self) -> int:
+        return int(self.window_size[1])
+
+    def devicePixelRatioF(self) -> float:
+        return 1.0
+
+    def installEventFilter(self, _watcher: object) -> None:
+        pass
+
+    def removeEventFilter(self, _watcher: object) -> None:
+        pass
+
+
+def _pixels(plotter: pv.Plotter) -> np.ndarray:
+    plotter.render()
+    return np.asarray(plotter.screenshot(None, return_img=True), dtype=float)[:, :, :3]
+
+
+def _contrast_to_black(pixels: np.ndarray) -> np.ndarray:
+    """The WCAG contrast ratio of each sRGB pixel to black."""
+    srgb = pixels / 255.0
+    linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+    return np.asarray((linear @ (0.2126, 0.7152, 0.0722) + 0.05) / 0.05)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" and "CI" in os.environ,
+    reason="the Windows CI runners cannot create a VTK OpenGL context",
+)
+@pytest.mark.parametrize("size_px", [(880, 340), (440, 140)])
+@pytest.mark.parametrize("quantity", ["Temperature", "Solid fraction", "Udział fazy stałej"])
+def test_the_color_bar_can_be_read_over_a_dark_casting(
+    qapp: QApplication, size_px: tuple[int, int], quantity: str
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    plotter = _OffScreenPlotter(off_screen=True, window_size=list(size_px))
+    try:
+        # The first frame has the darkest color everywhere.
+        view = TimeSeriesView(_temperatures(quantity), cast("QtInteractor", plotter))
+        plotter.renderer.view_isometric()
+        _pixels(plotter)  # pyvista fits the camera again at the first picture
+        plotter.renderer.GetActiveCamera().Zoom(20.0)
+        shown = _pixels(plotter)
+        assert _contrast_to_black(shown[:20]).max() < 3.0, "the casting must fill the view"
+
+        (bar,) = plotter.scalar_bars.values()
+        labels = view._legend_label_actors
+        assert labels
+        texts = [bar.GetTitleTextProperty(), *(label.GetTextProperty() for label in labels)]
+        for text in texts:
+            assert text.GetColor() == (0.0, 0.0, 0.0)
+            # The place of a text is where the picture changes without it.
+            opacities = text.GetOpacity(), text.GetBackgroundOpacity()
+            text.SetOpacity(0.0)
+            text.SetBackgroundOpacity(0.0)
+            rows, columns = np.nonzero(np.abs(shown - _pixels(plotter)).sum(axis=2))
+            text.SetOpacity(opacities[0])
+            text.SetBackgroundOpacity(opacities[1])
+            assert rows.size > 0, "the text is not drawn"
+            box = shown[rows.min() : rows.max() + 1, columns.min() : columns.max() + 1]
+            # The letters cover less than half of the box, so the median is what is behind them.
+            # 4.5 to 1 is the least contrast of WCAG 2.2, success criterion 1.4.3.
+            assert np.median(_contrast_to_black(box)) >= 4.5
+        view.clear()
+    finally:
+        plotter.close()
+
+
 # -- translation ---------------------------------------------------------------------
+
+
+def test_the_speed_box_fits_the_texts_of_a_new_language(qapp: QApplication) -> None:
+    from PySide6.QtCore import QTranslator
+    from PySide6.QtWidgets import QComboBox
+
+    from mrfoundry.app.languages import ensure_translation_binary
+
+    translator = QTranslator()
+    assert translator.load(str(ensure_translation_binary("pl")))
+    qapp.installTranslator(translator)
+    try:
+        view, _ = _view(_series(3))
+        view.resize(440, 200)  # the least width in the window of the results
+        view.show()
+        qapp.processEvents()
+        assert view.speed_combo.itemText(0) == "1 kl./s"
+    finally:
+        qapp.removeTranslator(translator)
+    view.retranslate_ui()
+    qapp.processEvents()
+    fresh = QComboBox()
+    for item in range(view.speed_combo.count()):
+        fresh.addItem(view.speed_combo.itemText(item))
+    assert fresh.itemText(0) == "1 frames/s"
+    assert view.speed_combo.width() >= fresh.sizeHint().width()
+    view.close()
 
 
 def test_the_texts_follow_a_switch_to_polish(qapp: QApplication) -> None:
@@ -1045,6 +1352,7 @@ def test_the_texts_follow_a_switch_to_polish(qapp: QApplication) -> None:
         assert view.speed_label.text() == "&Szybkość:"
         assert view.speed_combo.itemText(0) == "1 kl./s"
         assert view.range_label.text() == "Zakres kolorów dla wszystkich klatek: 0\u20132 1"
+        assert view.frame_values_label.text() == "Woksele metalu w tej klatce: od 1 1 do 1 1"
     finally:
         qapp.removeTranslator(translator)
     view.retranslate_ui()

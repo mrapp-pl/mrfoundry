@@ -7,6 +7,11 @@ warnings in it, that the simulation has not been compared with measured castings
 run ended before all metal was solid or the user stopped it. It calculates nothing and changes no
 file.
 
+**Tabs.** The 3D view, the plot of the thermocouples and the table of their values
+(:mod:`mrfoundry.app.thermocouple_curves`) share one place, so the window is no higher than with the
+view alone. The player below them belongs to all three: the marker of the plot and the marked row of
+the table follow it. A computer that cannot show the 3D view has the other two.
+
 **Units.** The series are in SI (:mod:`mrfoundry.app.solidification_series`). The window shows
 degrees Celsius and percent; :class:`_DisplayedSeries` converts each frame when the player asks for
 it, for display only.
@@ -19,7 +24,11 @@ during a job. An open result stays until the new one has been read, so both are 
 **Size.** A file name without spaces breaks between any two characters, so it does not make the
 window wider; a name that does not fit beside the button gets a row of its own. The 3D view and all
 texts keep the height they need at the width the window has. In a low window the list of warnings,
-which scrolls, gives way first.
+which scrolls, gives way first. The window opens at its default size, or smaller on a small screen
+(:func:`~mrfoundry.app.window_placement.fit_to_screen`).
+
+**Keyboard.** The camera keys of the main window act here too
+(:func:`~mrfoundry.app.main_window_camera.add_view_keys`). Tab goes down the window.
 
 **Warnings** are shown in English, as they are in the file. Everything else is translated.
 """
@@ -34,7 +43,7 @@ from typing import TYPE_CHECKING, Final
 
 import numpy as np
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, Signal
 from PySide6.QtGui import QCloseEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QComboBox,
@@ -44,6 +53,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
+    QTabBar,
     QVBoxLayout,
     QWidget,
 )
@@ -62,7 +72,9 @@ from mrfoundry.app.solidification_series import (
     load_playback,
 )
 from mrfoundry.app.solidification_texts import time_text
+from mrfoundry.app.thermocouple_curves import ThermocoupleCurvesPage, ThermocoupleTable
 from mrfoundry.app.time_series_view import TimeSeriesView
+from mrfoundry.app.window_placement import fit_to_screen
 from mrfoundry.core.units import CELSIUS_ZERO_K
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.solid import (
@@ -93,6 +105,9 @@ _VIEW_MIN_HEIGHT_PX: Final = 140
 _WRAP_WIDTH_PX: Final = 160
 """A word of the texts with a file name breaks anywhere when it is wider than this."""
 _PERCENT: Final = 100.0
+
+_VIEW_TAB, _CURVES_TAB, _VALUES_TAB = range(3)
+"""The tabs, from left to right."""
 
 _UNITS: Final = {TEMPERATURE: "°C", SOLID_FRACTION: "%"}
 """The unit that each quantity is shown in."""
@@ -143,8 +158,8 @@ def _read(
 ) -> SolidificationPlayback | ResultsFileError | ImportError:
     """The job of the worker thread.
 
-    The errors that only a results file has are returned: ``JobWorker`` would log them as
-    unexpected.
+    A :class:`ResultsFileError` and a missing h5py are returned, not raised: the window logs every
+    problem itself, and ``JobWorker`` would log these two as well, the missing h5py as unexpected.
     """
     try:
         return load_playback(path)
@@ -212,10 +227,20 @@ class SolidificationResultsWindow(QWidget):
         self.message_label = self._file_text_label()
         layout.addWidget(self.message_label)
 
+        self.tabs = QTabBar(self)
+        self.tabs.setExpanding(False)
+        # Names that do not fit are cut. The buttons that Qt would add for them are Tab stops.
+        self.tabs.setUsesScrollButtons(False)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideRight)
+        self.tabs.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        for _tab in (_VIEW_TAB, _CURVES_TAB, _VALUES_TAB):
+            self.tabs.addTab("")
+        layout.addWidget(self.tabs)
         self.view_unavailable_label: QLabel | None = None
         if view_3d:
             # Here, because main_window loads every panel of the main window.
             from mrfoundry.app.main_window import View3D
+            from mrfoundry.app.main_window_camera import add_view_keys
 
             self.plotter = View3D(self)
             # pyvistaqt would add a dropped mesh file to the scene.
@@ -224,10 +249,22 @@ class SolidificationResultsWindow(QWidget):
             self.plotter.renderer.add_axes()
             self.plotter.render()
             layout.addWidget(self.plotter, 1)
+            add_view_keys(self, self.plotter)
         else:
             self.view_unavailable_label = self._text_label()
             self.view_unavailable_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             layout.addWidget(self.view_unavailable_label, 1)
+
+        self.curves_page = ThermocoupleCurvesPage(self)
+        self.curves_page.set_decimal_point(decimal_point)
+        layout.addWidget(self.curves_page, 1)
+        self.values_table = ThermocoupleTable(self)
+        self.values_table.decimal_point = decimal_point
+        layout.addWidget(self.values_table, 1)
+        self.no_curves_label = self._text_label()
+        self.no_curves_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.no_curves_label.setMinimumHeight(_VIEW_MIN_HEIGHT_PX)
+        layout.addWidget(self.no_curves_label, 1)
 
         self._player_place = QVBoxLayout()
         layout.addLayout(self._player_place)
@@ -245,7 +282,9 @@ class SolidificationResultsWindow(QWidget):
 
         self.open_button.clicked.connect(self.choose_file)
         self.quantity_combo.currentIndexChanged.connect(self._on_quantity_changed)
-        self.resize(*_DEFAULT_SIZE_PX)
+        self.tabs.currentChanged.connect(self._show_tab)
+        self._show_tab()
+        fit_to_screen(self, _DEFAULT_SIZE_PX)
         self.retranslate_ui()
 
     def _text_label(self) -> QLabel:
@@ -263,6 +302,23 @@ class SolidificationResultsWindow(QWidget):
         label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         return label
 
+    def _show_tab(self) -> None:
+        """Show what belongs to the current tab, and hide the rest."""
+        tab = self.tabs.currentIndex()
+        has_curves = self._playback is not None and bool(self._playback.thermocouples)
+        view = self.view_unavailable_label if self.plotter is None else self.plotter
+        shown = {
+            view: tab == _VIEW_TAB,
+            self.curves_page: tab == _CURVES_TAB and has_curves,
+            self.values_table: tab == _VALUES_TAB and has_curves,
+            self.no_curves_label: tab != _VIEW_TAB and not has_curves,
+        }
+        # First hide, then show, so that the window never needs the height of two of them.
+        for visible in (False, True):
+            for widget, wanted in shown.items():
+                if widget is not None and wanted == visible:
+                    widget.setVisible(visible)
+
     # -- size --------------------------------------------------------------------------
 
     def _place_file_label(self) -> None:
@@ -279,9 +335,11 @@ class SolidificationResultsWindow(QWidget):
         if beside:
             layout.removeWidget(label)
             top.insertWidget(1, label, 1)
+            QWidget.setTabOrder(self.open_button, label)
         else:
             top.removeWidget(label)
             layout.insertWidget(layout.indexOf(self.message_label), label)
+            QWidget.setTabOrder(self.quantity_combo, label)
 
     def _keep_texts_whole(self) -> None:
         """Place the texts for the present width and let the window be no lower than they need.
@@ -391,6 +449,7 @@ class SolidificationResultsWindow(QWidget):
             old_path, old_playback = before
             self._path, self._playback = None, None
             self.quantity_combo.clear()
+            self._show_curves()
             self._update_result_texts()
             if old_path is not None and old_playback is not None:
                 self._show(old_path, old_playback)
@@ -413,11 +472,26 @@ class SolidificationResultsWindow(QWidget):
             self.quantity_combo.addItem(self.quantity_name(quantity), quantity)
         self.quantity_combo.setCurrentIndex(quantities.index(chosen) if chosen in quantities else 0)
         self.quantity_combo.blockSignals(False)
+        self._show_curves()
         self._add_player()
         if self.plotter is not None:
             self.plotter.renderer.view_isometric()
             self.plotter.render()
         self._update_result_texts()
+
+    def _show_curves(self) -> None:
+        """Give the thermocouples of the shown result to the plot and the table."""
+        curves = () if self._playback is None else self._playback.thermocouples
+        self.curves_page.set_curves(curves)
+        self.values_table.set_curves(curves)
+        self._show_tab()
+
+    def _follow_player(self, _frame: int = 0) -> None:
+        """Mark the time of the shown frame in the plot and in the table."""
+        if self.player is not None:
+            time_s = self.player.source.frame_time_s(self.player.frame_index)
+            self.curves_page.set_time(time_s)
+            self.values_table.set_time(time_s)
 
     def _add_player(self) -> None:
         assert self._playback is not None
@@ -429,12 +503,20 @@ class SolidificationResultsWindow(QWidget):
         player.decimal_point = self._decimal_point
         player.retranslate_ui()
         self._player_place.addWidget(player)
+        # A new widget is last in the Tab order, but the player is above the warnings.
+        QWidget.setTabOrder(player.range_label, self.warnings_text)
         self.player = player
+        player.frame_changed.connect(self._follow_player)
+        self._follow_player()
 
     def _remove_player(self) -> None:
         if self.player is None:
             return
         self.player.clear()
+        focused = self.focusWidget()
+        if focused is not None and self.player.isAncestorOf(focused):
+            # Qt would move the focus on to the warnings when the player is hidden.
+            self.open_button.setFocus()
         self._player_place.removeWidget(self.player)
         self.player.hide()
         self.player.deleteLater()
@@ -470,6 +552,7 @@ class SolidificationResultsWindow(QWidget):
         self._closed = True
         self._remove_player()
         self._playback = None
+        self._show_curves()
         if self.plotter is not None:
             self.plotter.close()
             self.plotter = None
@@ -532,7 +615,7 @@ class SolidificationResultsWindow(QWidget):
         notes = [
             # The same words as NOT_VALIDATED of ``mrf solidify``.
             self.tr("Simulation of the heat flow, not compared with measured castings."),
-            self.tr("Only the metal is shown, without the mold."),
+            self.tr("The 3D view shows only the metal, without the mold."),
         ]
         if playback.stopped:
             end = time_text(time_cell(playback.end_time_s, self._decimal_point()))
@@ -546,6 +629,13 @@ class SolidificationResultsWindow(QWidget):
             end = time_text(time_cell(playback.end_time_s, self._decimal_point()))
             notes.append(
                 self.tr("The run ended at {time}, before all metal was solid.").format(time=end)
+            )
+        if any(not curve.interpolated for curve in playback.thermocouples):
+            notes.append(
+                self.tr(
+                    'Thermocouples marked "voxel" show the temperature of the voxel, not that '
+                    "of the point."
+                )
             )
         if not playback.has_workflow_record:
             notes.append(
@@ -569,6 +659,23 @@ class SolidificationResultsWindow(QWidget):
         for item in range(self.quantity_combo.count()):
             name = self.quantity_name(self.quantity_combo.itemData(item))
             self.quantity_combo.setItemText(item, name)
+        # The name that the view of the main window has.
+        view_name = QCoreApplication.translate("MainWindow", "3D view")
+        for tab, text in {
+            _VIEW_TAB: view_name,
+            _CURVES_TAB: self.tr("Temperature curves"),
+            _VALUES_TAB: self.tr("Curve values"),
+        }.items():
+            self.tabs.setTabText(tab, text)
+        self.tabs.setAccessibleName(self.tr("Views of the result"))
+        self.no_curves_label.setText(
+            self.tr(
+                "The file has no thermocouples. To record temperature curves, add "
+                "[[thermocouples]] to the input file and run the simulation again."
+            )
+        )
+        if self.plotter is not None:
+            self.plotter.setAccessibleName(view_name)
         if self.view_unavailable_label is not None:
             self.view_unavailable_label.setText(
                 self.tr(
@@ -588,6 +695,7 @@ class SolidificationResultsWindow(QWidget):
         """The texts about the shown result, or that there is none."""
         playback, path = self._playback, self._path
         self.quantity_combo.setEnabled(playback is not None)
+        self.tabs.setEnabled(playback is not None)
         self.notes_label.setText(self.notes_text())
         self.notes_label.setVisible(playback is not None)
         warnings = () if playback is None else playback.warnings

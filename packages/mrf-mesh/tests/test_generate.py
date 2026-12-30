@@ -41,6 +41,7 @@ from mrfoundry.mesh.generate import (
     WALL_ESTIMATE_QUANTITY,
     GeneratedVoxelGrid,
 )
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
@@ -48,6 +49,7 @@ from mrfoundry.mesh.resolution import (
     HIDDEN_SECTION_QUANTITY,
     RIDGE_TOLERANCE_VOXELS,
     RIDGE_WINDOW_MARGIN_VOXELS,
+    SECTION_RESOLVED,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
     WALL_ESTIMATE_BOUNDED_MIN_VOXELS,
@@ -817,16 +819,27 @@ def test_a_boss_at_least_as_tall_as_wide_is_found_by_the_refinement(
 HIDDEN_BOSS_HEIGHT_M = 0.035
 
 
-def test_a_boss_that_stays_hidden_is_warned_about() -> None:
+def test_a_low_boss_is_named_with_its_width() -> None:
+    generated = generate_voxel_grid(_block_with_square_boss(HIDDEN_BOSS_HEIGHT_M))
+    (warning,) = generated.warnings
+    assert warning.quantity == NARROW_PLACE_QUANTITY
+    assert warning.value == pytest.approx(BOSS_THICKNESS_M, rel=1e-6)
+
+
+def test_a_boss_that_stays_hidden_is_warned_about(monkeypatch: pytest.MonkeyPatch) -> None:
     # A boss lower than its width: the refined grid resolves its ridge but the ridge
     # test still counts it as part of the block. The estimate is the block, with a warning
-    # that names the thinner section.
+    # that names the thinner section, unless the search on the surface names the boss itself.
+    monkeypatch.setattr("mrfoundry.mesh.generate.narrowest_low_place", lambda *_, **__: None)
     generated = generate_voxel_grid(_block_with_square_boss(HIDDEN_BOSS_HEIGHT_M))
     (warning,) = generated.warnings
     assert warning.quantity == HIDDEN_SECTION_QUANTITY
     assert warning.value is not None
     assert abs(warning.value - BOSS_THICKNESS_M) <= 2.0 * generated.grid.max_spacing_m
-    assert EXPLICIT_INPUT_ADVICE in warning.message
+    # The grid has enough voxels across the boss, so no other input is asked for (issue #3044).
+    assert warning.value >= MIN_VOXELS_ACROSS_WALL * generated.grid.max_spacing_m
+    assert warning.message.endswith(SECTION_RESOLVED)
+    assert EXPLICIT_INPUT_ADVICE not in warning.message
 
 
 def test_an_estimate_that_cannot_settle_under_a_tight_cell_limit_warns() -> None:

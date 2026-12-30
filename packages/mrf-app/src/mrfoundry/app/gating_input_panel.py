@@ -69,39 +69,35 @@ another program changed in the file of the panel since it was loaded or saved, o
 panel did not write. It asks once for all of them, and also when it cannot read the file to find
 out. The file of the open project, whatever its name, and a name that ends in ``.mrcast``, the
 suffix of a project, are refused before any question, also through a link.
+
+The panel looks at its own file before such a question about it, and after every save that failed or
+was refused, whichever file that was for. When its file is gone, has another content or cannot be
+read, the inputs count as unsaved until a save works or a later look finds them in the file again.
 """
 
 from __future__ import annotations
 
-import errno
 import itertools
 import logging
 import math
 import re
-import tomllib
 from collections.abc import Callable, Iterator, Sequence
-from enum import Enum, auto
 from pathlib import Path
 from typing import Final, cast, get_args
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDockWidget,
     QFileDialog,
     QHBoxLayout,
     QLabel,
-    QLayout,
-    QLineEdit,
     QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
-from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.error_texts import describe_error, plain_box_text
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.gating_input_file import (
@@ -115,21 +111,35 @@ from mrfoundry.app.gating_input_file import (
 from mrfoundry.app.gating_profile_offers import OfferedValue
 from mrfoundry.app.gating_profile_picker import OfferBox, ProfilePicker
 from mrfoundry.app.gating_profile_values import FilterCriteria
+from mrfoundry.app.input_entries import (
+    SHOWN_DIGITS,
+    Allowed,
+    ChoiceEntry,
+    Entry,
+    NumberEntry,
+    SourceEntry,
+    TextEntry,
+    in_layout_order,
+)
+from mrfoundry.app.input_file_replacement import (
+    Replace,
+    Unreadable,
+    is_same_file,
+    leads_to_project_name,
+    present_bytes,
+    project_error,
+    toml_comments,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.numeric_input import parse_decimal
 from mrfoundry.app.parting_range import parting_height_text
 from mrfoundry.app.path_checks import path_exists
-from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.app.project_panel import mold_top_label
-from mrfoundry.app.report_export import OutputIsProjectFileError
 from mrfoundry.app.side_panel import (
     SelectableLabel,
     WrapAnywhereLabel,
     fit_width_to_body,
-    plain_tool_tip,
     set_scrollable_body,
 )
-from mrfoundry.core.constants import BIBTEX_KEY_PATTERN, is_placeholder_key
 from mrfoundry.core.profile import (
     POUR_TIME_UNIT,
     EffectiveHeadMethod,
@@ -173,374 +183,23 @@ _log = logging.getLogger(__name__)
 _PANEL_MIN_WIDTH_PX = 320
 _WRAP_WIDTH_PX = 260
 """A word wider than this, such as a file name, breaks at any character."""
-_SHOWN_DIGITS = 15
-"""Significant digits of a shown number: as many as every float keeps (``sys.float_info.dig``)."""
 _COMPARED_DIGITS = 12
 """Significant digits that tell two levels apart: a conversion changes only later ones."""
-_MIN_EDIT_CHARS = 8
-_MAX_EDIT_CHARS = 24
-"""A field is at least as wide as its text, up to this many digits; then the tool tip has it."""
-_HINT_CHARS = 17
-"""Characters ``x`` that ``QLineEdit.sizeHint`` makes room for, besides its margins."""
 _MIN_INGATES = 1
 _MIN_CHART_POINTS = 2
 _FILE_SUFFIX = ".toml"
-_FRACTION_DECIMALS = 6
-"""Decimals of a flow fraction that decide whether it is above 1: enough for a typing error."""
 
-_KEY_RE: Final = re.compile(BIBTEX_KEY_PATTERN)
-_KEY_SEPARATOR: Final = ","
-"""What separates two source keys: a comma only. Blanks around a key are left out.
-
-A blank inside a key stays in it, so a source typed as words is named as no valid key.
-"""
-_GROUPED_RE: Final = re.compile(r"[-+\u2212]?[1-9][0-9]{0,2}[.,][0-9]{3}")
-"""A number whose decimal separator could be meant as a thousands separator, such as ``7,000``."""
 _COUNT_RE: Final = re.compile(r"[0-9]{1,9}")
 _MAX_COUNT = 999_999_999
 """The largest count that :data:`_COUNT_RE` reads, far above what a calculation accepts."""
 _VERIFIED, _NOT_VERIFIED = "verified", "not_verified"
-
-_TOML_STRING_OR_COMMENT_RE: Final = re.compile(
-    r"""
-    \"{3}(?:\\.|[^\\])*?\"{3,5}   # multi-line basic string; it may end with two quotes of its own
-    | \'{3}.*?\'{3,5}              # multi-line literal string
-    | "(?:\\.|[^"\\\n])*"        # basic string
-    | '[^'\n]*'                   # literal string
-    | (?P<comment>\#[^\r\n]*)
-    """,
-    re.DOTALL | re.VERBOSE,
-)
-"""A ``#`` inside a string starts no comment, so the strings of a TOML text are matched too."""
-
-
-class _Unreadable(str):
-    """Why a file that is there cannot be read."""
-
-
-class _Replace(Enum):
-    """The answer to whether a file may be replaced."""
-
-    YES = auto()
-    CANCEL = auto()
-    OTHER_FILE = auto()
-
-
-def _leads_to_project_name(path: Path) -> bool:
-    """As :func:`writes_to_project_name`; ``False`` for a path that cannot be a file at all."""
-    try:
-        return writes_to_project_name(path)
-    except ValueError:
-        return False  # a NUL character in the path: writing fails too, and says why
-
-
-def _project_error(path: Path, project: Path) -> Exception | None:
-    """Why a save to ``path`` could replace the file ``project``, which need not exist (any more).
-
-    An existing file is not known to be another one when ``project`` cannot be checked, for example
-    without access to its folder.
-    """
-    try:
-        path_exists(path)
-    except OSError:
-        return None  # the path itself cannot be checked: writing fails too, and says why
-    try:
-        return OutputIsProjectFileError() if _same_file(path, project) else None
-    except OSError as error:
-        return error
-    except ValueError:
-        return None  # a NUL character in the path: writing fails too, and says why
-
-
-def _present_bytes(path: Path) -> bytes | _Unreadable | None:
-    """The content of the file ``path``, or ``None`` without a file there that could be lost."""
-    try:
-        return path.read_bytes()
-    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
-        return None
-    except OSError as error:
-        if error.errno == errno.ENAMETOOLONG:  # no such file can exist
-            return None
-        return _Unreadable(error.strerror or str(error))
-    except ValueError:  # a NUL character in the path: writing fails too, and says why
-        return None
-
-
-def _is_same_file(first: Path, second: Path) -> bool:
-    """Whether two paths name the same file, also through a link."""
-    try:
-        return first == second or first.samefile(second)
-    except OSError:
-        return False
-
-
-def _toml_comments(text: str) -> set[str]:
-    """The comments of a TOML text, each from its ``#`` to the end of the line.
-
-    In a text that is not valid TOML the strings cannot be told, so every ``#`` counts.
-    """
-    try:
-        tomllib.loads(text)
-    except (ValueError, RecursionError):
-        return {comment.rstrip() for comment in re.findall(r"#[^\r\n]*", text)}
-    matches = _TOML_STRING_OR_COMMENT_RE.finditer(text)
-    return {comment.rstrip() for match in matches if (comment := match["comment"]) is not None}
-
-
-class _Allowed(Enum):
-    """Which numbers a field accepts."""
-
-    ANY = auto()
-    POSITIVE = auto()
-    NOT_NEGATIVE = auto()
-    ABOVE_0_TO_1 = auto()
-    FRACTION = auto()
-    """As above, but the last digits are left to the calculation, which tolerates rounding."""
-
-    def holds(self, value: float) -> bool:
-        match self:
-            case _Allowed.ANY:
-                return True
-            case _Allowed.POSITIVE:
-                return value > 0.0
-            case _Allowed.NOT_NEGATIVE:
-                return value >= 0.0
-            case _Allowed.ABOVE_0_TO_1:
-                return 0.0 < value <= 1.0
-            case _Allowed.FRACTION:
-                return value > 0.0 and round(value, _FRACTION_DECIMALS) <= 1.0
-
-
-def _same(value: float) -> float:
-    """The conversion of a quantity that is entered in its SI unit."""
-    return value
-
 
 # ---------------------------------------------------------------------------
 # Widgets
 # ---------------------------------------------------------------------------
 
 
-class _LineEdit(QLineEdit):
-    """Line edit that is wide enough for its text, up to :data:`_MAX_EDIT_CHARS` digits."""
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.textChanged.connect(self._fit)
-        self._fit()
-
-    def _fit(self) -> None:
-        metrics = self.fontMetrics()
-        margins = self.sizeHint().width() - _HINT_CHARS * metrics.horizontalAdvance("x")
-        digit = metrics.horizontalAdvance("0")
-        text = metrics.horizontalAdvance(self.text()) + digit  # and the cursor
-        widest = _MAX_EDIT_CHARS * digit
-        self.setMinimumWidth(margins + min(max(text, _MIN_EDIT_CHARS * digit), widest))
-        self.setToolTip(plain_tool_tip(self.text()) if text > widest else "")
-
-    def changeEvent(self, event: QEvent) -> None:
-        super().changeEvent(event)
-        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
-            self._fit()
-
-
-class _ChoiceBox(QComboBox):
-    """Combo box as wide as its longest entry, which the mouse wheel does not change.
-
-    The panel scrolls with the wheel: a choice under the pointer must not change on the way.
-    """
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-
-    def wheelEvent(self, event: QWheelEvent) -> None:
-        event.ignore()
-
-
-class _Entry(QWidget):
-    """One input: its label, the widget to enter it, and below it a problem or a note."""
-
-    changed = Signal()
-
-    def __init__(self, parent: QWidget, editor: QWidget) -> None:
-        super().__init__(parent)
-        self.editor = editor
-        self.label = QLabel(self)
-        self.label.setTextFormat(Qt.TextFormat.PlainText)
-        self.label.setWordWrap(True)
-        self.label.setBuddy(editor)
-        self.problem_label = QLabel(self)
-        self.problem_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.problem_label.setWordWrap(True)
-        font = self.problem_label.font()
-        font.setBold(True)
-        self.problem_label.setFont(font)
-        self.problem_label.hide()
-        self.note_label = QLabel(self)
-        self.note_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.note_label.setWordWrap(True)
-        self.note_label.hide()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.label)
-        layout.addWidget(editor)
-        layout.addWidget(self.problem_label)
-        layout.addWidget(self.note_label)
-        layout.addStretch(1)
-
-    def set_label(self, text: str, of: str = "") -> None:
-        """Set the label; ``of`` says what it belongs to where the label alone does not."""
-        self.label.setText(text)
-        self.editor.setAccessibleName(f"{of}: {text}" if of else text)
-
-    @property
-    def name(self) -> str:
-        """The label with what it belongs to, which no other entry shares."""
-        return self.editor.accessibleName()
-
-    @property
-    def problem(self) -> str:
-        """What is wrong with the input, or an empty text."""
-        return self.problem_label.text()
-
-    @property
-    def note(self) -> str:
-        """What the user should know about an accepted input, or an empty text."""
-        return self.note_label.text()
-
-    def set_messages(self, problem: str, note: str, beside: Sequence[str] = ()) -> None:
-        """Show ``problem`` and ``note`` below the input, and give both to a screen reader.
-
-        ``beside`` are the texts about the input that labels of the panel show: the screen reader
-        gets them too.
-        """
-        if (problem, note) != (self.problem, self.note):
-            self.problem_label.setText(problem)
-            self.note_label.setText(note)
-        description = " ".join(filter(None, (problem, note, *beside)))
-        if description != self.editor.accessibleDescription():
-            self.editor.setAccessibleDescription(description)
-        self.problem_label.setVisible(bool(problem))
-        self.note_label.setVisible(bool(note))
-
-    @property
-    def is_blank(self) -> bool:
-        raise NotImplementedError
-
-    def state(self) -> object:
-        """What was entered, equal for equal inputs in every UI language."""
-        raise NotImplementedError
-
-
-class _TextEntry(_Entry):
-    """An input typed into a line edit."""
-
-    edited = Signal()
-    """The user changed the text, not the program."""
-
-    def __init__(self, parent: QWidget) -> None:
-        self.edit = _LineEdit(parent)
-        super().__init__(parent, self.edit)
-        self.edit.textChanged.connect(self.changed)
-        self.edit.textEdited.connect(lambda: self.edited.emit())
-
-    @property
-    def is_blank(self) -> bool:
-        return not self.edit.text().strip()
-
-    def state(self) -> object:
-        return self.edit.text().strip()
-
-    def _show(self, text: str) -> None:
-        self.edit.setText(text)
-        self.edit.setCursorPosition(0)
-
-
-class _NumberEntry(_TextEntry):
-    """A number, entered in a display unit and given in SI.
-
-    Args:
-        to_si: Converts the entered number to SI.
-        from_si: Converts an SI value to the display unit.
-        allowed: The accepted numbers.
-        required: Whether an empty field is a missing value.
-    """
-
-    def __init__(
-        self,
-        parent: QWidget,
-        *,
-        to_si: Callable[[float], float] = _same,
-        from_si: Callable[[float], float] = _same,
-        allowed: _Allowed = _Allowed.POSITIVE,
-        required: bool = True,
-    ) -> None:
-        super().__init__(parent)
-        self._to_si = to_si
-        self._from_si = from_si
-        self.allowed = allowed
-        self.required = required
-        self._set_value: float | None = None
-        self._set_text: str | None = None
-
-    def _plain_text(self) -> str:
-        """The entered text with a dot as the decimal separator."""
-        return self.edit.text().strip().replace(",", C_DECIMAL_POINT)
-
-    def state(self) -> object:
-        return self._plain_text()
-
-    @property
-    def _shows_set_value(self) -> bool:
-        """Whether the text is the one that stands for the value of :meth:`set_value`."""
-        return self._set_value is not None and self._plain_text() == self._set_text
-
-    @property
-    def other_reading(self) -> tuple[str, str] | None:
-        """The typed number as it was read, and as it reads with a thousands separator.
-
-        Both are in the display unit, with a dot as the decimal separator. ``None`` when the text
-        has one reading only, stands for a value that was not typed, or when the field would not
-        accept the other reading.
-        """
-        text = self.edit.text().strip()
-        entered = parse_decimal(text)
-        if entered is None or self._shows_set_value or _GROUPED_RE.fullmatch(text) is None:
-            return None
-        grouped = parse_decimal(text.replace(",", "").replace(C_DECIMAL_POINT, ""))
-        if grouped is None or not self.allowed.holds(grouped):
-            return None
-        return format_significant(entered, _SHOWN_DIGITS), format_significant(
-            grouped, _SHOWN_DIGITS
-        )
-
-    @property
-    def value(self) -> float | None:
-        """The SI value, or ``None`` for an empty field or a text that is not a number."""
-        if self._shows_set_value:
-            return self._set_value
-        entered = parse_decimal(self.edit.text())
-        return None if entered is None else self._to_si(entered)
-
-    def set_value(self, value: float | None, decimal_point: str) -> None:
-        """Show the SI ``value``; :attr:`value` gives it back exactly while it stays shown."""
-        self._set_value = value
-        self._set_text = (
-            None
-            if value is None
-            else format_significant(display_zero(self._from_si(value)), _SHOWN_DIGITS)
-        )
-        self._show(localize_number(self._set_text or "", decimal_point))
-
-    def show_decimal_point(self, decimal_point: str) -> None:
-        """Show a number with ``decimal_point``; a text that is no number stays as typed."""
-        text = localize_number(self._plain_text(), decimal_point)
-        if self.value is not None and text != self.edit.text():
-            self._show(text)
-
-
-class _CountEntry(_TextEntry):
+class _CountEntry(TextEntry):
     """A whole number of at least 1."""
 
     @property
@@ -554,59 +213,6 @@ class _CountEntry(_TextEntry):
         self._show("" if value is None else str(value))
 
 
-class _SourceEntry(_TextEntry):
-    """The source keys of a value, separated by commas only; none is allowed."""
-
-    @property
-    def keys(self) -> tuple[str, ...]:
-        parts = (part.strip() for part in self.edit.text().split(_KEY_SEPARATOR))
-        return tuple(part for part in parts if part)
-
-    @property
-    def names_a_source(self) -> bool:
-        """Whether a key is given that does not only stand for "no source", such as ``TODO``."""
-        return not all(is_placeholder_key(key) for key in self.keys)
-
-    @property
-    def wrong_key(self) -> str | None:
-        """The first entered key that cannot be one, such as ``TODO(source)``."""
-        return next((key for key in self.keys if _KEY_RE.fullmatch(key) is None), None)
-
-    def set_keys(self, keys: Sequence[str]) -> None:
-        self._show(", ".join(keys))
-
-
-class _ChoiceEntry(_Entry):
-    """One of several words; the first item stands for none of them."""
-
-    def __init__(self, parent: QWidget, choices: Sequence[str], *, required: bool = True) -> None:
-        self.box = _ChoiceBox(parent)
-        super().__init__(parent, self.box)
-        self.choices = tuple(choices)
-        self.required = required
-        self.box.addItems([""] * (1 + len(self.choices)))
-        self.box.currentIndexChanged.connect(self.changed)
-
-    @property
-    def choice(self) -> str | None:
-        index = self.box.currentIndex()
-        return self.choices[index - 1] if index > 0 else None
-
-    def set_choice(self, choice: str | None) -> None:
-        self.box.setCurrentIndex(0 if choice is None else 1 + self.choices.index(choice))
-
-    def set_texts(self, none: str, text_of: Callable[[str], str]) -> None:
-        for index, text in enumerate([none, *map(text_of, self.choices)]):
-            self.box.setItemText(index, text)
-
-    @property
-    def is_blank(self) -> bool:
-        return self.choice is None
-
-    def state(self) -> object:
-        return self.choice
-
-
 class _SourcedEntries:
     """A number with the field for its source keys next to it."""
 
@@ -614,13 +220,13 @@ class _SourcedEntries:
         self,
         parent: QWidget,
         *,
-        allowed: _Allowed = _Allowed.POSITIVE,
+        allowed: Allowed = Allowed.POSITIVE,
         required: bool = True,
     ) -> None:
-        self.number = _NumberEntry(parent, allowed=allowed, required=required)
-        self.source = _SourceEntry(parent)
+        self.number = NumberEntry(parent, allowed=allowed, required=required)
+        self.source = SourceEntry(parent)
 
-    def __iter__(self) -> Iterator[_Entry]:
+    def __iter__(self) -> Iterator[Entry]:
         return iter((self.number, self.source))
 
     def read(self) -> SourcedValue:
@@ -636,7 +242,7 @@ class _Row(QWidget):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.entries: tuple[_NumberEntry, ...] = ()
+        self.entries: tuple[NumberEntry, ...] = ()
         self.heading = QLabel(self)
         self.heading.setWordWrap(True)
         self.remove_button = QPushButton(self)
@@ -647,7 +253,7 @@ class _Row(QWidget):
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.addLayout(top)
 
-    def _set_entries(self, *entries: _NumberEntry, side_by_side: bool = False) -> None:
+    def _set_entries(self, *entries: NumberEntry, side_by_side: bool = False) -> None:
         self.entries = entries
         if not side_by_side:
             for entry in entries:
@@ -663,26 +269,25 @@ class _IngateRow(_Row):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.point = tuple(
-            _NumberEntry(self, to_si=mm_to_m, from_si=m_to_mm, allowed=_Allowed.ANY)
-            for _ in range(3)
+            NumberEntry(self, to_si=mm_to_m, from_si=m_to_mm, allowed=Allowed.ANY) for _ in range(3)
         )
-        self.area = _NumberEntry(self, to_si=cm2_to_m2, from_si=m2_to_cm2, required=False)
-        self.split = _NumberEntry(self, allowed=_Allowed.FRACTION, required=False)
+        self.area = NumberEntry(self, to_si=cm2_to_m2, from_si=m2_to_cm2, required=False)
+        self.split = NumberEntry(self, allowed=Allowed.FRACTION, required=False)
         self._set_entries(*self.point, self.area, self.split)
 
 
 class _ChartRow(_Row):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.mass = _NumberEntry(self, allowed=_Allowed.NOT_NEGATIVE)
-        self.pour_time = _NumberEntry(self)
+        self.mass = NumberEntry(self, allowed=Allowed.NOT_NEGATIVE)
+        self.pour_time = NumberEntry(self)
         self._set_entries(self.mass, self.pour_time, side_by_side=True)
 
 
 class _RiserRow(_Row):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.volume = _NumberEntry(self, to_si=cm3_to_m3, from_si=m3_to_cm3)
+        self.volume = NumberEntry(self, to_si=cm3_to_m3, from_si=m3_to_cm3)
         self._set_entries(self.volume)
 
 
@@ -766,20 +371,6 @@ class _RowList[RowT: _Row](QWidget):
         self.changed.emit()
 
 
-def _in_layout_order(layout: QLayout) -> Iterator[QWidget]:
-    """The widgets of ``layout`` as they stand on the screen, each before those inside it."""
-    for index in range(layout.count()):
-        item = layout.itemAt(index)
-        if item is None:
-            continue
-        widget, inner = item.widget(), item.layout()
-        if widget is not None:
-            yield widget
-            inner = widget.layout()
-        if inner is not None:
-            yield from _in_layout_order(inner)
-
-
 def _given[ValueT](value: ValueT | None) -> ValueT:
     """``value`` of a field that was checked before."""
     if value is None:
@@ -787,7 +378,7 @@ def _given[ValueT](value: ValueT | None) -> ValueT:
     return value
 
 
-def _three(entries: Sequence[_NumberEntry]) -> tuple[float, float, float]:
+def _three(entries: Sequence[NumberEntry]) -> tuple[float, float, float]:
     first, second, third = (_given(entry.value) for entry in entries)
     return first, second, third
 
@@ -819,10 +410,10 @@ class GatingInputPanel(QDockWidget):
             Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._path: Path | None = None
-        self._file_bytes: bytes | _Unreadable | None = None
+        self._file_bytes: bytes | Unreadable | None = None
         """The content of the file when it was loaded or saved last."""
         self._changed_outside = False
-        """Whether a save found the file changed by another program and has not replaced it."""
+        """Whether a save found that another program changed or removed the file, and wrote none."""
         self._loading = False
         self._offered_gate_level_m: float | None = None
         self._mold_top: MoldOrientation | None = None
@@ -879,11 +470,11 @@ class GatingInputPanel(QDockWidget):
         self.confirm_levels_button = QPushButton(body)
         self.confirm_levels_button.hide()
         self._body_layout.addWidget(self.confirm_levels_button)
-        self.gate_level = _NumberEntry(
-            body, to_si=mm_to_m, from_si=m_to_mm, allowed=_Allowed.ANY, required=False
+        self.gate_level = NumberEntry(
+            body, to_si=mm_to_m, from_si=m_to_mm, allowed=Allowed.ANY, required=False
         )
-        self.metal_level = _NumberEntry(body, to_si=mm_to_m, from_si=m_to_mm, allowed=_Allowed.ANY)
-        self.mold_class = _ChoiceEntry(body, get_args(MoldClass))
+        self.metal_level = NumberEntry(body, to_si=mm_to_m, from_si=m_to_mm, allowed=Allowed.ANY)
+        self.mold_class = ChoiceEntry(body, get_args(MoldClass))
         self._add(self.gate_level)
         self.gate_level_note = self._wrapped_label(body)
         self._add(self.metal_level, self.mold_class)
@@ -892,7 +483,7 @@ class GatingInputPanel(QDockWidget):
         self.density_liquid = _SourcedEntries(body)
         self.density_solid = _SourcedEntries(body)
         self.gravity = _SourcedEntries(body)
-        self.gating_mass = _NumberEntry(body, allowed=_Allowed.NOT_NEGATIVE)
+        self.gating_mass = NumberEntry(body, allowed=Allowed.NOT_NEGATIVE)
         self._add(*self.density_liquid, *self.density_solid, *self.gravity, self.gating_mass)
 
         self._profile_picker = ProfilePicker(self, _WRAP_WIDTH_PX)
@@ -905,39 +496,39 @@ class GatingInputPanel(QDockWidget):
 
         self.loss_heading = self._section(body)
         self.loss_offer = self._add_offer(body)
-        self.loss = _SourcedEntries(body, allowed=_Allowed.ABOVE_0_TO_1)
-        self.loss_min = _NumberEntry(body, allowed=_Allowed.ANY, required=False)
-        self.loss_max = _NumberEntry(body, allowed=_Allowed.ANY, required=False)
-        self.head_method = _ChoiceEntry(body, get_args(EffectiveHeadMethod), required=False)
+        self.loss = _SourcedEntries(body, allowed=Allowed.ABOVE_0_TO_1)
+        self.loss_min = NumberEntry(body, allowed=Allowed.ANY, required=False)
+        self.loss_max = NumberEntry(body, allowed=Allowed.ANY, required=False)
+        self.head_method = ChoiceEntry(body, get_args(EffectiveHeadMethod), required=False)
         self._add(*self.loss, self.loss_min, self.loss_max, self.head_method)
 
         self.pour_time_heading = self._section(body)
         self.pour_time_offer = self._add_offer(body)
-        self.pour_time_method = _ChoiceEntry(body, tuple(PourTimeMethod))
+        self.pour_time_method = ChoiceEntry(body, tuple(PourTimeMethod))
         self._add(self.pour_time_method)
         self.pour_time_note = self._wrapped_label(body)
         self.coefficient = _SourcedEntries(body)
-        self.coefficient_basis = _ChoiceEntry(body, get_args(MassBasis))
+        self.coefficient_basis = ChoiceEntry(body, get_args(MassBasis))
         self._add(*self.coefficient, self.coefficient_basis)
         self.chart_points = _RowList(body, _ChartRow, _MIN_CHART_POINTS)
         self._body_layout.addWidget(self.chart_points)
-        self.chart_source = _SourceEntry(body)
-        self.chart_basis = _ChoiceEntry(body, get_args(MassBasis))
+        self.chart_source = SourceEntry(body)
+        self.chart_basis = ChoiceEntry(body, get_args(MassBasis))
         self._add(self.chart_source, self.chart_basis)
-        self.manual_time = _NumberEntry(body)
+        self.manual_time = NumberEntry(body)
         self._add(self.manual_time)
 
         self.ratio_heading = self._section(body)
         self.ratio_offer = self._add_offer(body)
-        self.ratio = (_NumberEntry(body), _NumberEntry(body), _NumberEntry(body))
-        self.ratio_source = _SourceEntry(body)
-        self.system_type = _ChoiceEntry(body, get_args(SystemType))
+        self.ratio = (NumberEntry(body), NumberEntry(body), NumberEntry(body))
+        self.ratio_source = SourceEntry(body)
+        self.system_type = ChoiceEntry(body, get_args(SystemType))
         self._add(*self.ratio, self.ratio_source, self.system_type)
 
         self.velocity_heading = self._section(body)
         self.velocity_offer = self._add_offer(body)
         self.velocity_limit = _SourcedEntries(body)
-        self.verified = _ChoiceEntry(body, (_VERIFIED, _NOT_VERIFIED))
+        self.verified = ChoiceEntry(body, (_VERIFIED, _NOT_VERIFIED))
         self._add(*self.velocity_limit, self.verified)
 
         self.ingates_heading = self._section(body)
@@ -978,7 +569,7 @@ class GatingInputPanel(QDockWidget):
         self.filters_check.toggled.connect(self._on_changed)
         for entry in self._fixed_entries():
             entry.changed.connect(self._on_changed)
-            if isinstance(entry, _TextEntry):
+            if isinstance(entry, TextEntry):
                 entry.edited.connect(self._focus_timer.start)
         for rows in (self.chart_points, self.ingates, self.risers):
             rows.changed.connect(self._on_changed)
@@ -988,7 +579,7 @@ class GatingInputPanel(QDockWidget):
         self._saved_state = self._state()
         self.retranslate_ui()
 
-    def _add(self, *entries: _Entry) -> None:
+    def _add(self, *entries: Entry) -> None:
         for entry in entries:
             self._body_layout.addWidget(entry)
 
@@ -1022,7 +613,7 @@ class GatingInputPanel(QDockWidget):
 
     # -- entries -----------------------------------------------------------------------
 
-    def _fixed_entries(self) -> list[_Entry]:
+    def _fixed_entries(self) -> list[Entry]:
         """Every entry outside the lists, from top to bottom, also a hidden one."""
         return [
             self.gate_level,
@@ -1052,14 +643,14 @@ class GatingInputPanel(QDockWidget):
             *self.filter_ratio,
         ]
 
-    def _row_entries(self) -> list[_NumberEntry]:
+    def _row_entries(self) -> list[NumberEntry]:
         lists = (self.chart_points.rows, self.ingates.rows, self.risers.rows)
         return [entry for rows in lists for row in rows for entry in row.entries]
 
-    def _unused_entries(self) -> set[_Entry]:
+    def _unused_entries(self) -> set[Entry]:
         """The entries of the pour time methods that are not chosen and of an absent filter."""
         method = self.pour_time_method.choice
-        unused: set[_Entry] = set()
+        unused: set[Entry] = set()
         if method != PourTimeMethod.SQRT_MASS:
             unused |= {*self.coefficient, self.coefficient_basis}
         if method != PourTimeMethod.CHART:
@@ -1079,7 +670,7 @@ class GatingInputPanel(QDockWidget):
         """
         left_out = self._unused_entries() if in_file else set()
 
-        def state(entry: _Entry) -> object:
+        def state(entry: Entry) -> object:
             return None if entry in left_out or entry.is_blank else entry.state()
 
         chart = [tuple(map(state, row.entries)) for row in self.chart_points.rows]
@@ -1107,7 +698,7 @@ class GatingInputPanel(QDockWidget):
         """
         stops = [
             widget
-            for widget in _in_layout_order(self._body_layout)
+            for widget in in_layout_order(self._body_layout)
             if widget.focusPolicy() & Qt.FocusPolicy.TabFocus or isinstance(widget, SelectableLabel)
         ]
         for before, after in itertools.pairwise(stops):
@@ -1121,7 +712,7 @@ class GatingInputPanel(QDockWidget):
         body = self.scroll_area.widget()
         if focused is not None and body is not None and body.isAncestorOf(focused):
             entry = focused.parentWidget()
-            if isinstance(entry, _Entry):
+            if isinstance(entry, Entry):
                 self.scroll_area.ensureWidgetVisible(entry)
             self.scroll_area.ensureWidgetVisible(focused)
 
@@ -1150,7 +741,7 @@ class GatingInputPanel(QDockWidget):
     def _levels_read(self) -> tuple[str, str]:
         """The levels as numbers: equal for two ways to write one, such as ``200`` and ``200.0``."""
 
-        def read(entry: _NumberEntry) -> str:
+        def read(entry: NumberEntry) -> str:
             value = entry.value
             if value is None:
                 return str(entry.state())
@@ -1194,7 +785,7 @@ class GatingInputPanel(QDockWidget):
             note = "" if entry in unused else self._reading_note(entry)
             entry.set_messages(problems.get(entry, ""), note, self._texts_beside(entry))
 
-    def _texts_beside(self, entry: _Entry) -> tuple[str, ...]:
+    def _texts_beside(self, entry: Entry) -> tuple[str, ...]:
         """The texts about ``entry`` that labels of the panel show now, the nearest one first."""
         if entry is self.gate_level:
             offered = self.gate_level_note_text() if self.takes_offered_gate_level else ""
@@ -1208,9 +799,9 @@ class GatingInputPanel(QDockWidget):
             return (self.ingates_note.text(),)
         return ()
 
-    def _reading_note(self, entry: _Entry) -> str:
+    def _reading_note(self, entry: Entry) -> str:
         """What a typed number was read as, if it could have a thousands separator."""
-        reading = entry.other_reading if isinstance(entry, _NumberEntry) else None
+        reading = entry.other_reading if isinstance(entry, NumberEntry) else None
         if reading is None:
             return ""
         value, grouped = reading
@@ -1218,10 +809,10 @@ class GatingInputPanel(QDockWidget):
             "Read as {value}. Type {grouped} without a separator if that is meant."
         ).format(value=localize_number(value, self.decimal_point()), grouped=grouped)
 
-    def _problems(self) -> dict[_Entry, str]:
+    def _problems(self) -> dict[Entry, str]:
         """The entries in use that are missing or wrong, each with a sentence that says why."""
         unused = self._unused_entries()
-        problems: dict[_Entry, str] = {}
+        problems: dict[Entry, str] = {}
         for entry in (*self._fixed_entries(), *self._row_entries()):
             text = "" if entry in unused else self._entry_problem(entry)
             if text:
@@ -1231,14 +822,14 @@ class GatingInputPanel(QDockWidget):
                 problems.setdefault(entry, text)
         return problems
 
-    def _entry_problem(self, entry: _Entry) -> str:
+    def _entry_problem(self, entry: Entry) -> str:
         """What is wrong with ``entry`` by itself."""
-        if isinstance(entry, _SourceEntry):
+        if isinstance(entry, SourceEntry):
             wrong = entry.wrong_key
             if wrong is None:
                 return ""
             return self.tr("{key} is not a valid source key.").format(key=wrong)
-        if isinstance(entry, _ChoiceEntry):
+        if isinstance(entry, ChoiceEntry):
             return self.tr("Missing: choose one.") if entry.required and entry.is_blank else ""
         if isinstance(entry, _CountEntry):
             if entry.is_blank:
@@ -1246,7 +837,7 @@ class GatingInputPanel(QDockWidget):
             if entry.value is None:
                 return self.tr("Must be a whole number, 1 or more.")
             return ""
-        if not isinstance(entry, _NumberEntry):
+        if not isinstance(entry, NumberEntry):
             raise TypeError(f"unknown entry {entry!r}")
         if entry.is_blank:
             if entry is self.gate_level:
@@ -1264,17 +855,17 @@ class GatingInputPanel(QDockWidget):
             return ""
         up_to_one = self.tr("Must be greater than 0 and at most 1.")
         texts = {
-            _Allowed.POSITIVE: self.tr("Must be greater than 0."),
-            _Allowed.NOT_NEGATIVE: self.tr("Must not be negative."),
-            _Allowed.ABOVE_0_TO_1: up_to_one,
-            _Allowed.FRACTION: up_to_one,
+            Allowed.POSITIVE: self.tr("Must be greater than 0."),
+            Allowed.NOT_NEGATIVE: self.tr("Must not be negative."),
+            Allowed.ABOVE_0_TO_1: up_to_one,
+            Allowed.FRACTION: up_to_one,
         }
         return texts[entry.allowed]
 
     def _missing_text(self) -> str:
         return self.tr("Missing.")
 
-    def _relation_problems(self) -> Iterator[tuple[_Entry, str]]:
+    def _relation_problems(self) -> Iterator[tuple[Entry, str]]:
         """What is wrong with an entry because of what another one holds."""
         gate, metal = self.gate_level.value, self.metal_level.value
         if self.takes_offered_gate_level:
@@ -1448,7 +1039,7 @@ class GatingInputPanel(QDockWidget):
         if self._profile_picker.set_source(profile, alloy_id, casting_volume_m3):
             self._refresh()
 
-    def show_profile_value(self, value: OfferedValue) -> tuple[_SourceEntry, ...]:
+    def show_profile_value(self, value: OfferedValue) -> tuple[SourceEntry, ...]:
         """Put ``value`` into its fields; return the source fields that belong to it.
 
         The fields of another pour time method keep what was entered. Call
@@ -1565,13 +1156,13 @@ class GatingInputPanel(QDockWidget):
                 rows.set_count(0)  # keeps the rows that the list needs
             for entry in (*self._fixed_entries(), *self._row_entries()):
                 match entry:
-                    case _NumberEntry():
+                    case NumberEntry():
                         entry.set_value(None, C_DECIMAL_POINT)
                     case _CountEntry():
                         entry.set_value(None)
-                    case _SourceEntry():
+                    case SourceEntry():
                         entry.set_keys(())
-                    case _ChoiceEntry():
+                    case ChoiceEntry():
                         entry.set_choice(None)
             self.filters_check.setChecked(False)
         finally:
@@ -1589,7 +1180,7 @@ class GatingInputPanel(QDockWidget):
         self.scroll_area.verticalScrollBar().setValue(0)
         self._on_changed()
 
-    def _save_problems(self) -> list[_Entry]:
+    def _save_problems(self) -> list[Entry]:
         """The entries that keep the inputs from being saved, from top to bottom.
 
         The file may lack a gate level.
@@ -1597,8 +1188,8 @@ class GatingInputPanel(QDockWidget):
         problems = self._problems()
         return [
             widget
-            for widget in _in_layout_order(self._body_layout)
-            if isinstance(widget, _Entry)
+            for widget in in_layout_order(self._body_layout)
+            if isinstance(widget, Entry)
             and widget in problems
             and not (widget is self.gate_level and widget.is_blank)
         ]
@@ -1712,7 +1303,7 @@ class GatingInputPanel(QDockWidget):
             criteria = (filters.capacity_kg_per_m2, filters.filter_to_choke_ratio)
             sourced += [value for value in criteria if value is not None]
         # A line edit cuts a very long text and drops a byte order mark.
-        probe = _SourceEntry(self)
+        probe = SourceEntry(self)
         probe.hide()
         try:
             for value in sourced:
@@ -1841,7 +1432,7 @@ class GatingInputPanel(QDockWidget):
         title = self.tr("Cannot load gating inputs")
         unchanged = self.tr("{name} was not loaded. The inputs in the panel did not change.")
         # Read before the inputs: a change in between leads to a question too many, not to a loss.
-        file_bytes = _present_bytes(path)
+        file_bytes = present_bytes(path)
         try:
             content = read_gating_input_file(path)
         except GatingInputFileError as error:
@@ -1907,29 +1498,27 @@ class GatingInputPanel(QDockWidget):
             return False
         content = self._content(path)
         text = _text(content)
-        present = _present_bytes(path)
+        present = present_bytes(path)
         if self._is_refused(path):
             return False
         while True:
-            if self._is_changed_outside(path, present) and not self._changed_outside:
-                # Until a save, the inputs in the panel are in no file.
-                self._changed_outside = True
-                self._refresh()
             losses = self._losses(path, present, text)
             if losses:
+                if self._path is not None and is_same_file(path, self._path):
+                    self._note_lost_file()  # first: the user may answer that nothing is written
                 if ask_if_exists:
                     losses.insert(0, self._exists_question(path))
                 answer = self._ask_about_losses(losses)
             elif ask_if_exists and not self._may_replace(path):
-                answer = _Replace.CANCEL
+                answer = Replace.CANCEL
             else:
-                answer = _Replace.YES
-            if answer is _Replace.CANCEL:
+                answer = Replace.YES
+            if answer is Replace.CANCEL:
                 return False
-            if answer is _Replace.OTHER_FILE:
+            if answer is Replace.OTHER_FILE:
                 return self.save_dialog()
             # The file may have changed while the question was open.
-            asked_about, present = present, _present_bytes(path)
+            asked_about, present = present, present_bytes(path)
             # It may also have become a link, or the file of the project that a job has opened,
             # with the same content.
             if self._is_refused(path):
@@ -1957,7 +1546,7 @@ class GatingInputPanel(QDockWidget):
         The writer follows links, so a link to a project counts as the project.
         """
         project = self.project_path()
-        error = None if project is None else _project_error(path, project)
+        error = None if project is None else project_error(path, project)
         if error is not None:
             _log.warning(
                 "cannot save gating inputs: %s may be the file of the open project (%r)",
@@ -1966,7 +1555,7 @@ class GatingInputPanel(QDockWidget):
             )
             self._show_not_saved(path, describe_error(error))
             return True
-        if _leads_to_project_name(path):
+        if leads_to_project_name(path):
             _log.warning("cannot save gating inputs: %s leads to the name of a project", path)
             self._show_not_saved(
                 path,
@@ -1983,6 +1572,7 @@ class GatingInputPanel(QDockWidget):
         wrong = self._save_problems()
         if not wrong:
             return True
+        self._note_lost_file()
         self._show_error(
             self.tr("Cannot save gating inputs"),
             self.tr(
@@ -1994,26 +1584,26 @@ class GatingInputPanel(QDockWidget):
         self._focus_timer.start()
         return False
 
-    def _is_changed_outside(self, path: Path, present: bytes | _Unreadable | None) -> bool:
+    def _is_changed_outside(self, path: Path, present: bytes | Unreadable | None) -> bool:
         """Whether ``path`` is the file of the panel and another program changed its content."""
         return (
             self._path is not None
             and isinstance(present, bytes)
             and present != self._file_bytes
-            and _is_same_file(path, self._path)
+            and is_same_file(path, self._path)
         )
 
     def _exists_question(self, path: Path) -> str:
         return self.tr("{name} already exists. Do you want to replace it?").format(name=path.name)
 
-    def _losses(self, path: Path, present: bytes | _Unreadable | None, text: str) -> list[str]:
+    def _losses(self, path: Path, present: bytes | Unreadable | None, text: str) -> list[str]:
         """What is lost, for the user, when ``text`` replaces the content ``present`` of ``path``.
 
         Empty when nothing is: the file is not there, or holds only what the panel read or wrote.
         """
         if present is None:
             return []
-        if isinstance(present, _Unreadable):
+        if isinstance(present, Unreadable):
             return [
                 self.tr(
                     "{name} cannot be read, so changes by another program or comments in it may "
@@ -2031,7 +1621,7 @@ class GatingInputPanel(QDockWidget):
                     "replaces those changes with the inputs in the panel."
                 ).format(name=path.name)
             )
-        if _toml_comments(present.decode("utf-8", "replace")) - _toml_comments(text):
+        if toml_comments(present.decode("utf-8", "replace")) - toml_comments(text):
             losses.append(
                 self.tr(
                     "{name} has comments. Saving removes them, because the panel writes only the "
@@ -2040,7 +1630,7 @@ class GatingInputPanel(QDockWidget):
             )
         return losses
 
-    def _ask_about_losses(self, losses: Sequence[str]) -> _Replace:
+    def _ask_about_losses(self, losses: Sequence[str]) -> Replace:
         """Ask whether to replace the file although ``losses`` are lost; Cancel is the default."""
         consequence = self.tr("Cancel writes nothing and keeps the inputs in the panel.")
         box = self._message_box(self.tr("Replace file"), "\n\n".join((*losses, consequence)))
@@ -2054,8 +1644,8 @@ class GatingInputPanel(QDockWidget):
         box.exec()
         clicked = box.clickedButton()
         if clicked is replace_button:
-            return _Replace.YES
-        return _Replace.OTHER_FILE if clicked is other_button else _Replace.CANCEL
+            return Replace.YES
+        return Replace.OTHER_FILE if clicked is other_button else Replace.CANCEL
 
     def _may_replace(self, path: Path) -> bool:
         """Whether ``path`` does not exist, or the user agrees to replace it."""
@@ -2120,7 +1710,14 @@ class GatingInputPanel(QDockWidget):
         """``message`` of the reader or the writer, which is not translated, with a word on that."""
         return self.tr("The reason, in English: {message}").format(message=message)
 
+    def _note_lost_file(self) -> None:
+        """Count the inputs as unsaved if, and only if, the file of the panel has not got them."""
+        if self._path is not None:
+            self._changed_outside = present_bytes(self._path) != self._file_bytes
+            self._refresh()
+
     def _show_not_saved(self, path: Path, reason: str) -> None:
+        self._note_lost_file()  # first: the message then stands beside "Unsaved changes"
         problem = self.tr("{name} was not saved.").format(name=path.name)
         self._show_error(self.tr("Cannot save gating inputs"), f"{problem}\n\n{reason}")
 
@@ -2168,7 +1765,7 @@ class GatingInputPanel(QDockWidget):
         self._loading = True
         try:
             for entry in (*self._fixed_entries(), *self._row_entries()):
-                if isinstance(entry, _NumberEntry):
+                if isinstance(entry, NumberEntry):
                     entry.show_decimal_point(point)
         finally:
             self._loading = False
@@ -2269,7 +1866,7 @@ class GatingInputPanel(QDockWidget):
         basis = {"casting": self.tr("casting mass"), "gross_poured": self.tr("gross poured mass")}
         # What stands for no choice, and the text of every choice.
         none = self.tr("(not chosen)")
-        texts: tuple[tuple[_ChoiceEntry, str, dict[str, str]], ...] = (
+        texts: tuple[tuple[ChoiceEntry, str, dict[str, str]], ...] = (
             (
                 self.mold_class,
                 none,
@@ -2384,7 +1981,7 @@ class GatingInputPanel(QDockWidget):
         level_m = self._offered_gate_level_m
         if level_m is None:
             return ""
-        shown = format_significant(display_zero(m_to_mm(level_m)), _SHOWN_DIGITS)
+        shown = format_significant(display_zero(m_to_mm(level_m)), SHOWN_DIGITS)
         return self.tr(
             "Empty: the calculation takes the height of the parting plane of the project, "
             "{level} mm. The file is saved without a gate level."

@@ -31,7 +31,9 @@ another one (:func:`~mrfoundry.app.analysis_version_text.with_turned_surface_rea
 of the model in another size gets one first warning for this and for its version, and the warnings
 that only follow from the size are left out, with the advice of a finer voxel spacing
 (:func:`~mrfoundry.app.analysis_version_text.without_other_size_results`). When its grid lies
-outside the model, no hot spots can be found, and the error gives the same text. The
+outside the model, no hot spots can be found, and the error gives the same text. An analysis from
+before a check of the voxel grid was added gets a warning that one can be missing, unless one of
+these is there (:func:`~mrfoundry.app.analysis_version_text.grid_checks_warnings`). The
 ``warnings:`` line counts what is printed. The count at the end of a zone line is only about that
 zone.
 
@@ -43,13 +45,15 @@ after the zones and store nothing either:
   grid at h/2 has about eight times as many voxels, hence the flag. Every match line gives the
   offset and its limit, and a last ``result:`` line gives the verdict of the panel
   (``HotSpotComparison.agrees``; the shift alone does not decide). Where the grids agree but the
-  one at h/2 has a warning, it says "not confirmed" (``HotSpotConvergence.is_confirmed``). A ``neck
-  match:`` line gives both radii of a neck, the change of the widest way between its zones and its
-  limit. From the size where the window asks, a ``note:`` with the indicative cost goes to stderr
-  before the slow run.
-  When the grid at h/2 would exceed the cell limit, everything found at h is printed first and the
-  command then ends with an error (exit code 1). So it does without the check for an analysis of
-  the model in another size: the check compares its field with a grid of the model.
+  one at h/2 has a warning, it says "not confirmed" (``HotSpotConvergence.is_confirmed``). A
+  ``result note:`` line follows when a grid of the check joins separate bodies of the model. A
+  ``neck match:`` line gives both radii of a neck, the change of the widest way between its zones
+  and its limit. From the size where the window asks, a ``note:`` with the indicative cost goes to
+  stderr before the slow run.
+  When the grid at h/2 would exceed the cell limit, there is no such note and no check: everything
+  found at h is printed and the command then ends with an error (exit code 1). So it does without
+  the check for an analysis of the model in another size: the check compares its field with a grid
+  of the model.
 * ``--riser-zone N`` (repeatable, no default) runs
   :func:`~mrfoundry.app.feeding_zone_extras_job.run_feeding_routes`: the feeding route of every
   other zone to the riser zones and the Heuvers check at its necks. A number that is not a zone
@@ -71,8 +75,11 @@ neck_radius_uncertainty_m`), or that this is not known.
 
 With a field of a distance analysis before version 5, a ``convergence note:`` line after the
 results of the check says that it calculates new fields, and a ``padding note:`` line after the
-routes that the padding of the necks can be too small. Both are repeated on stderr after the
-warnings (:mod:`mrfoundry.app.analysis_version_text`).
+routes that the padding of the necks can be too small. When the import turns triangles of the model
+that it did not turn for the chosen analysis, the check can be about another shape than the zones
+printed: a ``result note:`` line after ``result:`` and a ``route result note:`` line after
+``route result:`` say not to take the result for them. All these notes are repeated on stderr
+after the warnings (:mod:`mrfoundry.app.analysis_version_text`).
 
 Lengths are printed in millimeters, volumes in cm3 and areas in cm2, as ``mrf info`` does.
 The numbers come from :mod:`mrfoundry.app.feeding_zone_rows`, the formatter of the desktop
@@ -224,9 +231,12 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
         PADDING_NOTE,
+        TURNED_CONVERGENCE_NOTE,
         TURNED_SURFACE_REASON,
         advises_padding,
         analyzed_in_another_size,
+        grid_checks_warnings,
+        lacks_grid_checks,
         measured_to_voxel_centers,
         newer_analysis_version,
         newer_distance_analysis_warnings,
@@ -249,7 +259,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.app.hot_spot_cost import convergence_check_cost
     from mrfoundry.app.model_readers import build_reader_registry
     from mrfoundry.app.modulus_text import outdated_modulus_version
-    from mrfoundry.app.workflow_status import current_field_analysis
+    from mrfoundry.app.workflow_status import checked_field_analysis, current_field_analysis
     from mrfoundry.mesh import VolumeFallback
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.workflow import (
@@ -298,21 +308,27 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     convergence: HotSpotConvergence | None = None
     cell_limit_error: CellLimitError | None = None
     if args.convergence and other_size is None:
-        from mrfoundry.app.feeding_zone_extras_job import run_hot_spot_convergence
+        from mrfoundry.app.feeding_zone_extras_job import (
+            convergence_cell_limit_error,
+            run_hot_spot_convergence,
+        )
         from mrfoundry.app.field_analysis import ShownAnalysis
 
         shown = ShownAnalysis.from_record(record, field)
-        cost = convergence_check_cost(shown.inside_count, cells_at_h=field.grid.cell_count)
-        _print_convergence_cost(cost, err)
-        try:
-            convergence = run_hot_spot_convergence(
-                shown,
-                mesh,
-                result.requested_min_prominence_m,
-                _no_stage,
-            )
-        except CellLimitError as exc:
-            cell_limit_error = exc  # reported after the results at h, which are complete
+        # Reported after the results at h, which are complete.
+        cell_limit_error = convergence_cell_limit_error(mesh, shown.spacing_m)
+        if cell_limit_error is None:
+            cost = convergence_check_cost(shown.inside_count, cells_at_h=field.grid.cell_count)
+            _print_convergence_cost(cost, err)
+            try:
+                convergence = run_hot_spot_convergence(
+                    shown,
+                    mesh,
+                    result.requested_min_prominence_m,
+                    _no_stage,
+                )
+            except CellLimitError as exc:
+                cell_limit_error = exc
 
     route_comparison: FeedingRouteComparison | None = None
     if convergence is not None and routes is not None:
@@ -335,6 +351,12 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     )
     current_number: int | None = None
     found = with_turned_surface_reason(result.warnings) if turned else result.warnings
+    grid_checks: tuple[AnalysisWarning, ...] = ()
+    if other_size is None and lacks_grid_checks(record):
+        if (checked := checked_field_analysis(loaded, imported)) is not None:
+            current_number = checked + 1
+            found = without_new_analysis_advice(found)
+        grid_checks = grid_checks_warnings(record, current_number)
     old_modulus = outdated_modulus_version(record.modulus) is not None
     if (old_analysis or old_modulus or other_size is not None) and (
         index := current_field_analysis(loaded, imported)
@@ -350,6 +372,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     messages = _distinct_messages(
         old_analysis,
         newer_distance_analysis_warnings(record),
+        grid_checks,
         _without_reworded_import(
             without_repeated_wall(
                 without_old_volume_check(stored, record.modulus), result.warnings
@@ -392,8 +415,11 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     old_field = measured_to_voxel_centers(record)
     old_convergence = old_field and convergence is not None
     old_padding = old_field and routes is not None and advises_padding(routes)
+    turned_convergence = turned and convergence is not None
     if convergence is not None:
         _print_convergence(convergence, out)
+        if turned_convergence:
+            print(f"result note: {TURNED_CONVERGENCE_NOTE}", file=out)
     if routes is not None:
         _print_routes(routes, out)
         if old_padding:
@@ -402,6 +428,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _print_route_comparison(
             route_comparison, out, confirmed=convergence is None or convergence.is_confirmed
         )
+        if turned_convergence:
+            print(f"route result note: {TURNED_CONVERGENCE_NOTE}", file=out)
     if old_convergence:
         # last: the comparison of the routes belongs to the check too
         print(f"convergence note: {CONVERGENCE_NOTE}", file=out)
@@ -414,6 +442,8 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"warning: {message}", file=err)
     # The advice to pad the necks and what the check finds are warnings, so stderr can be all that a
     # terminal shows.
+    if turned_convergence:
+        print(f"note: {TURNED_CONVERGENCE_NOTE}", file=err)
     if old_convergence:
         print(f"note: {CONVERGENCE_NOTE}", file=err)
     if old_padding:
@@ -499,6 +529,8 @@ def _print_convergence_cost(cost: HotSpotCost, err: TextIO) -> None:
 
 
 def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
+    from mrfoundry.app.feeding_zone_rows import grids_joining_bodies, warning_count_at_h
+
     comparison = result.comparison
     coarse_spacing = result.study.coarse.field.grid.spacing_m
     fine_spacing = result.study.fine.field.grid.spacing_m
@@ -545,7 +577,7 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
     )
     if comparison.agrees:
         verdict, coarse = "converged", ""
-        at_h, doubtful = len(result.grid_warnings[0]), len(result.doubtful_warnings)
+        at_h, doubtful = warning_count_at_h(result), len(result.doubtful_warnings)
         if not result.is_confirmed:
             reason = (
                 f"{_warning_count(doubtful)} about the grid at h/2"
@@ -571,6 +603,16 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
             if not agree
         ]
         print(f"result: not converged: the {' and '.join(subjects)} depend on the grid", file=out)
+    joining = grids_joining_bodies(result)
+    if joining:
+        both = len(joining) > 1
+        grids = "grids at h and h/2 join" if both else f"grid at {joining[0]} joins"
+        print(
+            f"result note: the {grids} separate bodies that have a gap between them in the model, "
+            "so this result is about the joined shape; close the gap in CAD or resolve it with the "
+            f"voxel grid (see the {'warnings' if both else 'warning'} about the bodies)",
+            file=out,
+        )
 
 
 def _warning_count(count: int) -> str:
@@ -579,12 +621,14 @@ def _warning_count(count: int) -> str:
 
 def _named_grid_warnings(result: HotSpotConvergence) -> tuple[RuleWarning, ...]:
     """The warnings of the check; those about the grid at h/2, with its own zone numbers, say so."""
+    from mrfoundry.app.feeding_zone_rows import convergence_warnings
+
     _, fine = result.grid_warnings
     return tuple(
         warning.model_copy(update={"message": f"at h/2: {warning.message}"})
         if any(warning is other for other in fine)
         else warning
-        for warning in result.warnings
+        for warning in convergence_warnings(result)
     )
 
 
