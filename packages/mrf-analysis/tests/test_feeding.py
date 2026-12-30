@@ -668,10 +668,10 @@ def test_zones_behind_the_same_worst_neck_get_one_warning() -> None:
     assert "; on the route of zone 1 other necks are too thin as well" in message
     excess_mm = (_radius(analysis, 1) - _radius(analysis, 3)) * 1e3
     assert (
-        "; on all of these routes a zone farther from the riser is thicker than a nearer one, at "
-        f"most zone 1 than zone 3 by {excess_mm:.2f} mm, so padding the necks alone is not enough"
-        in message
-    )
+        "; on all of these routes a zone farther from the riser is thicker than a nearer one, by "
+        f"up to {excess_mm:.2f} mm (zone 1 against zone 3), so padding the necks alone is not "
+        "enough"
+    ) in message
     assert "measures thicker" not in message
     assert f"pad the necks on their routes by up to {first.max_deficit_m * 1e3:.2f} mm" in message
     assert "can be larger" not in message  # the field of a bare grid has no bound
@@ -686,9 +686,8 @@ def test_the_warning_for_a_neck_names_the_routes_with_an_undecided_inversion() -
     (warning,) = feeding_routes(analysis, {3}).warnings
     assert (
         "; on all of these routes a zone farther from the riser measures thicker than a nearer "
-        "one, at most zone 1 than zone 3 by 0.40 mm, too little for this voxel grid"
-        in warning.message
-    )
+        "one, by up to 0.40 mm (zone 1 against zone 3), too little for this voxel grid"
+    ) in warning.message
     assert "is thicker than a nearer one" not in warning.message
 
 
