@@ -289,6 +289,10 @@
         <translation>Nie znaleziono pliku.</translation>
     </message>
     <message>
+        <source>The folder {folder} was not found. Create the folder or choose another file.</source>
+        <translation>Nie znaleziono folderu {folder}. Utwórz ten folder albo wybierz inny plik.</translation>
+    </message>
+    <message>
         <source>Access to the file was denied.</source>
         <translation>Odmowa dostępu do pliku.</translation>
     </message>

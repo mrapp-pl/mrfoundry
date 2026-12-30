@@ -588,6 +588,28 @@ def test_an_error_is_shown_with_its_reason_and_the_old_file_stays(
     assert shown.window.export_gating_page(output)
 
 
+def test_a_folder_gone_after_the_file_dialog_is_named(
+    shown: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = shown.folder / "gone"
+
+    def choose(*_args: Any) -> tuple[str, str]:
+        folder.mkdir()
+        folder.rmdir()
+        return str(folder / "page.html"), "HTML reports (*.html)"
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    assert not shown.window.export_gating_page_dialog()
+    assert shown.errors == [
+        (
+            "Cannot export gating calculation",
+            "The gating calculation page.html could not be written:\n"
+            "The folder gone was not found. Create the folder or choose another file.",
+        )
+    ]
+    assert not folder.exists()
+
+
 def test_a_pdf_without_fonts_is_an_error_with_its_reason(
     shown: _Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
