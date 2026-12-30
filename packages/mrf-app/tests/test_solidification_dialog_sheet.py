@@ -628,7 +628,7 @@ def test_every_refused_place_has_a_message_and_no_question(
     _run(qapp, dialog, bench)
     switcher.set_language(language)
     qapp.processEvents()
-    links = {}
+    links: dict[str, Path] = {}
     for name, target in (("project", bench.project), ("inputs", bench.inputs)):
         if sys.platform != "win32":
             links[name] = bench.folder / f"{name}.html"
