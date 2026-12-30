@@ -446,6 +446,8 @@ def test_the_result_does_not_depend_on_threads_and_hardly_on_the_order() -> None
     first = place_in(mesh, 0.02)
     assert first is not None
     assert place_in(mesh, 0.02, threads=3) == first
+    # More than the native code takes: as many as it takes are used, as in the other gap checks.
+    assert place_in(mesh, 0.02, threads=5000) == first
     order = np.random.default_rng(1).permutation(len(mesh.faces))
     other = place_in(SurfaceMesh.from_arrays(mesh.vertices_m, mesh.faces[order]), 0.02)
     assert other is not None
