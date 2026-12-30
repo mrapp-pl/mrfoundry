@@ -271,8 +271,16 @@ def test_cancel_keeps_the_initial_choice(open_dialog: OpenDialog) -> None:
 @pytest.mark.parametrize(
     ("language", "text"),
     [
-        ("en", "The distance field uses this number of threads; the other steps use one."),
-        ("pl", "Pole odległości używa tej liczby wątków; pozostałe kroki używają jednego."),
+        (
+            "en",
+            "The distance field, the narrow gap checks of the analysis and the solidification "
+            "simulation use this number of threads; the other steps use one.",
+        ),
+        (
+            "pl",
+            "Pole odległości, sprawdzanie wąskich szczelin podczas analizy i symulacja "
+            "krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.",
+        ),
     ],
 )
 def test_the_threads_group_says_what_uses_the_number(

@@ -16,6 +16,8 @@ The title and the tick labels of the color bar are fitted to the 3D view
 (:mod:`mrfoundry.app.legend_labels`), and in a low view the bar moves up to make room for the
 labels below it, when the bar is drawn, when the view is resized or
 shown, and when the texts change, never for a frame.
+The casting can lie behind these texts, so they have a light background of their own. It keeps
+them readable on every color and in every view, and the camera is left to the user.
 
 Values stay in SI units (rule 1): the time is shown in seconds and the values in the unit
 the source gives. Numbers are formatted with
@@ -103,6 +105,11 @@ _HIGHEST_LEGEND_TOP: Final = 0.5
 """Highest top of the color strip, as a fraction of the 3D view, that makes room for the labels.
 
 In a view so low that the strip would have to go higher, no tick is labeled."""
+_LEGEND_TEXT_BACKGROUND_OPACITY: Final = 0.8
+"""Opacity of the background of the color bar's texts.
+
+The black texts are easy to read on it even over black, and the casting stays visible behind it.
+"""
 _UNLIMITED_HEIGHT_PX: Final = 10_000
 """Height to measure a wrapped text in: more than any text of the player needs."""
 _EN_DASH: Final = "\N{EN DASH}"
@@ -361,6 +368,8 @@ class TimeSeriesView(QWidget):
         self.speed_label = QLabel(self)
         buttons.addWidget(self.speed_label)
         self.speed_combo = QComboBox(self)
+        # Wide enough for the texts of another language too.
+        self.speed_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         for frames_per_second in FRAMES_PER_SECOND_CHOICES:
             self.speed_combo.addItem("", frames_per_second)
         self.speed_combo.setCurrentIndex(FRAMES_PER_SECOND_CHOICES.index(DEFAULT_FRAMES_PER_SECOND))
@@ -511,6 +520,7 @@ class TimeSeriesView(QWidget):
                     "height": LEGEND_SIZE[1],
                 },
             )
+            self._add_legend_background()
             self._fit_legend()
         elif self._cells.n_cells:
             np.copyto(
@@ -518,6 +528,17 @@ class TimeSeriesView(QWidget):
             )
             self._cells.Modified()
         self._plotter.render()
+
+    def _add_legend_background(self) -> None:
+        """Put the background color of the 3D view behind the title and the labels of the bar.
+
+        :func:`legend_tick_actors` copies the text properties of the bar to the labels it makes.
+        """
+        assert self._plotter is not None
+        bar = self._plotter.scalar_bars[self._bar_title]
+        for text in (bar.GetTitleTextProperty(), bar.GetLabelTextProperty()):
+            text.SetBackgroundColor(pv.global_theme.background.float_rgb)
+            text.SetBackgroundOpacity(_LEGEND_TEXT_BACKGROUND_OPACITY)
 
     def _remove_legend_labels(self) -> None:
         if self._plotter is not None:

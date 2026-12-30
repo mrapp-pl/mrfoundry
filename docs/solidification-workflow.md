@@ -152,8 +152,8 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | --- | --- | --- | --- |
 | Nothing in the run is colder than the solidus, so the metal cannot become solid: the mold starts too hot and no outer side is colder | `mrfoundry.solid.run_setup` | `coldest_temperature_k` | `test_a_mold_too_hot_to_freeze_the_metal_is_known_before_the_run` |
 | Material table does not cover the temperatures of the run | `mrfoundry.solid`: an error, not a warning, so there is no result | – | `test_a_table_that_does_not_cover_the_run_is_an_error` |
-| Grid too coarse for the heated layer of the mold when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_mold_layer_voxels` | `test_a_thin_heated_layer_reaches_the_result` |
-| Grid too coarse for the metal next to a chill when the last metal is solid | `mrfoundry.solid.grid_check` | `heated_metal_layer_voxels` | in the solver: `test_the_layer_of_the_metal_counts_next_to_a_chill` in `packages/mrf-solid/tests/test_solidification_solver.py` |
+| Grid too coarse for the heated layer of the mold when the last metal is solid, or when the run ends before that | `mrfoundry.solid.grid_check` | `heated_mold_layer_voxels` | `test_a_thin_heated_layer_reaches_the_result` |
+| Grid too coarse for the metal next to a chill when the last metal is solid, or when the run ends before that | `mrfoundry.solid.grid_check` | `heated_metal_layer_voxels` | in the solver: `test_the_layer_of_the_metal_counts_next_to_a_chill` in `packages/mrf-solid/tests/test_solidification_solver.py` |
 | Grid too coarse for the freezing zone, so that the time between liquidus and solidus of a cell is too long | `mrfoundry.solid.local_time_check` | `freezing_zone_voxels` | `test_a_thin_freezing_zone_reaches_the_result` |
 | Grid coarser than the thinnest wall allows | `mrfoundry.mesh.resolution` | `voxels_across_thinnest_wall` | `test_a_coarse_grid_reaches_the_result` |
 | Thermocouple on the contact of two materials | `mrfoundry.solid.probes` | `thermocouple_on_contact` | `test_thermocouples_at_the_surface_of_the_casting_reach_the_result` |

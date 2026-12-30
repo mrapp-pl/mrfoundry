@@ -13,6 +13,7 @@ from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, better_spacing, flat_walls, generate_voxel_grid
 from mrfoundry.mesh.voxelization import sample_shift_m
+from mrfoundry.mesh.wall_thickness import _is_metal
 
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
 
@@ -334,3 +335,33 @@ def test_an_exact_grid_has_no_better_spacing() -> None:
     walls = flat_walls(grid, mesh)
     assert walls.worst is None
     assert better_spacing(walls, grid, mesh) is None
+
+
+@pytest.mark.parametrize(("wall_m", "proposed"), [(0.0402, False), (0.0403, True)])
+def test_a_small_error_brings_no_better_spacing(
+    wall_m: float, proposed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #3249: 40 voxels of 1 mm are 0.498 % and 0.74 % too few for the wall."""
+    mesh = _union(((0.0, 0.0, 0.0), (0.1, 0.03, 0.01)), ((0.0, 0.0, 0.0), (wall_m, 0.03, 0.05)))
+    grid = generate_voxel_grid(mesh, 0.001).grid
+    walls = flat_walls(grid, mesh)
+    assert walls.worst is not None
+    assert walls.worst.error == pytest.approx(0.04 / wall_m - 1.0)
+    assert (better_spacing(walls, grid, mesh) is not None) == proposed
+    # The limit alone makes the difference: a better spacing exists for both walls.
+    monkeypatch.setattr("mrfoundry.mesh.wall_thickness.LEAST_ERROR_TO_IMPROVE", 0.0)
+    assert better_spacing(walls, grid, mesh) is not None
+
+
+def test_the_metal_of_ranges_of_voxels_is_that_of_every_voxel() -> None:
+    rng = np.random.default_rng(1)
+    last = 0
+    for _ in range(400):
+        columns = rng.random((rng.integers(1, 9), rng.integers(1, 12))) < rng.choice([0.5, 0.95])
+        layers = columns.shape[1]
+        column = np.sort(rng.integers(0, len(columns), 6))
+        first, stop = rng.integers(0, layers, 6), rng.integers(0, layers + 1, 6)
+        expected = [columns[c, a:b].all() for c, a, b in zip(column, first, stop, strict=True)]
+        assert _is_metal(columns, column, first, stop).tolist() == expected
+        last += bool(np.any((column == len(columns) - 1) & (stop == layers) & (first < stop)))
+    assert last > 50  # ranges up to the last voxel of the last column

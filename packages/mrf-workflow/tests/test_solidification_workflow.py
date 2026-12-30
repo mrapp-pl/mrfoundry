@@ -61,7 +61,9 @@ from mrfoundry.mesh import (
     voxelization,
 )
 from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
     MIN_VOXELS_ACROSS_WALL,
     SECTION_RESOLVED,
@@ -1770,6 +1772,51 @@ def test_a_coarse_grid_reaches_the_result() -> None:
 def test_a_thin_heated_layer_reaches_the_result() -> None:
     settings = RunSettings(end_time_s=1000.0, stop_when_solid=True)
     assert "heated_mold_layer_voxels" in _warned(settings=settings, spacing_m=0.01)
+    # An unfinished run says so as well: the coarse grid can be what makes the metal freeze late.
+    unfinished = RunSettings(end_time_s=1.0, stop_when_solid=True)
+    found = _warned(settings=unfinished, spacing_m=0.01)
+    assert {"heated_mold_layer_voxels", "metal_not_solid_volume_m3"} <= found
+
+
+_CUBE_40 = ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04))
+
+
+@pytest.mark.parametrize(
+    ("boxes", "quantity"),
+    [
+        # A fin of 0.5 mm.
+        ([_CUBE_40, ((0.04, 0.0, 0.0213), (0.08, 0.04, 0.0218))], "unresolved_surface_fraction"),
+        # A slot of 0.2 mm in one body.
+        (
+            [
+                _CUBE_40,
+                ((0.04, 0.0, 0.0), (0.0402, 0.04, 0.01)),
+                ((0.0402, 0.0, 0.0), (0.08, 0.04, 0.04)),
+            ],
+            "unresolved_gap_fraction",
+        ),
+        # Two bodies 0.2 mm apart: only the domain gives this one.
+        ([_CUBE_40, ((0.0402, 0.0, 0.0), (0.08, 0.04, 0.04))], "unresolved_gap_fraction"),
+        # A flange of 14 mm: the grid goes on with a denser grid to use, the domain does not.
+        (
+            [((0.0, 0.0, 0.0), (0.1, 0.1, 0.03)), ((0.1, 0.0, 0.005), (0.108, 0.1, 0.019))],
+            "thin_section_fraction",
+        ),
+    ],
+    ids=["missing fin", "closed slot", "closed gap", "thin flange"],
+)
+def test_a_casting_that_the_grid_does_not_resolve_is_reported_once(
+    boxes: list[Any], quantity: str
+) -> None:
+    union = t0.boxes_union_mesh(boxes)
+    mesh = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+    prepared = prepare_solidification(mesh, inputs(spacing_m=0.005))
+    [warning] = [w for w in prepared.warnings if w.quantity == quantity]
+    assert warning.message.startswith("body 'casting': ")
+    if quantity == "thin_section_fraction":
+        assert "; a denser grid with voxel edges of at most" in warning.message
+    [again] = [w for w in prepared.run().warnings if w.quantity == quantity]
+    assert again == warning
 
 
 def test_a_small_mold_box_reaches_the_result() -> None:
@@ -2402,6 +2449,13 @@ def test_the_cell_limit_holds_for_the_grid_and_the_domain() -> None:
         run_solidification(CUBE.mesh, inputs(), limits=RunLimits(max_cells=8**3 - 1))
 
 
+def _boxes(
+    *corners_m: tuple[tuple[float, float, float], tuple[float, float, float]],
+) -> SurfaceMesh:
+    union = t0.boxes_union_mesh(list(corners_m))
+    return SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+
+
 def _automatic(mesh: SurfaceMesh, max_cells: int, **changes: Any) -> PreparedSolidification:
     """Without the cell budget, so that only the thinnest wall and the limit count."""
     limits = RunLimits(max_cells=max_cells)
@@ -2474,6 +2528,32 @@ def test_a_small_difference_in_thickness_is_no_warning_on_the_grid_of_the_budget
     assert quantity not in {w.quantity for w in prepared.warnings}
 
 
+def test_a_narrow_place_is_named_only_when_the_grid_of_the_budget_is_too_coarse_for_it() -> None:
+    ledge = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.07, 0.04, 0.02)))
+    # 80 x 80 x 40 mm with a V groove that leaves 3 mm of metal under its root. The faces of the two
+    # ends are a fan around the root.
+    profile = [(0.04, 0.003), (0.03, 0.04), (0.0, 0.04), (0.0, 0.0)]
+    profile += [(0.08, 0.0), (0.08, 0.04), (0.05, 0.04)]
+    count = len(profile)
+    vertices = [(x, y, z) for y in (0.0, 0.08) for x, z in profile]
+    fan = [(0, a, a + 1) for a in range(1, count - 1)]
+    faces = [*fan, *((count, count + c, count + b) for _, b, c in fan)]
+    for a in range(count):
+        b = (a + 1) % count
+        faces += [(a, b + count, b), (a, a + count, b + count)]
+    groove = SurfaceMesh.from_arrays(np.array(vertices), np.array(faces), merge_vertices=False)
+    for mesh, resolved in ((ledge, True), (groove, False)):
+        prepared = prepare_solidification(mesh, inputs(spacing_m=None))
+        assert prepared.spacing_source == "cell_budget"
+        spacing_m = prepared.domain.domain.spacing_m
+        raw = generate_voxel_grid(mesh, spacing_m)
+        (place,) = [w for w in raw.warnings if w.quantity == NARROW_PLACE_QUANTITY]
+        assert place.value is not None
+        assert (place.value >= MIN_VOXELS_ACROSS_WALL * max(spacing_m)) == resolved
+        named = NARROW_PLACE_QUANTITY in {w.quantity for w in prepared.warnings}
+        assert named != resolved
+
+
 def test_a_wall_that_only_the_grid_of_the_budget_shows_is_named() -> None:
     """A ledge of 3 mm on a cube of 80 mm, which the grid of the thinnest wall misses."""
     ledge = t0.boxes_union_mesh(
@@ -2489,6 +2569,41 @@ def test_a_given_spacing_ignores_the_cell_budget() -> None:
     prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=0.01))
     assert prepared.spacing_source == "given"
     assert prepared.domain.domain.spacing_m == pytest.approx((0.01, 0.01, 0.01))
+
+
+def test_the_warnings_about_a_given_spacing_do_not_ask_for_the_thinnest_wall() -> None:
+    """Issue #3247: next to a given spacing the thinnest wall does not change the grid."""
+    plate = _boxes(((0.0, 0.0, 0.0), (0.12, 0.08, 0.015)))
+    # The step has fewer than 4 voxels, and its thickness is left out of the estimate.
+    step = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02)))
+    quantities = set()
+    for mesh, spacing_m in ((plate, 0.005), (step, 0.006)):
+        given = inputs(spacing_m=spacing_m)
+        prepared = prepare_solidification(mesh, given)
+        walled = prepare_solidification(mesh, replace(given, thinnest_wall_m=0.01))
+        assert walled.domain.domain.spacing_m == prepared.domain.domain.spacing_m
+        for run in (prepared, walled):
+            # The solver gives those of the domain again, and the record keeps those of the grid.
+            texts = [(w.quantity, w.message) for w in run.warnings]
+            texts += [(w.quantity, w.message) for w in run.domain.warnings]
+            recorded = run._provenance["grid"]["generation"]["warnings"]
+            assert recorded
+            texts += [(w["quantity"], w["message"]) for w in recorded]
+            for quantity, text in texts:
+                assert not re.search("(give|as|or) the thinnest wall", text)
+                if "give a finer voxel spacing" in text:
+                    quantities.add(quantity)
+    assert quantities >= {
+        "voxels_across_thinnest_wall",
+        "thin_section_fraction",
+        NARROW_PLACE_QUANTITY,
+    }
+
+
+def test_the_warnings_about_an_automatic_spacing_still_ask_for_the_thinnest_wall() -> None:
+    ledge = _boxes(((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.0, 0.0), (0.097, 0.006, 0.003)))
+    prepared = prepare_solidification(ledge, inputs(spacing_m=None))
+    assert any(EXPLICIT_INPUT_ADVICE in w.message for w in prepared.warnings)
 
 
 def test_an_automatic_spacing_that_fits_with_the_sand_is_kept() -> None:
@@ -2579,15 +2694,34 @@ def test_a_fin_lost_at_the_cell_limit_brings_no_advice_for_a_finer_grid() -> Non
     assert not any("give a finer voxel spacing" in message for message in messages)
 
 
-def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
+def test_a_fin_lost_on_the_finest_grid_of_the_limit_brings_no_advice_for_a_finer_one() -> None:
+    """The limit is below the cell budget, so it sets the spacing though the wall needs less."""
     union = t0.boxes_union_mesh(
-        [((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02))]
+        [((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.04, 0.0, 0.0213), (0.08, 0.04, 0.0218))]
     )
-    step = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
-    free = _automatic(step, 100_000_000)
-    # The 20 mm of the step have 16 voxels, then 4.5, then 3.
-    resolved = _automatic(step, 200_000, sand_thickness_m=0.1)
-    coarse = _automatic(step, 80_000, sand_thickness_m=0.1)
+    finned = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+    prepared = prepare_solidification(
+        finned,
+        inputs(spacing_m=None, thinnest_wall_m=0.02),
+        limits=RunLimits(max_cells=100_000),
+    )
+    assert prepared.spacing_source == "cell_limit"
+    lost = [w.message for w in prepared.warnings if w.quantity == "unresolved_surface_fraction"]
+    assert lost
+    assert all("the cell limit does not allow a finer voxel spacing" in text for text in lost)
+
+
+def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
+    block = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.02, 0.01, 0.04), (0.04, 0.03, 0.055)))
+    # The sides of the boss lean, or the search on the surface would name it with its width.
+    vertices = block.vertices_m.copy()
+    top = vertices[:, 2] > 0.054
+    vertices[top] = (0.03, 0.02, 0.055) + 0.6 * (vertices[top] - (0.03, 0.02, 0.055))
+    boss = SurfaceMesh.from_arrays(vertices, block.faces)
+    free = _automatic(boss, 100_000_000)
+    # The section of 14 mm in the boss has 7.8 voxels, then 5.3, then 2.1.
+    resolved = _automatic(boss, 1_000_000, sand_thickness_m=0.1)
+    coarse = _automatic(boss, 80_000, sand_thickness_m=0.1)
     for prepared, end in (
         (free, SECTION_RESOLVED),
         (resolved, SECTION_RESOLVED),
@@ -2601,6 +2735,89 @@ def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
         assert (voxels >= MIN_VOXELS_ACROSS_WALL) == (end == SECTION_RESOLVED)
         if end == SECTION_RESOLVED:
             assert f"about {voxels:.2g} voxels across that section" in hidden.message
+
+
+def test_the_warning_about_a_narrow_place_stays_on_the_coarser_grid() -> None:
+    step = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02)))
+    free = _automatic(step, 100_000_000)
+    # The 20 mm of the step have 16 voxels, then 4.5, then 3.
+    resolved = _automatic(step, 200_000, sand_thickness_m=0.1)
+    coarse = _automatic(step, 80_000, sand_thickness_m=0.1)
+    findings = set()
+    for prepared, end in (
+        (free, PLACE_RESOLVED),
+        (resolved, PLACE_RESOLVED),
+        (coarse, "if that place is relevant, give its thickness as the thinnest wall"),
+    ):
+        (place,) = [w for w in prepared.warnings if w.quantity == NARROW_PLACE_QUANTITY]
+        assert place.value == pytest.approx(0.02, rel=0.02)
+        finding, _, advice = place.message.rpartition("; ")
+        findings.add(finding)
+        assert advice.endswith(end)
+        # The voxels are counted on the grid that is used, not on the first one.
+        voxels = 0.02 / max(prepared.domain.domain.spacing_m)
+        assert (voxels >= MIN_VOXELS_ACROSS_WALL) == (end == PLACE_RESOLVED)
+        if end == PLACE_RESOLVED:
+            assert f"about {voxels:.2g} across that place" in advice
+    # It names a place of the model, whatever the grid.
+    assert len(findings) == 1
+    for prepared in (resolved, coarse):
+        assert prepared.spacing_source == "cell_limit"
+        assert not any("give a finer voxel spacing" in w.message for w in prepared.warnings)
+
+
+def test_the_grid_of_the_cell_limit_keeps_what_is_known_from_the_first_one() -> None:
+    """The record says which spacing the wall asked for, and the wall is the one of that grid."""
+    free = _automatic(PLATE.mesh, 100_000_000)
+    limited = _automatic(PLATE.mesh, 20_000)
+    first, second = (p._provenance["grid"]["generation"] for p in (free, limited))
+    assert second["spacing_mode"] == "auto"
+    for key in (
+        "requested_spacing_m",
+        "thinnest_wall_m",
+        "thinnest_wall_source",
+        "thinnest_wall_uncertainty_m",
+    ):
+        assert second[key] == first[key]
+    (warning,) = [w for w in limited.warnings if w.quantity == "spacing_m"]
+    wanted_m, used_m = max(first["requested_spacing_m"]), max(limited.domain.domain.spacing_m)
+    assert (
+        f"spacing of {1000.0 * used_m:.6g} mm instead of {1000.0 * wanted_m:.6g} mm"
+        in warning.message
+    )
+
+
+def _beside_the_plate(name: str, length_m: float) -> MoldAssemblyBody:
+    """A core against the side of the plate, ``length_m`` long and away from it."""
+    mesh = box((0.05, -0.01, -0.01), (0.05 + length_m, 0.01, 0.01))
+    return MoldAssemblyBody(name, BodyRole.CORE, mesh, SAND)
+
+
+def test_only_a_core_that_makes_the_grid_coarser_is_named() -> None:
+    """The short core ends inside the sand around the plate, the long one reaches far out of it."""
+    short, long = _beside_the_plate("short", 0.005), _beside_the_plate("long", 10.0)
+    limited = _automatic(PLATE.mesh, 60_000, bodies=[short, long])
+    (warning,) = [w for w in limited.warnings if w.quantity == "spacing_m"]
+    assert "because of the size of 'long': cut to the region around the casting" in warning.message
+    # Without the long one the limit is the only reason.
+    limited = _automatic(PLATE.mesh, 20_000, bodies=[short])
+    (warning,) = [w for w in limited.warnings if w.quantity == "spacing_m"]
+    assert "because of the size" not in warning.message
+
+
+def test_a_model_that_fits_at_no_spacing_is_refused_with_the_reason() -> None:
+    """A core of 1000 km: even with one voxel across the plate its box is too large."""
+    with pytest.raises(CellLimitError, match=r"box of 'long' is too large for max_cells=1000") as e:
+        _automatic(PLATE.mesh, 1_000, bodies=[_beside_the_plate("long", 1e6)])
+    assert "cut 'long' to the region around the casting" in str(e.value)
+
+
+def test_the_grid_of_the_budget_keeps_a_given_wall() -> None:
+    """The wall is given as 30 mm, and the plate has 20 mm: the given one counts on both grids."""
+    prepared = prepare_solidification(PLATE.mesh, inputs(spacing_m=None, thinnest_wall_m=0.03))
+    assert prepared.spacing_source == "cell_budget"
+    record = prepared._provenance["grid"]["generation"]
+    assert (record["thinnest_wall_m"], record["thinnest_wall_source"]) == (0.03, "given")
 
 
 def test_a_body_in_the_wrong_unit_is_named_with_an_automatic_spacing() -> None:

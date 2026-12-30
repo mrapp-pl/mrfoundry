@@ -32,6 +32,7 @@ from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.project import load_project
 from mrfoundry.solid import (
     Adiabatic,
+    ConductionProblem,
     Convection,
     IsolationCause,
     LiquidRegions,
@@ -230,6 +231,9 @@ def test_the_result_is_that_of_a_direct_call(bench: Bench) -> None:
     assert lines["casting"] == f"solid after {shown}, volume 64 cm3"
     assert lines["last place to freeze"] == "x 17.5, y 17.5, z 17.5 mm, in the casting"
     assert lines["voxel size"] == "5 x 5 x 5 mm"
+    assert lines["casting volume on the voxel grid"] == (
+        "64 cm3, +0.0 % from the model volume of 64 cm3"
+    )
     assert lines["alloy"] == fake.ALLOY
     assert lines["pour temperature"] == (
         "1000 K (726.85 degC), from the input file, source keys: FakePour2000"
@@ -276,6 +280,10 @@ def test_a_riser_with_an_open_top_and_a_chill(bench: Bench) -> None:
     )
     assert lines["input up"] == "+z, the mold top of the project"
     assert lines["input mold above the open top"] == "0 mm"
+    assert lines["input sand"] == (
+        f"{fake.SAND}, 20 mm on every side; not used on z_max, where the mold height above the "
+        "open top replaces it"
+    )
     assert lines["input body riser 1"].startswith("riser, open top, 20 x 20 x 20 mm, ")
     assert lines["input body chill 1"].startswith(f"chill, {fake.CHILL}, 10 x 20 x 20 mm, ")
     assert lines["input open metal"] == (
@@ -693,6 +701,91 @@ def test_half_a_casting_with_a_plane_of_symmetry_keeps_the_time_of_the_whole(ben
     )
 
 
+def _import(bench: Bench, *solids: trimesh.Trimesh) -> None:
+    model = trimesh.util.concatenate(solids)
+    model.export(bench.folder / "other.stl")  # type: ignore[no-untyped-call]
+    code, _, err = bench.main(
+        "import", bench.folder / "other.stl", "-o", bench.project, "--unit", "mm", "--force"
+    )
+    assert code == cli.EXIT_OK, err
+    bench.write(f'alloy_id = "{fake.ALLOY}"\n' + INPUTS)
+
+
+@pytest.mark.parametrize(
+    ("radius_mm", "height_mm", "spacing_m"), [(11.0, 40.0, 0.005), (143.0, 277.0, 0.03)]
+)
+def test_the_volume_on_the_grid_stands_beside_that_of_mrf_info(
+    bench: Bench, radius_mm: float, height_mm: float, spacing_m: float
+) -> None:
+    # The voxels make the round bar larger or smaller than it is drawn. The larger one holds more
+    # than 10000 cm3, where mrf info writes more digits than the result does.
+    _import(bench, trimesh.creation.cylinder(radius=radius_mm, height=height_mm, sections=64))
+    given = bench.inputs.read_text(encoding="utf-8")
+    assert "spacing_m = 0.005" in given
+    bench.write(
+        given.replace("spacing_m = 0.005", f"spacing_m = {spacing_m}").replace(
+            "end_time_s = 1000.0", "end_time_s = 10.0"
+        )
+    )
+    lines = _lines(bench.solidify("--no-file", "--yes")[1])
+    grid, text = lines["casting volume on the voxel grid"].split(" cm3, ")
+    deviation, model = text.split(" % from the model volume of ")
+    code, info, err = bench.main("info", bench.project)
+    assert code == cli.EXIT_OK, err
+    assert f"volume: {model}" in [line.strip() for line in info.splitlines()]
+    assert lines["casting"].endswith(f"volume {grid} cm3")
+    expected = 100.0 * (float(grid) / float(model.removesuffix(" cm3")) - 1.0)
+    assert abs(expected) > 1.0
+    assert float(deviation) == pytest.approx(expected, abs=0.1)
+    # The estimate alone says it too, before any time is spent on the run.
+    estimate = _lines(bench.solidify("--estimate-only")[1])
+    assert estimate["casting volume on the voxel grid"] == lines["casting volume on the voxel grid"]
+
+
+def test_a_model_without_a_known_volume_has_no_comparison(bench: Bench) -> None:
+    # Two blocks that overlap: the surface counts the common part twice.
+    _import(
+        bench,
+        trimesh.creation.box(bounds=((0, 0, 0), (40, 40, 40))),
+        trimesh.creation.box(bounds=((20, 0, 0), (60, 40, 40))),
+    )
+    code, out, err = bench.solidify("--no-file", "--yes")
+    assert code == cli.EXIT_OK, err
+    assert _lines(out)["casting volume on the voxel grid"] == (
+        "96 cm3; volume of the model not available (see the warnings)"
+    )
+    assert "intersect or lie inside one another" in err
+
+
+_UPPER_SIDES = {"-x": "x_min", "+x": "x_max", "-y": "y_min", "+z": "z_max"}
+
+
+@pytest.mark.parametrize("up", _UPPER_SIDES)
+def test_the_sand_line_names_the_side_where_a_mold_height_replaces_it(
+    bench: Bench, up: str
+) -> None:
+    # The top of the casting itself is open: it is a cube, so every direction will do.
+    code, _, err = bench.main("set-mold", bench.project, f"--top={up}")
+    assert code == cli.EXIT_OK, err
+    sides = "[[0.02, 0.02], [0.02, 0.02], [0.02, 0.04]]"
+    given = "open_casting_top = true\n" + INPUTS.replace(
+        "sand_thickness_m = 0.02", f"sand_thickness_m = {sides}"
+    )
+    typed = f"{fake.SAND}, x 20 / 20, y 20 / 20, z 20 / 40 mm (minimum / maximum side)"
+    for height, expected in (
+        ("", typed),
+        (
+            "mold_above_open_top_m = 0.01\n",
+            f"{typed}; not used on {_UPPER_SIDES[up]}, where the mold height above the open top "
+            "replaces it",
+        ),
+    ):
+        bench.write(height + given + OPEN_METAL)
+        code, out, err = bench.solidify("--estimate-only")
+        assert code == cli.EXIT_OK, err
+        assert _lines(out)["input sand"] == expected
+
+
 def test_the_temperatures_can_come_from_the_profile(bench: Bench) -> None:
     expected = _lines(bench.solidify("--no-file", "--yes")[1])
     bench.profile = fake.write_profile(bench.folder / "with_temperatures", temperatures=True)
@@ -723,6 +816,23 @@ def test_more_threads_do_not_change_the_result(bench: Bench) -> None:
     code, _, err = bench.solidify("-o", bench.results, "--yes", "--threads", "2")
     assert code == cli.EXIT_OK, err
     _assert_same_fields(bench, _direct(bench))
+
+
+@pytest.mark.parametrize(("options", "threads"), [((), 1), (("--threads", "2"), 2)])
+def test_the_run_has_one_thread_unless_another_number_is_given(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, options: tuple[str, ...], threads: int
+) -> None:
+    used: list[int] = []
+
+    class Recorded(NativeUpdateStep):
+        def __init__(self, problem: ConductionProblem, *, threads: int = 0) -> None:
+            used.append(threads)
+            super().__init__(problem, threads=threads)
+
+    monkeypatch.setattr("mrfoundry.solid.NativeUpdateStep", Recorded)
+    code, _, err = bench.solidify("--no-file", "--yes", *options)
+    assert code == cli.EXIT_OK, err
+    assert set(used) == {threads}
 
 
 # --- before the run -----------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Dummy jobs for ``test_solver_process.py``.
+"""Dummy jobs for ``test_solver_process.py`` and ``test_job_worker_log.py``.
 
 A separate module because the ``spawn`` child must import the jobs by name, and pytest's
 importlib mode gives test modules names the child cannot import. The tests put this
@@ -10,6 +10,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 from types import MappingProxyType, ModuleType
 from typing import Any
 
@@ -64,6 +65,16 @@ def kill_self(report: ProgressReport, signal_number: int) -> None:
 
 def raise_value_error(report: ProgressReport, text: str) -> None:
     raise ValueError(text)
+
+
+def raise_type_error(report: ProgressReport, text: str) -> None:
+    raise TypeError(text)
+
+
+def read_solidification_inputs(report: ProgressReport, path: str) -> Any:
+    from mrfoundry.app.solidification_input_file import read_solidification_input_file
+
+    return read_solidification_input_file(Path(path))
 
 
 class UnpicklableError(Exception):

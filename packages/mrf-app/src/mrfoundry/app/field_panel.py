@@ -69,6 +69,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     GRID_CHECKS_QUANTITY,
+    NEWER_DISTANCE_ANALYSIS_QUANTITY,
     OLD_DISTANCE_ANALYSIS_QUANTITY,
     OTHER_SIZE_QUANTITY,
     UNTURNED_TRIANGLES_QUANTITY,
@@ -81,6 +82,7 @@ from mrfoundry.app.analysis_version_text import (
     turned_since_stored,
 )
 from mrfoundry.app.field_analysis import AXIS_NAMES, ShownAnalysis, slice_position_m
+from mrfoundry.app.flat_walls_text import FlatWallText
 from mrfoundry.app.modulus_text import (
     DEVIATION_LIMIT_PERCENT,
     comparison_mm,
@@ -88,10 +90,12 @@ from mrfoundry.app.modulus_text import (
     deviation_percent,
     has_volume,
     modulus_texts,
+    newer_modulus_version,
     outdated_modulus_version,
     volume_count_reason,
     volume_is_counted,
 )
+from mrfoundry.app.near_bodies_advice import gap_spacing_exceeds_cell_limit
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.app.side_panel import (
@@ -105,6 +109,7 @@ from mrfoundry.app.wall_text import (
     format_with_uncertainty_mm,
     voxel_count_below,
     voxels_across_wall_text,
+    wall_hidden_by_near_bodies,
     wall_not_determined,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
@@ -143,6 +148,11 @@ from mrfoundry.mesh.material_domain import (
     THIN_CUT_END_QUANTITY,
     WHOLE_BODY_QUANTITY,
 )
+from mrfoundry.mesh.narrow_places import (
+    NARROW_PLACE_QUANTITY,
+    PLACE_RESOLVED,
+    read_narrow_place_message,
+)
 from mrfoundry.mesh.near_bodies import (
     JOINED_BODIES_QUANTITY,
     NEAR_BODIES_QUANTITY,
@@ -150,8 +160,10 @@ from mrfoundry.mesh.near_bodies import (
     read_near_bodies_message,
 )
 from mrfoundry.mesh.resolution import (
+    DISTANCE_FIELD_RTOL,
     GIVEN_WALL_ABOVE_EXTENT_QUANTITY,
     HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
     VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
     VOXELS_ACROSS_WALL_QUANTITY,
 )
@@ -215,6 +227,7 @@ _FIRST_LAYER_NUMBER = 1
 
 _FINER_SPACING_QUANTITIES = frozenset(
     {
+        VOXELS_ACROSS_WALL_QUANTITY,
         VOXELS_ACROSS_SMALLEST_EXTENT_QUANTITY,
         VOLUME_DEVIATION_QUANTITY,
         UNRESOLVED_SURFACE_QUANTITY,
@@ -608,7 +621,9 @@ class FieldPanel(QDockWidget):
         )
         if undetermined:
             lines.append(
-                self.tr("Thinnest wall: not determined (part of the solid is not resolved)")
+                self.tr("Thinnest wall: not determined (separate bodies nearly touch)")
+                if wall_hidden_by_near_bodies(analysis.warnings)
+                else self.tr("Thinnest wall: not determined (part of the solid is not resolved)")
             )
         elif analysis.thinnest_wall_m is None:
             lines.append(self.tr("Thinnest wall: not found"))
@@ -632,6 +647,7 @@ class FieldPanel(QDockWidget):
                 distance=self.mm(analysis.max_distance_m)
             )
         )
+        lines += self.flat_wall_texts(analysis)
         unturned = predates_triangle_repair(analysis.record)
         instead = self.current_analysis_text()
         size_notice = self.other_size_text()
@@ -642,7 +658,13 @@ class FieldPanel(QDockWidget):
         notice = self._old_analysis_text(analysis.record, named=asked)
         if notice:
             lines.append(notice)
+        newer_analysis = newer_analysis_version(analysis.record)
+        if newer_analysis is not None:
+            lines.append(self._newer_analysis_text(newer_analysis))
         lines.append(self.modulus_text(analysis))
+        newer_modulus = newer_modulus_version(analysis.modulus)
+        if newer_modulus is not None:
+            lines.append(self._newer_modulus_text(newer_modulus))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
             # The line about the triangles asks for the new analysis; no line asks for one when
@@ -777,6 +799,23 @@ class FieldPanel(QDockWidget):
             return ""
         return text.format(stored=stored, current=ANALYSIS_VERSION)
 
+    def _newer_analysis_text(self, stored: str) -> str:
+        """Return the notice about a distance analysis of a newer version of the program.
+
+        It does not ask for a new analysis: that would only add a result of an older method.
+        """
+        return self.tr(
+            "Computed with a newer version of mrFOUNDRY (distance analysis v{stored}, this program "
+            "v{current}). Update mrFOUNDRY."
+        ).format(stored=stored, current=ANALYSIS_VERSION)
+
+    def _newer_modulus_text(self, stored: str) -> str:
+        """Return the notice about a modulus of a newer version of the program."""
+        return self.tr(
+            "Computed with a newer version of mrFOUNDRY (modulus method v{stored}, this program "
+            "v{current}). Update mrFOUNDRY."
+        ).format(stored=stored, current=current_modulus_version())
+
     def modulus_text(self, analysis: ShownAnalysis) -> str:
         """Return the solidification-modulus line: M = V/A of the whole casting."""
         if analysis.modulus is None:
@@ -870,6 +909,105 @@ class FieldPanel(QDockWidget):
         return self.tr("Thinnest wall (estimate): {thickness} mm").format(
             thickness=self.mm(analysis.thinnest_wall_m)
         )
+
+    def flat_wall_texts(self, analysis: ShownAnalysis) -> list[str]:
+        """Return the lines about the flat walls on the grid, with the figures of ``mrf analyze``.
+
+        They are information and not a warning: there is no limit for them. The share of the surface
+        is in the same line as the error, because curved and oblique walls are not compared.
+        Without figures one line says so. A panel that says nothing looks like a grid without an
+        error, above all when a click on the analysis that just ran replaces its figures.
+        """
+        walls = analysis.flat_walls
+        if analysis.flat_walls_failed:
+            return [
+                self.tr(
+                    "Flat walls along the grid axes: the thickness error could not be calculated"
+                )
+            ]
+        if walls is None:
+            return [
+                self.tr(
+                    "Flat walls along the grid axes: thickness error not known (calculated only "
+                    "during an analysis, not stored)"
+                )
+            ]
+        if walls.share_percent is None:
+            lines = [
+                self.tr(
+                    "Flat walls along the grid axes: none found, so no thickness error is stated"
+                )
+            ]
+        elif walls.worst is None:
+            lines = [
+                self.tr(
+                    "Flat walls along the grid axes: no thickness error on the grid; these walls "
+                    "make up about {share} % of the surface"
+                ).format(share=self.number(walls.share_percent))
+            ]
+        else:
+            worst = walls.worst
+            if worst.too_thin:
+                text = self.tr(
+                    "Flat walls along the grid axes: largest thickness error {error} %: the wall "
+                    "from {axis} = {start} to {end} mm is too thin on the grid ({thickness} mm "
+                    "thick, {grid} mm on the grid, voxels across it: {voxels}, area {area} cm²); "
+                    "these walls make up about {share} % of the surface"
+                )
+            else:
+                text = self.tr(
+                    "Flat walls along the grid axes: largest thickness error {error} %: the wall "
+                    "from {axis} = {start} to {end} mm is too thick on the grid ({thickness} mm "
+                    "thick, {grid} mm on the grid, voxels across it: {voxels}, area {area} cm²); "
+                    "these walls make up about {share} % of the surface"
+                )
+            lines = [
+                text.format(
+                    error=self.number(worst.error_percent),
+                    grid=self.number(worst.grid_thickness_mm),
+                    voxels=worst.voxels,
+                    share=self.number(walls.share_percent),
+                    **self._flat_wall_values(worst.wall),
+                )
+            ]
+        better = walls.better
+        if better is not None and better.error_percent is None:
+            lines.append(
+                self.tr(
+                    "An explicit voxel spacing of {spacing} mm would leave no error on these "
+                    "walls, with {factor} times as many voxels"
+                ).format(
+                    spacing=self.number(better.spacing_mm), factor=self.number(better.cell_factor)
+                )
+            )
+        elif better is not None and better.error_percent is not None:
+            lines.append(
+                self.tr(
+                    "An explicit voxel spacing of {spacing} mm would leave at most {error} % error "
+                    "on these walls, with {factor} times as many voxels"
+                ).format(
+                    spacing=self.number(better.spacing_mm),
+                    error=self.number(better.error_percent),
+                    factor=self.number(better.cell_factor),
+                )
+            )
+        if walls.largest_missing is not None:
+            lines.append(
+                self.tr(
+                    "Flat walls missing on the grid: {count}, the one with the largest area from "
+                    "{axis} = {start} to {end} mm ({thickness} mm thick, area {area} cm²)"
+                ).format(count=walls.missing_count, **self._flat_wall_values(walls.largest_missing))
+            )
+        return lines
+
+    def _flat_wall_values(self, wall: FlatWallText) -> dict[str, str]:
+        return {
+            "axis": wall.axis.upper(),  # as in the line about the slice
+            "start": self.number(wall.start_mm),
+            "end": self.number(wall.end_mm),
+            "thickness": self.number(wall.thickness_mm),
+            "area": self.number(wall.area_cm2),
+        }
 
     def warnings_text(self) -> str:
         """Return the analysis warnings, or a note that there are none.
@@ -996,15 +1134,24 @@ class FieldPanel(QDockWidget):
             )
         )
         if read is None or read.joined or read.diagonal_mm is not None:
-            parts.append(
-                self._no_finer_spacing_text()
-                if self._at_cell_limit()
-                else self.tr(
-                    "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
-                    "the grid then keeps the bodies apart."
-                )
-            )
+            parts.append(self._gap_spacing_advice(message))
         return " ".join(parts)
+
+    def _gap_spacing_advice(self, message: str) -> str:
+        """What a voxel spacing can do about gaps that are meant; ``message`` lists the pairs."""
+        if self._result is not None and gap_spacing_exceeds_cell_limit(
+            message, self._result.field.grid
+        ):
+            return self.tr(
+                "If the gap is meant, no voxel spacing within the cell limit is sure to keep the "
+                "bodies apart: close the gap, or accept that the grid joins the bodies."
+            )
+        if self._at_cell_limit():
+            return self._no_finer_spacing_text()
+        return self.tr(
+            "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
+            "the grid then keeps the bodies apart."
+        )
 
     def _near_bodies_details(self, read: NearBodiesText, count: int) -> list[str]:
         """The pairs, and what follows from those joined and those kept apart."""
@@ -1041,6 +1188,20 @@ class FieldPanel(QDockWidget):
                 ).format(diagonal=self.number(read.diagonal_mm))
             )
         return parts
+
+    def _section_resolved(self, warning: AnalysisWarning) -> bool:
+        """Whether the grid has enough voxels across the section of a hidden-section warning.
+
+        Messages stored by earlier versions do not say it, so the shown analysis is asked too. That
+        is right for a warning about the grid at h/2 as well: a section with too few voxels there
+        has too few at h.
+        """
+        if warning.message.endswith(SECTION_RESOLVED):
+            return True
+        if self._result is None or warning.value is None:
+            return False
+        needed_m = self._result.min_voxels_across_wall * self._result.field.grid.max_spacing_m
+        return warning.value >= needed_m * (1.0 - DISTANCE_FIELD_RTOL)
 
     def _section_share_text(self, message: str) -> str:
         """How much of the surface a thinner section concerns, with a leading space.
@@ -1089,11 +1250,23 @@ class FieldPanel(QDockWidget):
         )
         return text.format(stored=f"{warning.value:.0f}", current=f"{warning.valid_min:.0f}")
 
-    def warning_message(self, warning: AnalysisWarning) -> str:
+    def warning_message(self, warning: AnalysisWarning, *, cause_known: bool = False) -> str:
         """Return a translated message for a known warning, or its English message.
 
         When the cell limit set the grid, no text advises a finer voxel spacing: it is not possible.
+        With ``cause_known`` the caller names the cause of a changed feeding route itself, so the
+        text does not guess at one.
         """
+        if (
+            cause_known
+            and warning.quantity == FEEDING_DEFICIT_CHANGE_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "When the voxel spacing is halved, the largest deficit on the feeding route of a "
+                "zone changes by {change} mm, more than the grid error allows. Plan for at least "
+                "the larger deficit, or check on a finer grid."
+            ).format(change=self.mm(warning.value))
         text = self._warning_text(warning)
         if warning.quantity in _FINER_SPACING_QUANTITIES and self._at_cell_limit():
             kept, _, _ = text.rpartition(". ")
@@ -1125,6 +1298,16 @@ class FieldPanel(QDockWidget):
             return " ".join(filter(None, (self.other_size_text(), self.current_analysis_text())))
         if warning.quantity == GRID_CHECKS_QUANTITY:
             return self._grid_checks_text()
+        if warning.quantity == NEWER_DISTANCE_ANALYSIS_QUANTITY and self._result is not None:
+            # The warning has no value (see the constant), so the version comes from the record.
+            newer = newer_analysis_version(self._result.record)
+            if newer is not None:
+                return self.tr(
+                    "The distance field was stored by a newer version of mrFOUNDRY (distance "
+                    "analysis v{stored}, this program v{current}): the radii of the hot spots, the "
+                    "shape factors, the feeding zones, the necks, the feeding routes and the "
+                    "padding advice that this program takes from it can be wrong. Update mrFOUNDRY."
+                ).format(stored=newer, current=ANALYSIS_VERSION)
         if warning.quantity in (OLD_DISTANCE_ANALYSIS_QUANTITY, UNTURNED_TRIANGLES_QUANTITY):
             instead = self.current_analysis_text()
             if instead:
@@ -1163,7 +1346,7 @@ class FieldPanel(QDockWidget):
             minimum = warning.valid_min
             return self.tr(
                 "Only {count} voxels across the thinnest wall (at least {minimum} are "
-                "needed); the distance field may be inaccurate."
+                "needed); the distance field may be inaccurate. Give a finer voxel spacing."
             ).format(
                 count=self.number(voxel_count_below(warning.value, minimum)),
                 minimum=self.number(format_significant(minimum)) if minimum is not None else "?",
@@ -1293,11 +1476,39 @@ class FieldPanel(QDockWidget):
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
             return f"{text} {self._thin_section_advice()}"
         if warning.quantity == HIDDEN_SECTION_QUANTITY and warning.value is not None:
-            return self.tr(
+            # On a grid that resolves the section, its thickness could only make the grid coarser.
+            resolved = self.tr(
+                "A section of about {thickness} mm next to a thicker one is not counted as a "
+                "wall, so the thinnest-wall estimate may be too large. The voxels are small "
+                "enough for that section, so the grid needs no change for it."
+            )
+            unresolved = self.tr(
                 "A section of about {thickness} mm next to a thicker one is not counted as a "
                 "wall, so the thinnest-wall estimate may be too large. If that section "
                 "matters, give the thinnest wall thickness explicitly."
-            ).format(thickness=self.mm(warning.value)) + self._section_share_text(warning.message)
+            )
+            text = resolved if self._section_resolved(warning) else unresolved
+            text = text.format(thickness=self.mm(warning.value))
+            return text + self._section_share_text(warning.message)
+        if warning.quantity == NARROW_PLACE_QUANTITY and warning.value is not None:
+            place = read_narrow_place_message(warning.message)
+            resolved = self.tr(
+                "The metal is only about {thickness} mm thick at ({place}) mm, a narrow place "
+                "found on the surface of the model and not on the voxel grid, so the "
+                "thinnest-wall estimate is too large there. The voxels are small enough for that "
+                "place, so nothing has to be done for the grid."
+            )
+            unresolved = self.tr(
+                "The metal is only about {thickness} mm thick at ({place}) mm, a narrow place "
+                "found on the surface of the model and not on the voxel grid, so the "
+                "thinnest-wall estimate is too large there. If that place matters, give its "
+                "thickness as the thinnest wall."
+            )
+            text = resolved if warning.message.endswith(PLACE_RESOLVED) else unresolved
+            return text.format(
+                thickness=self.mm(warning.value),
+                place="?" if place is None else "; ".join(self.number(x) for x in place),
+            )
         if warning.quantity == MODULUS_VOLUME_DEVIATION_QUANTITY and warning.value is not None:
             limit = warning.valid_max
             return self.tr(

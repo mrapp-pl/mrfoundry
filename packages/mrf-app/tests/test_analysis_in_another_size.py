@@ -45,6 +45,8 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
+pytestmark = pytest.mark.usefixtures("child_jobs_in_thread")
+
 SIDES_MM = (60.0, 40.0, 30.0)
 SIZES = (
     "the voxel grid measures 0.06 x 0.04 x 0.03 mm, the model as it is read today 60 x 40 x 30 mm"
@@ -499,8 +501,29 @@ def test_the_panels_say_it_and_ask_once_for_a_new_analysis(
         window.field_panel.info_text(),
         window.feeding_zone_panel.warnings_text(),
     ):
-        assert "Obliczono dla modelu w innym rozmiarze: siatka wokseli ma wymiary 0,06" in text
+        assert "Obliczono dla modelu w innym rozmiarze: siatka wokselowa ma wymiary 0,06" in text
         assert text.lower().count("uruchom analizę ponownie") == 1
+
+
+@pytest.mark.gui
+def test_the_uncertainty_of_r_is_not_known_in_another_size(
+    qapp: "QApplication",
+    open_window: OpenWindow,
+    make: Make,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Issue #3078: only the size tells it, because the versions are the present ones."""
+    project = make(_present)
+    out, _err = _run(capsys, "hot-spots", str(project))
+    assert "radii: uncertainty of r not known for this analysis: see the warnings" in out
+    window = open_window(project)
+    _show_hot_spots(qapp, window, 0)
+    panel = window.feeding_zone_panel
+    larger = panel.zone_table.item(0, 3)
+    assert larger is not None
+    assert larger.text() == "—"
+    note = panel.radius_note_label.text()
+    assert note.startswith("Uncertainty of r not known for this analysis: ")
 
 
 @pytest.mark.gui
@@ -547,6 +570,19 @@ def test_the_panels_ask_for_no_older_result_next_to_a_newer_version(
     for lines in (_tool_tip(window, 0), window.field_panel.info_text().splitlines()):
         assert PANEL_NOTE in lines
         assert not any(AGAIN in line.lower() for line in lines)
+    assert window.field_panel.info_text().count("Update mrFOUNDRY.") == 1
+
+
+@pytest.mark.gui
+def test_the_hot_spots_name_the_size_first_and_then_the_newer_version(
+    qapp: "QApplication", open_window: OpenWindow, make: Make
+) -> None:
+    window = open_window(make(_newer))
+    _show_hot_spots(qapp, window, 0)
+    lines = window.feeding_zone_panel.warnings_text().splitlines()
+    assert lines[1] == f"• {PANEL_NOTE}"
+    assert lines[2].startswith("• The distance field was stored by a newer version of mrFOUNDRY")
+    assert not any(AGAIN in line.lower() for line in lines)
 
 
 @pytest.mark.gui

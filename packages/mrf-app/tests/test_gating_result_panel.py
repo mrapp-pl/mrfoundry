@@ -1116,13 +1116,13 @@ def test_the_panel_follows_the_keyboard_through_a_table(shown: _Window) -> None:
     panel = shown.panel
     panel.set_result(_result())
     shown.show(640, 400)
-    # Another window may be active. The panel scrolls to the current cell only while the table
-    # has the focus, and that needs the active window.
-    shown.window.activateWindow()
-    assert QTest.qWaitForWindowActive(shown.window), "the keys need an active window"
     table = panel.value_table
+    # The panel scrolls to the current cell only while the table has the focus, and that needs the
+    # active window. Another window of the desktop can become active at any time, but Qt hears of
+    # it only when it processes events: there must be none from here to the key.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(shown.window)
     table.setFocus()
-    shown.settle()
     assert table.hasFocus()
     assert panel.scroll_area.verticalScrollBar().value() == 0
     QTest.keyClick(table, Qt.Key.Key_End, Qt.KeyboardModifier.ControlModifier)
