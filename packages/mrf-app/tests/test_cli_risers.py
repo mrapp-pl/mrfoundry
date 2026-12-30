@@ -8,6 +8,7 @@ import json
 import math
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -275,6 +276,67 @@ def test_the_solid_of_the_model_is_not_replaced_by_risers_only(
         "'cad/cube.step' is the name of the solid of the casting model" in capsys.readouterr().err
     )
     assert project.read_bytes() == before
+
+
+def _run_during_the_build(monkeypatch: pytest.MonkeyPatch, change: Callable[[], None]) -> None:
+    """Call ``change`` while ``mrf risers`` builds, as another program that writes the file."""
+
+    def build(casting: Any, specs: Any) -> Any:
+        change()
+        return build_risers(casting, specs)
+
+    monkeypatch.setattr("mrfoundry.cad.build_risers", build)
+
+
+def test_a_change_stored_while_the_risers_are_built_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = _cube_project(tmp_path)
+
+    def set_mold() -> None:
+        assert main(["set-mold", str(project), "--top", "+z"]) == 0
+
+    _run_during_the_build(monkeypatch, set_mold)
+
+    assert main(["risers", str(project), str(_riser_file(tmp_path, [_record()]))]) == 0
+
+    stored = load_project(project)
+    assert stored.project.casting_model is not None
+    assert stored.project.casting_model.mold_orientation is not None
+    assert "cad/casting_with_risers.step" in stored.files
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("cad/cube.step", "error: the casting solid 'cad/cube.step' in the file changed"),
+        ("cad/top.step", "error: project file 'cad/top.step' already exists (use --force)"),
+    ],
+)
+def test_a_solid_stored_while_the_risers_are_built_is_not_replaced(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    message: str,
+) -> None:
+    project = _cube_project(tmp_path)
+
+    def store() -> None:
+        loaded = load_project(project)
+        others = {path: data for path, data in loaded.files.items() if path != name}
+        files = add_cad_solid(others, name, make_t0_solid(cube(CUBE_EDGE_M / 2)))
+        save_project(loaded.project, project, files, provenance=loaded.provenance)
+
+    _run_during_the_build(monkeypatch, store)
+    capsys.readouterr()
+
+    assert main(["risers", str(project), str(_riser_file(tmp_path, [_record()]))]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.err.startswith(message)
+    assert captured.out == ""
+    assert "cad/casting_with_risers.step" not in load_project(project).files
 
 
 def test_a_casting_of_another_size_than_its_model_gets_no_risers(

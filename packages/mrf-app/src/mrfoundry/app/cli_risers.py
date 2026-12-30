@@ -27,7 +27,8 @@ Output, one of:
   file of the same name is replaced only with ``--force``; the casting solid is never
   replaced, also with ``--risers-only``. Riser files of an earlier run that are not in the file
   are kept. The project is saved with its files and provenance, and ``modified_at`` is updated.
-  The specs are not stored in ``project.json``.
+  The specs are not stored in ``project.json``. The file is read again right before it is saved,
+  so what another program stored meanwhile is kept.
 * with ``-o OUT.step``: one STEP file of the fused solid (or of the compound of the riser
   solids with ``--risers-only``), written with :func:`mrfoundry.cad.write_step` and read
   back as ``mrf export-step`` does. The project is not changed.
@@ -206,6 +207,40 @@ def _target_names(
     return names
 
 
+def _store_files(
+    path: Path,
+    loaded: LoadedProject,
+    casting: str | None,
+    specs: Sequence[RiserSpec],
+    new_files: dict[str, bytes],
+    *,
+    overwrite: bool,
+) -> None:
+    """Add ``new_files`` to the project as it is in the file now, and save it.
+
+    Building the risers takes a while, so the project is read again right before it is saved, as
+    ``mrf set-mold`` does: what another program stored since ``loaded`` was read is kept. Another
+    casting model (``ProjectMismatchError``) or another casting solid in the file is an error.
+    """
+    from mrfoundry.workflow import check_same_model
+
+    current = load_project(path)
+    check_same_model(current, loaded)
+    if casting is not None and current.files.get(casting) != loaded.files[casting]:
+        raise ValueError(
+            f"the casting solid {casting!r} in the file changed while the command ran; nothing "
+            "was stored: run the command again"
+        )
+    _target_names(specs, casting, current, overwrite=overwrite)
+    modified_at = max(current.project.modified_at, datetime.now(UTC))
+    save_project(
+        current.project.model_copy(update={"modified_at": modified_at}),
+        path,
+        {**current.files, **new_files},
+        provenance=current.provenance,
+    )
+
+
 def run_risers(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
     """Run ``mrf risers`` and return its exit code (errors are raised, see ``cli.main``)."""
     project = Path(args.project)
@@ -263,27 +298,28 @@ def run_risers(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
     except RuntimeError as exc:  # an OCCT boolean operation failed
         raise ValueError(str(exc)) from exc
 
-    print(f"casting: {casting_name or 'none (--risers-only)'}", file=out)
-    print(f"risers: {', '.join(spec.id for spec in specs)}", file=out)
-    print(f"schema: {args.schema}", file=out)
     try:
         if output is not None:
             write_step(shape, output, args.schema, verify=True)
-            print(f"wrote {output}", file=out)
         else:
-            files = {name: data for name, data in loaded.files.items() if name not in names}
             solids = [riser_solids_from_specs([spec]) for spec in specs]
             if casting is not None:
                 solids.append(shape)
+            new_files: dict[str, bytes] = {}
             for name, solid in zip(names, solids, strict=True):
-                files = add_cad_solid(files, name, solid, args.schema)
-            updated = loaded.project.model_copy(update={"modified_at": datetime.now(UTC)})
-            save_project(updated, project, files, provenance=loaded.provenance)
-            for name in names:
-                print(f"stored {name}", file=out)
-            print(f"updated {project}", file=out)
+                new_files = add_cad_solid(new_files, name, solid, args.schema)
+            _store_files(project, loaded, casting_name, specs, new_files, overwrite=args.force)
     except StepError as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see cli.main()
+    print(f"casting: {casting_name or 'none (--risers-only)'}", file=out)
+    print(f"risers: {', '.join(spec.id for spec in specs)}", file=out)
+    print(f"schema: {args.schema}", file=out)
+    if output is not None:
+        print(f"wrote {output}", file=out)
+    else:
+        for name in names:
+            print(f"stored {name}", file=out)
+        print(f"updated {project}", file=out)
     print("read-back check: passed", file=out)
     print(f"volume: {format_quantity(m3_to_cm3(volume_m3(shape)))} cm3", file=out)
     return EXIT_OK

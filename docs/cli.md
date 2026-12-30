@@ -1962,7 +1962,9 @@ name of the STEP model of the project is an error, also with `--risers-only`. Ri
 whose ids are not in the file are kept: `--force` does not remove them, although they are not
 part of the new `cad/casting_with_risers.step`. The project is saved with its
 other files and its provenance, and its modification time is updated. The riser specs are not
-stored in the project. After this, the project holds several solids, so `mrf export-step` and
+stored in the project. Right before saving, the command reads the project file again and adds only
+its STEP files, as [`mrf set-mold`](#mrf-set-mold) does with its own change; if the file then holds
+another casting model or casting solid, the command stops (exit code 1) and stores nothing. After this, the project holds several solids, so `mrf export-step` and
 a later `mrf risers` need `--solid`. The examples below use a 100 mm cube imported from a
 STEP file, with the riser of the example file on its top face.
 
