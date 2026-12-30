@@ -1029,6 +1029,8 @@ and the axis. It needs an opened model, and makes room for the 3D view like the 
 
 The fields and the file are described in [user/risers.md](user/risers.md).
 
+![Panel Risers with one complete riser and a new one](images/risers-panel.png)
+
 ## Warnings
 
 Warnings are shown, never hidden, in the panels with a bullet each. The count appears in the
