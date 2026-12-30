@@ -28,7 +28,11 @@ from mrfoundry.geometry.model_readers import (
     ReaderRegistry,
     split_model_file_name,
 )
-from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
+from mrfoundry.geometry.surface_mesh import (
+    VOLUME_UNRELIABLE_CODES,
+    ImportWarning,
+    SurfaceMesh,
+)
 from mrfoundry.project import (
     CastingModelRef,
     LoadedProject,
@@ -130,6 +134,20 @@ class ImportResult:
     warnings: tuple[ImportWarning, ...]
     provenance: ProvenanceStep
     sha256: str
+
+    @property
+    def volume_m3(self) -> float | None:
+        """Volume enclosed by the surface.
+
+        ``None`` for a surface that is not watertight, or after a warning that says that this
+        volume is not that of the casting
+        (:data:`~mrfoundry.geometry.surface_mesh.VOLUME_UNRELIABLE_CODES`).
+        """
+        if not self.mesh.is_watertight:
+            return None
+        if any(warning.code in VOLUME_UNRELIABLE_CODES for warning in self.warnings):
+            return None
+        return self.mesh.volume_m3
 
 
 def require_casting_model_file(path: Path) -> None:

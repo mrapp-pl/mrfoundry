@@ -278,13 +278,16 @@ flat walls along the grid axes: largest thickness error 6.7 %: the wall from x =
 ...
 ```
 
-Only `mrf analyze` prints these lines. They are not stored, so `mrf info`, the app and the report do
-not show them.
+Of the commands only `mrf analyze` prints these lines. The desktop app shows the same figures in the
+[Distance field](desktop-app.md#distance-field) panel right after an analysis. They are not stored,
+so `mrf info`, the report and a stored analysis in the app do not have them.
 
 The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
-until it settles. Instead of an estimate it prints `not determined` when the grid does not
-resolve the whole solid, and `not found` when no voxel center lies inside the solid.
+until it settles. Instead of an estimate it prints `not determined (part of the solid is not resolved)`
+when the grid does not resolve the whole solid, `not determined (separate bodies nearly touch)` when the
+warnings name only a narrow gap between two bodies, and `not found` when no voxel center lies inside the
+solid.
 
 While it works, `mrf analyze` names each stage on stderr when the stage starts:
 
@@ -873,8 +876,9 @@ computer only and that a slower one takes longer. The time part has the
 meaning of the window's text: "the whole check took about L to H s on the measurement computer for
 shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles can take
 longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside
-voxels. It is for this command, which runs the check in its own process; the window gives a higher
-one, because it needs a child process for the check. For an analysis
+voxels. Both estimates are for this command, which runs the check in its own process; the window
+names a longer time and more memory, because it runs the check in a child process and its times were
+measured on a slower computer. For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
 lines can differ from those in the zone table, because the check measures them again, to the surface
 (unless two bodies face each other across less than one voxel diagonal). The convergence check
@@ -929,7 +933,8 @@ route result: converged: every zone is fed on both grids or on none, and no larg
 ```
 
 The grid at h/2 can exceed the limit of 100 million cells although the analysis at h fits. The
-command then prints everything it found at h (the zones, the necks, the warnings and, with
+command then does not start the check and prints no `note:` about its time and memory. It prints
+everything it found at h (the zones, the necks, the warnings and, with
 `--riser-zone`, the feeding routes) without the `convergence:` part, and ends with this error and
 exit code 1:
 
@@ -1584,6 +1589,7 @@ material fictitious_alloy: alloy, solid density 1000 kg/m3, melting temperature 
 material fictitious_sand: sand, solid density 1000 kg/m3, specific heat 1000 J/(kg*K) from 200 to 2500 K (-73.15 to 2226.85 degC), thermal conductivity 1 W/(m*K) from 200 to 2500 K (-73.15 to 2226.85 degC)
 contact fictitious_alloy with fictitious_sand: heat transfer coefficient 1000 W/(m2*K)
 casting size on the voxel grid: 40 x 40 x 40 mm
+casting volume on the voxel grid: 64 cm3, +0.0 % from the model volume of 64 cm3
 voxel size: 5 x 5 x 5 mm
 estimate cells: 5120, 576 of them metal
 estimate memory: 2.3 MB
@@ -1642,6 +1648,11 @@ wrote cube.h5
   second Ctrl-C ends the command at once: during the run without a result, after it without the file.
 - **When stdout cannot be written**, the result is printed to stderr after a `note:`. This happens with
   `mrf solidify ... | tee log`, because a Ctrl-C in the terminal ends `tee` as well; `tee -i` goes on.
+- **`casting volume on the voxel grid:`** is the volume that is simulated, and how far it is from the
+  volume of the model that `mrf info` prints. The simulation holds whole voxels, so a wall can become up
+  to a voxel thicker or thinner. The line comes before the run, with `--estimate-only` too. There is no
+  comparison when the volume of the model is not known, for example with bodies that overlap; a
+  `warning:` then says why.
 - **`casting:` and `body ...:`** give the time and the volume of each metal body. Two risers in one
   model file, or a whole gating system, are one body with one time, that of the last of them: give each
   riser a table `[[bodies]]` of its own. Two castings in one model have one time too, and every riser is
@@ -1763,6 +1774,10 @@ nothing is written: an earlier version could read some STEP files 1000 times too
 that size, which `mrf analyze` does not replace. Create a new project from the STEP file. A solid with
 another name than the model is not compared.
 
+The `volume:` line is the volume of the exact solid, in cm3 with the same digits as in `mrf import`.
+For a part with round surfaces it is not quite the volume that `mrf import` prints, which is that of
+the surface mesh.
+
 ```text
 $ mrf export-step --help
 usage: mrf export-step [-h] [-o OUTPUT] [--schema {AP214,AP242}]
@@ -1823,7 +1838,7 @@ solid: cad/casting.step
 schema: AP242
 validity check: passed
 read-back check: passed
-volume: 0.000384 m3
+volume: 384 cm3
 
 $ mrf export-step block.mrcast -o block.step     # imported from an STL file
 error: the project has no STEP solid in 'cad/': its model 'input/block.stl' is not a STEP file, so it has only a surface mesh

@@ -587,6 +587,10 @@ def test_an_unknown_orientation_asks_for_a_repair_and_not_for_a_finer_spacing() 
         if w.quantity == MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY
     )
     assert "repair the orientation in CAD" in warning.message
+    assert warning.value is not None
+    assert warning.valid_range is not None
+    assert warning.valid_range.max is not None
+    assert warning.value > warning.valid_range.max
     assert "the modulus can be too large or too small" in warning.message
     assert "may be too large" not in warning.message
     assert "finer voxel spacing" not in warning.message
@@ -645,6 +649,50 @@ def test_surface_without_metal_is_no_reason_to_ask_for_a_finer_grid() -> None:
     assert values(only) == {MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY: pytest.approx(0.08)}
     none = replace(attribution, unattributed_without_metal_m2=0.0)
     assert values(none) == {MODULUS_UNATTRIBUTED_SURFACE_QUANTITY: pytest.approx(0.08)}
+
+
+def test_the_shares_of_a_region_are_those_of_its_own_cooling_surface() -> None:
+    # 0.05 m2 are counted for the region and 0.006 m2 are missing, 0.004 m2 of them without metal:
+    # 0.004 / 0.056 have no metal, and 0.002 / 0.052 can come back on a finer grid.
+    grid = generate_voxel_grid(t0.cube(0.04).mesh, 0.01).grid
+    volumes = attribute_volume(grid, grid.mask, t0.cube(0.04).mesh)
+    attribution = SurfaceAttribution(
+        area_by_label_m2={1: 0.05, 2: 0.944},
+        unattributed_area_m2=0.006,
+        total_area_m2=1.0,
+        unattributed_without_metal_m2=0.004,
+    )
+    lost, bare = modulus._unattributed_surface_warnings(
+        "region 1", 0.01, 0.05, attribution, volumes, True
+    )
+    assert lost.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
+    assert lost.value == pytest.approx(0.002 / 0.052)
+    assert "up to 3.8% of the cooling surface of region 1" in lost.message
+    assert lost.message.endswith("; give a finer voxel spacing")
+    assert bare.quantity == MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY
+    assert bare.value == pytest.approx(0.004 / 0.056)
+    assert "up to 7.1% of the cooling surface of region 1" in bare.message
+    for warning in (lost, bare):
+        assert warning.valid_range is not None
+        assert (warning.valid_range.min, warning.valid_range.max) == (0.0, 0.01)
+    (lost, _) = modulus._unattributed_surface_warnings(
+        "region 1", 0.01, 0.05, attribution, volumes, False
+    )
+    assert "give a finer voxel spacing" not in lost.message
+    (_, bare) = modulus._unattributed_surface_warnings(
+        "the casting",
+        None,
+        0.0,
+        replace(
+            attribution,
+            area_by_label_m2={1: 0.05, 2: 0.89},
+            unattributed_area_m2=0.06,
+            unattributed_without_metal_m2=0.03,
+        ),
+        volumes,
+        True,
+    )
+    assert "3.0% of the casting surface" in bare.message
 
 
 def test_the_warnings_name_the_casting_and_not_a_region() -> None:

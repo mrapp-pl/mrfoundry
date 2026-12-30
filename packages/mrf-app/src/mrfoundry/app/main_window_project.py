@@ -26,11 +26,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs, main_window_analysis, main_window_mold
 from mrfoundry.app.error_texts import describe_error, show_error_dialog
-from mrfoundry.app.main_window_analysis import (
-    FAILURES_ABOUT_THE_FILE,
-    AnalysisFailure,
-    holds_earlier_analyses,
-)
+from mrfoundry.app.main_window_analysis import FAILURES_ABOUT_THE_FILE
 from mrfoundry.app.main_window_settings import (
     changed_settings,
     conflict_text,
@@ -55,12 +51,6 @@ JOB_OPEN_PROJECT: Final = "open_project"
 """File > Open project."""
 JOB_SAVE_PROJECT: Final = "save_project"
 """File > Save."""
-
-_FAILURES_WITHOUT_READING_BACK: Final = (
-    AnalysisFailure.MAYBE_STORED,
-    AnalysisFailure.STORED_NOT_SHOWN,
-)
-"""The failures after which it is not known whether the file still holds the earlier analyses."""
 
 
 def load_model(window: "MainWindow", path: Path, source_unit: str | None = None) -> bool:
@@ -247,20 +237,22 @@ def _start_save(
 def _on_save_failed(
     window: "MainWindow", path: Path, then: Callable[[], object] | None, error: BaseException
 ) -> None:
-    """Ask about settings changed on both sides, or show why the project was not saved.
-
-    After an analysis whose project was not read back, perhaps only the window holds the earlier
-    analyses, and its dialog advised this save to keep them. As it failed, they are then an
-    unsaved change: the window asks before it drops them, until a save works.
-    """
+    """Ask about settings changed on both sides, or show why the project was not saved."""
     if not isinstance(error, SettingConflictError):
-        if window._analysis_failure in _FAILURES_WITHOUT_READING_BACK and holds_earlier_analyses(
-            window
-        ):
-            window._set_modified(True)
+        mark_analyses_unsaved(window)
         window._show_project_error(path, error, saving=True)
     elif ask_setting_conflicts(window, path, error.conflicts):
         window._retry_job = partial(_start_save, window, then, error.conflicts)
+
+
+def mark_analyses_unsaved(window: "MainWindow") -> None:
+    """Count the earlier analyses as an unsaved change when the file may lack them.
+
+    Call it when a save has failed. After an analysis whose project was not read back, perhaps
+    only the window holds them, and its dialog advised to save the project to keep them.
+    """
+    if window._file_may_lack_analyses:
+        window._set_modified(True)
 
 
 def ask_setting_conflicts(
@@ -337,8 +329,10 @@ def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
     a newer import step of it, for example after ``mrf import --unit`` in another program. When the
     file holds the shown analysis again after another program had overwritten it, the window no
     longer says that it is not stored. What the status bar said about the file after an analysis
-    that ended with an error is not repeated either: ``loaded`` is newer.
+    that ended with an error is not repeated either: ``loaded`` is newer. The
+    file then also holds every listed analysis; if not, the caller marks the project as changed.
     """
+    window._file_may_lack_analyses = False
     if window._analysis_failure in FAILURES_ABOUT_THE_FILE:
         window._analysis_failure = None
     window._loaded_project = loaded

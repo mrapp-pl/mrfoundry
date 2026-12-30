@@ -3,8 +3,9 @@
 :class:`MeshNumbers` decides when the surface area and the volume are withheld, and
 :func:`format_quantity` how many digits they show. The Casting model panel
 (:mod:`mrfoundry.app.model_panel`, whose docstring gives the reasons) and ``mrf import`` and
-``mrf info`` (:mod:`mrfoundry.app.cli`) use both, so they show the same numbers. The module does
-not import Qt.
+``mrf info`` (:mod:`mrfoundry.app.cli`) use both, so they show the same numbers.
+``mrf export-step`` (:mod:`mrfoundry.app.cli_step`) prints the volume of the exact solid with
+:func:`format_quantity`. The module does not import Qt.
 """
 
 from __future__ import annotations
