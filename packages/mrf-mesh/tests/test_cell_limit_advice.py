@@ -80,6 +80,7 @@ def _advises_finer(warnings: Iterable[RuleWarning]) -> set[str]:
         for warning in warnings
         if "finer voxel spacing" in warning.message.replace(FINER_NOT_POSSIBLE, "")
         or "voxel edges smaller than" in warning.message
+        or "a voxel spacing of at most" in warning.message
         or "a denser grid" in warning.message
         or EXPLICIT_INPUT_ADVICE in warning.message
     }

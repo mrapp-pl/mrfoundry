@@ -19,7 +19,7 @@ from mrfoundry.geometry.separate_bodies import gap_between_m, separate_bodies
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh import near_bodies as near_bodies_module
-from mrfoundry.mesh.fill_check import UNRESOLVED_GAP_QUANTITY
+from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE, UNRESOLVED_GAP_QUANTITY
 from mrfoundry.mesh.generate import GeneratedVoxelGrid
 from mrfoundry.mesh.near_bodies import (
     MAX_LISTED_PAIRS,
@@ -508,6 +508,15 @@ def test_the_advice_is_about_the_diagonal_only_when_the_edges_are_short_enough(
     assert ("a voxel spacing of at most 3.41 mm makes the voxel diagonal" in warning.message) is (
         expected
     )
+
+
+def test_a_grid_set_by_the_cell_limit_gets_no_advice_about_the_diagonal() -> None:
+    pair = NearBodies((0, 1), 0, (0.0, 0.0, 0.0), 0.006)
+    warning = near_bodies_warning((pair,), (0.004, 0.004, 0.004), finer_possible=False)
+    assert warning is not None
+    assert FINER_NOT_POSSIBLE in warning.message
+    assert "a voxel spacing of at most" not in warning.message
+    assert "if the gaps are meant" not in warning.message
 
 
 @pytest.mark.parametrize("gap_mm", [0.000123, 0.0999, 0.176, 0.2, 1.0, 1.76, 6.0, 17.6, 999.0])
