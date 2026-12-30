@@ -67,6 +67,7 @@ from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh.fill_check import BoundaryTest
 from mrfoundry.mesh.resolution import DISTANCE_FIELD_RTOL, MIN_VOXELS_ACROSS_WALL
+from mrfoundry.mesh.surface_distance import _MAX_THREADS
 from mrfoundry.native import TriangleBvh
 
 __all__ = [
@@ -264,7 +265,7 @@ class _Surface:
         self.triangles = mesh.triangles_m
         self.inward = inward_normals
         self._tree = TriangleBvh(mesh.vertices_m, mesh.faces)
-        self._threads = threads
+        self._threads = min(threads, _MAX_THREADS)
 
     def distance(self, points: NDArray[np.float64]) -> NDArray[np.float64]:
         return self._tree.nearest(points, threads=self._threads)[0]
