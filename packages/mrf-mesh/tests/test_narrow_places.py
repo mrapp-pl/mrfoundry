@@ -355,6 +355,7 @@ def test_a_low_pin_is_told_besides_the_place_that_was_named_before() -> None:
     first, second = (w for w in after.warnings if w.quantity == NARROW_PLACE_QUANTITY)
     assert named.value == pytest.approx(0.01, rel=1e-6)
     assert first.value == pytest.approx(0.01, rel=1e-6)
+    assert second.value == pytest.approx(0.006, rel=1e-6)
     middle = read_narrow_place_message(first.message)
     assert middle is not None
     assert middle[:2] == ("85", "85")
@@ -368,7 +369,6 @@ def test_a_low_pin_as_wide_as_the_place_that_was_named_before_brings_no_second_w
     warning = warning_of(generated)
     assert warning is not None
     assert warning.value == pytest.approx(0.01, rel=1e-6)
-    assert second.value == pytest.approx(0.006, rel=1e-6)
 
 
 def test_the_warning_about_a_low_pin_does_not_change_the_grid(
