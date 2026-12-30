@@ -158,7 +158,7 @@ def _with_risers(*gaps_m: float) -> SurfaceMesh:
     [
         ((2e-4,), 2e-4, DEFAULT_ALIGNMENT, 1),
         ((2e-4,), 2e-4, DEFAULT_ALIGNMENT, 4),
-        ((2e-4,), 2e-4, Alignment.with_bounding_box(ReferencePlane("p", "z", 0.007)), 1),
+        ((2e-4,), 2e-4, Alignment.with_bounding_box(ReferencePlane("p", "z", 0.01)), 1),
         ((4e-4, 2e-4), 2e-4, DEFAULT_ALIGNMENT, 1),
         # The message gives this gap as 0.2 mm, and the app counts from the message.
         ((2.004e-4,), 2e-4, DEFAULT_ALIGNMENT, 1),
