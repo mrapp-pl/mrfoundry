@@ -16,6 +16,11 @@ part at a small angle. Metal between two voids, or a void and the outside, is no
 surface lies behind the face there. Only where a void, the metal over it and a gap to another body
 are together no wider than the width does the far side of the void count as well. A slot in one
 shell is not found.
+
+**Gaps that a grid leaves open.** A gap narrower than a voxel is open on the grid where voxel
+centers happen to lie in it. A caller that compares the surface with the faces of the voxels gives
+the grid: a point then counts only where the grid closes the gap, that is where the voxel around the
+middle of the gap belongs to the solid (issue #3046).
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from numpy.typing import NDArray
 from mrfoundry.geometry.shells import ShellStructure, find_shells
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh.fill_check import OPPOSITE_FACE_ANGLE_RAD
+from mrfoundry.mesh.voxel_grid import VoxelGrid
 from mrfoundry.native import TriangleBvh
 
 __all__ = ["ContactGaps"]
@@ -49,11 +55,15 @@ class ContactGaps:
     """Lowest corner of the box around every shell."""
     high_m: NDArray[np.float64]
     """Highest corner of it."""
+    closed_on: VoxelGrid | None = None
+    """The grid that has to close a gap for it to count; ``None`` when no grid matters."""
     _trees: dict[int, TriangleBvh] = field(default_factory=dict)
     """The search trees of single shells made so far."""
 
     @classmethod
-    def of(cls, mesh: SurfaceMesh, width_m: float) -> ContactGaps | None:
+    def of(
+        cls, mesh: SurfaceMesh, width_m: float, closed_on: VoxelGrid | None = None
+    ) -> ContactGaps | None:
         """The gaps of a mesh, or ``None`` when there can be none, or when the material cannot be
         told from the outside (an open surface, triangles not consistently oriented)."""
         if width_m <= 0.0 or not mesh.is_watertight:
@@ -73,7 +83,7 @@ class ContactGaps:
         normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         lengths = np.linalg.norm(normals, axis=1)[:, None]
         unit = np.divide(normals, lengths, out=np.zeros_like(normals), where=lengths > 0.0)
-        return cls(width_m, structure, corners, unit * weights[:, None], low, high)
+        return cls(width_m, structure, corners, unit * weights[:, None], low, high, closed_on)
 
     def holds(self, points_m: NDArray[np.float64], faces: NDArray[np.int64]) -> NDArray[np.bool_]:
         """Whether each point, on the triangle ``faces`` of the mesh, lies in a contact gap."""
@@ -120,4 +130,18 @@ class ContactGaps:
         result: NDArray[np.bool_] = (
             (distance_m <= self.width_m) & (cosine <= -limit) & (height_m >= limit * distance_m)
         )
+        if self.closed_on is not None:
+            found = np.flatnonzero(result)
+            middle_m = points_m[found] - 0.5 * height_m[found, None] * normals[found]
+            result[found] = _in_solid(self.closed_on, middle_m)
         return result
+
+
+def _in_solid(grid: VoxelGrid, points_m: NDArray[np.float64]) -> NDArray[np.bool_]:
+    """Whether the voxel around each point belongs to the solid."""
+    cells = np.floor((points_m - np.asarray(grid.origin_m)) / np.asarray(grid.spacing_m))
+    inside = np.all((cells >= 0) & (cells < np.asarray(grid.shape)), axis=1)
+    i, j, k = cells[inside].astype(np.int64).T
+    solid = np.zeros(len(points_m), dtype=bool)
+    solid[inside] = grid.mask[i, j, k]
+    return solid
