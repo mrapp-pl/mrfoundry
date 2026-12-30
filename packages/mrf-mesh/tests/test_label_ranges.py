@@ -27,7 +27,7 @@ def by_definition(labels: NDArray[np.integer[Any]], cells: NDArray[np.int64]) ->
 
 
 def check(arrays: Sequence[NDArray[np.integer[Any]]], cells: NDArray[np.int64]) -> None:
-    ranges = _label_ranges_around(arrays, cells, np.asarray(arrays[0].shape))
+    ranges = _label_ranges_around(arrays, cells, np.array(arrays[0].shape, dtype=np.int64))
     assert len(ranges) == len(arrays)
     for labels, (highest, lowest) in zip(arrays, ranges, strict=True):
         assert highest.dtype == lowest.dtype == np.int64
