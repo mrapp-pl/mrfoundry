@@ -405,7 +405,8 @@ def contacts_cannot_be_checked(result: ImportResult) -> bool:
     looked for overlaps either. So the area may count faces inside the metal. The area of a
     single body does not depend on the orientation of its triangles. A body with voids is a
     single body too, but only consistently oriented shells tell a void from a body: in any other
-    surface every closed shell counts as a body.
+    surface every closed shell counts as a body. A flat shell without volume counts too: it may
+    lie on or in the metal, and its area would then be counted wrongly.
     """
     codes = {w.code for w in result.warnings}
     if codes.isdisjoint({ImportWarningCode.INCONSISTENT_WINDING, ImportWarningCode.INVERTED}):
