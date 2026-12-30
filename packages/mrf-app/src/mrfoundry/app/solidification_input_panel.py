@@ -1,0 +1,524 @@
+"""The form for the inputs of a solidification run, with its file.
+
+:class:`SolidificationInputPanel` opens, shows and saves the TOML file of
+:mod:`mrfoundry.app.solidification_input_file`, which ``mrf solidify`` and the window of the
+simulation read. The fields are those of :mod:`mrfoundry.app.solidification_input_form`. Nothing is
+calculated here and nothing is stored in the project.
+
+**Saving.** Nothing is written while a field has a problem; a message names the first one and the
+focus goes there. The file is written anew as a whole, so the panel asks first when that would lose
+comments, and with them the layout, or what another program changed in the file since it was opened
+or saved here. The file of the open project, a name that ends in ``.mrcast`` and the model of a body
+are refused.
+
+**Unsaved changes** are asked about before another file is opened and before the panel closes. Qt
+does not ask a widget when its parent closes: the owner calls
+:meth:`SolidificationInputPanel.maybe_save_changes` then. An owner that only hides the panel keeps
+the inputs.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Final
+
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
+from PySide6.QtGui import QCloseEvent
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from mrfoundry.app.error_texts import describe_error, plain_box_text
+from mrfoundry.app.file_suffix import file_suffix
+from mrfoundry.app.gating_input_panel import (
+    _Entry,
+    _in_layout_order,
+    _is_same_file,
+    _leads_to_project_name,
+    _present_bytes,
+    _project_error,
+    _Replace,
+    _toml_comments,
+    _Unreadable,
+)
+from mrfoundry.app.side_panel import SelectableLabel, WrapAnywhereLabel, fit_width_to_body
+from mrfoundry.app.solidification_input_file import (
+    SolidificationInputFile,
+    SolidificationInputFileError,
+    _file_text,
+    read_solidification_input_file,
+    write_solidification_input_file,
+)
+from mrfoundry.app.solidification_input_form import SolidificationInputForm, empty_content
+
+__all__ = ["SolidificationInputPanel"]
+
+_log = logging.getLogger(__name__)
+
+_FILE_SUFFIX: Final = ".toml"
+_WRAP_WIDTH_PX: Final = 260
+"""A word wider than this, such as a file name, breaks at any character."""
+
+
+class SolidificationInputPanel(QWidget):
+    """The form with the buttons that open and save its file.
+
+    Every user-visible string is set in :meth:`retranslate_ui` and :meth:`_refresh`.
+    """
+
+    saved = Signal(object)
+    """The inputs were saved to the file with this :class:`~pathlib.Path`."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("solidificationInputPanel")
+        self.project_path: Callable[[], Path | None] = lambda: None
+        """The file of the open project (set by the owner), which a save must not replace."""
+        self._path: Path | None = None
+        self._file_bytes: bytes | _Unreadable | None = None
+        """The content of the file when it was opened or saved last."""
+        self._changed_outside = False
+        """Whether a save found the file changed by another program and has not replaced it."""
+
+        self.note_label = SelectableLabel(self)
+        self.note_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.note_label.setWordWrap(True)
+        self.open_button = QPushButton(self)
+        self.save_button = QPushButton(self)
+        self.save_as_button = QPushButton(self)
+        self.file_label = WrapAnywhereLabel(self)
+        self.file_label.wrap_width_px = _WRAP_WIDTH_PX
+        self.status_label = SelectableLabel(self)
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.status_label.setWordWrap(True)
+        self.form = SolidificationInputForm(self)
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll_area.setWidget(self.form)
+
+        buttons = QHBoxLayout()
+        for button in (self.open_button, self.save_button, self.save_as_button):
+            buttons.addWidget(button)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.note_label)
+        layout.addLayout(buttons)
+        layout.addWidget(self.file_label)
+        layout.addWidget(self.status_label)
+        layout.addWidget(self.scroll_area, 1)
+
+        self._focus_timer = QTimer(self)
+        self._focus_timer.setSingleShot(True)
+        self._focus_timer.setInterval(0)
+        self._focus_timer.timeout.connect(self._show_focused)
+        self._width_timer = QTimer(self)
+        self._width_timer.setSingleShot(True)
+        self._width_timer.setInterval(0)
+        self._width_timer.timeout.connect(self._fit_width)
+        self.open_button.clicked.connect(lambda: self.open_dialog())
+        self.save_button.clicked.connect(lambda: self.save())
+        self.save_as_button.clicked.connect(lambda: self.save_as_dialog())
+        self.form.changed.connect(self._on_changed)
+        self.form.rows_changed.connect(self._set_tab_order)
+        self._saved_content: SolidificationInputFile = empty_content(Path())
+        """What the form goes back to when its changes are discarded."""
+        self._saved_state = self.form.state()
+        self._set_tab_order()
+        self.retranslate_ui()
+
+    @property
+    def decimal_point(self) -> Callable[[], str]:
+        """Gives the decimal separator of the UI language (set by the owner); a dot by default."""
+        return self.form.decimal_point
+
+    @decimal_point.setter
+    def decimal_point(self, decimal_point: Callable[[], str]) -> None:
+        self.form.decimal_point = decimal_point
+
+    # -- state -------------------------------------------------------------------------
+
+    @property
+    def path(self) -> Path | None:
+        """The file the inputs were opened from or saved to last, or ``None``."""
+        return self._path
+
+    @property
+    def is_modified(self) -> bool:
+        """Whether something was entered that is in no file."""
+        return self.form.state() != self._saved_state or self._changed_outside
+
+    def _on_changed(self) -> None:
+        self._refresh()
+        self._focus_timer.start()
+
+    def _refresh(self) -> None:
+        self.file_label.set_full_text(self.file_text())
+        self.status_label.setText(self.status_text())
+        self._width_timer.start()
+
+    def _set_tab_order(self) -> None:
+        """Let Tab follow the form down: Qt puts a new row after everything else."""
+        layout = self.form.layout()
+        assert layout is not None
+        stops = [
+            widget
+            for widget in _in_layout_order(layout)
+            if widget.focusPolicy() & Qt.FocusPolicy.TabFocus
+        ]
+        for before, after in itertools.pairwise((self.scroll_area, *stops)):
+            QWidget.setTabOrder(before, after)
+
+    def _fit_width(self) -> None:
+        # New rows have no width before they are laid out.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        fit_width_to_body(self.scroll_area)
+
+    def _show_focused(self) -> None:
+        """Scroll to the field that has the focus, with what stands below it."""
+        # A widget that was added or shown just now gets its place first.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        focused = self.form.focusWidget()
+        if focused is None or not self.form.isAncestorOf(focused):
+            return
+        entry = focused.parentWidget()
+        if isinstance(entry, _Entry):
+            self.scroll_area.ensureWidgetVisible(entry)
+        self.scroll_area.ensureWidgetVisible(focused)
+
+    def _show(self, content: SolidificationInputFile) -> None:
+        """Put ``content`` into the form as what is saved."""
+        self.form.input_path = self._path
+        self.form.show_content(content)
+        self._saved_content = content
+        self._saved_state = self.form.state()
+        self._changed_outside = False
+        self._set_tab_order()
+        self.scroll_area.verticalScrollBar().setValue(0)
+        self._refresh()
+
+    # -- opening -----------------------------------------------------------------------
+
+    def open_dialog(self) -> bool:
+        """Let the user choose a file and open it; return whether it was opened."""
+        chosen, _filter = QFileDialog.getOpenFileName(
+            self,
+            self.tr("Open the inputs of a simulation"),
+            "" if self._path is None else str(self._path),
+            ";;".join((self._file_filter(), self.tr("All files (*)"))),
+        )
+        return bool(chosen) and self.open_file(Path(chosen))
+
+    def _file_filter(self) -> str:
+        return self.tr("Input files (*{suffix})").format(suffix=_FILE_SUFFIX)
+
+    def open_file(self, path: Path) -> bool:
+        """Show the inputs of the file ``path``; return whether that was done.
+
+        Unsaved changes are offered for saving first. A file with an error leaves the form as it
+        was, and a message says what the reader found.
+        """
+        # Before the file is read: the user may save the changes to this very file.
+        if not self.maybe_save_changes():
+            return False
+        # Read before the inputs: a change in between leads to a question too many, not to a loss.
+        file_bytes = _present_bytes(path)
+        try:
+            content = read_solidification_input_file(path)
+        except SolidificationInputFileError as error:
+            _log.warning("cannot open the inputs of a solidification run: %s", error)
+            unchanged = self.tr("{name} was not opened. The inputs in the form did not change.")
+            self._show_error(
+                self.tr("Cannot open the inputs"),
+                f"{unchanged.format(name=path.name)}\n\n{self._english_text(error.message)}",
+            )
+            return False
+        self._path = path
+        self._file_bytes = file_bytes
+        self._show(content)
+        return True
+
+    # -- saving ------------------------------------------------------------------------
+
+    def save(self) -> bool:
+        """Save to the file of the inputs, or ask for one; return whether that was done."""
+        return self.save_as_dialog() if self._path is None else self.save_file(self._path)
+
+    def save_as_dialog(self) -> bool:
+        """Let the user choose a file and save the inputs to it; return whether that was done."""
+        if not self._can_save():
+            return False
+        chosen, _filter = QFileDialog.getSaveFileName(
+            self,
+            self.tr("Save the inputs of a simulation"),
+            "" if self._path is None else str(self._path),
+            self._file_filter(),
+        )
+        if not chosen:
+            return False
+        path = Path(chosen)
+        if _FILE_SUFFIX in (file_suffix(path).lower(), path.name.lower()):
+            return self.save_file(path)
+        # The dialog asked about the name without the suffix only.
+        return self._save(path.with_name(path.name + _FILE_SUFFIX), ask_if_exists=True)
+
+    def save_file(self, path: Path) -> bool:
+        """Save the inputs to ``path``, replacing it; return whether that was done.
+
+        The module docstring says when nothing is written and when the user is asked first.
+        """
+        return self._save(path, ask_if_exists=False)
+
+    def _save(self, path: Path, *, ask_if_exists: bool) -> bool:
+        """As :meth:`save_file`; with ``ask_if_exists`` every existing file needs a question."""
+        if not self._can_save():
+            return False
+        content = self.form.content(path)
+        try:
+            text = _file_text(content)
+            present = _present_bytes(path)
+            while True:
+                if self._is_refused(path):
+                    return False
+                losses = self._losses(path, present, text)
+                if ask_if_exists and present is not None:
+                    exists = self.tr("{name} already exists. Do you want to replace it?")
+                    losses.insert(0, exists.format(name=path.name))
+                if losses:
+                    answer = self._ask_about_losses(losses)
+                    if answer is _Replace.OTHER_FILE:
+                        return self.save_as_dialog()
+                    if answer is _Replace.CANCEL:
+                        return False
+                # The file may have changed while the question was open.
+                asked_about, present = present, _present_bytes(path)
+                if present == asked_about:
+                    break
+            if self._is_refused(path):  # it may have become a link, with the same content
+                return False
+            write_solidification_input_file(content)
+        except SolidificationInputFileError as error:
+            _log.warning("cannot save the inputs of a solidification run: %s", error)
+            self._show_not_saved(path, self._english_text(error.message))
+            return False
+        self._path = path
+        self._file_bytes = text.encode("utf-8")
+        self.form.input_path = path
+        self._saved_content = content
+        self._saved_state = self.form.state()
+        self._changed_outside = False
+        self._refresh()
+        self.saved.emit(path)
+        return True
+
+    def _can_save(self) -> bool:
+        """Whether no field has a problem; if one has, say so and go to it."""
+        problems = self.form.problems()
+        if not problems:
+            return True
+        first, reason = next(iter(problems.items()))
+        self._show_error(
+            self.tr("Cannot save the inputs"),
+            "\n\n".join(
+                (
+                    self.tr("Nothing was saved."),
+                    self._count_text(len(problems)),
+                    f"{first.name}\n{reason}",
+                )
+            ),
+        )
+        self._go_to(first)
+        return False
+
+    def _go_to(self, entry: _Entry) -> None:
+        entry.editor.setFocus()
+        self._focus_timer.start()
+
+    def _is_refused(self, path: Path) -> bool:
+        """Whether a save to ``path`` could replace a project or a model; if so, say why."""
+        project = self.project_path()
+        error = None if project is None else _project_error(path, project)
+        if error is not None:
+            _log.warning("%s may be the file of the open project (%r)", path, error)
+            self._show_not_saved(path, describe_error(error))
+            return True
+        if _leads_to_project_name(path):
+            self._show_not_saved(
+                path,
+                self.tr(
+                    "The name ends in .mrcast, the suffix of a project, or is a link to such a "
+                    "file."
+                ),
+            )
+            return True
+        for row in self.form.bodies.rows:
+            model = row.file.path
+            if model is not None and _is_same_file(path, model):
+                reason = self.tr("This file is the model of a body, which would be lost.")
+                self._show_not_saved(path, f"{row.file.name}\n{reason}")
+                self._go_to(row.file)
+                return True
+        return False
+
+    def _losses(self, path: Path, present: bytes | _Unreadable | None, text: str) -> list[str]:
+        """What the user loses when ``text`` replaces the content ``present`` of ``path``."""
+        if present is None:
+            return []
+        if isinstance(present, _Unreadable):
+            return [
+                self.tr(
+                    "{name} cannot be read, so changes by another program or comments in it may "
+                    "be lost. The reason, in English: {reason}"
+                ).format(name=path.name, reason=present)
+            ]
+        if present == text.encode("utf-8", "surrogatepass"):
+            return []
+        losses = []
+        if (
+            self._path is not None
+            and present != self._file_bytes
+            and _is_same_file(path, self._path)
+        ):
+            self._changed_outside = True  # until a save, the inputs in the form are in no file
+            self._refresh()
+            losses.append(
+                self.tr(
+                    "Another program changed {name} after it was opened or saved here. Saving "
+                    "replaces those changes with the inputs in the form."
+                ).format(name=path.name)
+            )
+        if _toml_comments(present.decode("utf-8", "replace")) - _toml_comments(text):
+            losses.append(
+                self.tr(
+                    "{name} has comments. Saving writes only the inputs, so the comments and the "
+                    "layout of the file will be lost."
+                ).format(name=path.name)
+            )
+        return losses
+
+    def _ask_about_losses(self, losses: Sequence[str]) -> _Replace:
+        """Ask whether to replace the file although ``losses`` are lost; Cancel is the default."""
+        consequence = self.tr("Cancel writes nothing and keeps the inputs in the form.")
+        box = self._message_box(self.tr("Replace file"), "\n\n".join((*losses, consequence)))
+        replace_button = box.addButton(self.tr("Replace"), QMessageBox.ButtonRole.AcceptRole)
+        other_button = box.addButton(
+            self.tr("Choose another file..."), QMessageBox.ButtonRole.ActionRole
+        )
+        cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setEscapeButton(cancel_button)
+        box.setDefaultButton(cancel_button)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is replace_button:
+            return _Replace.YES
+        return _Replace.OTHER_FILE if clicked is other_button else _Replace.CANCEL
+
+    def maybe_save_changes(self) -> bool:
+        """Offer to save unsaved changes; return whether the caller may go on.
+
+        Inputs with a problem cannot be saved: then the question says so and offers only to discard
+        the changes. ``False`` when the user cancels, or wants to save but nothing was saved.
+        """
+        if not self.is_modified:
+            return True
+        buttons = QMessageBox.StandardButton
+        problems = self.form.problems()
+        if problems:
+            text = " ".join(
+                (
+                    self.tr("The inputs have unsaved changes. They cannot be saved as they are."),
+                    self._count_text(len(problems)),
+                    self.tr("Discard the changes?"),
+                )
+            )
+            choices, default = buttons.Discard | buttons.Cancel, buttons.Cancel
+        else:
+            text = self.tr("The inputs have unsaved changes. Save them?")
+            choices, default = buttons.Save | buttons.Discard | buttons.Cancel, buttons.Save
+        answer = QMessageBox.question(
+            self, self.tr("Unsaved changes"), plain_box_text(text), choices, default
+        )
+        if answer == buttons.Save:
+            return self.save()
+        return answer == buttons.Discard
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        """Ask about unsaved changes; discarded ones are not there when the panel opens again."""
+        if not self.maybe_save_changes():
+            event.ignore()
+            return
+        if self.is_modified:
+            self._show(self._saved_content)
+        super().closeEvent(event)
+
+    def _english_text(self, message: str) -> str:
+        """``message`` of the reader or the writer, which is not translated, with a word on that."""
+        return self.tr("The reason, in English: {message}").format(message=message)
+
+    def _show_not_saved(self, path: Path, reason: str) -> None:
+        problem = self.tr("{name} was not saved.").format(name=path.name)
+        self._show_error(self.tr("Cannot save the inputs"), f"{problem}\n\n{reason}")
+
+    def _show_error(self, title: str, text: str) -> None:
+        self._message_box(title, text).exec()
+
+    def _message_box(self, title: str, text: str) -> QMessageBox:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        # A file name or a source key may contain "<": never read it as rich text.
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setWindowTitle(title)
+        box.setText(text)
+        return box
+
+    # -- texts -------------------------------------------------------------------------
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.LanguageChange:
+            self.retranslate_ui()
+        super().changeEvent(event)
+
+    def retranslate_ui(self) -> None:
+        """Set every user-visible string in the current language."""
+        self.setWindowTitle(self.tr("Inputs of the solidification simulation"))
+        self.scroll_area.setAccessibleName(self.windowTitle())
+        self.note_label.setText(
+            self.tr(
+                "Not stored in the project: the inputs are a file of their own, with SI units. No "
+                "physical value has a default. A temperature or a coefficient without a source key "
+                "is accepted, but the run warns about it."
+            )
+        )
+        self.open_button.setText(self.tr("Open..."))
+        self.save_button.setText(self.tr("Save"))
+        self.save_as_button.setText(self.tr("Save as..."))
+        self.form.retranslate_ui()
+        self._refresh()
+
+    def file_text(self) -> str:
+        """Return the file of the inputs and whether something is not saved."""
+        if self._path is None:
+            name = self.tr("File: none yet")
+        else:
+            name = self.tr("File: {name}").format(name=self._path.name)
+        return "\n".join((name, self.tr("Unsaved changes"))) if self.is_modified else name
+
+    def status_text(self) -> str:
+        """Return how many values keep the inputs from being saved."""
+        count = len(self.form.problems())
+        return self._count_text(count) if count else self.tr("The inputs can be saved.")
+
+    def _count_text(self, count: int) -> str:
+        return self.tr(
+            "Values that are missing or wrong: {count}. Each one is named below its field."
+        ).format(count=count)

@@ -139,8 +139,8 @@ The numbers a first session needs:
 - "Thinnest wall": the thickness of the thinnest wall, marked "(estimate)" when the app estimated
   it (with its uncertainty after ±, unless the estimate is fewer than four voxels across or a
   warning names a narrow place that is thinner) or "(given)" when you entered it. "not found" or
-  "not determined (part of the solid is not resolved)" means that the voxel grid gives no reliable
-  figure.
+  "not determined" means that the voxel grid gives no reliable figure. The reason stands in
+  brackets: "part of the solid is not resolved" or "separate bodies nearly touch".
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
   minimum in brackets. Fewer voxels than the minimum give a warning.
 - "Maximum distance": the radius of the largest sphere inside the casting. In brackets stands the

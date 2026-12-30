@@ -16,6 +16,7 @@ from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.wall_text import (
     format_length_mm,
     format_with_uncertainty_mm,
+    wall_hidden_by_near_bodies,
     wall_not_determined,
 )
 from mrfoundry.core.units import format_significant, m_to_mm
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
 
 _NOT_DETERMINED = "Thinnest wall: not determined (part of the solid is not resolved)"
+_NEARLY_TOUCH = "Thinnest wall: not determined (separate bodies nearly touch)"
 _NOT_FOUND = "Thinnest wall: not found"
 _ESTIMATE = "Thinnest wall (estimate): {thickness} mm ± {uncertainty} mm"
 _VOXELS_ACROSS = "Voxels across the thinnest wall"
@@ -282,20 +284,43 @@ def test_the_cli_hint_for_a_closed_gap_names_only_the_spacing(
     assert ("--thinnest-wall-mm" not in hints[0]) is spacing_only
 
 
+def test_the_reason_names_near_bodies_only_when_the_solid_is_resolved() -> None:
+    near = _warning(NEAR_BODIES_QUANTITY)
+    assert wall_hidden_by_near_bodies([near])
+    assert wall_hidden_by_near_bodies([_warning("spacing_m"), near])
+    assert not wall_hidden_by_near_bodies([])
+    for quantity in (
+        VOLUME_DEVIATION_QUANTITY,
+        UNRESOLVED_SURFACE_QUANTITY,
+        UNRESOLVED_GAP_QUANTITY,
+    ):
+        assert not wall_hidden_by_near_bodies([near, _warning(quantity)])
+        assert not wall_hidden_by_near_bodies([_warning(quantity)])
+
+
 @pytest.mark.gui
-@pytest.mark.parametrize("quantity", [UNRESOLVED_GAP_QUANTITY, NEAR_BODIES_QUANTITY])
-def test_a_closed_gap_makes_the_wall_not_determined(qapp: "QApplication", quantity: str) -> None:
+@pytest.mark.parametrize(
+    ("quantities", "line"),
+    [
+        ([UNRESOLVED_GAP_QUANTITY], _NOT_DETERMINED),
+        ([NEAR_BODIES_QUANTITY], _NEARLY_TOUCH),
+        ([NEAR_BODIES_QUANTITY, UNRESOLVED_GAP_QUANTITY], _NOT_DETERMINED),
+    ],
+)
+def test_a_closed_gap_makes_the_wall_not_determined(
+    qapp: "QApplication", quantities: list[str], line: str
+) -> None:
     from mrfoundry.app.field_panel import FieldPanel
     from mrfoundry.app.project_panel import ProjectPanel
 
     record = _record(
         thinnest_wall_m=None,
         voxels_across_thinnest_wall=None,
-        warnings=[_warning(quantity)],
+        warnings=[_warning(quantity) for quantity in quantities],
     )
     panel, table = FieldPanel(), ProjectPanel()
     panel.set_result(_shown(record))
-    assert _NOT_DETERMINED in panel.info_text()
+    assert line in panel.info_text().splitlines()
     assert table.wall_cell_text(record) == "not determined"
 
 
@@ -317,7 +342,7 @@ def _l_of_two_plates_without_an_inside_voxel() -> ShownAnalysis:
         sides += [(i, i + corners, j), (j, i + corners, j + corners)]
     mesh = SurfaceMesh.from_arrays(np.array(vertices_m), np.array(front + back + sides))
     analysis = analyze_model(mesh, AnalysisResolution(spacing_mm=100.0), lambda _stage: None)
-    return ShownAnalysis.from_model_analysis(analysis)
+    return ShownAnalysis.from_model_analysis(analysis.result)
 
 
 @pytest.mark.gui

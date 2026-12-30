@@ -48,7 +48,7 @@ _DUMBBELL_BOXES = (
     ((0.12, 0.0, 0.0), (0.16, 0.04, 0.04)),
 )
 """Two cubes (60 mm and 40 mm) joined by a 20 mm bar: two zones, one neck."""
-_ZONE_COLUMNS = 10
+_ZONE_COLUMNS = 11
 
 
 def _dumbbell() -> SurfaceMesh:
@@ -1078,10 +1078,16 @@ def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindo
 
     _find(analyzed)
     panel = _panel(analyzed)
-    tables = (panel.zone_table, panel.neck_table, panel.route_table)
+    tables = (
+        panel.zone_table,
+        panel.neck_table,
+        panel.neck_comparison_table,
+        panel.route_table,
+    )
     assert [table.accessibleName() for table in tables] == [
         "Feeding zones",
         "Necks between touching zones",
+        "Necks at h and h/2",
         "Feeding routes",
     ]
     analyzed.set_language("pl")
@@ -1089,6 +1095,7 @@ def test_the_tables_carry_accessible_names_in_both_languages(analyzed: MainWindo
     assert [table.accessibleName() for table in tables] == [
         "Strefy zasilania",
         "Przewężenia między stykającymi się strefami",
+        "Przewężenia przy h i h/2",
         "Drogi zasilania",
     ]
     analyzed.set_language("en")
@@ -2613,7 +2620,195 @@ def test_the_neck_table_shows_the_uncertainty_of_the_command(analyzed: MainWindo
 
 def test_the_tool_tip_of_the_volume_fits_both_ways_to_take_it(analyzed: MainWindow) -> None:
     panel = _panel(analyzed)
-    header = panel.zone_table.horizontalHeaderItem(4)
+    header = panel.zone_table.horizontalHeaderItem(5)
     assert header is not None
     assert header.text() == "V (cm³)"
     assert header.toolTip().startswith("Volume of the zone, exact or counted in whole voxels")
+
+
+def _cells(table: Any) -> list[list[str]]:
+    return [
+        [table.item(row, column).text() for column in range(table.columnCount())]
+        for row in range(table.rowCount())
+    ]
+
+
+def _command_lines(project: Path, capsys: pytest.CaptureFixture[str], *options: str) -> list[str]:
+    """What ``mrf hot-spots`` prints on stdout for the saved ``project``."""
+    from mrfoundry.app import cli
+
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), *options]) == cli.EXIT_OK
+    return capsys.readouterr().out.splitlines()
+
+
+_THREE_BLOCKS = (
+    ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+    ((0.06, 0.02, 0.02), (0.12, 0.04, 0.04)),
+    ((0.12, 0.0, 0.0), (0.16, 0.04, 0.04)),
+    ((0.16, 0.011, 0.011), (0.2, 0.029, 0.029)),
+    ((0.2, 0.0, 0.0), (0.25, 0.05, 0.05)),
+)
+"""Meters. Three blocks in a row joined by two bars: three zones, two necks."""
+
+
+def test_radii_and_compared_necks_have_the_numbers_of_the_command(
+    window: MainWindow, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Issue #3078: also when the check finds no difference, in both languages."""
+    _project_of(window, tmp_path, _THREE_BLOCKS, 4.5)
+    _find(window)
+    panel = _panel(window)
+    assert panel.neck_comparison_label.isHidden()
+    assert panel.neck_comparison_table.isHidden()
+    _wait_for_job(window, window.check_hot_spot_convergence())
+    assert panel.convergence is not None
+    assert panel.convergence.comparison.agrees
+
+    out = _command_lines(tmp_path / "model.mrcast", capsys, "--convergence")
+    (radii,) = [line for line in out if line.startswith("radii: ")]
+    larger = re.search(r"up to (\S+) mm larger than r", radii)
+    assert larger is not None
+    matches = [
+        re.fullmatch(
+            r"neck match: zones (\S+) at h = zones (\S+) at h/2: radius (\S+) -> (\S+) mm, "
+            r"change (\S+) mm \(limit (\S+) mm\), true radius .*",
+            line,
+        )
+        for line in out
+        if line.startswith("neck match: ")
+    ]
+    printed = [list(match.groups()) for match in matches if match is not None]
+    assert len(printed) == len(matches) == 2
+
+    for language, point, header, verdict in (
+        ("en", ".", "Larger by up to (mm)", "agrees"),
+        ("pl", ",", "Większy o najwyżej (mm)", "zgodne"),
+    ):
+        window.set_language(language)
+        item = panel.zone_table.horizontalHeaderItem(3)
+        assert item is not None
+        assert item.text() == header
+        shown = larger[1].replace(".", point)
+        assert [row[3] for row in _cells(panel.zone_table)] == [shown] * 3
+        assert panel.radius_note_label.isHidden()
+        assert _cells(panel.neck_comparison_table) == [
+            [*zones, *(number.replace(".", point) for number in numbers), verdict, ""]
+            for *zones, numbers in ((a, b, rest) for a, b, *rest in printed)
+        ]
+    assert not panel.neck_comparison_label.isHidden()
+    assert not panel.neck_comparison_table.isHidden()
+    assert panel.neck_comparison_label.text().startswith("Przewężenia przy h i h/2 (")
+
+    _find(window)  # new zones drop the check with its necks
+    assert panel.neck_comparison_label.isHidden()
+    assert panel.neck_comparison_table.isHidden()
+
+
+def test_a_compared_neck_says_what_its_numbers_do_not(analyzed: MainWindow) -> None:
+    from mrfoundry.app.cli_hot_spots import _neck_comparison_line
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    (found,) = result.comparison.necks
+    neck = replace(
+        found,
+        coarse_zones=(1, 2),
+        fine_zones=(3, 4),
+        coarse_radius_m=0.004,
+        coarse_way_m=0.004,
+        fine_radius_m=0.0065,
+        fine_way_m=0.0065,
+        limit_m=0.003,
+    )
+    necks = (
+        neck,
+        replace(neck, limit_m=0.002),
+        replace(neck, fine_radius_m=None),  # at h/2 the way leads through another zone
+        replace(neck, coarse_radius_m=None, coarse_way_m=0.0),
+        replace(neck, limit_m=None, coarse_range_m=None, fine_range_m=None),
+    )
+    panel.set_convergence(replace(result, comparison=replace(result.comparison, necks=necks)))
+    table = panel.neck_comparison_table
+    start = ["1-2", "3-4", "4"]
+    assert _cells(table) == [
+        [*start, "6.5", "2.5", "3", "agrees", ""],
+        [*start, "6.5", "2.5", "2", "differs", ""],
+        [
+            *start,
+            "—",
+            "2.5",
+            "3",
+            "agrees",
+            "Widest way between the zones: 4 mm at h, 6.5 mm at h/2.",
+        ],
+        ["1-2", "3-4", "—", "6.5", "6.5", "—", "differs", "Joined on one grid only."],
+        [*start, "6.5", "2.5", "—", "not checked", "No limit is known."],
+    ]
+    for shown, row in zip(necks, _cells(table), strict=True):
+        line = _neck_comparison_line(shown)
+        assert f"change {row[4]} mm" in line
+        assert (f"(limit {row[5]} mm)" in line) is (row[5] != "—")
+    note = table.columnCount() - 1
+    assert table.columnWidth(note) >= table.sizeHintForColumn(note)  # not cut off
+
+    analyzed.set_language("pl")
+    assert [row[-2:] for row in _cells(table)] == [
+        ["zgodne", ""],
+        ["różne", ""],
+        ["zgodne", "Najszersza droga między strefami: 4 mm przy h, 6,5 mm przy h/2."],
+        ["różne", "Połączone tylko na jednej siatce."],
+        ["nie sprawdzono", "Granica nie jest znana."],
+    ]
+
+    panel.set_convergence(replace(result, comparison=replace(result.comparison, necks=())))
+    assert not panel.convergence_label.isHidden()
+    assert panel.neck_comparison_label.isHidden()
+    assert table.isHidden()
+
+
+def test_many_compared_necks_scroll_in_their_own_table(analyzed: MainWindow) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _find(analyzed)
+    panel = _panel(analyzed)
+    _wait_for_job(analyzed, analyzed.check_hot_spot_convergence())
+    result = panel.convergence
+    assert result is not None
+    QApplication.processEvents()
+    table = panel.neck_comparison_table
+    height = table.sizeHint().height(), table.minimumHeight()
+    text = panel.convergence_text()
+    necks = result.comparison.necks * 200
+    panel.set_convergence(replace(result, comparison=replace(result.comparison, necks=necks)))
+    QApplication.processEvents()
+    assert table.rowCount() == 200
+    assert (table.sizeHint().height(), table.minimumHeight()) == height
+    assert panel.convergence_text() == text
+
+
+def test_the_uncertainty_of_r_is_unknown_without_distances_to_the_surface(
+    analyzed: MainWindow,
+) -> None:
+    from mrfoundry.analysis.edt_field import DistanceReference
+
+    panel = _panel(analyzed)
+    assert panel.radius_note_label.isHidden()  # no zones yet
+    _find(analyzed)
+    result = panel.analysis
+    assert result is not None
+    bare = replace(result.hot_spots.field, reference=DistanceReference.OUTSIDE_VOXEL_CENTER)
+    panel.set_analysis(replace(result, hot_spots=replace(result.hot_spots, field=bare)))
+    for language, text in (
+        ("en", "Uncertainty of r not known: the distances were not measured to the surface."),
+        ("pl", "Niepewność r nie jest znana: odległości nie zmierzono do powierzchni."),
+    ):
+        analyzed.set_language(language)
+        assert [row[3] for row in _cells(panel.zone_table)] == ["—", "—"]
+        assert not panel.radius_note_label.isHidden()
+        assert panel.radius_note_label.text() == text
+    panel.set_analysis(result)
+    assert panel.radius_note_label.isHidden()

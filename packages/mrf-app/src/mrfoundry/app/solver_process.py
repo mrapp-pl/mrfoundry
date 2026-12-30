@@ -242,6 +242,10 @@ class JobReport:
         """Send one picklable progress message."""
         self._send(_KIND_PROGRESS, message)
 
+    def warning(self, text: str) -> None:
+        """Have the parent log ``text``: this process has none of the app's logging set up."""
+        self._send(_KIND_WARNING, text)
+
     def temporary_path(self, path: str) -> None:
         """Name a temporary file or folder of this job, before it is made.
 

@@ -130,8 +130,8 @@
         <translation>Wątki</translation>
     </message>
     <message>
-        <source>The distance field and the solidification simulation use this number of threads; the other steps use one.</source>
-        <translation>Pole odległości i symulacja krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.</translation>
+        <source>The distance field, the narrow gap checks of the analysis and the solidification simulation use this number of threads; the other steps use one.</source>
+        <translation>Pole odległości, sprawdzanie wąskich szczelin podczas analizy i symulacja krzepnięcia używają tej liczby wątków; pozostałe kroki używają jednego.</translation>
     </message>
     <message>
         <source>&amp;All available threads</source>
@@ -344,6 +344,10 @@
         <translation>Przewężenia między stykającymi się strefami</translation>
     </message>
     <message>
+        <source>Necks at h and h/2</source>
+        <translation>Przewężenia przy h i h/2</translation>
+    </message>
+    <message>
         <source>Show mar&amp;kers in the 3D view</source>
         <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
     </message>
@@ -398,6 +402,18 @@
     <message>
         <source>Necks between touching zones (the neck radius is the highest pass between the hot spots, in mm):</source>
         <translation>Przewężenia między stykającymi się strefami (promień przewężenia to najwyższa przełęcz między gorącymi węzłami, w mm):</translation>
+    </message>
+    <message>
+        <source>Uncertainty of r not known: the distances were not measured to the surface.</source>
+        <translation>Niepewność r nie jest znana: odległości nie zmierzono do powierzchni.</translation>
+    </message>
+    <message>
+        <source>Uncertainty of r not known for this analysis: it was stored by another version of mrFOUNDRY, or with another surface or size of the model.</source>
+        <translation>Niepewność r nie jest znana dla tej analizy: zapisano ją w innej wersji mrFOUNDRY albo z inną powierzchnią lub innym rozmiarem modelu.</translation>
+    </message>
+    <message>
+        <source>Necks at h and h/2 (a change within its limit does not show that a radius is accurate):</source>
+        <translation>Przewężenia przy h i h/2 (zmiana w swojej granicy nie dowodzi, że promień jest dokładny):</translation>
     </message>
     <message>
         <source>No warnings.</source>
@@ -724,6 +740,10 @@
         <translation>Promień największej kuli wpisanej w gorącym węźle</translation>
     </message>
     <message>
+        <source>How much larger than r the true radius can be because of the voxel grid; empty when it is not known</source>
+        <translation>O ile prawdziwy promień może być większy od r z powodu siatki wokseli; puste, gdy nie jest to znane</translation>
+    </message>
+    <message>
         <source>Prominence (mm)</source>
         <translation>Wysokość maksimum (mm)</translation>
     </message>
@@ -920,6 +940,62 @@
         <translation>nie sprawdzono</translation>
     </message>
     <message>
+        <source>Zones at h</source>
+        <translation>Strefy przy h</translation>
+    </message>
+    <message>
+        <source>The check finds the zones at h again, so for an analysis that another version stored the numbers can differ from those of the zone table</source>
+        <translation>Sprawdzenie wyznacza strefy przy h ponownie, więc dla analizy zapisanej w innej wersji numery mogą się różnić od numerów w tabeli stref</translation>
+    </message>
+    <message>
+        <source>Zones at h/2</source>
+        <translation>Strefy przy h/2</translation>
+    </message>
+    <message>
+        <source>The numbers of the same zones on the grid with half the voxel spacing</source>
+        <translation>Numery tych samych stref na siatce o połowę mniejszym rozmiarze woksela</translation>
+    </message>
+    <message>
+        <source>Neck radius at h (mm)</source>
+        <translation>Promień przewężenia przy h (mm)</translation>
+    </message>
+    <message>
+        <source>Neck radius at h/2 (mm)</source>
+        <translation>Promień przewężenia przy h/2 (mm)</translation>
+    </message>
+    <message>
+        <source>Empty when the two zones do not touch on this grid</source>
+        <translation>Puste, gdy te dwie strefy nie stykają się na tej siatce</translation>
+    </message>
+    <message>
+        <source>Change (mm)</source>
+        <translation>Zmiana (mm)</translation>
+    </message>
+    <message>
+        <source>The change is that of the widest way between the zones, which can lead through other zones; the note then gives it</source>
+        <translation>Jest to zmiana najszerszej drogi między strefami, która może prowadzić przez inne strefy; podaje ją wtedy uwaga</translation>
+    </message>
+    <message>
+        <source>The largest change that the grids explain; empty when it is not known or only one grid joins the zones</source>
+        <translation>Największa zmiana, którą tłumaczą siatki; puste, gdy nie jest znana albo tylko jedna siatka łączy strefy</translation>
+    </message>
+    <message>
+        <source>Whether both grids join the zones and the change is within its limit</source>
+        <translation>Czy obie siatki łączą strefy i czy zmiana mieści się w swojej granicy</translation>
+    </message>
+    <message>
+        <source>Widest way between the zones: {coarse} mm at h, {fine} mm at h/2.</source>
+        <translation>Najszersza droga między strefami: {coarse} mm przy h, {fine} mm przy h/2.</translation>
+    </message>
+    <message>
+        <source>Joined on one grid only.</source>
+        <translation>Połączone tylko na jednej siatce.</translation>
+    </message>
+    <message>
+        <source>No limit is known.</source>
+        <translation>Granica nie jest znana.</translation>
+    </message>
+    <message>
         <source>unfed</source>
         <translation>niezasilana</translation>
     </message>
@@ -983,6 +1059,10 @@
         <translation>Oś p&amp;rzekroju:</translation>
     </message>
     <message>
+        <source>Thinnest wall: not determined (separate bodies nearly touch)</source>
+        <translation>Najcieńsza ścianka: nie wyznaczono (osobne bryły prawie się stykają)</translation>
+    </message>
+    <message>
         <source>Thinnest wall: not determined (part of the solid is not resolved)</source>
         <translation>Najcieńsza ścianka: nie wyznaczono (część bryły nie jest odwzorowana)</translation>
     </message>
@@ -997,6 +1077,42 @@
     <message>
         <source>Maximum distance: {distance} mm (at a voxel center: {sampled} mm)</source>
         <translation>Największa odległość: {distance} mm (w środku woksela: {sampled} mm)</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: thickness error not known (calculated only during an analysis, not stored)</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: błąd grubości nieznany (jest obliczany tylko podczas analizy i nie jest zapisywany)</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: the thickness error could not be calculated</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: nie udało się obliczyć błędu grubości</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: none found, so no thickness error is stated</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: nie znaleziono, więc błędu grubości nie podano</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: no thickness error on the grid; these walls make up about {share} % of the surface</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: brak błędu grubości na siatce; te ścianki stanowią około {share} % powierzchni</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: largest thickness error {error} %: the wall from {axis} = {start} to {end} mm is too thin on the grid ({thickness} mm thick, {grid} mm on the grid, voxels across it: {voxels}, area {area} cm²); these walls make up about {share} % of the surface</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: największy błąd grubości {error} %: ścianka od {axis} = {start} do {end} mm jest na siatce za cienka (grubość {thickness} mm, na siatce {grid} mm, liczba wokseli na jej grubości: {voxels}, pole {area} cm²); te ścianki stanowią około {share} % powierzchni</translation>
+    </message>
+    <message>
+        <source>Flat walls along the grid axes: largest thickness error {error} %: the wall from {axis} = {start} to {end} mm is too thick on the grid ({thickness} mm thick, {grid} mm on the grid, voxels across it: {voxels}, area {area} cm²); these walls make up about {share} % of the surface</source>
+        <translation>Płaskie ścianki równoległe do osi siatki: największy błąd grubości {error} %: ścianka od {axis} = {start} do {end} mm jest na siatce za gruba (grubość {thickness} mm, na siatce {grid} mm, liczba wokseli na jej grubości: {voxels}, pole {area} cm²); te ścianki stanowią około {share} % powierzchni</translation>
+    </message>
+    <message>
+        <source>An explicit voxel spacing of {spacing} mm would leave no error on these walls, with {factor} times as many voxels</source>
+        <translation>Rozmiar woksela {spacing} mm, podany jawnie, nie zostawiłby błędu na tych ściankach; wokseli byłoby {factor} razy tyle</translation>
+    </message>
+    <message>
+        <source>An explicit voxel spacing of {spacing} mm would leave at most {error} % error on these walls, with {factor} times as many voxels</source>
+        <translation>Rozmiar woksela {spacing} mm, podany jawnie, zostawiłby na tych ściankach błąd co najwyżej {error} %; wokseli byłoby {factor} razy tyle</translation>
+    </message>
+    <message>
+        <source>Flat walls missing on the grid: {count}, the one with the largest area from {axis} = {start} to {end} mm ({thickness} mm thick, area {area} cm²)</source>
+        <translation>Płaskie ścianki, których brakuje na siatce: {count}, ta o największym polu od {axis} = {start} do {end} mm (grubość {thickness} mm, pole {area} cm²)</translation>
     </message>
     <message>
         <source>Computed in {seconds} s</source>
@@ -1159,8 +1275,8 @@
         <translation>Siatka powierzchniowa nie jest tą, z której powstała siatka wokseli.</translation>
     </message>
     <message>
-        <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate.</source>
-        <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne.</translation>
+        <source>Only {count} voxels across the thinnest wall (at least {minimum} are needed); the distance field may be inaccurate. Give a finer voxel spacing.</source>
+        <translation>Tylko {count} woksela na grubości najcieńszej ścianki (potrzeba co najmniej {minimum}); pole odległości może być niedokładne. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
         <source>Only {count} voxels across the smallest dimension of the model (at least {minimum} are needed); the distance field is unreliable. Give a thinnest wall no thicker than the model, or a finer voxel spacing.</source>
@@ -1305,6 +1421,10 @@
     <message>
         <source>Give a voxel spacing of at most {spacing} mm (it may need a further refinement) or the thinnest wall thickness.</source>
         <translation>Podaj rozmiar woksela najwyżej {spacing} mm (może być potrzebne dalsze zagęszczenie siatki) albo grubość najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. The voxels are small enough for that section, so the grid needs no change for it.</source>
+        <translation>Przekrój o grubości około {thickness} mm przy grubszym nie jest liczony jako ścianka, więc szacunek najcieńszej ścianki może być za duży. Woksele są wystarczająco małe dla tego przekroju, więc z jego powodu siatka nie wymaga zmian.</translation>
     </message>
     <message>
         <source>A section of about {thickness} mm next to a thicker one is not counted as a wall, so the thinnest-wall estimate may be too large. If that section matters, give the thinnest wall thickness explicitly.</source>
@@ -1489,6 +1609,10 @@
     <message>
         <source>A feeding zone without its own riser is an isolated hot spot: it can only be fed through necks thinner than the hot spot behind them, here by up to {deficit} mm of inscribed radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone its own riser, pad the necks by that much, or put a chill on it.</source>
         <translation>Strefa zasilania bez własnego nadlewu jest izolowanym gorącym węzłem: można ją zasilać tylko przez przewężenia cieńsze niż gorący węzeł za nimi, tutaj o maksymalnie {deficit} mm promienia kuli wpisanej, więc kule wpisane nie rosną w kierunku nadlewu (kryterium Heuversa). Daj strefie własny nadlew, pogrub przewężenia o tyle (naddatek technologiczny) albo zastosuj ochładzalnik.</translation>
+    </message>
+    <message>
+        <source>When the voxel spacing is halved, the largest deficit on the feeding route of a zone changes by {change} mm, more than the grid error allows. Plan for at least the larger deficit, or check on a finer grid.</source>
+        <translation>Po zmniejszeniu rozmiaru woksela o połowę największy niedobór na drodze zasilania strefy zmienia się o {change} mm, bardziej niż pozwala błąd siatki. Przyjmij co najmniej większy niedobór albo sprawdź na drobniejszej siatce.</translation>
     </message>
     <message>
         <source>When the voxel spacing is halved, the largest deficit on the feeding route of a zone changes by {change} mm, more than the grid error allows. This can happen when two ways to a riser are nearly equally wide. Plan for at least the larger deficit, or check on a finer grid.</source>
@@ -5161,6 +5285,512 @@ wall [mm]</source>
     <message>
         <source>Details, in English:</source>
         <translation>Szczegóły, po angielsku:</translation>
+    </message>
+</context>
+<context>
+    <name>SolidificationInputForm</name>
+    <message>
+        <source>{key} is not a valid source key.</source>
+        <translation>{key} nie jest poprawnym kluczem źródła.</translation>
+    </message>
+    <message>
+        <source>Missing: choose one.</source>
+        <translation>Brak: wybierz jedną z możliwości.</translation>
+    </message>
+    <message>
+        <source>Missing.</source>
+        <translation>Brak wartości.</translation>
+    </message>
+    <message>
+        <source>Missing: choose a file.</source>
+        <translation>Brak: wybierz plik.</translation>
+    </message>
+    <message>
+        <source>The path has a character that cannot be used here.</source>
+        <translation>Ścieżka zawiera znak, którego nie można tu użyć.</translation>
+    </message>
+    <message>
+        <source>Not a list of numbers. Separate the numbers with semicolons, and type digits with a comma or a dot as the decimal separator.</source>
+        <translation>To nie jest lista liczb. Oddziel liczby średnikami i wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym.</translation>
+    </message>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>Must be above absolute zero.</source>
+        <translation>Temperatura musi być wyższa od zera bezwzględnego.</translation>
+    </message>
+    <message>
+        <source>Must not be negative.</source>
+        <translation>Wartość nie może być ujemna.</translation>
+    </message>
+    <message>
+        <source>Must be greater than 0 and at most 1.</source>
+        <translation>Wartość musi być większa od 0 i nie większa niż 1.</translation>
+    </message>
+    <message>
+        <source>Must be greater than 0.</source>
+        <translation>Wartość musi być większa od 0.</translation>
+    </message>
+    <message>
+        <source>Every time must be greater than the one before it.</source>
+        <translation>Każdy czas musi być większy od poprzedniego.</translation>
+    </message>
+    <message>
+        <source>Every time must lie between 0 and the end of the run.</source>
+        <translation>Każdy czas musi leżeć między 0 a końcem symulacji.</translation>
+    </message>
+    <message>
+        <source>Missing: a source is given, but no value.</source>
+        <translation>Brak: podano źródło, ale nie podano wartości.</translation>
+    </message>
+    <message>
+        <source>Missing: give a value for every side or for none.</source>
+        <translation>Brak: podaj wartość dla każdej strony albo dla żadnej.</translation>
+    </message>
+    <message>
+        <source>Only one source key can be given here.</source>
+        <translation>Można tu podać tylko jeden klucz źródła.</translation>
+    </message>
+    <message>
+        <source>Missing: an STL file carries no length unit, so choose one.</source>
+        <translation>Brak: plik STL nie zawiera jednostki długości, więc ją wybierz.</translation>
+    </message>
+    <message>
+        <source>Give either the share of the largest time step or the time step, not both.</source>
+        <translation>Podaj albo ułamek największego kroku czasowego, albo sam krok czasowy, a nie obie wartości.</translation>
+    </message>
+    <message>
+        <source>Missing. The file can be saved without it, but a run needs it.</source>
+        <translation>Brak. Bez tej wartości plik można zapisać, ale symulacja jej wymaga.</translation>
+    </message>
+    <message>
+        <source>A run refuses this value. {limit}</source>
+        <translation>Symulacja nie przyjmie tej wartości. {limit}</translation>
+    </message>
+    <message>
+        <source>A run refuses a direction of length 0.</source>
+        <translation>Symulacja nie przyjmie kierunku o długości 0.</translation>
+    </message>
+    <message>
+        <source>A run refuses this name, which is that of the casting.</source>
+        <translation>Symulacja nie przyjmie tej nazwy, ponieważ oznacza ona odlew.</translation>
+    </message>
+    <message>
+        <source>The thickness entered the other way is hidden and will not be saved.</source>
+        <translation>Grubość podana w drugi sposób jest ukryta i nie zostanie zapisana.</translation>
+    </message>
+    <message>
+        <source>Missing. A run with an open top needs this condition.</source>
+        <translation>Brak. Symulacja z otwartą górną powierzchnią wymaga tego warunku.</translation>
+    </message>
+    <message>
+        <source>A run refuses this value, because nothing has an open top.</source>
+        <translation>Symulacja nie przyjmie tej wartości, ponieważ nic nie ma otwartej górnej powierzchni.</translation>
+    </message>
+    <message>
+        <source>A run reads only STL and STEP files.</source>
+        <translation>Symulacja czyta tylko pliki STL i STEP.</translation>
+    </message>
+    <message>
+        <source>Missing. A run needs the material of a chill, a sleeve or a core.</source>
+        <translation>Brak. Symulacja wymaga materiału ochładzalnika, otuliny lub rdzenia.</translation>
+    </message>
+    <message>
+        <source>Only a riser or a gating system has an open top.</source>
+        <translation>Otwartą górną powierzchnię może mieć tylko nadlew lub układ wlewowy.</translation>
+    </message>
+    <message>
+        <source>Another entry has this name. A run needs different names.</source>
+        <translation>Inna pozycja ma już tę nazwę. Symulacja wymaga różnych nazw.</translation>
+    </message>
+    <message>
+        <source>Read as {numbers}. Only a semicolon separates two numbers.</source>
+        <translation>Odczytano jako {numbers}. Tylko średnik oddziela dwie liczby.</translation>
+    </message>
+    <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
+        <source>Models ({patterns})</source>
+        <translation>Modele ({patterns})</translation>
+    </message>
+    <message>
+        <source>Choose the model of the body</source>
+        <translation>Wybierz model bryły</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Bodies besides the casting</source>
+        <translation>Bryły oprócz odlewu</translation>
+    </message>
+    <message>
+        <source>Add a body</source>
+        <translation>Dodaj bryłę</translation>
+    </message>
+    <message>
+        <source>Thermocouples</source>
+        <translation>Termopary</translation>
+    </message>
+    <message>
+        <source>Add a thermocouple</source>
+        <translation>Dodaj termoparę</translation>
+    </message>
+    <message>
+        <source>Run</source>
+        <translation>Symulacja</translation>
+    </message>
+    <message>
+        <source>End of the run at the latest, simulated time (s)</source>
+        <translation>Najpóźniejszy koniec symulacji, czas symulowany (s)</translation>
+    </message>
+    <message>
+        <source>Stop when all metal is solid</source>
+        <translation>Zakończ, gdy cały metal zakrzepnie</translation>
+    </message>
+    <message>
+        <source>Times to store the fields at (s, optional), separated by semicolons</source>
+        <translation>Czasy, w których zapisać pola (s, opcjonalnie), oddzielone średnikami</translation>
+    </message>
+    <message>
+        <source>Share of the largest possible time step (a fraction, optional: set by the program)</source>
+        <translation>Część największego możliwego kroku czasowego (ułamek, opcjonalnie: ustala program)</translation>
+    </message>
+    <message>
+        <source>A side without a condition lets no heat pass.</source>
+        <translation>Strona bez warunku nie przepuszcza ciepła.</translation>
+    </message>
+    <message>
+        <source>The top is open</source>
+        <translation>Górna powierzchnia jest otwarta</translation>
+    </message>
+    <message>
+        <source>Time step instead of the share (s, optional)</source>
+        <translation>Krok czasowy zamiast ułamka (s, opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Materials and temperatures</source>
+        <translation>Materiały i temperatury</translation>
+    </message>
+    <message>
+        <source>Alloy ID (optional: the alloy of the project)</source>
+        <translation>Identyfikator stopu (opcjonalnie: stop projektu)</translation>
+    </message>
+    <message>
+        <source>Sand material ID in the foundry profile</source>
+        <translation>Identyfikator masy formierskiej w profilu odlewni</translation>
+    </message>
+    <message>
+        <source>Mold type (optional, for profile values that depend on it)</source>
+        <translation>Typ formy (opcjonalnie, dla wartości profilu, które od niego zależą)</translation>
+    </message>
+    <message>
+        <source>Pouring temperature (°C, optional: from the foundry profile)</source>
+        <translation>Temperatura zalewania (°C, opcjonalnie: z profilu odlewni)</translation>
+    </message>
+    <message>
+        <source>Mold temperature at the start (°C, optional: from the foundry profile)</source>
+        <translation>Temperatura formy na początku (°C, opcjonalnie: z profilu odlewni)</translation>
+    </message>
+    <message>
+        <source>Source keys, separated by commas</source>
+        <translation>Klucze źródeł, oddzielone przecinkami</translation>
+    </message>
+    <message>
+        <source>Sand and voxels</source>
+        <translation>Masa formierska i woksele</translation>
+    </message>
+    <message>
+        <source>A thickness of its own for every side</source>
+        <translation>Osobna grubość dla każdej strony</translation>
+    </message>
+    <message>
+        <source>Sand thickness around all metal (mm)</source>
+        <translation>Grubość masy wokół całego metalu (mm)</translation>
+    </message>
+    <message>
+        <source>Sand thickness on the side {side} (mm)</source>
+        <translation>Grubość masy po stronie {side} (mm)</translation>
+    </message>
+    <message>
+        <source>Voxel size (mm, optional: chosen automatically)</source>
+        <translation>Rozmiar woksela (mm, opcjonalnie: dobierany automatycznie)</translation>
+    </message>
+    <message>
+        <source>Thickness of the thinnest wall (mm, optional: estimated)</source>
+        <translation>Grubość najcieńszej ścianki (mm, opcjonalnie: szacowana)</translation>
+    </message>
+    <message>
+        <source>Open tops</source>
+        <translation>Otwarte górne powierzchnie</translation>
+    </message>
+    <message>
+        <source>The top of the casting is open</source>
+        <translation>Górna powierzchnia odlewu jest otwarta</translation>
+    </message>
+    <message>
+        <source>Direction that is up (optional: the mold top of the project)</source>
+        <translation>Kierunek do góry (opcjonalnie: góra formy z projektu)</translation>
+    </message>
+    <message>
+        <source>another direction</source>
+        <translation>inny kierunek</translation>
+    </message>
+    <message>
+        <source>{axis} of the direction (no unit)</source>
+        <translation>Składowa {axis} kierunku (bez jednostki)</translation>
+    </message>
+    <message>
+        <source>Mold above the highest open top (mm, optional)</source>
+        <translation>Forma nad najwyższą otwartą górną powierzchnią (mm, opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>(not given)</source>
+        <translation>(nie podano)</translation>
+    </message>
+    <message>
+        <source>Heat at the outer surfaces</source>
+        <translation>Ciepło na powierzchniach zewnętrznych</translation>
+    </message>
+    <message>
+        <source>heat transfer to the environment</source>
+        <translation>wymiana ciepła z otoczeniem</translation>
+    </message>
+    <message>
+        <source>no heat passes</source>
+        <translation>brak przepływu ciepła</translation>
+    </message>
+    <message>
+        <source>plane of symmetry</source>
+        <translation>płaszczyzna symetrii</translation>
+    </message>
+    <message>
+        <source>Open metal surface</source>
+        <translation>Otwarta powierzchnia metalu</translation>
+    </message>
+    <message>
+        <source>Side {name}</source>
+        <translation>Strona {name}</translation>
+    </message>
+    <message>
+        <source>Mold beside the shaft above an open top ({name})</source>
+        <translation>Ściana formy obok szybu nad otwartą górną powierzchnią ({name})</translation>
+    </message>
+    <message>
+        <source>Heat transfer coefficient (W/(m²·K))</source>
+        <translation>Współczynnik wymiany ciepła (W/(m²·K))</translation>
+    </message>
+    <message>
+        <source>Source key of the coefficient</source>
+        <translation>Klucz źródła współczynnika</translation>
+    </message>
+    <message>
+        <source>Temperature of the environment (°C)</source>
+        <translation>Temperatura otoczenia (°C)</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Body {number}</source>
+        <translation>Bryła {number}</translation>
+    </message>
+    <message>
+        <source>Thermocouple {number}</source>
+        <translation>Termopara {number}</translation>
+    </message>
+    <message>
+        <source>riser</source>
+        <translation>nadlew</translation>
+    </message>
+    <message>
+        <source>gating system</source>
+        <translation>układ wlewowy</translation>
+    </message>
+    <message>
+        <source>chill</source>
+        <translation>ochładzalnik</translation>
+    </message>
+    <message>
+        <source>sleeve</source>
+        <translation>otulina</translation>
+    </message>
+    <message>
+        <source>core</source>
+        <translation>rdzeń</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Nazwa</translation>
+    </message>
+    <message>
+        <source>Kind of body</source>
+        <translation>Rodzaj bryły</translation>
+    </message>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>Model file, in the coordinates of the casting</source>
+        <translation>Plik modelu, we współrzędnych odlewu</translation>
+    </message>
+    <message>
+        <source>Choose a file...</source>
+        <translation>Wybierz plik...</translation>
+    </message>
+    <message>
+        <source>Length unit of the file (needed for STL)</source>
+        <translation>Jednostka długości pliku (wymagana dla STL)</translation>
+    </message>
+    <message>
+        <source>Material ID (for a chill, a sleeve or a core; not for metal)</source>
+        <translation>Identyfikator materiału (dla ochładzalnika, otuliny lub rdzenia; nie dla metalu)</translation>
+    </message>
+    <message>
+        <source>{axis} (mm)</source>
+        <translation>{axis} (mm)</translation>
+    </message>
+</context>
+<context>
+    <name>SolidificationInputPanel</name>
+    <message>
+        <source>Open the inputs of a simulation</source>
+        <translation>Otwórz dane symulacji</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Input files (*{suffix})</source>
+        <translation>Pliki danych (*{suffix})</translation>
+    </message>
+    <message>
+        <source>{name} was not opened. The inputs in the form did not change.</source>
+        <translation>Plik {name} nie został otwarty. Dane w formularzu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>Cannot open the inputs</source>
+        <translation>Nie można otworzyć danych</translation>
+    </message>
+    <message>
+        <source>Save the inputs of a simulation</source>
+        <translation>Zapisz dane symulacji</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Cannot save the inputs</source>
+        <translation>Nie można zapisać danych</translation>
+    </message>
+    <message>
+        <source>Nothing was saved.</source>
+        <translation>Niczego nie zapisano.</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>This file is the model of a body, which would be lost.</source>
+        <translation>Ten plik jest modelem bryły, który zostałby utracony.</translation>
+    </message>
+    <message>
+        <source>{name} cannot be read, so changes by another program or comments in it may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program lub komentarze w nim mogą zostać utracone. Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Another program changed {name} after it was opened or saved here. Saving replaces those changes with the inputs in the form.</source>
+        <translation>Inny program zmienił plik {name} po tym, jak został tu otwarty lub zapisany. Zapis zastąpi te zmiany danymi z formularza.</translation>
+    </message>
+    <message>
+        <source>{name} has comments. Saving writes only the inputs, so the comments and the layout of the file will be lost.</source>
+        <translation>Plik {name} zawiera komentarze. Zapis obejmuje tylko dane, więc komentarze i układ pliku zostaną utracone.</translation>
+    </message>
+    <message>
+        <source>Cancel writes nothing and keeps the inputs in the form.</source>
+        <translation>Przycisk Anuluj niczego nie zapisuje i zachowuje dane w formularzu.</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zastąp</translation>
+    </message>
+    <message>
+        <source>Choose another file...</source>
+        <translation>Wybierz inny plik...</translation>
+    </message>
+    <message>
+        <source>The inputs have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Dane mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
+    </message>
+    <message>
+        <source>The inputs have unsaved changes. Save them?</source>
+        <translation>Dane mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The reason, in English: {message}</source>
+        <translation>Powód, po angielsku: {message}</translation>
+    </message>
+    <message>
+        <source>{name} was not saved.</source>
+        <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>Inputs of the solidification simulation</source>
+        <translation>Dane symulacji krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: the inputs are a file of their own, with SI units. No physical value has a default. A temperature or a coefficient without a source key is accepted, but the run warns about it.</source>
+        <translation>Dane nie są przechowywane w projekcie: są osobnym plikiem w jednostkach SI. Żadna wielkość fizyczna nie ma wartości domyślnej. Temperatura lub współczynnik bez klucza źródła są przyjmowane, ale symulacja ostrzega o tym.</translation>
+    </message>
+    <message>
+        <source>Open...</source>
+        <translation>Otwórz...</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Zapisz</translation>
+    </message>
+    <message>
+        <source>Save as...</source>
+        <translation>Zapisz jako...</translation>
+    </message>
+    <message>
+        <source>File: none yet</source>
+        <translation>Plik: jeszcze żaden</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>The inputs can be saved.</source>
+        <translation>Dane można zapisać.</translation>
+    </message>
+    <message>
+        <source>Values that are missing or wrong: {count}. Each one is named below its field.</source>
+        <translation>Wartości brakujące lub błędne: {count}. Każda jest opisana pod swoim polem.</translation>
     </message>
 </context>
 <context>

@@ -13,7 +13,7 @@ import pytest
 import trimesh
 from scipy.spatial.transform import Rotation
 
-from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spot_convergence import (
     CELL_REACH_DIAGONALS,
     HOT_SPOT_CONVERGENCE_NAME,
@@ -852,6 +852,30 @@ def test_grids_that_agree_are_confirmed_only_without_a_warning() -> None:
     assert not missed.is_confirmed
 
 
+def test_grids_that_differ_are_not_confirmed_without_any_warning_about_a_grid() -> None:
+    result = hot_spot_convergence(BLOCK_BETWEEN_THRESHOLDS, H)
+    assert not result.comparison.agrees
+    assert result.doubtful_warnings == ()
+    assert result.study.comparison_warnings == ()
+    assert not result.is_confirmed
+
+
+def test_fields_measured_to_different_things_are_not_confirmed() -> None:
+    clean = hot_spot_convergence(DUMBBELL, H)
+    assert clean.is_confirmed
+    fine = clean.study.fine
+    assert fine.field.reference is DistanceReference.SURFACE
+    other = DistanceReference.OUTSIDE_VOXEL_CENTER
+    study = dataclasses.replace(
+        clean.study,
+        fine=dataclasses.replace(fine, field=dataclasses.replace(fine.field, reference=other)),
+    )
+    mixed = dataclasses.replace(clean, study=study)
+    assert mixed.comparison.agrees
+    assert mixed.doubtful_warnings == ()
+    assert not mixed.is_confirmed
+
+
 def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubtful() -> None:
     # Issue #2208: the 20 mm plate has 2 voxels across at h and 4 at h/2.
     plate = hot_spot_convergence(t0.plate(0.02, 0.2, 0.2).mesh, 0.01)
@@ -859,8 +883,10 @@ def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubt
     assert plate.grid_warnings[1] == ()
     assert plate.is_confirmed
 
-    def with_fine_warning(quantity: str) -> HotSpotConvergence:
-        warning = RuleWarning(code=WarningCode.OUT_OF_RANGE, quantity=quantity, message="raw")
+    def with_fine_warning(quantity: str, value: float | None = None) -> HotSpotConvergence:
+        warning = RuleWarning(
+            code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=value, message="raw"
+        )
         fine = dataclasses.replace(plate.comparison.fine, warnings=(warning,))
         return dataclasses.replace(
             plate, comparison=dataclasses.replace(plate.comparison, fine=fine)
@@ -874,6 +900,8 @@ def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubt
         assert with_fine_warning(quantity).grid_warnings[1]
         assert with_fine_warning(quantity).is_confirmed
     assert not with_fine_warning(VOXELS_ACROSS_WALL_QUANTITY).is_confirmed
+    # The number of this warning is no thickness in meters.
+    assert not with_fine_warning(VOXELS_ACROSS_WALL_QUANTITY, 2.0).is_confirmed
 
 
 def test_the_check_does_not_search_for_the_largest_sphere() -> None:
