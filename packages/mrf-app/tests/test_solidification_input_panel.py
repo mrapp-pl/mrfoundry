@@ -1271,6 +1271,10 @@ _UPPER_CONDITION = {
     "en": "Choose the condition of the upper surface of the mold",
     "pl": "warunek górnej powierzchni formy, na przykład wymianę ciepła z otoczeniem",
 }
+_WITH_HEIGHT = {
+    "en": "with the mold height given above it",
+    "pl": "przy podanej wysokości formy nad",
+}
 
 
 @pytest.fixture(scope="module")
@@ -1340,6 +1344,7 @@ def test_a_plane_of_symmetry_that_closes_an_open_top_is_noted_as_a_run_refuses_i
     for note in noted.values():
         assert note.startswith(_CLOSED[language])
         assert _UPPER_CONDITION[language] in note
+        assert _WITH_HEIGHT[language] in note
     # Only a note: the inputs can be saved, and the run gets exactly what was saved.
     assert form.problems() == {}
     assert shown.panel.save()
@@ -1385,6 +1390,7 @@ def test_the_note_about_a_plane_of_symmetry_is_conditional_when_the_project_says
     assert list(noted) == [Side.Z_MAX]
     assert noted[Side.Z_MAX].startswith(_PERHAPS_CLOSED[language])
     assert _UPPER_CONDITION[language] in noted[Side.Z_MAX]
+    assert _WITH_HEIGHT[language] in noted[Side.Z_MAX]
     # The same inputs are refused in one project and accepted in another.
     content = form.content(tmp_path / "in.toml")
     assert content.up is None

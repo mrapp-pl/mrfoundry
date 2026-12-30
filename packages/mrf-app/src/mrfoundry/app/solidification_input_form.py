@@ -784,9 +784,9 @@ class SolidificationInputForm(QWidget):
                     kind,
                     self.tr(
                         "If the open top points to this side, a run refuses a plane of symmetry "
-                        "here, because it would close the open top. Choose the condition of the "
-                        "upper surface of the mold then, for example heat transfer to the "
-                        "environment."
+                        "here, because with the mold height given above it the plane would close "
+                        "the open top. Choose the condition of the upper surface of the mold then, "
+                        "for example heat transfer to the environment."
                     ),
                 )
             else:
@@ -794,8 +794,9 @@ class SolidificationInputForm(QWidget):
                     kind,
                     self.tr(
                         "A run refuses a plane of symmetry here, because the open top points to "
-                        "this side and the plane would close it. Choose the condition of the upper "
-                        "surface of the mold, for example heat transfer to the environment."
+                        "this side and with the mold height given above it the plane would close "
+                        "it. Choose the condition of the upper surface of the mold, for example "
+                        "heat transfer to the environment."
                     ),
                 )
 

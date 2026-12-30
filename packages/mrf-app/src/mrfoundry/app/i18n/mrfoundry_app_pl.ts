@@ -5466,12 +5466,12 @@ Powód, po angielsku: {reason}</translation>
         <translation>Symulacja nie przyjmie tej wartości, ponieważ nic nie ma otwartej górnej powierzchni.</translation>
     </message>
     <message>
-        <source>If the open top points to this side, a run refuses a plane of symmetry here, because it would close the open top. Choose the condition of the upper surface of the mold then, for example heat transfer to the environment.</source>
-        <translation>Jeśli otwarta górna powierzchnia jest zwrócona w tę stronę, symulacja nie przyjmie tu płaszczyzny symetrii, ponieważ zamknęłaby ona tę powierzchnię. Wybierz wtedy warunek górnej powierzchni formy, na przykład wymianę ciepła z otoczeniem.</translation>
+        <source>If the open top points to this side, a run refuses a plane of symmetry here, because with the mold height given above it the plane would close the open top. Choose the condition of the upper surface of the mold then, for example heat transfer to the environment.</source>
+        <translation>Jeśli otwarta górna powierzchnia jest zwrócona w tę stronę, symulacja nie przyjmie tu płaszczyzny symetrii, ponieważ przy podanej wysokości formy nad tą powierzchnią płaszczyzna by ją zamknęła. Wybierz wtedy warunek górnej powierzchni formy, na przykład wymianę ciepła z otoczeniem.</translation>
     </message>
     <message>
-        <source>A run refuses a plane of symmetry here, because the open top points to this side and the plane would close it. Choose the condition of the upper surface of the mold, for example heat transfer to the environment.</source>
-        <translation>Symulacja nie przyjmie tu płaszczyzny symetrii, ponieważ otwarta górna powierzchnia jest zwrócona w tę stronę, a płaszczyzna by ją zamknęła. Wybierz warunek górnej powierzchni formy, na przykład wymianę ciepła z otoczeniem.</translation>
+        <source>A run refuses a plane of symmetry here, because the open top points to this side and with the mold height given above it the plane would close it. Choose the condition of the upper surface of the mold, for example heat transfer to the environment.</source>
+        <translation>Symulacja nie przyjmie tu płaszczyzny symetrii, ponieważ otwarta górna powierzchnia jest zwrócona w tę stronę, a przy podanej wysokości formy nad nią płaszczyzna by ją zamknęła. Wybierz warunek górnej powierzchni formy, na przykład wymianę ciepła z otoczeniem.</translation>
     </message>
     <message>
         <source>A run reads only STL and STEP files.</source>
