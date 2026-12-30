@@ -1256,7 +1256,8 @@ def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
     shown = dialog.details_text.toPlainText()
     environment = "20 W/(m2*K), environment 300 K (26.85 °C)"
     for line in (
-        "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side)",
+        "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side); not used on "
+        "z_max, where the mold height above the open top replaces it",
         "Direction that is up: +Z, from the input file",
         "Mold above the open top: 0 mm",
         f"Open metal surface: {environment}, sources: Fake2000",
@@ -1328,6 +1329,39 @@ def test_the_direction_that_is_up_is_named_with_its_source(
     switcher.set_language("pl")
     qapp.processEvents()
     assert f"• Kierunek do góry: {polish}" in dialog.details_text.toPlainText().splitlines()
+
+
+@pytest.mark.parametrize(
+    ("mold_top", "english", "polish"),
+    [
+        ("-x", "not used on x_min, where", "nieużywana po stronie x_min, gdzie"),
+        (None, "not used on the upper side, where", "nieużywana po górnej stronie, gdzie"),
+    ],
+)
+def test_the_sand_thickness_says_where_the_mold_height_replaces_it(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    switcher: LanguageSwitcher,
+    mold_top: MoldUpAxis | None,
+    english: str,
+    polish: str,
+) -> None:
+    if mold_top is not None:  # else the direction is a missing input
+        _change(bench, mold_top=mold_top)
+    bench.write(_OPEN_TOP + helpers.fake.INPUTS + _OPEN_METAL)
+
+    _estimate(qapp, dialog, bench)
+
+    def line(label: str) -> str:
+        shown = dialog.details_text.toPlainText().splitlines()
+        (found,) = [text for text in shown if text.startswith(f"• {label}: ")]
+        return found
+
+    assert line("Sand thickness").startswith(f"• Sand thickness: 20 mm on every side; {english}")
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert line("Grubość masy").startswith(f"• Grubość masy: 20 mm z każdej strony; {polish}")
 
 
 def test_without_an_open_top_the_direction_that_is_up_is_not_named(
