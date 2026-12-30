@@ -83,7 +83,7 @@
           "type": "array"
         },
         "axis": {
-          "description": "Unit vector along the riser axis, from the casting into the riser.",
+          "description": "Direction of the riser axis, from the casting into the riser. Any length but zero is accepted; the spec holds the unit vector.",
           "maxItems": 3,
           "minItems": 3,
           "prefixItems": [
@@ -165,6 +165,7 @@
     "sleeve_id": {
       "anyOf": [
         {
+          "pattern": "^[a-z][a-z0-9_]*$",
           "type": "string"
         },
         {
@@ -172,7 +173,7 @@
         }
       ],
       "default": null,
-      "description": "Id of an insulating or exothermic sleeve, a reference only; no geometry.",
+      "description": "Id of an insulating or exothermic sleeve, lowercase snake_case; a reference only, no geometry.",
       "title": "Sleeve Id"
     },
     "sources": {

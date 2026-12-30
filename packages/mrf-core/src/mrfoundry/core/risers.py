@@ -14,6 +14,7 @@ sets in version 1.
 """
 
 import math
+import sys
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -31,13 +32,18 @@ __all__ = [
 ]
 
 RISER_ID_PATTERN: Final = r"^[a-z][a-z0-9_]*$"
-"""Regular expression a riser id must match: lowercase ``snake_case``, starting with a letter."""
+"""Regular expression a riser id and a sleeve id must match: lowercase ``snake_case``, starting with
+a letter."""
 
 RiserKind = Literal["open", "blind"]
 """An open riser reaches the top of the mold; a blind riser is closed inside the mold."""
 
 _FiniteFloat = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 _PositiveLength = Annotated[float, Field(strict=True, allow_inf_nan=False, gt=0.0)]
+
+_UNIT_LENGTH_ROUNDING: Final = 4.0 * sys.float_info.epsilon
+"""How far the length of a normalized vector can be from 1 by the rounding of the division and of
+the length itself. A numerical tolerance of float64, not a physical quantity."""
 
 Vector3 = tuple[_FiniteFloat, _FiniteFloat, _FiniteFloat]
 """Three finite floats: a point or a direction in the coordinates of the casting model."""
@@ -84,23 +90,27 @@ class RiserPlacement(_RiserModel):
         )
     )
     axis: Vector3 = Field(
-        description="Unit vector along the riser axis, from the casting into the riser."
+        description=(
+            "Direction of the riser axis, from the casting into the riser. Any length but zero is "
+            "accepted; the spec holds the unit vector."
+        )
     )
 
     @field_validator("axis")
     @classmethod
     def _unit_axis(cls, value: Vector3) -> Vector3:
-        length = math.hypot(*value)
-        if length == 0.0:
+        largest = max(abs(component) for component in value)
+        if largest == 0.0:
             msg = "the riser axis must not be the zero vector"
             raise ValueError(msg)
-        # TODO(source): no constant in data/constants/ fits a tolerance for the length of a
-        # unit vector, so this uses the default relative tolerance of math.isclose (a
-        # floating-point rounding tolerance, not a physical quantity). Asked on the PR.
-        if not math.isclose(length, 1.0):
-            msg = f"the riser axis must be a unit vector, got length {length!r}"
-            raise ValueError(msg)
-        return value
+        # A unit vector stays as it is, so that a spec read from its own JSON equals the original.
+        if abs(math.hypot(*value) - 1.0) <= _UNIT_LENGTH_ROUNDING:
+            return value
+        # Divided by the largest component first: the length of a very long or very short vector
+        # is not a float64.
+        x, y, z = (component / largest for component in value)
+        length = math.hypot(x, y, z)
+        return (x / length, y / length, z / length)
 
 
 class RiserSpec(_RiserModel):
@@ -114,9 +124,12 @@ class RiserSpec(_RiserModel):
     kind: RiserKind = Field(description="open (reaches the mold top) or blind.")
     dimensions: RiserDimensions
     placement: RiserPlacement
-    sleeve_id: str | None = Field(
+    sleeve_id: Annotated[str, Field(pattern=RISER_ID_PATTERN)] | None = Field(
         default=None,
-        description="Id of an insulating or exothermic sleeve, a reference only; no geometry.",
+        description=(
+            "Id of an insulating or exothermic sleeve, lowercase snake_case; a reference only, no "
+            "geometry."
+        ),
     )
     sources: tuple[SourceRef, ...] = Field(
         default=(), description="Citations behind the size and placement of the riser."
