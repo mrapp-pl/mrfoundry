@@ -176,12 +176,13 @@ class SolidificationInputPanel(QWidget):
         if blocked:
             self._focus_before_block = None
             if focused in buttons or (focused is not None and self.form.isAncestorOf(focused)):
-                # Qt would move the focus through every field that it disables.
+                # Qt would move the focus on from a button that it disables.
                 self._focus_before_block = focused
                 self.status_label.setFocus(Qt.FocusReason.OtherFocusReason)
-        # Not the scroll area: the inputs can be read during a run of some hours.
-        for widget in (*buttons, self.form):
-            widget.setEnabled(not blocked)
+        for button in buttons:
+            button.setEnabled(not blocked)
+        # Not disabled as a whole: the inputs can be read during a run of some hours.
+        self.form.set_locked(blocked)
         if not blocked and self._focus_before_block is not None:
             if focused is self.status_label:
                 self._focus_before_block.setFocus(Qt.FocusReason.OtherFocusReason)

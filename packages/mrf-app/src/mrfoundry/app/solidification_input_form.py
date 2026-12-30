@@ -181,6 +181,7 @@ class SolidificationInputForm(QWidget):
         self.input_path: Path | None = None
         """The input file, next to which the dialog for the first body file starts."""
         self._loading = False
+        self._is_locked = False
         self._has_empty_outer = False
         """Whether the loaded file has an ``outer`` table with nothing in it."""
         self._layout = QVBoxLayout(self)
@@ -340,6 +341,14 @@ class SolidificationInputForm(QWidget):
         self._retranslate_rows()
         self._on_changed()
         self.rows_changed.emit()
+
+    def set_locked(self, locked: bool) -> None:
+        """Forbid the user every change of the inputs, which stay readable, or allow it again."""
+        self._is_locked = locked
+        for entry in self._fixed_entries():
+            entry.set_locked(locked)
+        for rows in (self.bodies, self.thermocouples):
+            rows.set_locked(locked)
 
     # -- content -----------------------------------------------------------------------
 
@@ -822,7 +831,8 @@ class SolidificationInputForm(QWidget):
             "" if near is None else str(near.parent),
             ";;".join((models, self.tr("All files (*)"))),
         )
-        if chosen and row in self.bodies.rows:
+        # The form may have been locked while the dialog was open.
+        if chosen and row in self.bodies.rows and not self._is_locked:
             row.file.set_path(Path(chosen))
 
     # -- texts -------------------------------------------------------------------------
