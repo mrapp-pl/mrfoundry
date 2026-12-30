@@ -43,12 +43,13 @@ driver).
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Eight panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
-  model**, **Distance field**, **Gating inputs** and **Gating calculation** (right), and **Feeding
-  zones** (bottom). Each appears when it has something to show; the Parting plane and Workflow
+- Nine panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
+  model**, **Distance field**, **Gating inputs**, **Gating calculation** and **Risers** (right), and
+  **Feeding zones** (bottom). Each appears when it has something to show; the Parting plane and Workflow
   steps panels appear with a project open, the Feeding zones panel after Analysis > Find hot spots,
   and the two gating panels with the commands described in
-  [Gating inputs and Gating calculation](#gating-inputs-and-gating-calculation).
+  [Gating inputs and Gating calculation](#gating-inputs-and-gating-calculation), and the Risers panel
+  with [Analysis > Risers](#risers).
 - The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
   a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
   step starts. While a job runs, its message is followed by the time since it started, updated
@@ -738,12 +739,13 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 
 Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
 Polish) brings it back: it first lists the panels "Project", "Parting plane", "Workflow steps",
-"Casting model", "Distance field", "Feeding zones", "Gating inputs" and "Gating calculation", each
-with a check mark while the panel is shown. Choosing a panel shows it, or closes it if it is shown.
+"Casting model", "Distance field", "Feeding zones", "Gating inputs", "Gating calculation" and
+"Risers", each with a check mark while the panel is shown. Choosing a panel shows it, or closes it if
+it is shown.
 
 The panels still appear and hide by themselves as described below. An entry is disabled while its
 panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps entries
-without an open project, Casting model and Gating inputs before a model is opened, Distance field
+without an open project, Casting model, Gating inputs and Risers before a model is opened, Distance field
 without a shown analysis, Feeding zones until Analysis > Find hot spots has run for the shown
 analysis, and Gating calculation without a result. A shown panel can always be closed from the
 menu. The same entries are in the menu that opens with a right click on a panel title bar or on
@@ -1010,6 +1012,23 @@ Two limits apply:
 The inputs, the levels, the ingates in the 3D view and a worked example are described in
 [user/gating.md](user/gating.md).
 
+### Risers
+
+**Analysis > Risers** opens the panel "Risers", one more tab beside the Casting model panel, with a list
+of cylindrical risers: id, open or blind, the sizes of the body and of an optional neck, the base point
+and the axis. It needs an opened model, and makes room for the 3D view like the gating panels.
+
+- **No size has a default.** What is missing or wrong is named below the fields. The axis of a new
+  riser is the mold top of the project, if one is set, and the panel says so.
+- **The list is not stored in the project.** "Save..." and "Open..." write and read a JSON file of its
+  own, a list of `RiserSpec` records with lengths in meters. A list with a missing or wrong value is not
+  saved; the message names the riser.
+- The app asks about unsaved risers before another list, model or project replaces them, and before
+  the window closes. Another model or project empties the list.
+- The app does not size or check these risers, and does not use the list anywhere else yet.
+
+The fields and the file are described in [user/risers.md](user/risers.md).
+
 ## Warnings
 
 Warnings are shown, never hidden, in the panels with a bullet each. The count appears in the
@@ -1251,10 +1270,10 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation and the
+The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation, risers and the
 [form of the simulation inputs](#the-form-of-the-input-file)) ask before they replace an existing
 file. The system dialog asks about the name you typed. When the app adds a suffix afterwards
-(`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists, it asks again in a
+(`.mrcast`, `.html`, `.pdf`, `.step`, `.toml` or `.json`) and the resulting file exists, it asks again in a
 dialog "Replace file": "\<name> already exists. Do you want to replace it?" (preselected answer: No).
 Declining writes nothing. The form of the simulation inputs has other buttons, see below. A name that
 was not changed gets no second question, except for the gating inputs and the inputs of a simulation
@@ -1269,6 +1288,8 @@ even if you already agreed to replace the file in the system dialog. If the app 
 both questions are in this one dialog. "Replace" writes the file, "Choose another file..." opens
 the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 [user/gating.md](user/gating.md#when-saving-asks-before-it-replaces-a-file).
+Saving the [risers](#risers) asks in the same way about changes of another program; a JSON file has no
+comments.
 
 The form "Inputs of the solidification simulation" asks in the same cases, also when you press "Save"
 and no save dialog opens, and with the same three buttons:
@@ -1346,7 +1367,7 @@ Discard drops the ones that the file lacks. If the file holds another casting mo
 read as a project, the dialog says so and offers **Save as...** instead of Save. Unsaved inputs of
 the Gating inputs panel, which are saved to a file of their own, are asked about in the same way,
 after the project if both have unsaved changes. If one of these inputs is missing or wrong, only
-Discard and Cancel are offered.
+Discard and Cancel are offered. The same holds for the list in the Risers panel.
 The last questions are about the sheet of a
 [solidification simulation](#solidification-simulation) whose results file was not written, and
 about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).
