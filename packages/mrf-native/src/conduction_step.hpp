@@ -54,6 +54,17 @@ struct NewState {
     double* temperature = nullptr;
 };
 
+// The cells from `begin` to the one before `end` along x, y and z.
+struct CellBox {
+    std::array<std::size_t, 3> begin{};
+    std::array<std::size_t, 3> end{};
+};
+
+// Heat in J that left a box through each of its sides into the cells beyond: through the lower and
+// the upper one along x, then y, then z, one value for each face in C order. Null for a side of the
+// box that is a side of the grid.
+using BoxHeat = std::array<double*, 6>;
+
 // Immutable after construction, so any number of threads can use one object at the same time.
 class ConductionStep {
 public:
@@ -79,6 +90,15 @@ public:
     // - after the step: if an enthalpy left the curve of its material. `after` is then of no use.
     double advance(const OldState& before, const NewState& after, double time_step,
                    std::int64_t threads) const;
+
+    // The same for the cells of `box` alone, and for the cells around it. Neither writes a cell of
+    // the other part. The cells beyond the sides of the box keep the temperature that `before` has,
+    // and the heat that goes to them is added to `heat`; the cells around take it from there instead
+    // of from the cells of the box, which do not count in `before`.
+    double advance_box(const OldState& before, const NewState& after, double time_step,
+                       const CellBox& box, const BoxHeat& heat, std::int64_t threads) const;
+    double advance_around(const OldState& before, const NewState& after, double time_step,
+                          const CellBox& box, const BoxHeat& heat, std::int64_t threads) const;
 
 private:
     // Work arrays of one thread: a few rows and three planes of cells, or up to seven where the
@@ -136,6 +156,25 @@ private:
         std::size_t end;
         std::uint8_t material_id;
     };
+    enum class Cells { all, box, around };
+    // The cells that a step computes. The box is not used for `all`.
+    struct Part {
+        Cells cells = Cells::all;
+        CellBox box;
+        BoxHeat heat{};
+
+        // Whether the box has cells of the row at (x, y).
+        [[nodiscard]] bool crosses(std::size_t x, std::size_t y) const noexcept {
+            return x >= box.begin[0] && x < box.end[0] && y >= box.begin[1] && y < box.end[1];
+        }
+    };
+    // Cells of a row, from `begin` to the one before `end`.
+    struct Span {
+        std::size_t begin;
+        std::size_t end;
+    };
+    // One or two of them; an empty one has begin == end.
+    using Spans = std::array<Span, 2>;
     // The inputs of the heat through the faces of a row of cells.
     struct CellRow {
         const Run* runs;
@@ -148,23 +187,31 @@ private:
     void add_outer_faces(const std::vector<OuterFaceGroup>& groups);
     void add_own_contacts(std::size_t axis, const OwnContacts& contacts);
     void heat_through_own_contacts(std::size_t row, std::size_t axis, const CellRow& lower,
-                                   const CellRow& upper, double* heat) const;
+                                   const CellRow& upper, const Span& faces, double* heat) const;
     [[nodiscard]] Workspace make_workspace() const;
     [[nodiscard]] std::string where(std::size_t cell) const;
     [[nodiscard]] std::uint8_t material_id_at(std::size_t cell) const;
     [[nodiscard]] double contact(const Run& lower, const Run& upper) const {
         return contact_resistance_[lower.material_id * contact_size_ + upper.material_id];
     }
-    std::size_t first_not_finite(const double* values, std::size_t begin_row,
-                                 std::size_t end_row) const;
-    void half_resistances(std::size_t x, const double* temperature, double* result) const;
+    std::size_t first_not_finite(const double* values, std::size_t begin_plane,
+                                 std::size_t end_plane, const Part& part) const;
+    // The cells of a row that belong to `part`; `crossed` if the box has cells of that row.
+    [[nodiscard]] Spans spans(const Part& part, bool crossed) const noexcept;
+    void half_resistances(std::size_t x, const double* temperature, const Part& part,
+                          double* result) const;
     void heat_between_rows(const CellRow& lower, const CellRow& upper, std::size_t axis,
-                           double* heat) const;
-    void heat_within_row(const CellRow& row, double* heat) const;
-    std::size_t row_temperatures(std::size_t row, double* enthalpy, double* temperature) const;
+                           const Span& cells, double* heat) const;
+    void heat_within_row(const CellRow& row, const Span& cells, double* heat) const;
+    std::size_t row_temperatures(std::size_t row, const Span& cells, double* enthalpy,
+                                 double* temperature) const;
+    double advance_part(const OldState& before, const NewState& after, double time_step,
+                        const Part& part, std::int64_t threads) const;
     std::size_t advance_planes(std::size_t begin, std::size_t end, const OldState& before,
-                               const NewState& after, double step_per_volume, Workspace& work,
-                               double* plane_heat) const;
+                               const NewState& after, double time_step, const Part& part,
+                               Workspace& work, double* plane_heat) const;
+    void add_box_heat(const Part& part, std::size_t x, std::size_t y, double* enthalpy) const;
+    void check_box(const CellBox& box, const BoxHeat& heat) const;
 
     std::array<std::size_t, 3> shape_;
     std::size_t plane_cells_;

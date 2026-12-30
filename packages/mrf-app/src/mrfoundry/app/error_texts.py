@@ -13,14 +13,17 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 import re
 import sys
 import zipfile
+from pathlib import Path
 
 from PySide6 import QtGui
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox, QWidget
 
+from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.report_export import (
     OutputIsProjectFileError,
     PdfFontsMissingError,
@@ -41,6 +44,7 @@ from mrfoundry.workflow import ProjectMismatchError, StoredModelScaleError
 
 __all__ = [
     "describe_error",
+    "describe_write_error",
     "log_error",
     "plain_box_text",
     "show_error_dialog",
@@ -270,6 +274,40 @@ def describe_error(
     if isinstance(error, RuntimeError):
         return QCoreApplication.translate("ErrorTexts", "An internal error occurred.")
     return QCoreApplication.translate("ErrorTexts", "An unexpected error occurred.")
+
+
+def describe_write_error(
+    error: BaseException, output: Path, *, window_holds_analyses: bool = False
+) -> str:
+    """Return a short description of ``error``, which stopped the writing of ``output``.
+
+    This is :func:`describe_error`, except when the folder of ``output`` is gone: ``output`` need
+    not exist, so the text names the folder, not the file (#3292). An error that names another
+    file, or none, keeps its text. ``window_holds_analyses`` is that of :func:`describe_error`.
+    """
+    if isinstance(error, FileNotFoundError) and str(error.filename) == str(output):
+        folder = _missing_folder(output)
+        if folder is not None:
+            return QCoreApplication.translate(
+                "ErrorTexts",
+                "The folder {folder} was not found. Create the folder or choose another file.",
+            ).format(folder=folder.name or str(folder))  # the root of a disk has no name
+    return describe_error(error, window_holds_analyses=window_holds_analyses)
+
+
+def _missing_folder(output: Path) -> Path | None:
+    """The folder ``output`` is written to when it does not exist, otherwise ``None``.
+
+    That is the folder of ``output`` or, when ``output`` is a link, that of the linked file.
+    ``None`` also when the system cannot tell: an error is being reported, so none is raised.
+    """
+    try:
+        for folder in (output.parent, Path(os.path.realpath(output)).parent):
+            if not path_exists(folder):
+                return folder
+    except OSError:
+        pass
+    return None
 
 
 def _describe_step_error(error: BaseException) -> str | None:

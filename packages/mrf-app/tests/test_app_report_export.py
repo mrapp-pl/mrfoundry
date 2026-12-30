@@ -169,7 +169,8 @@ def test_export_error_names_the_project_file_it_cannot_read(
         ),
         (
             "Cannot export report",
-            f"The report r{suffix} could not be written:\nThe file was not found.",
+            f"The report r{suffix} could not be written:\n"
+            "The folder missing_dir was not found. Create the folder or choose another file.",
         ),
     ]
     assert not output.exists()
@@ -258,7 +259,8 @@ def test_step_export_error_names_the_project_file_it_cannot_read(
         ),
         (
             "Cannot export STEP",
-            "The STEP file block.step could not be written:\nThe file was not found.",
+            "The STEP file block.step could not be written:\n"
+            "The folder missing_dir was not found. Create the folder or choose another file.",
         ),
     ]
 

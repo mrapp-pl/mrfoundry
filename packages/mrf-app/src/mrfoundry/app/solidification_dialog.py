@@ -1345,7 +1345,11 @@ class SolidificationDialog(QWidget):
         if self._was_refused:
             texts.append(self.tr("Too late to cancel: the result is being saved or is ready."))
         elif self._close_refused:
-            texts.append(self.tr("Stop or cancel the calculation before you close this window."))
+            texts.append(
+                self.tr("Stop or cancel the calculation before you close this window.")
+                if self.is_running
+                else self.tr("Cancel the estimate before you close this window.")
+            )
         return "\n".join(texts)
 
     def _has_sheet(self) -> bool:
@@ -1411,7 +1415,7 @@ class SolidificationDialog(QWidget):
         self.notes_label.setText(
             self.tr(
                 "Simulation of the heat flow, not compared with measured castings. Nothing is "
-                "stored in the project: the result is only in the results file."
+                "stored in the project: save the results file or the sheet to keep the result."
             )
         )
         for label, edit, text in (
