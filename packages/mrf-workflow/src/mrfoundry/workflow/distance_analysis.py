@@ -66,6 +66,7 @@ from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_VERSION,
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
+    STAGE_INSCRIBED_RADIUS,
     DistanceAnalysis,
     analyze_distance_field,
 )
@@ -358,7 +359,12 @@ def analyze_casting_model(
         grid_s = time.perf_counter() - start
         report(STAGE_DISTANCE_FIELD)
         with timed(STAGE_DISTANCE_FIELD):
-            return analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
+            found = analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
+        # A stage of its own, as in the analysis itself.
+        if (search_s := found.timings_s.get(STAGE_INSCRIBED_RADIUS)) is not None:
+            timings[STAGE_DISTANCE_FIELD] -= search_s
+            timings[STAGE_INSCRIBED_RADIUS] = timings.get(STAGE_INSCRIBED_RADIUS, 0.0) + search_s
+        return found
 
     def modulus_of(analysis: DistanceAnalysis) -> RegionModulus:
         report(STAGE_MODULUS)

@@ -624,7 +624,7 @@ CRITERIA: dict[str, str] = {
         for n in FINE_VOXELS_ACROSS_WALL
     },
     "3": "3 modulus = V/A",
-    "4": "4 voxels per wall (4-8)",
+    "4": "4 voxels per wall (at least 4)",
     "4-warning": "4 warning below 4 voxels",
     "5-default": "5 convergence h vs h/2 (default path)",
     "5-modulus": "5 modulus at h/2 (default path)",
@@ -696,7 +696,8 @@ def format_report(checks: Sequence[Check]) -> str:
             "### Analysis time (default path, wall-clock)",
             "",
             "| T0 solid | voxels | import STL + STEP [s] | grid generation [s] "
-            "| distance field [s] | largest sphere [s] | hot spot check [s] | modulus [s] | analysis total [s] |",
+            "| distance field [s] | largest sphere [s] | hot spot check [s] "
+            "| modulus [s] | analysis total [s] |",
             "|---|---|---|---|---|---|---|---|---|",
         ]
         footnote = "The first import includes loading the readers (OCCT)."
