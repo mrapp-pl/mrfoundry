@@ -332,6 +332,14 @@ def _spacing_given(args: argparse.Namespace | None) -> bool:
     return args is not None and args.spacing_mm is not None
 
 
+def _wall_no_help(args: argparse.Namespace | None) -> str:
+    """The remark of a hint about a gap that a thinnest wall does not help, or an empty text.
+
+    Without ``--spacing-mm`` the thinnest wall sets the spacing, so it can open or close a gap.
+    """
+    return " (the thinnest wall does not change this)" if _spacing_given(args) else ""
+
+
 def _print_analysis_notes(
     record: AnalysisRecord,
     err: TextIO,
@@ -345,7 +353,8 @@ def _print_analysis_notes(
     exception is a section next to a thicker one, or a narrow place, that has enough voxels: a finer
     spacing often does not remove that warning, and its thickness does next to ``--spacing-mm``.
     Without ``--spacing-mm`` neither needs a hint: the thickness would change the grid,
-    which the warning calls fine enough.
+    which the warning calls fine enough. For the same reason the hints about a closed gap say only
+    with ``--spacing-mm`` that the thinnest wall does not change it.
 
     ``grid`` is the grid of the analysis. With it, no hint advises a voxel spacing for a gap between
     bodies that the cell limit would refuse (:mod:`mrfoundry.app.near_bodies_advice`).
@@ -401,8 +410,7 @@ def _print_analysis_notes(
         remedy = (
             f"{FINER_NOT_POSSIBLE} for this model"
             if at_cell_limit
-            else "if it is real, give a finer voxel spacing with --spacing-mm (the thinnest wall "
-            "does not change this)"
+            else f"if it is real, give a finer voxel spacing with --spacing-mm{_wall_no_help(args)}"
         )
         print(
             f"hint: a gap narrower than a voxel is closed on the voxel grid; {remedy}; if "
@@ -447,8 +455,8 @@ def _print_analysis_notes(
             otherwise = f"{FINER_NOT_POSSIBLE} for this model"
         else:
             otherwise = (
-                "otherwise give a voxel spacing smaller than the narrowest gap with --spacing-mm "
-                "(the thinnest wall does not change this)"
+                "otherwise give a voxel spacing smaller than the narrowest gap with "
+                f"--spacing-mm{_wall_no_help(args)}"
             )
         print(
             "hint: separate bodies nearly touch; if they belong together, close the gap and merge "

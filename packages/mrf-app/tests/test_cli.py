@@ -848,9 +848,8 @@ def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Pat
     assert "unresolved_surface_fraction" in {w.quantity for w in record.warnings}
 
 
-def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(tmp_path: Path) -> None:
-    # C section: two 80 x 80 x 30 mm arms 4 mm apart, joined by a 20 mm back wall. On 8 mm
-    # voxels the slot is closed (finding 1 of the review of #306).
+def _write_c_section_mm(path: Path) -> None:
+    """Two 80 x 80 x 30 mm arms 4 mm apart, joined by a 20 mm back wall."""
     from mrfoundry.geometry import t0
 
     arm, size, slot, back = 0.03, 0.08, 0.004, 0.02
@@ -862,18 +861,22 @@ def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(tmp_path: 
             ((0.0, 0.0, 0.0), (back, size, top + arm)),
         ]
     )
-    model = tmp_path / "c_section.stl"
     trimesh.Trimesh(np.asarray(section.vertices) * 1000.0, section.faces, process=False).export(
-        model, file_type="stl"
+        path, file_type="stl"
     )
-    project = tmp_path / "c_section.mrcast"
-    assert _mrf("import", model, "-o", project).returncode == 0
+
+
+def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(
+    project_of: ProjectOf,
+) -> None:
+    # On 8 mm voxels the slot is closed (finding 1 of the review of #306).
+    project = project_of("c_section.stl", _write_c_section_mm)
 
     analyzed = _mrf("analyze", project, "--spacing-mm", "8", "--no-field")
 
     assert analyzed.returncode == 0, analyzed.stderr
     assert "thinnest wall: not determined" in analyzed.stdout
-    assert "thinnest wall: not found" not in analyzed.stdout.replace(str(tmp_path), "")
+    assert "thinnest wall: not found" not in analyzed.stdout
     assert "warning: part of the solid is not resolved by the voxel grid" in analyzed.stderr
     assert "gaps narrower than a voxel" in analyzed.stderr
     assert "hint: a gap narrower than a voxel is closed" in analyzed.stderr
@@ -881,6 +884,32 @@ def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(tmp_path: 
     assert "--thinnest-wall-mm" not in analyzed.stderr.split("hint:")[-1]
     record = load_project(project).project.analyses[0]
     assert "unresolved_gap_fraction" in {w.quantity for w in record.warnings}
+
+
+def test_the_hint_about_a_closed_gap_rules_the_thinnest_wall_out_only_next_to_a_spacing(
+    project_of: ProjectOf,
+) -> None:
+    """Issue #3236: without ``--spacing-mm`` the thinnest wall sets the spacing of the grid."""
+    project = project_of("c_section.stl", _write_c_section_mm)
+
+    def analyzed(*options: str) -> str:
+        done = _mrf("analyze", project, *options, "--no-field")
+        assert done.returncode == 0, done.stderr
+        return done.stderr
+
+    finer = (
+        "hint: a gap narrower than a voxel is closed on the voxel grid; if it is real, give a "
+        "finer voxel spacing with --spacing-mm"
+    )
+    bodies = "; if separate bodies touch there, join them in the CAD program"
+    # 32 mm give voxels of 8 mm, which close the slot. 30 mm give smaller ones, which show it.
+    assert _hint(analyzed("--thinnest-wall-mm", "32")) == finer + bodies
+    assert "hint:" not in analyzed("--thinnest-wall-mm", "30")
+    # Next to a given spacing the thinnest wall leaves the grid as it is.
+    no_help = " (the thinnest wall does not change this)"
+    assert _hint(analyzed("--spacing-mm", "8")) == finer + no_help + bodies
+    both = analyzed("--spacing-mm", "8", "--thinnest-wall-mm", "30")
+    assert _hint(both) == finer + no_help + bodies
 
 
 def _open_housing_stl(path: Path) -> Path:
