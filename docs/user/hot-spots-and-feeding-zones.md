@@ -190,7 +190,7 @@ larger the error can be. When the estimated error of a casting or a zone is larg
 warning gives it, and the panel, `mrf analyze`, `mrf hot-spots` and the report say that the volume is
 estimated in part; below that they call it exact. Join the bodies into one in the CAD program to get
 the exact volume.
-Before modulus method version 16 the volume of such a model was a count of whole voxels, in measured
+Before modulus method version 20 the volume of such a model was a count of whole voxels, in measured
 cases up to 13 % off.
 
 Bodies that only touch on a flat face keep the exact volume, from a STEP file as from an STL file. A
@@ -409,7 +409,7 @@ the model is not known and the voxel volume has no reference volume. Repair the 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
 warning goes on with the reason and what to do; voids that overlap have to be joined in the CAD
-program. An analysis from before modulus method version 16 has this warning for overlapping bodies
+program. An analysis from before modulus method version 20 has this warning for overlapping bodies
 too; a new analysis is enough then. For an analysis from before the program turned triangles that face
 the wrong way, the reason can be "The triangles of the model were turned after the analysis was
 stored."; the new analysis that the first warning asks for is then enough. A finer voxel spacing

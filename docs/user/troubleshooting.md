@@ -969,7 +969,7 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason,
   for example voids that overlap: join them into one in the CAD program. In an analysis from before
-  modulus method version 16 the reason can be that the model is drawn as several bodies; run the
+  modulus method version 20 the reason can be that the model is drawn as several bodies; run the
   analysis again. See
   [How the volume is taken](hot-spots-and-feeding-zones.md#how-the-volume-is-taken).
 - "The solidification modulus is typically right within N %, not exact: ..." The model is drawn as
