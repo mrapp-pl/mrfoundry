@@ -387,6 +387,18 @@ def test_rounding_far_from_the_origin_is_not_a_failed_convergence(offset_m: floa
         assert study.volume.error_decreased is True
 
 
+@pytest.mark.parametrize("spacing_m", [0.003, 0.004, 0.005])
+def test_the_estimated_volume_of_overlapping_bodies_counts_as_exact(spacing_m: float) -> None:
+    first = trimesh.creation.cylinder(radius=0.02, height=0.12, sections=48)
+    both = np.vstack((first.vertices, first.vertices[:, [1, 2, 0]]))
+    crossed = SurfaceMesh.from_arrays(both, np.vstack((first.faces, first.faces + len(both) // 2)))
+    fine = convergence_study(crossed, 0.001, search_radius=False).volume.fine
+    study = convergence_study(crossed, spacing_m, reference_volume_m3=fine, search_radius=False)
+    assert study.volume_method is VolumeMethod.CUT_CELL_FRACTIONS
+    assert study.volume.error_decreased is True
+    assert study.volume.coarse_error == pytest.approx(0.0, abs=1e-3)
+
+
 def test_the_volume_is_counted_where_the_fractions_are_not_known() -> None:
     # A void that leaves its body: no volume fraction says what the part outside is.
     body = trimesh.creation.box((0.06, 0.05, 0.04))
