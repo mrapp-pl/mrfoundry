@@ -1005,7 +1005,10 @@ def _stage_text(stage: str) -> str:
 
 
 def _time(cell: TimeCell) -> str:
-    return f"{cell.seconds} s" + (f" ({cell.minutes} min)" if cell.minutes is not None else "")
+    for number, unit in ((cell.minutes, "min"), (cell.hours, "h"), (cell.days, "days")):
+        if number is not None:
+            return f"{cell.seconds} s ({number} {unit})"
+    return f"{cell.seconds} s"
 
 
 def _shown(value: float) -> str:

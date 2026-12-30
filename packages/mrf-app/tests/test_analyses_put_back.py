@@ -93,13 +93,13 @@ _NOTE = _SAVE_KEEPS.strip()
 _SAVE_AND_EXPORT = "Save and export"
 _EXPORT_SAVED = "Export saved version"
 
-_NOT_RUN = "Analysis not run"
+_NO_NEW = "No new analysis"
 _NO_REPORT = "Cannot export report"
 _NOT_MERGED = "Analyses not merged"
 _REPORT_NOT_WRITTEN = "The report {name} could not be written:\n{reason}"
 _OTHER_MODEL = (
-    "The project file now holds another casting model than the one shown, so the analysis was not "
-    "stored."
+    "The project file now holds another casting model than the one shown, so there is no new "
+    "analysis."
 )
 _FILE_REPLACED = "The project file was replaced by another program."
 _DROPS_THEM = "Opening the project again without that drops them."
@@ -225,7 +225,7 @@ def _replace_by_another_model(project: Path) -> bytes:
 
 def _start_refused(window: "MainWindow", title: str, report: Path) -> None:
     """Start the job that the replaced file refuses with the dialog ``title``."""
-    if title == _NOT_RUN:
+    if title == _NO_NEW:
         assert window.start_analysis(_COARSE)
     else:
         assert window.export_report(report)
@@ -240,7 +240,7 @@ def _replaced_text(tr: Callable[[str], str], title: str, report: Path, *, analys
         " To keep the analyses listed in this window, first save the project under another name "
         "(File > Save as), then {again} again. " + _DROPS_THEM
     )
-    if title == _NOT_RUN:
+    if title == _NO_NEW:
         advice = (
             keep.format(again="analyze")
             if analyses
@@ -824,20 +824,20 @@ def test_another_failed_save_does_not_make_the_analyses_an_unsaved_change(
     monkeypatch: pytest.MonkeyPatch,
     replaced: bool,
 ) -> None:
-    """Without an unread result, also after "Analysis not run", a failed save changes nothing."""
+    """Without an unread result, also after "No new analysis", a failed save changes nothing."""
     _analyze(window, _COARSE)
     if replaced:
         _replace_by_another_model(project)
-        _start_refused(window, _NOT_RUN, project.with_name("r.html"))
+        _start_refused(window, _NO_NEW, project.with_name("r.html"))
         _save(window)
     else:
         _save_fails(window, monkeypatch)
 
-    assert [shown for shown, _text in dialogs] == [_NOT_RUN] * replaced + [_SAVE_FAILED]
+    assert [shown for shown, _text in dialogs] == [_NO_NEW] * replaced + [_SAVE_FAILED]
     assert not window.is_modified
 
 
-@pytest.mark.parametrize("title", [_NOT_RUN, _NO_REPORT])
+@pytest.mark.parametrize("title", [_NO_NEW, _NO_REPORT])
 def test_the_advice_after_another_model_replaced_the_file_keeps_the_analyses(
     window: "MainWindow",
     project: Path,
@@ -869,7 +869,7 @@ def test_the_advice_after_another_model_replaced_the_file_keeps_the_analyses(
         assert load_distance_field(stored, record).grid.spacing_m == record.spacing_m
     assert project.read_bytes() == other  # the file of the other program stays as it is
 
-    if title == _NOT_RUN:
+    if title == _NO_NEW:
         _analyze(window, AnalysisResolution(spacing_mm=3.0))
         assert _spacings_mm(load_project(kept)) == [5.0, 4.0, 3.0]
     else:
@@ -878,7 +878,7 @@ def test_the_advice_after_another_model_replaced_the_file_keeps_the_analyses(
     assert len(dialogs) == 2
 
 
-@pytest.mark.parametrize("title", [_NOT_RUN, _NO_REPORT])
+@pytest.mark.parametrize("title", [_NO_NEW, _NO_REPORT])
 def test_without_analyses_the_replaced_file_is_only_to_be_opened_again(
     window: "MainWindow",
     project: Path,
@@ -1504,7 +1504,7 @@ def test_a_refused_save_does_not_block_the_next_analysis(
     assert not window.is_modified
     _use_the_file(window, monkeypatch, _ANALYZE)
 
-    assert boxes.titles == [_DIFFERS, _SAVE_FAILED, _NOT_RUN]
+    assert boxes.titles == [_DIFFERS, _SAVE_FAILED, _NO_NEW]
     assert not _leave(window, monkeypatch, "close")
 
 

@@ -95,7 +95,11 @@ from mrfoundry.app.modulus_text import (
     volume_count_reason,
     volume_is_counted,
 )
-from mrfoundry.app.near_bodies_advice import gap_spacing_exceeds_cell_limit
+from mrfoundry.app.near_bodies_advice import (
+    diagonal_spacing_exceeds_cell_limit,
+    diagonal_spacing_mm,
+    gap_spacing_exceeds_cell_limit,
+)
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.app.side_panel import (
@@ -1133,8 +1137,10 @@ class FieldPanel(QDockWidget):
                 "merge them in CAD."
             )
         )
-        if read is None or read.joined or read.diagonal_mm is not None:
+        if read is None or read.joined:
             parts.append(self._gap_spacing_advice(message))
+        elif read.diagonal_mm is not None:
+            parts.append(self._diagonal_spacing_advice(message))
         return " ".join(parts)
 
     def _gap_spacing_advice(self, message: str) -> str:
@@ -1152,6 +1158,29 @@ class FieldPanel(QDockWidget):
             "If the gaps are meant, give a voxel spacing smaller than the narrowest one: "
             "the grid then keeps the bodies apart."
         )
+
+    def _diagonal_spacing_advice(self, message: str) -> str:
+        """What a voxel spacing can do about the distances when the grid joins no bodies.
+
+        The grid keeps the bodies apart already, so only the voxel diagonal matters (issue #3252).
+        """
+        spacing_mm = diagonal_spacing_mm(message)
+        if spacing_mm is None or (
+            self._result is not None
+            and diagonal_spacing_exceeds_cell_limit(message, self._result.field.grid)
+        ):
+            return self.tr(
+                "If the gap is meant, no voxel spacing within the cell limit is sure to make the "
+                "voxel diagonal smaller than the gap: close the gap, or accept that the distances "
+                "can be too large."
+            )
+        if self._at_cell_limit():
+            return self._no_finer_spacing_text()
+        return self.tr(
+            "If the gaps are meant, give a voxel spacing of at most {spacing} mm: the voxel "
+            "diagonal is then smaller than the narrowest gap, and the gaps no longer make the "
+            "distances too large."
+        ).format(spacing=self.number(spacing_mm))
 
     def _near_bodies_details(self, read: NearBodiesText, count: int) -> list[str]:
         """The pairs, and what follows from those joined and those kept apart."""

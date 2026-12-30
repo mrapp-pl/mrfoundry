@@ -31,6 +31,7 @@ from mrfoundry.app.background_jobs import JobWorker
 from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.report_export import ProjectReplacedError
 from mrfoundry.app.solidification_input_file import (
     SolidificationInputFileError,
     read_solidification_input_file,
@@ -48,6 +49,7 @@ from mrfoundry.app.solidification_job import (
     solidification_estimate_job,
     solidification_run_job,
 )
+from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.app.solidification_rows import solidification_rows
 from mrfoundry.app.solidification_sheet import SheetFailure, SolidificationSheet
 from mrfoundry.app.solidification_texts import stage_text
@@ -1344,3 +1346,75 @@ def test_a_file_that_changes_while_it_is_read_is_refused(
     monkeypatch.setattr(solidification_job, "read_solidification_input_file", read_and_change)
     with pytest.raises(InputsChangedError):
         solidification_job._read(bench.request, _no_stage)
+
+
+# --- the casting model of the open project ------------------------------------------------------
+
+
+def _replace_by_another_casting(bench: Bench) -> None:
+    """Import a block over the project file, as ``mrf import --force`` in a terminal does."""
+    block = bench.folder / "block.stl"
+    trimesh.creation.box(bounds=((0, 0, 0), (80, 50, 20))).export(block)
+    for args in (
+        ("import", block, "-o", bench.project, "--unit", "mm", "--force"),
+        ("set-alloy", bench.project, "--alloy", fake.ALLOY, "--profile", bench.profile),
+    ):
+        assert cli.main([str(arg) for arg in args]) == cli.EXIT_OK
+
+
+def _held_request(bench: Bench) -> SolidificationRequest:
+    return replace(bench.request, held=load_project(bench.project))
+
+
+@pytest.mark.parametrize("make", [solidification_estimate_job, solidification_preview_job])
+def test_an_estimate_of_another_casting_than_the_open_one_is_refused(
+    bench: Bench, make: Callable[[SolidificationRequest], ChildJob[Any]]
+) -> None:
+    request = _held_request(bench)
+    _replace_by_another_casting(bench)
+    stages: list[str] = []
+
+    with pytest.raises(ProjectReplacedError):
+        make(request)(stages.append)
+
+    assert stages == []  # before the models of the bodies are read
+
+
+def test_no_run_starts_for_another_casting_than_the_estimated_one(bench: Bench) -> None:
+    estimate = solidification_estimate_job(_held_request(bench))(_no_stage)
+    without_held = replace(estimate, request=replace(estimate.request, held=None))
+    _replace_by_another_casting(bench)
+    stages: list[str] = []
+
+    with pytest.raises(ProjectReplacedError):
+        solidification_run_job(estimate, bench.results)(stages.append)
+    assert stages == []
+    with pytest.raises(InputsChangedError) as by_hash:  # the hashes alone refuse it too
+        solidification_run_job(without_held, bench.results)(stages.append)
+
+    assert by_hash.value.path == bench.project
+    assert STAGE_SOLIDIFICATION not in stages
+    assert not bench.results.exists()
+
+
+def test_other_settings_of_the_same_casting_are_estimated(bench: Bench) -> None:
+    request = _held_request(bench)
+    assert cli.main(["set-mold", str(bench.project), "--top", "+x"]) == cli.EXIT_OK
+
+    estimate = solidification_estimate_job(request)(_no_stage)
+
+    assert estimate.estimate is not None
+    assert estimate.missing == ()
+
+
+def test_a_request_keeps_only_the_casting_model_of_the_open_project(bench: Bench) -> None:
+    loaded = load_project(bench.project)
+    assert loaded.project.casting_model is not None
+    name = loaded.project.casting_model.path
+    held = replace(loaded, files={**loaded.files, "results/field.npz": b"large"})
+
+    request = replace(bench.request, held=held)
+
+    assert request.held is not None
+    assert dict(request.held.files) == {name: loaded.files[name]}
+    assert "held" not in repr(request)

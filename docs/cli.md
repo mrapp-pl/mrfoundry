@@ -871,8 +871,11 @@ grid at h/2 has at least 4 voxels across it. A low pin or rib that is named at h
 for the grid at h (less than half a voxel edge tall) does not count either, when the grid at h can
 search for places of its width. With warnings only about the grid at h the line stays
 `result: converged` and ends with `(the grid at h has N warnings)`: the grid at h/2 resolves that
-part. The warnings about the grid at h/2
-start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
+part. A warning about such a section or place does not count there when the grid at h has enough
+voxels across it, because then only the estimate is concerned. The warnings about the grid at h/2
+start with `at h/2:`, because its zones have numbers of their own. One about such a section or place
+is left out when both grids have enough voxels there and the grid at h has a warning of the same
+kind: it would only repeat that nothing has to be done. When a grid of the check joins
 separate bodies that have a gap between them in the model, a `result note:` line after the result
 says which grid does and that the result is about the joined shape: close the gap or resolve it
 with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. For an
@@ -1640,7 +1643,9 @@ wrote cube.h5
   program already finds wrong or doubtful is a `warning:` at this point, for example a body outside the
   mold or without contact with the casting, or a mold too hot to freeze the metal. The time steps and the duration
   are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file
-  has `stop_when_solid = false`. `--estimate-only` stops after these lines.
+  has `stop_when_solid = false`. The duration, and the time left that is shown during the run, are in
+  seconds and minutes, from 2 h on in seconds and hours, and from 2 days on in seconds and days. From 2 h
+  on they are rounded up. `--estimate-only` stops after these lines.
 - **`material ...:` and `contact ...:`** show, before the run, the values of the foundry profile that the
   run calculates with: one line for the alloy, the sand and the material of every other body, then one
   for each of them that touches the metal. A table is shortened to its lowest and highest value and its
