@@ -8,7 +8,8 @@ to it, where
 * the whole base lies on the face, and on the zone that carries the riser, and
 * nothing of the casting is above the base, up to the mold top.
 
-Two risers therefore do not overlap: no two zones share a part of a face.
+Two risers therefore overlap by no more than the raster is coarse: no two zones share a part of a
+face.
 
 Of all such places the one whose base center is closest to the hot spot is taken. This is a choice
 of the program, not a rule from the literature. Neither the feeding distance is checked nor the
@@ -20,7 +21,8 @@ largest base that would fit (:attr:`NoRiserPlace.largest_diameter_m`).
 one cell center at the hot spot, seen from above. A cell is free when its center lies on a face, no
 part of the casting above the face touches the cell, and the voxel next to it under the face belongs
 to the zone. The distance of a free cell to the nearest cell that is not free gives the largest base
-around it. Seams between triangles or touching bodies therefore do not limit a base. A cell is
+around it. Seams between triangles or touching bodies do not limit a base when they are closed to
+within the contact tolerance. A gap in a face that is thinner than a cell can be lost. A cell is
 :data:`_CELLS_PER_RADIUS` times smaller than the radius of the base, but no raster has many more
 than :data:`_MAX_CELLS` cells: the base can stick out by about two cells.
 
@@ -56,16 +58,37 @@ _CELLS_PER_RADIUS: Final = 250
 """Cells of the raster along the radius of the base. A numerical resolution, not a physical
 constant."""
 
+_COARSE_CELLS_PER_RADIUS: Final = 50
+"""The same on a raster that only tells on which faces a base has no room."""
+
+_COARSE_ERROR_CELLS: Final = 5.0
+"""Cells by which that raster can show too little room: 2 for the position of the center and the
+edges (see :data:`_FIT_CELLS`) and 3 for the squares of :data:`_ZONE_CELLS`."""
+
 _MAX_CELLS: Final = 4_000_000
-"""Cells of one raster; a larger face gets larger cells. It bounds the memory and the run time."""
+"""Cells of one raster; a larger face gets larger cells."""
+
+_MAX_COARSE_CELLS: Final = 160_000
+"""The same for the raster of :data:`_COARSE_CELLS_PER_RADIUS`."""
+
+_FIRST_REACH: Final = 2.5
+"""Half the width of the first raster around the hot spot, in radii of the base. A wider one is
+drawn only when no place on the first is surely the closest."""
+
+_ZONE_CELLS: Final = 4
+"""Cells along the side of the squares that get their zone together. The border between zones is
+known to half a voxel only."""
+
+_PORTION: Final = 2_000_000
+"""Rows of triangles, or steps along edges, that are drawn at once. It bounds the memory."""
+
+_EDGE_CELLS: Final = 4
+"""Cells that a raster reaches beyond the base at its edge."""
 
 _FIT_CELLS: Final = 1.5
 """Cells by which the measured clearance may miss the radius. A base that just fits is up to that
 much too wide on the raster: half a cell at the edge of a face, half a cell for a wall beside it
 that marks the cells it touches, and half a cell for the position of the center."""
-
-_SEAM_CELLS: Final = 1e-6
-"""Widening of a triangle on the raster, in cells, so that rounding leaves no gap at a seam."""
 
 _Array = NDArray[np.float64]
 
@@ -159,18 +182,29 @@ def _closest(
     for level in sorted(casting.levels, key=lambda level: abs(level.height_m - target[2])):
         if abs(level.height_m - target[2]) >= best_m:
             break
-        if level.width_m < 2.0 * radius_m * (1.0 - _FIT_CELLS / _CELLS_PER_RADIUS):
+        fits_m = radius_m * (1.0 - _FIT_CELLS / _CELLS_PER_RADIUS)
+        if level.width_m < 2.0 * fits_m or casting.room_m(level, zone, target, radius_m) < fits_m:
             continue
-        x, y, clear_m, cell_m = casting.clearance_m(level, zone, target, radius_m)
-        row, column = np.nonzero(clear_m >= radius_m - _FIT_CELLS * cell_m)
-        if not row.size:
-            continue
-        distance2 = (x[column] - target[0]) ** 2 + (y[row] - target[1]) ** 2
-        first = int(np.argmin(distance2))
-        distance_m = math.hypot(math.sqrt(distance2[first]), level.height_m - target[2])
-        if distance_m < best_m:
-            best_m = distance_m
-            best = np.array([x[column[first]], y[row[first]], level.height_m])
+        beside_m = math.sqrt(best_m**2 - (level.height_m - target[2]) ** 2)
+        reach_m = _FIRST_REACH * radius_m
+        while True:
+            # A place farther beside the hot spot than this could have a closer one that the edge of
+            # the raster hides.
+            sure_m = reach_m - radius_m * (1.0 + _EDGE_CELLS / _CELLS_PER_RADIUS)
+            x, y, clear_m, cell_m = casting.clearance_m(level, zone, target, radius_m, reach_m)
+            row, column = np.nonzero(clear_m >= radius_m - _FIT_CELLS * cell_m)
+            found_m = math.inf
+            if row.size:
+                distance2 = (x[column] - target[0]) ** 2 + (y[row] - target[1]) ** 2
+                first = int(np.argmin(distance2))
+                found_m = math.sqrt(distance2[first])
+                if found_m < beside_m:
+                    beside_m = found_m
+                    best_m = math.hypot(found_m, level.height_m - target[2])
+                    best = np.array([x[column[first]], y[row[first]], level.height_m])
+            if beside_m <= sure_m or reach_m >= level.reach_m(target):
+                break
+            reach_m = beside_m + radius_m * (1.0 + 2.0 * _EDGE_CELLS / _CELLS_PER_RADIUS)
     return best
 
 
@@ -182,10 +216,11 @@ def _largest_radius_m(
 ) -> float:
     """The radius of the largest base with a place on the zone, 0 when there is none."""
     largest_m = 0.0
-    for level in sorted(casting.levels, key=lambda level: -level.width_m):
-        if 0.5 * level.width_m <= largest_m:
+    rooms = [(casting.room_m(level, zone, target, radius_m), level) for level in casting.levels]
+    for room_m, level in sorted(rooms, key=lambda entry: -entry[0]):
+        if room_m <= largest_m:
             break
-        *_, clear_m, _ = casting.clearance_m(level, zone, target, radius_m)
+        *_, clear_m, _ = casting.clearance_m(level, zone, target, radius_m, math.inf)
         # On the raster an exact fit can come out half a cell too wide.
         largest_m = max(largest_m, min(float(clear_m.max()), 0.5 * level.width_m))
     return largest_m
@@ -215,6 +250,10 @@ class _Level:
         """The shorter side of the box around the faces: no base is wider."""
         return float(np.min(self.high - self.low))
 
+    def reach_m(self, target: _Array) -> float:
+        """Half the width of a square around ``target`` that holds all faces."""
+        return float(np.max(np.abs([self.low - target[:2], self.high - target[:2]])))
+
 
 class _Casting:
     """The casting with the mold top along the third axis."""
@@ -230,6 +269,7 @@ class _Casting:
         self.labels = analysis.hot_spots.zones[tuple(index.T)]
         self.diagonal_m = math.hypot(*grid.spacing_m)
         self.levels = tuple(self._levels())
+        self._rooms_m: dict[tuple[float, int, float], float] = {}
 
     def _levels(self) -> Iterator[_Level]:
         """The flat faces by height. Faces that point down are among them: they have metal above
@@ -249,21 +289,43 @@ class _Casting:
             )
             start = end
 
+    def room_m(self, level: _Level, zone: int, target: _Array, radius_m: float) -> float:
+        """A radius that no base on the faces exceeds, 0 when none has room."""
+        key = (level.height_m, zone, radius_m)
+        if key not in self._rooms_m:
+            *_, clear_m, cell_m = self.clearance_m(
+                level, zone, target, radius_m, math.inf, coarse=True
+            )
+            room_m = float(clear_m.max()) + _COARSE_ERROR_CELLS * cell_m
+            self._rooms_m[key] = min(room_m, 0.5 * level.width_m) if cell_m > 0.0 else 0.0
+        return self._rooms_m[key]
+
     def clearance_m(
         self,
         level: _Level,
         zone: int,
         target: _Array,
         radius_m: float,
+        reach_m: float,
+        *,
+        coarse: bool = False,
     ) -> tuple[_Array, _Array, _Array, float]:
-        """The columns, the rows, the largest radius of a base around each cell, and the cell."""
-        cell_m = max(
-            radius_m / _CELLS_PER_RADIUS,
-            math.sqrt(float(np.prod(level.high - level.low)) / _MAX_CELLS),
+        """The columns, the rows, the largest radius of a base around each cell, and the cell, for
+        the part of the faces at most ``reach_m`` beside ``target`` along both axes. The cell is 0 when
+        the zone has no metal under the faces there."""
+        low = np.maximum(level.low, target[:2] - reach_m)
+        high = np.minimum(level.high, target[:2] + reach_m)
+        if np.any(high <= low):
+            return np.zeros(1), np.zeros(1), np.zeros((1, 1)), 0.0
+        per_radius, most = (
+            (_COARSE_CELLS_PER_RADIUS, _MAX_COARSE_CELLS)
+            if coarse
+            else (_CELLS_PER_RADIUS, _MAX_CELLS)
         )
-        # One cell more on each side, which is never free.
-        first = np.floor((level.low - target[:2]) / cell_m) - 1.0
-        count = (np.ceil((level.high - target[:2]) / cell_m) + 1.0 - first).astype(np.int64) + 1
+        cell_m = max(radius_m / per_radius, math.sqrt(float(np.prod(high - low)) / most))
+        # One cell more on each side.
+        first = np.floor((low - target[:2]) / cell_m) - 1.0
+        count = (np.ceil((high - target[:2]) / cell_m) + 1.0 - first).astype(np.int64) + 1
         origin = target[:2] + first * cell_m
         x, y = (origin[n] + cell_m * np.arange(count[n]) for n in range(2))
         shape = (int(count[1]), int(count[0]))
@@ -272,60 +334,85 @@ class _Casting:
         depth = level.height_m - self.voxels[:, 2]
         under = np.flatnonzero((depth > 0.0) & (depth <= self.diagonal_m))
         if not np.any(self.labels[under] == zone):
-            return x, y, blank, cell_m
-        free = _covered((level.triangles - origin) / cell_m, shape)
+            return x, y, blank, 0.0
+        seam = self.tolerance_m / cell_m
+        free = _covered((level.triangles - origin) / cell_m, shape, seam)
 
         limit_m = level.height_m + self.tolerance_m
         near = (
             (self.high[:, 2] > limit_m)
-            & np.all(self.high[:, :2] >= level.low, axis=1)
-            & np.all(self.low[:, :2] <= level.high, axis=1)
+            & np.all(self.high[:, :2] >= low, axis=1)
+            & np.all(self.low[:, :2] <= high, axis=1)
         )
         above = (_seen_from_above(self.triangles[near], limit_m) - origin) / cell_m
-        free &= ~_covered(above, shape)
+        free &= ~_covered(above, shape, seam)
         _clear_edges(free, above)
+        free[[0, -1]] = False
+        free[:, [0, -1]] = False
 
-        row, column = np.nonzero(free)
-        if not row.size:
-            return x, y, blank, cell_m
-        distance_m, nearest = cKDTree(self.voxels[under][:, :2]).query(
-            np.column_stack([x[column], y[row]])
+        middle = 0.5 * (_ZONE_CELLS - 1)
+        across, down = np.meshgrid(
+            *(origin[n] + cell_m * (np.arange(0, count[n], _ZONE_CELLS) + middle) for n in range(2))
         )
-        free[row, column] = (self.labels[under][nearest] == zone) & (distance_m <= self.diagonal_m)
+        # In space, so that of two layers of voxels the one at the face counts.
+        points = np.column_stack(
+            [across.ravel(), down.ravel(), np.full(across.size, level.height_m)]
+        )
+        distance_m, nearest = cKDTree(self.voxels[under]).query(points)
+        own = (self.labels[under][nearest] == zone) & (distance_m <= math.sqrt(2) * self.diagonal_m)
+        squares = np.ones((_ZONE_CELLS, _ZONE_CELLS), dtype=np.bool_)
+        free &= np.kron(own.reshape(across.shape), squares)[: shape[0], : shape[1]]
         # The edge of the free area is half a cell before the first cell that is not free.
         clear_m = np.maximum(cell_m * (distance_transform_edt(free) - 0.5), 0.0)
         return x, y, clear_m, cell_m
 
 
-def _covered(triangles: _Array, shape: tuple[int, int]) -> NDArray[np.bool_]:
-    """The cells whose center lies in one of ``triangles``, in cells; cell (row, column) has its
-    center at ``(column, row)``."""
+def _portions(counts: NDArray[np.int64]) -> Iterator[tuple[NDArray[np.int64], NDArray[np.int64]]]:
+    """``counts[n]`` entries for each item ``n``, as pairs of the item and the number of the entry,
+    at most about :data:`_PORTION` at once."""
+    total = np.cumsum(counts)
+    start = 0
+    while start < len(counts):
+        done = total[start - 1] if start else 0
+        end = max(int(np.searchsorted(total, done + _PORTION, side="right")), start + 1)
+        some = counts[start:end]
+        which = np.repeat(np.arange(start, end), some)
+        yield which, np.arange(len(which)) - np.repeat(np.cumsum(some) - some, some)
+        start = end
+
+
+def _covered(triangles: _Array, shape: tuple[int, int], seam: float) -> NDArray[np.bool_]:
+    """The cells whose center is within ``seam`` of one of ``triangles``, along both axes. All in
+    cells; cell (row, column) has its center at ``(column, row)``."""
     change = np.zeros((shape[0], shape[1] + 1), dtype=np.int32)
-    ys = triangles[:, :, 1]
-    first = np.maximum(np.ceil(ys.min(axis=1) - _SEAM_CELLS), 0.0).astype(np.int64)
-    last = np.minimum(np.floor(ys.max(axis=1) + _SEAM_CELLS), shape[0] - 1.0).astype(np.int64)
-    rows = np.maximum(last - first + 1, 0)
-    which = np.repeat(np.arange(len(triangles)), rows)
-    row = np.arange(len(which)) - np.repeat(np.cumsum(rows) - rows, rows) + first[which]
-    left, right = np.full(len(which), np.inf), np.full(len(which), -np.inf)
-    for n in range(3):
-        start, end = triangles[which, n], triangles[which, (n + 1) % 3]
-        rise = end[:, 1] - start[:, 1]
-        level = np.abs(rise) <= _SEAM_CELLS
-        share = np.clip((row - start[:, 1]) / np.where(level, 1.0, rise), 0.0, 1.0)
-        met = (row >= np.minimum(start[:, 1], end[:, 1]) - _SEAM_CELLS) & (
-            row <= np.maximum(start[:, 1], end[:, 1]) + _SEAM_CELLS
-        )
-        at = start[:, 0] + share * (end[:, 0] - start[:, 0])
-        for x in (np.where(level, start[:, 0], at), np.where(level, end[:, 0], at)):
-            left = np.where(met, np.minimum(left, x), left)
-            right = np.where(met, np.maximum(right, x), right)
-    crossed = left <= right
-    begin = np.clip(np.ceil(left[crossed] - _SEAM_CELLS), 0, shape[1]).astype(np.int64)
-    stop = np.clip(np.floor(right[crossed] + _SEAM_CELLS) + 1, 0, shape[1]).astype(np.int64)
-    some = begin < stop
-    np.add.at(change, (row[crossed][some], begin[some]), 1)
-    np.add.at(change, (row[crossed][some], stop[some]), -1)
+    low, high = triangles.min(axis=1) - seam, triangles.max(axis=1) + seam
+    inside = np.all(high >= 0.0, axis=1) & np.all(low <= (shape[1] - 1, shape[0] - 1), axis=1)
+    triangles, low, high = triangles[inside], low[inside], high[inside]
+    first = np.maximum(np.ceil(low[:, 1]), 0.0).astype(np.int64)
+    last = np.minimum(np.floor(high[:, 1]), shape[0] - 1.0).astype(np.int64)
+    for which, entry in _portions(np.maximum(last - first + 1, 0)):
+        row = first[which] + entry
+        left, right = np.full(len(which), np.inf), np.full(len(which), -np.inf)
+        for n in range(3):
+            start, end = triangles[which, n], triangles[which, (n + 1) % 3]
+            rise = end[:, 1] - start[:, 1]
+            met = (np.minimum(start[:, 1], end[:, 1]) <= row + seam) & (
+                np.maximum(start[:, 1], end[:, 1]) >= row - seam
+            )
+            level = rise == 0.0
+            # The part of the edge between the two lines that are ``seam`` from the row.
+            for side, corner in ((-seam, 0.0), (seam, 1.0)):
+                share = (row + side - start[:, 1]) / np.where(level, 1.0, rise)
+                share = np.where(level, corner, np.clip(share, 0.0, 1.0))
+                x = start[:, 0] + share * (end[:, 0] - start[:, 0])
+                left = np.where(met, np.minimum(left, x), left)
+                right = np.where(met, np.maximum(right, x), right)
+        crossed = left <= right
+        begin = np.clip(np.ceil(left[crossed] - seam), 0, shape[1]).astype(np.int64)
+        stop = np.clip(np.floor(right[crossed] + seam) + 1, 0, shape[1]).astype(np.int64)
+        some = begin < stop
+        np.add.at(change, (row[crossed][some], begin[some]), 1)
+        np.add.at(change, (row[crossed][some], stop[some]), -1)
     covered: NDArray[np.bool_] = np.cumsum(change, axis=1)[:, :-1] > 0
     return covered
 
@@ -333,15 +420,26 @@ def _covered(triangles: _Array, shape: tuple[int, int]) -> NDArray[np.bool_]:
 def _clear_edges(free: NDArray[np.bool_], triangles: _Array) -> None:
     """Mark the cells that the edges of ``triangles`` cross as not free, so that a wall thinner than
     a cell is not lost."""
+    limits = np.array([free.shape[1], free.shape[0]]) - 0.5
     for n in range(3):
         start, along = triangles[:, n], triangles[:, (n + 1) % 3] - triangles[:, n]
-        steps = np.ceil(np.max(np.abs(along), axis=1)).astype(np.int64) + 1
-        which = np.repeat(np.arange(len(triangles)), steps)
-        step = np.arange(len(which)) - np.repeat(np.cumsum(steps) - steps, steps)
-        share = step / np.maximum(steps[which] - 1, 1)
-        cells = np.rint(start[which] + share[:, None] * along[which]).astype(np.int64)
-        inside = np.all((cells >= 0) & (cells < (free.shape[1], free.shape[0])), axis=1)
-        free[cells[inside, 1], cells[inside, 0]] = False
+        # The part of each edge on the raster, as shares of its length.
+        still = along == 0.0
+        step = np.where(still, 1.0, along)
+        to_low, to_high = (-0.5 - start) / step, (limits - start) / step
+        on = (start >= -0.5) & (start <= limits)
+        enter = np.where(still, np.where(on, 0.0, np.inf), np.minimum(to_low, to_high))
+        leave = np.where(still, 1.0, np.maximum(to_low, to_high))
+        begin = np.maximum(enter.max(axis=1), 0.0)
+        length = np.minimum(leave.min(axis=1), 1.0) - begin
+        crosses = length >= 0.0
+        start, along, begin, length = (v[crosses] for v in (start, along, begin, length))
+        steps = np.ceil(np.max(np.abs(along), axis=1) * length).astype(np.int64) + 1
+        for which, entry in _portions(steps):
+            share = begin[which] + length[which] * entry / np.maximum(steps[which] - 1, 1)
+            cells = np.rint(start[which] + share[:, None] * along[which]).astype(np.int64)
+            inside = np.all((cells >= 0) & (cells < (free.shape[1], free.shape[0])), axis=1)
+            free[cells[inside, 1], cells[inside, 0]] = False
 
 
 def _seen_from_above(triangles: _Array, level_m: float) -> _Array:

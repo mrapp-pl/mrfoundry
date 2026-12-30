@@ -192,13 +192,13 @@ def test_a_small_base_does_not_stand_under_an_arm() -> None:
 
 
 def test_a_wall_thinner_than_a_cell_is_kept_clear() -> None:
-    fin: Box = ((0.09, 0.0, 0.08), (0.09005, 0.2, 0.09))
+    fin: Box = ((0.0901, 0.0, 0.08), (0.09011, 0.2, 0.09))
     mesh = _casting([PLATE, fin])
     zones = _zones(_casting([PLATE]))
     proposals = _with(propose_risers(zones, INPUTS), {1: 0.06}, (0.1, 0.1, 0.04))
     place = place_risers(zones, mesh, proposals, UP)[1]
     assert isinstance(place, RiserPlace)
-    assert place.base_m == pytest.approx((0.12, 0.1, 0.08), abs=8e-4)
+    assert place.base_m == pytest.approx((0.12011, 0.1, 0.08), abs=8e-4)
 
 
 @pytest.mark.parametrize("tip_down", [False, True])
@@ -235,6 +235,53 @@ def test_seams_between_touching_bodies_do_not_limit_the_base() -> None:
     place = place_risers(zones, mesh, proposals, UP)[1]
     assert isinstance(place, RiserPlace)
     assert place.offset_m == 0.0
+
+
+def test_a_seam_with_rounded_corners_does_not_limit_the_base() -> None:
+    """Two halves that touch, turned in plan, in the single precision of an STL file. The corners on
+    the seam differ, so that rounding opens gaps between the halves."""
+    seam_y = np.linspace(0.2, 0.0, 9)
+    outlines = [
+        np.array([(0.0, 0.0), (0.1, 0.0), (0.1, 0.2), (0.0, 0.2)]),
+        np.array([(0.2, 0.0), (0.2, 0.2), *((0.1, y) for y in seam_y)]),
+    ]
+    points, faces, count = [], [], 0
+    for outline in outlines:
+        n = len(outline)
+        for z in (0.0, 0.08):
+            points.append(np.column_stack([outline, np.full(n, z)]))
+        for k in range(1, n - 1):
+            faces += [
+                (count, count + k + 1, count + k),
+                (count + n, count + n + k, count + n + k + 1),
+            ]
+        for k in range(n):
+            a, b = count + k, count + (k + 1) % n
+            faces += [(a, b, b + n), (a, b + n, a + n)]
+        count += 2 * n
+    for angle in np.linspace(0.1, 1.4, 6):
+        cos, sin = math.cos(angle), math.sin(angle)
+        turn = np.array([(cos, -sin, 0.0), (sin, cos, 0.0), (0.0, 0.0, 1.0)])
+        shift = np.array([4.88, 4.93, 0.0])
+        turned = (np.concatenate(points) @ turn.T + shift).astype(np.float32).astype(np.float64)
+        mesh = SurfaceMesh.from_arrays(turned, np.array(faces), merge_vertices=False)
+        zones = _zones(mesh)
+        x, y, z = turn @ (0.1, 0.1, 0.04) + shift
+        proposals = _with(propose_risers(zones, INPUTS), {1: 0.12}, (x, y, z))
+        place = place_risers(zones, mesh, proposals, UP)[1]
+        assert isinstance(place, RiserPlace)
+        assert place.offset_m == 0.0
+
+
+def test_the_place_closest_in_space_is_taken() -> None:
+    """A block stands on the plate: its top is 100 mm above the hot spot, the plate 40 mm."""
+    mesh = _casting([PLATE, ((0.0, 0.0, 0.08), (0.1, 0.2, 0.14))])
+    zones = _zones(mesh)
+    proposals = propose_risers(zones, INPUTS, riser_zones=[1])
+    for x_m, base_m in ((0.016, (0.016, 0.1, 0.14)), (0.05, (0.115, 0.1, 0.08))):
+        place = place_risers(zones, mesh, _with(proposals, {1: 0.03}, (x_m, 0.1, 0.04)), UP)[1]
+        assert isinstance(place, RiserPlace)
+        assert place.base_m == pytest.approx(base_m, abs=8e-4)
 
 
 def test_a_triangle_without_an_area_does_not_limit_the_base() -> None:

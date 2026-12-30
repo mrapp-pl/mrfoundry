@@ -1406,8 +1406,9 @@ options:
   the literature. **The metal between the base and the hot spot is not checked**: when no closer face has room,
   the base can stand on a thin arm of the zone, which freezes before the hot spot. Such a
   place can also be lower than the hot spot; the line gives the difference in height. The base can stick out by
-  about 1 % of its radius, on a large face by up to 0.1 % of the size of the face, and the border to another
-  zone is known to about half a voxel.
+  about 1 % of its radius, on a large face by up to 0.1 % of the size of the face, and two risers can overlap
+  by as much. A gap in a face that is thinner than that can be missed. The border to another zone is known to
+  about half a voxel, and the largest diameter to about 1 % of the diameter that has no room.
 - **`no place:`** No such face has room for the base, and the line gives the largest diameter that fits, or the
   zone has no such face. The size above it is then only a result of the calculation. A curved or inclined
   face gives no place, although a riser can be fitted to it by hand. With `--cooling-faces bottom` or
