@@ -320,6 +320,47 @@ Get-FileHash -Algorithm SHA256 .\block-unpacked\input\block.stl
 The result must equal "Model file SHA-256" and "File input/block.stl SHA-256". In the example
 it also equals the hash recorded for the source file in the `import` workflow step.
 
+## Sheet of one solidification run
+
+`mrfoundry.report.solidification_page.render_solidification_page` makes a separate HTML page of one
+solidification simulation. **It is not part of the project report**, and the page says so: a project
+does not store a solidification run. No command and no menu writes the page yet; it is there for
+Python code:
+
+```python
+from mrfoundry.report.solidification_page import render_solidification_page
+
+page = render_solidification_page(
+    inputs,  # the SolidificationInputs of the run
+    run,  # the SolidificationRun it returned
+    project_name="Block",
+    build_commit=build_commit,
+    app_version=app_version,
+    model_unit_assumed=False,
+)
+```
+
+- It has the styles of the report, with no script and nothing from the network. `for_print=True`
+  gives the variant for a PDF, with the exact SI values in the text.
+- It shows every warning, the result (whether all metal was solid at the end, whether the run was
+  stopped, the time of the last solid of each body, the last place to freeze), the inputs and the
+  values of the materials with their sources, the grid, the time step, the assumptions of the model,
+  the model file with its SHA-256 and length unit, and the build. It says that the results have not
+  been compared with measured castings.
+- Nothing is recomputed. Lengths are in millimeters, volumes in cm3, temperatures in degC and times
+  in seconds, from one minute on also in minutes. The temperatures in the tables of a material stay
+  in K.
+- A value without a source reads `TODO(source)`. What is not known is named as not known, for example
+  the last place to freeze when not all metal was solid, or the model file of a run that was made
+  from a surface mesh.
+- A run does not know the warnings of reading the models of the risers, chills and other bodies. Put
+  them into `run.warnings` first, as `mrf solidify` does.
+- Inputs that contradict the record of the run are refused. The surfaces of the bodies and the values
+  of the materials are not compared: the page shows those that the run recorded.
+- For a casting that is cut at a plane of symmetry, the page says that the volumes are those of the
+  part that was simulated.
+- The page can name the foundry profile, the project and the bodies. Look at it before you pass it on.
+
 ## PDF (draft)
 
 `mrf report block.mrcast -o block.pdf` (or `--format pdf`) renders the same report content to an

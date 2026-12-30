@@ -34,7 +34,8 @@ project until File > Save.
 
 Analysis > Computation settings chooses a number of threads
 (:mod:`mrfoundry.app.compute_settings_dialog`); the choice is kept in ``QSettings``. The
-distance field of the analysis and of the convergence check runs on that many threads.
+distance field of the analysis and of the convergence check and the solidification simulation run
+on that many threads.
 
 The menus, the tool bar and the keyboard shortcuts are built in
 :mod:`mrfoundry.app.main_window_menus`.
@@ -696,7 +697,10 @@ class MainWindow(QMainWindow):
         main_window_solidification.retranslate_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
-            self.tr("Choose how many processor threads the distance field of the analysis uses")
+            self.tr(
+                "Choose how many processor threads the distance field and the solidification "
+                "simulation use"
+            )
         )
         self.tool_bar.setWindowTitle(self.tr("Tool bar"))
         if self.plotter is not None:
@@ -1475,7 +1479,7 @@ class MainWindow(QMainWindow):
         return main_window_analysis.start_analysis(self, resolution)
 
     def choose_compute_settings_dialog(self) -> bool:
-        """Show the computation settings and store the choice for the next analyses."""
+        """Show the computation settings and store the choice for the next calculations."""
         return compute_settings_dialog.choose_compute_settings_dialog(self)
 
     def show_solidification_dialog(self) -> None:
@@ -1662,8 +1666,8 @@ class MainWindow(QMainWindow):
         idle = not self.is_busy
         self.analyze_action.setEnabled(idle and self._surface_mesh is not None)
         self._update_hot_spot_action()
-        # A running analysis keeps the threads it started with: with the entry disabled, a new
-        # choice cannot look as if it changed that analysis.
+        # A running analysis, convergence check or solidification simulation keeps the threads it
+        # started with: with the entry disabled, a new choice cannot look as if it changed that job.
         self.compute_settings_action.setEnabled(idle)
         for action in (
             self.new_project_action,

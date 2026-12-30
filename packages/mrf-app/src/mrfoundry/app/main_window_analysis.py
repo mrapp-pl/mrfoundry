@@ -46,6 +46,7 @@ from mrfoundry.app.analysis_version_text import (
     surface_turned_since_stored,
 )
 from mrfoundry.app.analysis_worker import (
+    ModelAnalysis,
     ProjectAnalysis,
     model_analysis_job,
     project_analysis_job,
@@ -84,7 +85,6 @@ from mrfoundry.workflow import (
     STAGE_MODEL_IMPORT,
     STAGE_RESULTS_FILE,
     AnalysisTooLargeToStoreError,
-    CastingModelAnalysis,
     format_megabytes,
     load_distance_field,
 )
@@ -151,7 +151,13 @@ def analyze_with_chosen_resolution(window: "MainWindow") -> None:
 
 
 def chosen_threads(window: "MainWindow") -> int:
-    """Return the threads the next analysis uses: the stored choice, at most those available.
+    """Return the threads of an analysis or a convergence check that starts now.
+
+    This is the stored choice, at most the available threads. The exact distance to the surface
+    and the checks of narrow gaps in a model of several bodies run on them; the distance
+    transforms do not (:data:`mrfoundry.mesh.resolution.EDT_THREADS`). The solidification
+    simulation reads the choice with
+    :func:`mrfoundry.app.main_window_solidification.threads_of_run`.
 
     A stored number above the available count (a settings file from another computer) is
     reduced with a warning in the log; the settings dialog shows the same warning.
@@ -193,7 +199,7 @@ def start_analysis(window: "MainWindow", resolution: AnalysisResolution = AUTOMA
     if window._modified:
         return window.save_current_project(then=partial(window.start_analysis, resolution))
     threads = chosen_threads(window)
-    job: ChildJob[ProjectAnalysis] | ChildJob[CastingModelAnalysis]
+    job: ChildJob[ProjectAnalysis] | ChildJob[ModelAnalysis]
     if window._project_path is not None and window._loaded_project is not None:
         job = project_analysis_job(
             window._project_path, window._loaded_project, resolution, threads=threads
@@ -218,8 +224,12 @@ def on_analysis_succeeded(window: "MainWindow", result: object) -> None:
     if isinstance(result, ProjectAnalysis):
         _on_project_analyzed(window, result)
         return
-    if isinstance(result, CastingModelAnalysis):
-        window._show_analysis(ShownAnalysis.from_model_analysis(result), stored=False)
+    if isinstance(result, ModelAnalysis):
+        shown = ShownAnalysis.from_model_analysis(result.result)
+        shown = replace(
+            shown, flat_walls=result.flat_walls, flat_walls_failed=result.flat_walls is None
+        )
+        window._show_analysis(shown, stored=False)
     main_window_camera.refit_untouched_view(window)
 
 
@@ -230,7 +240,10 @@ def _on_project_analyzed(window: "MainWindow", result: ProjectAnalysis) -> None:
     # and wrote it afterwards has dropped the analysis.
     overwritten = record not in analyses
     shown = replace(
-        ShownAnalysis.from_record(record, result.run.analysis.field), overwritten=overwritten
+        ShownAnalysis.from_record(record, result.run.analysis.field),
+        overwritten=overwritten,
+        flat_walls=result.flat_walls,
+        flat_walls_failed=result.flat_walls is None,
     )
     window._show_analysis(shown, stored=False)
     shown_mold = (window.mold_orientation, window.parting_plane)

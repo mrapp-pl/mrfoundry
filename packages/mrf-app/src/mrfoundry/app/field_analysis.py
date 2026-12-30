@@ -26,6 +26,7 @@ import pyvista as pv
 from numpy.typing import NDArray
 
 from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.app.flat_walls_text import FlatWallsText
 from mrfoundry.app.time_text import total_time_s
 from mrfoundry.core.units import m_to_mm
 from mrfoundry.geometry import SurfaceMesh
@@ -103,6 +104,9 @@ class ShownAnalysis:
             the check; otherwise it may need a further refinement.
         overwritten: Whether another program replaced the project file right after this analysis
             was stored in it, so that ``record`` is not in the file.
+        flat_walls: The figures about the flat walls on the grid. They are known only for an
+            analysis that just ran: a stored one does not hold them, and then this is ``None``.
+        flat_walls_failed: Whether the analysis just ran, but these figures could not be calculated.
     """
 
     field: DistanceField
@@ -120,6 +124,8 @@ class ShownAnalysis:
     denser_spacing_m: float | None = None
     denser_spacing_confirmed: bool = False
     overwritten: bool = False
+    flat_walls: FlatWallsText | None = None
+    flat_walls_failed: bool = False
 
     @classmethod
     def from_record(cls, record: AnalysisRecord, field: DistanceField) -> ShownAnalysis:

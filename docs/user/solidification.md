@@ -196,8 +196,8 @@ section between them can be solid long before. Add `--pockets` to the command to
 that were cut off from **every** riser while they were not solid. The run then takes longer; the estimate
 counts it. The window of the app does not show them yet.
 
-All values below are fictitious, so only compare the lines with each other. First a cube of 60 mm with a
-riser of 40 x 40 x 50 mm on it, which is too small:
+All values below are fictitious, so only compare the lines with each other. Both examples have voxels of
+2.5 mm (`spacing_m = 0.0025`). First a cube of 60 mm with a riser of 40 x 40 x 50 mm on it, which is too small:
 
 ```text
 casting: solid after 11.64 s, volume 216 cm3
@@ -282,7 +282,19 @@ To see a results file again later, or one that `mrf solidify` wrote, choose **An
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare
 two runs. It is not available while the app works.
 
-The curves of thermocouples are only in the results file.
+**The curves of thermocouples** are in the same window. A thermocouple is a point of the input file whose
+temperature is recorded in every step ([All keys](#all-keys)). The tab "Temperature curves" plots the
+temperature in °C over the time in s, and the tab "Curve values" lists every recorded value.
+
+- Each curve has a number, which is on the curve, in the list beside the plot and in the table. Color
+  and dashes differ as well.
+- The vertical line in the plot and the pointer in the table mark the time that the player shows. The list
+  gives the values of the last step up to that time and names the time of that step. Nothing is calculated
+  between two steps.
+- **"voxel" beside a value** means that another material or an open surface is too near to interpolate. The
+  curve is then that of the voxel, not of the point. In the sand beside the metal it can be hundreds of kelvin
+  too low, so do not compare it with a measurement. The warnings below name these thermocouples.
+- Without `[[thermocouples]]` in the input file the tabs say that the file has none.
 
 **In the installed program** the window also asks for the folder of the public materials that a foundry
 profile builds on, because the installation does not contain them. Press **Choose public materials...** and

@@ -346,3 +346,30 @@ def test_the_panel_leaves_out_the_volume_warning_of_an_older_modulus_only(
     panel.retranslate_ui()
     shown = "-11.1" in panel.warnings_label.text()
     assert shown == (modulus == MODULUS_METHOD_VERSION)
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("project", ["current", "surface", "old", "newer"])
+def test_the_panel_knows_the_uncertainty_of_r_when_the_command_does(
+    zone_panel: Callable[..., "FeedingZonePanel"],
+    project: str,
+    request: pytest.FixtureRequest,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Issue #3078: the distances of an analysis of another version can be to another surface."""
+    path = request.getfixturevalue(project)
+    out, _err = _hot_spots(path, capsys)
+    (radii,) = [line for line in out if line.startswith("radii: ")]
+    panel = zone_panel(path)
+    items = [panel.zone_table.item(row, 3) for row in range(panel.zone_table.rowCount())]
+    cells = [item.text() for item in items if item is not None]
+    note = panel.radius_note_text()
+    assert panel.radius_note_label.text() == note
+    if project == "current":
+        assert f"up to {cells[0]} mm larger than r" in radii
+        assert cells == [cells[0]] * 2
+        assert note == ""
+    else:
+        assert "uncertainty of r not known" in radii
+        assert cells == ["—", "—"]
+        assert note.startswith("Uncertainty of r not known")
