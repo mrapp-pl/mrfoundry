@@ -68,6 +68,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_QUANTITY,
     VolumeFallback,
 )
+from mrfoundry.analysis.stored_analysis import OLDER_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     GRID_CHECKS_QUANTITY,
@@ -1628,6 +1629,13 @@ class FieldPanel(QDockWidget):
                 share=share,
                 modulus=self.mm(given_m) if given_m is not None else "?",
                 joined=self.mm(warning.value),
+            )
+        if warning.quantity == OLDER_CLOSED_GAPS_QUANTITY:
+            return self.tr(
+                "An older modulus method warned of cooling area in closed gaps between bodies "
+                "of this model. Gaps no wider than the error of its facets count as contact "
+                "now. Run the analysis again to see whether wider ones are left: if the bodies "
+                "touch there, the solidification modulus is too small."
             )
         if warning.quantity == MODULUS_CONTACT_GAPS_QUANTITY and warning.value:
             given_m = warning.valid_min

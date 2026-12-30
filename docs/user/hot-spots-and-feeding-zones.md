@@ -78,7 +78,8 @@ plate, has 450 cm³ and 486 cm², of which 90 cm² are the cut face, so its modu
 too small. On a grid of 2 mm the inscribed radius at the hot spot falls from 29 mm to 17 mm.
 
 If you only have a half, mirror it in CAD and join the two halves into one body before the import;
-even a small gap between them makes both cut faces casting surface again. The same holds for a
+even a small gap between them makes both cut faces casting surface again. (In a STEP model, a gap no
+wider than the error of its facets counts as contact, with a warning.) The same holds for a
 quarter or any other sector: build the whole casting from it first.
 
 ## How to read the table
@@ -170,8 +171,8 @@ counted, and the modulus was too small. The import warns about such a body, beca
 wrong.
 
 Voids that overlap or touch, such as a cavity drawn from two shells, cool the metal around them only.
-Two voids that touch on a curved face whose facets do not match are an exception, as for bodies: the
-narrow slits between the facets count in part.
+Two voids that touch on a curved face whose facets do not match are an exception: the narrow slits
+between the facets count in part, as they do for two such bodies in an STL model.
 Before modulus method version 14 the surface of one void inside the other counted too: a void of 30 mm
 radius drawn twice in a cube of 100 mm, one copy turned by 90°, gave a cooling area that was 16 % too
 large and a modulus that was too small.
