@@ -54,6 +54,12 @@ _UNSAVED = {
     "en": "The inputs have unsaved changes. Save them?",
     "pl": "Dane mają niezapisane zmiany. Czy je zapisać?",
 }
+_UNSAVED_IN_FORM = {
+    "en": "The inputs in the form have unsaved changes. The simulation reads the file, so save or "
+    "discard them first.",
+    "pl": "Dane w formularzu mają niezapisane zmiany. Symulacja czyta plik, więc najpierw je "
+    "zapisz lub odrzuć.",
+}
 
 
 class _Answers:
@@ -327,7 +333,7 @@ def test_a_save_under_the_same_name_drops_the_estimate(
     form = _edit(dialog, bench)
     _estimate(qapp, dialog)
     form.form.spacing.edit.setText("10")
-    assert dialog.can_start  # the file is as it was
+    assert dialog.details_text.toPlainText() != ""  # the file is as it was
 
     form.save_button.click()
 
@@ -431,6 +437,149 @@ def test_the_form_follows_the_language(
     assert not form.is_modified
 
 
+# -- unsaved changes in the form -----------------------------------------------------------------
+
+
+def _refuses(dialog: SolidificationDialog, language: str) -> bool:
+    """Whether the window refuses because of the form; the buttons and the text have to agree."""
+    refuses = _UNSAVED_IN_FORM[language] in dialog.message_label.text()
+    assert dialog.estimate_button.isEnabled() != refuses
+    assert dialog.can_estimate != refuses
+    if refuses:
+        assert not dialog.start_button.isEnabled()
+        assert not dialog.estimate()
+        assert not dialog.start()
+        assert not dialog.is_busy
+    return refuses
+
+
+def test_unsaved_changes_of_the_input_file_let_nothing_start(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    assert not _refuses(dialog, language)
+    _estimate(qapp, dialog)
+    estimate = dialog.details_text.toPlainText()
+    assert estimate
+
+    form.form.spacing.edit.setText("10")
+
+    assert _refuses(dialog, language)
+    assert dialog.details_text.toPlainText() == estimate
+
+    form.form.spacing.edit.setText(_SPACING_MM[language])  # typed back
+
+    assert not _refuses(dialog, language)
+    assert dialog.start_button.isEnabled()
+    assert dialog.details_text.toPlainText() == estimate
+
+
+@pytest.mark.parametrize("answer", ["Save", "Discard"])
+def test_the_window_follows_when_the_changes_are_saved_or_discarded(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: _Answers,
+    language: str,
+    answer: str,
+) -> None:
+    form = _edit(dialog, bench)
+    _estimate(qapp, dialog)
+    form.form.spacing.edit.setText("10")
+    assert _refuses(dialog, language)
+    answers.answer = answer
+
+    assert form.close()
+
+    assert not _refuses(dialog, language)
+    assert dialog.start_button.isEnabled() == (answer == "Discard")  # a save drops the estimate
+
+
+def test_unsaved_changes_of_another_file_stop_nothing(
+    dialog: SolidificationDialog, bench: Any, answers: _Answers, language: str
+) -> None:
+    form = _edit(dialog, bench)
+    form.form.spacing.edit.setText("10")
+    dialog.set_inputs(Path(shutil.copy(bench.inputs, bench.folder / "other.toml")))
+    assert not _refuses(dialog, language)
+    dialog.set_inputs(bench.inputs)
+    assert _refuses(dialog, language)
+    answers.answer = "Discard"
+
+    dialog.new_inputs_button.click()  # a new file has no name
+    form.form.spacing.edit.setText("10")
+
+    assert form.is_modified
+    assert not _refuses(dialog, language)
+
+
+@pytest.mark.parametrize("way", ["path", "hard link", "symbolic link"])
+def test_the_same_file_reached_in_another_way_is_the_same_file(
+    dialog: SolidificationDialog, bench: Any, answers: _Answers, language: str, way: str
+) -> None:
+    form = _edit(dialog, bench)
+    form.form.spacing.edit.setText("10")
+    other = bench.folder / "link.toml"
+    if way == "path":
+        other = bench.folder / ".." / bench.folder.name / bench.inputs.name
+    elif way == "hard link":
+        other.hardlink_to(bench.inputs)
+    else:
+        try:
+            other.symlink_to(bench.inputs)
+        except OSError as error:  # Windows asks for a right that not every user has
+            pytest.skip(f"no symbolic links here: {error}")
+    assert other != bench.inputs
+
+    dialog.set_inputs(other)
+
+    assert _refuses(dialog, language)
+    dialog.edit_inputs_button.click()  # brings the changes to the front
+    assert answers.questions == []
+    assert form.form.spacing.edit.text() == "10"
+    form.form.spacing.edit.setText(_SPACING_MM[language])
+    assert not _refuses(dialog, language)
+
+
+def test_a_change_that_begins_during_a_question_lets_no_run_start(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    language: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    form = _edit(dialog, bench)
+    _estimate(qapp, dialog)
+    dialog._results = bench.results
+    bench.results.write_bytes(b"FICTITIOUS")
+
+    def change(_results: Path) -> bool:
+        form.form.spacing.edit.setText("10")
+        return True
+
+    monkeypatch.setattr(dialog, "_may_replace", change)
+
+    assert not dialog.start()
+
+    assert _refuses(dialog, language)
+    assert bench.results.read_bytes() == b"FICTITIOUS"
+
+
+def test_a_file_changed_outside_waits_for_a_decision_in_the_form(
+    dialog: SolidificationDialog, bench: Any, language: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app.input_file_replacement import Replace
+
+    form = _edit(dialog, bench)
+    bench.write(bench.inputs.read_text("utf-8").replace("0.0125", "0.011"))
+    monkeypatch.setattr(form, "_ask_about_losses", lambda _losses: Replace.CANCEL)
+
+    assert not form.save()
+
+    assert form.is_modified  # its inputs are in no file
+    assert _refuses(dialog, language)
+
+
 # -- during a job --------------------------------------------------------------------------------
 
 
@@ -444,6 +593,8 @@ def test_during_an_estimate_no_input_file_can_be_chosen_or_changed(
 ) -> None:
     form = _edit(dialog, bench)
     form.form.spacing.edit.setText("10")
+    # Nothing starts with unsaved changes of the chosen file, but with those of another one.
+    dialog.set_inputs(Path(shutil.copy(bench.inputs, bench.folder / "other.toml")))
     field = form.form.spacing.edit
     field.setFocus()
     content = bench.inputs.read_bytes()
