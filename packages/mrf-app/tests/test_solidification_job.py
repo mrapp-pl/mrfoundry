@@ -7,6 +7,7 @@ machine.
 
 import errno
 import hashlib
+import html
 import importlib
 import logging
 import multiprocessing
@@ -71,6 +72,7 @@ from mrfoundry.workflow import (
     MissingInputsError,
     RunProgress,
     SolidificationRun,
+    import_casting_model,
     run_solidification,
 )
 
@@ -446,6 +448,10 @@ def test_the_outcome_has_the_page_for_the_screen_and_for_a_pdf(bench: Bench) -> 
     loaded = load_project(bench.project)
     model = loaded.project.casting_model
     assert model is not None
+    imported = import_casting_model(
+        bench.folder / "cube.stl", "mm", registry=build_reader_registry()
+    )
+    assert imported.volume_m3 == pytest.approx((EDGE_MM / 1000.0) ** 3)
     sha256 = hashlib.sha256((bench.folder / "cube.stl").read_bytes()).hexdigest()
     for page, for_print in ((sheet.html, False), (sheet.print_html, True)):
         expected = render_solidification_page(
@@ -459,6 +465,7 @@ def test_the_outcome_has_the_page_for_the_screen_and_for_a_pdf(bench: Bench) -> 
             model_length_unit="mm",
             model_scale_to_m=0.001,
             model_unit_assumed=False,
+            model_volume_m3=imported.volume_m3,
             for_print=for_print,
         )
         # The two runs were not prepared at the same moment.
@@ -466,6 +473,65 @@ def test_the_outcome_has_the_page_for_the_screen_and_for_a_pdf(bench: Bench) -> 
         assert _PREPARED_AT.search(page)
         assert sha256 in page
     assert sheet.html != sheet.print_html
+
+
+def _cells(page: str, label: str) -> list[str]:
+    """The texts of the cells after ``label`` in the only row that starts with it."""
+    (row,) = re.findall(rf"<tr><t[dh]>{re.escape(label)}</t[dh]>(.*?)</tr>", page)
+    return [
+        html.unescape(re.sub(r"<[^>]*>", "", cell)) for cell in re.findall(r"<td>(.*?)</td>", row)
+    ]
+
+
+def test_the_page_has_what_mrf_solidify_prints(
+    bench: Bench, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A round casting that the grid makes too large, with a riser that is solid before it."""
+    model = bench.folder / "round.stl"
+    trimesh.creation.cylinder(radius=21.0, height=33.0, sections=64).export(model)
+    trimesh.creation.box(bounds=((-10, -10, 16.5), (10, 10, 28.5))).export(bench.riser)
+    bench.project.unlink()
+    _make_project(bench, model)
+    curve = '\n[[thermocouples]]\nname = "\u015brodek"\nposition_m = [0.001, 0.002, 0.003]\n'
+    bench.write(INPUTS + curve)
+
+    page = _sheet(solidification_run_job(bench.estimate(), bench.results)(_no_stage).sheet).html
+
+    capsys.readouterr()
+    command = ("solidify", bench.project, "--inputs", bench.inputs, "--profile", bench.profile)
+    assert cli.main([*(str(arg) for arg in command), "--no-file", "--yes"]) == cli.EXIT_OK
+    printed = dict(
+        line.split(": ", 1) for line in capsys.readouterr().out.splitlines() if ": " in line
+    )
+
+    assert printed["note on body riser 1"].startswith("riser 'riser 1' was solid after ")
+    assert f"<li>{html.escape(printed['note on body riser 1'])}</li>" in page
+
+    x, y, z = printed["casting size on the voxel grid"].removesuffix(" mm").split(" x ")
+    assert _cells(page, "Size of its voxels") == [f"x {x} mm, y {y} mm, z {z} mm"]
+    volume, percent, model_volume = re.fullmatch(
+        r"(\S+) cm3, (\S+ %) from the model volume of (\S+) cm3",
+        printed["casting volume on the voxel grid"],
+    ).groups()  # type: ignore[union-attr]
+    assert float(percent.removesuffix(" %")) > 1.0
+    assert _cells(page, "Difference from the volume of the model") == [percent]
+    for label, text in (("Volume of its voxels", volume), ("Volume of the model", model_volume)):
+        (shown,) = _cells(page, label)
+        assert f"{float(shown.removesuffix(' cm3')):.4g}" == text
+
+    (row,) = re.findall("<tr><td>\u015brodek</td>.*?</tr>", page)
+    exact_k = [float(value) for value in re.findall(r'data-si="(\S+) K"', row)]
+    highest, last = (f"{k:.4g} K ({k - 273.15:.4g} degC)" for k in exact_k)
+    assert printed["thermocouple \u015brodek"] == (
+        f"in {fake.ALLOY}, highest {highest}, at the end {last}"
+    )
+    shown_c = [f"{k - 273.15:.6g} degC" for k in exact_k]
+    assert _cells(page, "\u015brodek")[-2:] == shown_c
+
+    assert "20 x 20 x 12 mm" in printed["input body riser 1"]
+    row = re.findall("<tr><td>riser 1</td>.*?</tr>", page)[-1]  # that of the bodies in the mold
+    texts = [re.sub(r"<[^>]*>", "", cell) for cell in re.findall(r"<td>(.*?)</td>", row)]
+    assert texts[1:5] == ["riser", fake.ALLOY, "no", "x 20 mm, y 20 mm, z 12 mm"]
 
 
 def test_the_page_says_that_the_unit_of_an_stl_was_assumed(bench: Bench) -> None:

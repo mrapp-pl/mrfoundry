@@ -260,6 +260,16 @@ line prints the reason itself after `error:`. The reason is one of:
   `overlapping bodies were not checked: the surface has N separate shells, ...`. The wall of a
   closed cavity inside a body is a separate shell too, so N can be larger than the number of
   bodies.
+- **Faces that do not meet:** for a STEP file the text can go on: "Faces of the model do not meet
+  near the point x = ... mm, y = ... mm, z = ... mm: the gap between them is ... mm wide there.
+  Rebuild this joint in CAD." The file describes the body as closed, but two of its faces miss each
+  other there, for example where the bend of a pipe meets the straight part. A check of the body in
+  a CAD program can still call it closed. Look at the place in CAD and build the joint there again.
+  Only the widest gap is given, so import the repaired model again: there can be more. A gap up to
+  about twice the distance that the triangles may have from the exact surface (0.1 % of the diagonal
+  of the model) can go without this text, and so can a gap in a body that also lacks a face. The
+  command line and the tooltip give the place in the length unit of the file
+  (`mrf-cad/src/mrfoundry/cad/step_open_joints.py`, `widest_open_joint`).
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
 are checked for watertightness one by one, so they do not cause this warning. An STL file rounds its
@@ -822,8 +832,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The cell limit forces a coarser voxel spacing of X mm." The model is too large for the
   requested resolution (limit: 100 million cells). A noticeably finer spacing is then not possible,
   also not by hand, so the other warnings say "The cell limit does not allow a finer voxel spacing." instead of
-  advising one. A gap between bodies that is not meant can be the reason why the program looked for
-  such a fine grid: close it in CAD.
+  advising one. Only the text about separate bodies that nearly touch (below) has a sentence of its
+  own when the gap is too narrow for the limit. A gap between bodies that is not meant can be the
+  reason why the program looked for such a fine grid: close it in CAD.
 - "The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined.
   Give the thinnest wall thickness or the voxel spacing explicitly." Tick one of them in
   "Analysis resolution". When the cell limit set the grid, the text is "The thinnest-wall estimate is
@@ -869,8 +880,11 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
   not when they only come close at an edge or a corner. If the bodies belong together, close the gap
   and merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
-  keeps the bodies apart. Bodies that touch or overlap are one casting already and do not give this
-  warning.
+  keeps the bodies apart. For a very narrow gap in a large model, such a grid needs more cells than
+  the limit of 100 million. The text then says "If the gap is meant, no voxel spacing within the cell
+  limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies."
+  A coarser grid can keep them apart by chance. Bodies that touch or overlap are one casting already
+  and do not give this warning.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill

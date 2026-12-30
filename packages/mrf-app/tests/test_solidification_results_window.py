@@ -738,6 +738,47 @@ def test_a_low_window_cuts_off_no_number_of_the_color_bar(
             assert y + box[2] >= 0
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the 3D view has no size to measure")
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_color_bar_has_a_background_and_leaves_the_camera_alone(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+    language: str,
+) -> None:
+    """The casting can lie behind the texts; test_time_series_view.py measures their contrast."""
+    switcher.set_language(language)
+    window = make_window(view_3d=True)
+    window.show()
+    assert _open(qapp, window, results)
+    plotter = window.plotter
+    assert plotter is not None
+
+    def assert_background() -> None:
+        assert window.player is not None
+        (bar,) = plotter.scalar_bars.values()
+        labels = window.player._legend_label_actors
+        assert labels
+        for text in (bar.GetTitleTextProperty(), *(label.GetTextProperty() for label in labels)):
+            assert text.GetBackgroundOpacity() >= 0.8
+            assert text.GetBackgroundColor() == pytest.approx((1.0, 1.0, 1.0))
+
+    default_size = window.width(), window.height()
+    plotter.renderer.GetActiveCamera().Azimuth(30.0)
+    plotter.renderer.GetActiveCamera().Dolly(1.5)
+    moved = _camera(window)
+    for quantity in (0, 1):
+        window.quantity_combo.setCurrentIndex(quantity)
+        assert window.player is not None
+        for size in (default_size, (1, 1)):
+            _resize(qapp, window, *size)
+            for frame in range(window.player.source.frame_count):
+                window.player.set_frame(frame)
+                assert_background()
+                assert _same_pose(_camera(window), moved)
+
+
 # -- files that cannot be shown ------------------------------------------------------------
 
 

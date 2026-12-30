@@ -317,11 +317,13 @@ line that names the options to use follows them, for the first of these cases th
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
   `--thinnest-wall-mm`; a smaller one if it was given),
 - separate bodies nearly touch and the estimated thinnest wall could not be determined (close the
-  gap and merge them in CAD, or a `--spacing-mm` smaller than the narrowest gap),
+  gap and merge them in CAD, or a `--spacing-mm` smaller than the narrowest gap; when a grid that
+  fine needs more cells than the limit, the hint says so instead),
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
   given `--thinnest-wall-mm` or `--spacing-mm`).
 
-When the cell limit set the spacing, the hints say that a finer one is not possible instead.
+When the cell limit set the spacing, the hints say that a finer one is not possible instead. The hint
+about a gap too narrow for the limit stays as described above.
 
 With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
 for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
@@ -851,9 +853,11 @@ grid`. When the two grids agree but the one at h/2 has a warning, the line is `r
 found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
 resolves is missing on both. A warning that some metal could belong to several zones does not count
 here, nor does one about a section or a narrow place thinner than the estimated thinnest wall when the
-grid at h/2 has at least 4 voxels across it. With warnings only about the grid at h the line stays
-`result: converged` and ends with `(the
-grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
+grid at h/2 has at least 4 voxels across it. A low pin or rib that is named at h/2 but is too low
+for the grid at h (less than half a voxel edge tall) does not count either, when the grid at h can
+search for places of its width. With warnings only about the grid at h the line stays
+`result: converged` and ends with `(the grid at h has N warnings)`: the grid at h/2 resolves that
+part. The warnings about the grid at h/2
 start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
 separate bodies that have a gap between them in the model, a `result note:` line after the result
 says which grid does and that the result is about the joined shape: close the gap or resolve it

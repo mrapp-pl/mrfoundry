@@ -3,6 +3,7 @@
 This page explains how to simulate the freezing of a casting for the first time, from an STL file to
 the result, with the command `mrf solidify` in a terminal. The app does the same steps with the same
 input file: see [In the app](#in-the-app). [cli.md](../cli.md#mrf-solidify) describes every option and shows a complete example.
+[A worked example](solidification-example.md) is one complete case to repeat, with every file.
 
 Read this first:
 
@@ -268,7 +269,8 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
 2. Choose the input file with **Choose input file...**, or make one with **New file...**. **Edit file...**
    opens the chosen file in the form. A file that you save in the form becomes the input file of the window,
    unless you have opened another project since then.
-   The estimate and the run read the saved file, so save your changes first. When you
+   The estimate and the run read the saved file. While the form has unsaved changes of the chosen file,
+   neither can start: save the changes, or close the form and discard them. When you
    save a file that you wrote by hand, the app asks before its comments are lost.
    The foundry profile is the one of the app; you can choose another one for this window.
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,

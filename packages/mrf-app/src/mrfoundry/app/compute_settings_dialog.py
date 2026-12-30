@@ -16,8 +16,7 @@ report the total memory, a custom value is not compared.
 
 The threads group says what uses the number: the distance field, the checks of the analysis for
 narrow gaps (between bodies and within a body) and the solidification simulation. The distance
-transforms run on :data:`mrfoundry.mesh.resolution.EDT_THREADS`, and the convergence check makes its
-grids, with the gap checks that belong to them, on one thread. Change that text when another step
+transforms run on :data:`mrfoundry.mesh.resolution.EDT_THREADS`. Change that text when another step
 uses the number.
 
 A choice that is not kept as given says so (AGENTS.md rule 11): a stored number of threads
