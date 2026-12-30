@@ -380,22 +380,23 @@ def test_the_estimated_volume_of_overlapping_bodies_counts_as_exact(spacing_m: f
 
 
 def test_the_volume_is_counted_where_the_fractions_are_not_known() -> None:
-    # Two overlapping cylinders whose surfaces pass through the same voxels (issue #1070).
-    first = trimesh.creation.cylinder(radius=0.02, height=0.08, sections=32)
-    second = trimesh.creation.cylinder(radius=0.02, height=0.08, sections=32)
-    second.vertices = second.vertices[:, [1, 2, 0]]  # lying
-    crossed = SurfaceMesh.from_arrays(
-        np.vstack((first.vertices, second.vertices)),
-        np.vstack((first.faces, second.faces + len(first.vertices))),
+    # A void that leaves its body: no volume fraction says what the part outside is.
+    body = trimesh.creation.box((0.06, 0.05, 0.04))
+    void = trimesh.creation.box((0.02, 0.02, 0.0333))
+    void.invert()
+    void.apply_translation((0.001, 0.002, 0.0147))
+    leaving = SurfaceMesh.from_arrays(
+        np.vstack((body.vertices, void.vertices)),
+        np.vstack((body.faces, void.faces + len(body.vertices))),
     )
-    study = convergence_study(crossed, 0.004)
+    study = convergence_study(leaving, 0.004)
     assert study.volume.coarse == study.coarse.grid.volume_m3
     assert study.volume.fine == study.fine.grid.volume_m3
     assert VOLUME_COUNTED_QUANTITY in [w.quantity for w in study.comparison_warnings]
     assert study.to_provenance()["warnings"]
     assert study.to_provenance()["volume_method"] == "voxel_count"
     # Not a warning for a caller that asked for the count.
-    asked = convergence_study(crossed, 0.004, volume_fractions=False)
+    asked = convergence_study(leaving, 0.004, volume_fractions=False)
     assert VOLUME_COUNTED_QUANTITY not in [w.quantity for w in asked.warnings]
     assert asked.volume == study.volume
 
