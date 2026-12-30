@@ -2,6 +2,9 @@
 
 A voxel spacing smaller than the gap keeps the bodies apart, but in a large model it can need more
 cells than the limit. The Distance field panel and ``mrf analyze`` then must not advise it.
+
+For bodies that the grid keeps apart, the panel advises a voxel diagonal smaller than the gap, the
+only thing that removes the error of the distances (#3252).
 """
 
 from collections.abc import Iterator
@@ -14,6 +17,8 @@ import trimesh
 
 from mrfoundry.app import cli
 from mrfoundry.app.near_bodies_advice import (
+    diagonal_spacing_exceeds_cell_limit,
+    diagonal_spacing_mm,
     gap_spacing_exceeds_cell_limit,
     surely_keeps_bodies_apart,
 )
@@ -46,6 +51,21 @@ _NO_SPACING = {
     "komórek nie daje pewności, że siatka rozdzieli bryły: zlikwiduj szczelinę albo pogódź się z "
     "tym, że siatka połączy bryły.",
 }
+_DIAGONAL = {
+    "en": "If the gaps are meant, give a voxel spacing of at most {spacing} mm: the voxel diagonal "
+    "is then smaller than the narrowest gap, and the gaps no longer make the distances too large.",
+    "pl": "Jeśli szczeliny są zamierzone, podaj rozmiar woksela nie większy niż {spacing} mm: "
+    "przekątna woksela będzie wtedy mniejsza niż najwęższa szczelina i szczeliny nie będą już "
+    "zawyżać odległości.",
+}
+_NO_DIAGONAL = {
+    "en": "If the gap is meant, no voxel spacing within the cell limit is sure to make the voxel "
+    "diagonal smaller than the gap: close the gap, or accept that the distances can be too large.",
+    "pl": "Jeśli szczelina jest zamierzona, żaden rozmiar woksela mieszczący się w limicie liczby "
+    "komórek nie daje pewności, że przekątna woksela będzie mniejsza niż szczelina: zlikwiduj "
+    "szczelinę albo pogódź się z tym, że odległości mogą być za duże.",
+}
+_TOO_LARGE = {"en": "can be too large by up to", "pl": "mogą być za duże nawet o"}
 _CELL_LIMIT = {
     "en": "The cell limit does not allow a finer voxel spacing.",
     "pl": "Limit liczby komórek nie pozwala na mniejszy rozmiar woksela.",
@@ -141,8 +161,11 @@ def test_the_hint_advises_only_a_spacing_within_the_cell_limit(
     assert hint == _HINT + (_HINT_FINER if fits else _HINT_NO_SPACING)
 
 
-def _message(*gaps_m: float) -> str:
-    pairs = tuple(NearBodies((0, i), 1, (0.0, 0.0, 0.0), gap) for i, gap in enumerate(gaps_m, 1))
+def _message(*gaps_m: float, joined: bool = True) -> str:
+    contacts = int(joined)
+    pairs = tuple(
+        NearBodies((0, i), contacts, (0.0, 0.0, 0.0), gap) for i, gap in enumerate(gaps_m, 1)
+    )
     warning = near_bodies_warning(pairs, (0.004, 0.004, 0.004))
     assert warning is not None
     return warning.message
@@ -232,3 +255,129 @@ def test_only_a_spacing_below_the_narrowest_gap_surely_keeps_bodies_apart(
 
 def test_without_a_known_gap_no_spacing_surely_keeps_bodies_apart() -> None:
     assert not surely_keeps_bodies_apart(1e-6, "another text")
+
+
+def _two_boxes(gap_mm: float) -> SurfaceMesh:
+    """The boxes of issue #3252, 30 x 30 x 30 mm and 40 x 30 x 30 mm, side by side."""
+    solid = trimesh.util.concatenate(
+        [
+            trimesh.creation.box(bounds=[(0.0, 0.0, 0.0), (30.0, 30.0, 30.0)]),
+            trimesh.creation.box(bounds=[(30.0 + gap_mm, 0.0, 0.0), (70.0 + gap_mm, 30.0, 30.0)]),
+        ]
+    )
+    assert isinstance(solid, trimesh.Trimesh)
+    return SurfaceMesh.from_arrays(solid.vertices / 1000.0, solid.faces, merge_vertices=False)
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("spacing_mm", [5.9, 4.0])
+def test_the_advice_for_bodies_kept_apart_removes_the_error_of_the_distances(
+    language: str, spacing_mm: float
+) -> None:
+    """Both spacings are smaller than the gap already, so a spacing below it is no advice."""
+    import re
+
+    from mrfoundry.app.field_analysis import ShownAnalysis
+    from mrfoundry.app.field_panel import FieldPanel
+    from mrfoundry.workflow import analyze_casting_model
+
+    mesh = _two_boxes(6.0)
+    panel = FieldPanel()
+
+    def notice(spacing_m: float) -> str:
+        shown = ShownAnalysis.from_model_analysis(analyze_casting_model(mesh, spacing_m))
+        panel.set_result(shown)
+        return " ".join(
+            panel.warning_message(w) for w in shown.warnings if w.quantity == NEAR_BODIES_QUANTITY
+        )
+
+    before = notice(spacing_mm / 1000.0)
+    assert _TOO_LARGE[language] in before
+    assert _FINER[language] not in before
+    assert before.endswith(f" {_DIAGONAL[language].format(spacing='3.41')}")
+    advised = re.search(r"([0-9.]+) mm: [^:]*$", before)
+    assert advised is not None
+
+    after = notice(float(advised[1]) / 1000.0)
+    assert "6 mm" in after  # the bodies are still near ones, kept apart
+    assert _TOO_LARGE[language] not in after
+    assert _DIAGONAL[language].split("{")[0] not in after
+
+
+@pytest.mark.gui
+def test_the_panel_advises_a_voxel_diagonal_only_within_the_cell_limit(language: str) -> None:
+    import dataclasses
+
+    from mrfoundry.app.field_analysis import ShownAnalysis
+    from mrfoundry.app.field_panel import FieldPanel
+    from mrfoundry.workflow import analyze_casting_model
+
+    shown = ShownAnalysis.from_model_analysis(analyze_casting_model(_two_boxes(6.0), 0.004))
+    (warning,) = [w for w in shown.warnings if w.quantity == NEAR_BODIES_QUANTITY]
+    limit = AnalysisWarning(code="low_confidence", message="x", quantity=CELL_LIMIT_QUANTITY)
+    panel = FieldPanel()
+    panel.set_result(dataclasses.replace(shown, warnings=(*shown.warnings, limit)))
+    assert panel.warning_message(warning).endswith(f" {_CELL_LIMIT[language]}")
+    # A gap whose own spacing fits in the limit, but not one with a diagonal below it.
+    panel.set_result(shown)
+    narrow = warning.model_copy(update={"message": _message(0.0001, joined=False)})
+    assert not gap_spacing_exceeds_cell_limit(narrow.message, shown.field.grid)
+    assert panel.warning_message(narrow).endswith(f" {_NO_DIAGONAL[language]}")
+
+
+@pytest.mark.gui
+def test_one_joined_pair_keeps_the_advice_to_keep_the_bodies_apart(language: str) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    pairs = tuple(NearBodies((0, i), i % 2, (0.0, 0.0, 0.0), 0.002) for i in (1, 2))
+    warning = near_bodies_warning(pairs, (0.004, 0.004, 0.004))
+    assert warning is not None
+    stored = AnalysisWarning(
+        code=warning.code.value,
+        message=warning.message,
+        quantity=warning.quantity,
+        value=warning.value,
+    )
+    assert FieldPanel().warning_message(stored).endswith(f" {_FINER[language]}")
+
+
+@pytest.mark.parametrize(
+    ("gaps_m", "spacing_mm"),
+    [
+        ((0.006,), "3.41"),  # 0.985 * 6 / sqrt(3) = 3.4121
+        ((0.008, 0.006), "3.41"),
+        ((0.00211,), "1.19"),  # 1.19993: rounded down, not to 1.2
+        ((0.0001,), "0.0568"),
+        ((0.25,), "142"),
+        ((0.0,), None),
+    ],
+)
+def test_the_diagonal_of_the_advised_spacing_is_below_the_narrowest_gap(
+    gaps_m: tuple[float, ...], spacing_mm: str | None
+) -> None:
+    message = _message(*gaps_m, joined=False)
+    assert diagonal_spacing_mm(message) == spacing_mm
+    if spacing_mm is not None:
+        assert surely_keeps_bodies_apart(3**0.5 * float(spacing_mm) / 1000.0, message)
+
+
+def test_the_cells_of_the_advised_diagonal_are_counted() -> None:
+    """The generator refuses or accepts the advised spacing as the check says, near the limit."""
+    grid = _grid_of(np.array([[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]]), 0.004)
+    answers = set()
+    for gap_m in np.arange(370e-6, 395e-6, 1e-6):
+        message = _message(float(gap_m), joined=False)
+        spacing_mm = diagonal_spacing_mm(message)
+        assert spacing_mm is not None
+        bounds_m = np.array([[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]])
+        layout = layout_voxel_grid(bounds_m, float(spacing_mm) / 1000.0, DEFAULT_ALIGNMENT)
+        exceeds = diagonal_spacing_exceeds_cell_limit(message, grid)
+        assert exceeds is (layout.cell_count > MAX_CELLS)
+        answers.add(exceeds)
+    assert answers == {False, True}
+
+
+def test_a_message_without_gaps_has_no_advised_diagonal() -> None:
+    grid = _grid_of(np.array([[0.0, 0.0, 0.0], [0.1, 0.1, 0.1]]), 0.004)
+    assert diagonal_spacing_mm("another text") is None
+    assert not diagonal_spacing_exceeds_cell_limit("another text", grid)

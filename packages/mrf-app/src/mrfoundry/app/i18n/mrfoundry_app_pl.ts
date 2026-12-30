@@ -1395,6 +1395,14 @@
         <translation>Jeśli szczelina jest zamierzona, żaden rozmiar woksela mieszczący się w limicie liczby komórek nie daje pewności, że siatka rozdzieli bryły: zlikwiduj szczelinę albo pogódź się z tym, że siatka połączy bryły.</translation>
     </message>
     <message>
+        <source>If the gap is meant, no voxel spacing within the cell limit is sure to make the voxel diagonal smaller than the gap: close the gap, or accept that the distances can be too large.</source>
+        <translation>Jeśli szczelina jest zamierzona, żaden rozmiar woksela mieszczący się w limicie liczby komórek nie daje pewności, że przekątna woksela będzie mniejsza niż szczelina: zlikwiduj szczelinę albo pogódź się z tym, że odległości mogą być za duże.</translation>
+    </message>
+    <message>
+        <source>If the gaps are meant, give a voxel spacing of at most {spacing} mm: the voxel diagonal is then smaller than the narrowest gap, and the gaps no longer make the distances too large.</source>
+        <translation>Jeśli szczeliny są zamierzone, podaj rozmiar woksela nie większy niż {spacing} mm: przekątna woksela będzie wtedy mniejsza niż najwęższa szczelina i szczeliny nie będą już zawyżać odległości.</translation>
+    </message>
+    <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns that the distances can be too large.</source>
         <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: oddzielne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega, że odległości mogą być za duże.</translation>
     </message>

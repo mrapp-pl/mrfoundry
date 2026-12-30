@@ -891,8 +891,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   keeps the bodies apart. For a very narrow gap in a large model, such a grid needs more cells than
   the limit of 100 million. The text then says "If the gap is meant, no voxel spacing within the cell
   limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies."
-  A coarser grid can keep them apart by chance. Bodies that touch or overlap are one casting already
-  and do not give this warning.
+  A coarser grid can keep them apart by chance. When the grid joins no bodies and only the distances
+  can be too large, a spacing that is just smaller than the gap does not help. The text then says
+  "If the gaps are meant, give a voxel spacing of at most \<spacing> mm: ...", with the spacing whose
+  voxel diagonal is smaller than the narrowest gap: a little less than the gap divided by 1.73. If
+  such a grid needs more cells than the limit, the text says that no voxel spacing within the limit
+  is sure to do it: close the gap, or accept that the distances can be too large. Bodies that touch
+  or overlap are one casting already and do not give this warning.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
