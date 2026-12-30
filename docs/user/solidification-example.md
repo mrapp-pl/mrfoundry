@@ -12,8 +12,8 @@ value is made up.
 **The results of the program have not been compared with measured castings**, and the simulation does not
 predict shrinkage or porosity.
 
-The work is the drawing and the files. The two simulations took 3 s and 14 s on the computer on which this
-page was written.
+The work is the drawing and the files. The two commands that simulate took about 3 s and 14 s on the computer
+on which this page was written.
 
 ## Step 1: draw the two bodies
 
@@ -53,7 +53,10 @@ Some editors add `.txt` to the name. Check that the names are exactly these.
 ### The foundry profile
 
 The profile holds the materials. **All its values are invented; do not use them for a real casting.** A real
-profile has the values of your alloy and your sand, each with its real source. The first file names the profile:
+profile has the values of your alloy and your sand, each with its real source. Every entry
+must also say where its value comes from; `origin = "literature"` and the confidence only fill these fields here.
+
+The first file names the profile:
 
 ```toml
 # profile/profile.toml
@@ -235,10 +238,20 @@ open_top = false
 Open a terminal **in your folder** and type the lines that start with `$`, without the `$`. A line `...` in the
 output stands for lines left out here, and `...` at the end of a line for the rest of it.
 
-**In the installed program on Windows**, give the full path of `mrf.exe`, which is in the installation folder,
-instead of `mrf`. Also make an empty folder `empty` in your folder, and add `--public-materials empty` to
-every `mrf set-alloy` and `mrf solidify` below. The installation contains no materials of its own, and this
-example needs none besides those of its profile.
+**In the installed program on Windows** two things differ:
+
+- Windows does not find `mrf` by itself. Use PowerShell as the terminal and type this line first. It holds until
+  you close the window:
+
+  ```powershell
+  Set-Alias mrf "$env:LOCALAPPDATA\Programs\mrFOUNDRY Cast Design\mrf.exe"
+  ```
+
+  This is the folder that the installer suggests when it installs for you only. If you chose another one, write its
+  path instead.
+- The installation contains no materials of its own, and this example needs none besides those of its profile.
+  Make an empty folder `empty` beside `profile`, and add `--public-materials empty` to every `mrf set-alloy` and
+  `mrf solidify` below.
 
 ```text
 $ mrf import plate.stl -o plate.mrcast --unit mm
@@ -302,7 +315,7 @@ on your computer. The warnings above these lines come again in the next step.
 $ mrf solidify plate.mrcast --inputs solidify.toml --profile profile -o coarse.h5 --yes
 warning: the materials come from the foundry profile 'invented_profile' r1, which is a draft: ...
 warning: only about 3.00 voxels across the thinnest wall (estimated 15 mm, voxel 5 mm); at least 4 are needed, ...
-warning: body 'casting': 75.5% of the surface lies on sections thinner than 20 mm, ...
+warning: body 'casting': ... of the surface lies on sections thinner than 20 mm, ...
 warning: invented_alloy_on_sand.heat_transfer_coefficient_w_per_m2_k has low confidence (origin: literature)
 warning: invented_alloy belongs to the family other; the solidification simulation is set up for ...
 warning: the heat that evaporates moisture in invented_sand is not modeled; ...
@@ -326,11 +339,12 @@ remove them. The program prints each one in full:
 
 - `only about 3.00 voxels across the thinnest wall`: the plate is 15 mm thick, so it has 3 voxels of 5 mm.
   At least 4 are needed.
-- `75.5% of the surface lies on sections thinner than 20 mm`: the same for the whole casting. Four voxels of
-  5 mm are 20 mm, and most of the plate is thinner.
+- `of the surface lies on sections thinner than 20 mm`: the same for the whole casting. Four voxels of 5 mm are
+  20 mm. The top and the bottom of the plate, about three quarters of its surface, lie on metal of 15 mm. The
+  program prints the share as a number, whose last digit can differ with your STL file.
 - `the grid is coarse for the heat that invented_sand takes up`: while the metal freezes, only a thin layer of
-  sand becomes hot, and here it is `about 2.6 voxels thick`. At least 4 are needed, or the times can be far wrong. The end of
-  the warning names the voxel size to use: `It takes voxels of about 0.0033 m or smaller`, which is 3.3 mm.
+  sand becomes hot, and here it is `about 2.6 voxels thick`. At least 4 are needed, or the times can be far wrong.
+  The end of the warning names the voxel size to use: `It takes voxels of about 0.0033 m or smaller`, which is 3.3 mm.
 
 The other four are about the materials, and no voxel size removes them:
 
@@ -341,7 +355,9 @@ The other four are about the materials, and no voxel size removes them:
 - `belongs to the family other`: the simulation is set up for carbon cast steel first. The invented alloy is
   no steel.
 - `the heat that evaporates moisture ... is not modeled`: moist sand takes up extra heat while its water
-  evaporates. The invented sand states no moisture, so the program cannot know. For a real sand, find out.
+  evaporates. The files say nothing about moisture, so the program cannot know. For a real sand, give its
+  `moisture_mass_fraction`, 0 for a dry one. For a moist one, its specific heat and conductivity tables must include
+  this heat.
 
 ## Step 6: run it again with smaller voxels
 
@@ -352,7 +368,7 @@ becomes thicker or thinner on the grid. Change one line in `solidify.toml` and s
 spacing_m = 0.003
 ```
 
-Run it again, with another name for the results file:
+Run it again, with another name for the results file, because the program does not replace an existing one:
 
 ```text
 $ mrf solidify plate.mrcast --inputs solidify.toml --profile profile -o fine.h5 --yes
@@ -387,9 +403,10 @@ Look at these lines, in this order:
    was not yet solid when the last of the casting froze, as it should be.
 3. **`last place to freeze`** is in the riser, at a height of 40.5 mm. The top of the plate is at 15 mm, so this
    place is 25.5 mm above the casting. That is where you want it.
-4. **The two runs.** With 5 mm the casting took 150.7 s, with 3 mm 147.8 s. The smaller voxels changed the time by about
-   3 s, much less than the 17.4 s between casting and riser. So the riser is last with both. If the order changed
-   with the voxels, you could not tell from these runs which one freezes last.
+4. **The two runs.** With 5 mm the casting took 150.7 s, with 3 mm 147.8 s. The riser took 169.5 s and 165.2 s.
+   The smaller voxels changed the times by 2.9 s and 4.3 s, much less than the 17.4 s between casting and riser. So
+   the riser is last with both. If the order changed with the voxels, you could not tell from these runs which one
+   freezes last.
 
 What the result does **not** say: whether the casting is sound. The times do not show whether the riser reaches the
 far end of the plate, or whether it holds enough metal. See
@@ -400,13 +417,15 @@ times say nothing about a real plate.
 
 Use the files that you have made. The input file has the voxels of 3 mm now.
 
-1. Choose **File > Foundry profile > Choose directory...** and take the folder `profile`.
-2. Choose **File > Open project...** and open `plate.mrcast`. It has its alloy and its mold top already.
-3. Choose **Analysis > Solidification simulation...**. In the window press "Choose input file..." and take
-   `solidify.toml`. In the installed program also press "Choose public materials..." and take the folder `empty`.
+1. Choose **File > Open project...** and open `plate.mrcast`. It has its alloy and its mold top already.
+2. Choose **Analysis > Solidification simulation...**. In the window that opens, press "Choose input file..." and
+   take `solidify.toml`.
+3. Press "Choose profile..." in the same window and take the folder `profile`. This choice holds for this window
+   only, so the invented values do not become the foundry profile of the app. In the installed program also press
+   "Choose public materials..." and take the folder `empty`.
 4. Press "Edit file..." to see the same inputs in a form, in the units of the foundry: "Sand thickness around
-   all metal (mm)" is 60, and "Voxel size (mm, optional: chosen automatically)" is 3. Close the form without a change. For a
-   casting of your own, "New file..." opens it empty.
+   all metal (mm)" is 60, and "Voxel size (mm, optional: chosen automatically)" is 3. Close the form without a
+   change. For a casting of your own, "New file..." opens it empty.
 5. Press "Estimate". The window shows the voxels, the warnings, the inputs and the material values.
 6. Press "Start simulation" and give the results file a new name, for example `app.h5`. At the end the window
    shows "All metal is solid after 165.2 s (2.754 min)", the times of the casting and of the riser, and the same

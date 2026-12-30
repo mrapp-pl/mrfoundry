@@ -232,15 +232,41 @@ def _is_cut(quote: str, text: str) -> bool:
     return re.search(".+".join(re.escape(part) for part in quote.split(" ... ")), text) is not None
 
 
-def test_the_installed_program_needs_only_an_empty_folder(folder: Path) -> None:
-    """Without public materials of the program, the option of the page gives the same estimate."""
-    assert "add `--public-materials empty` to every `mrf set-alloy` and `mrf solidify`" in PROSE
+def _without_public_materials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the program find no materials of its own, as in the installation."""
+    for module in (
+        "cli_project_edit",
+        "cli_solidify",
+        "main_window_profile",
+        "main_window_solidification",
+        "solidification_job",
+    ):
+        monkeypatch.setattr(f"mrfoundry.app.{module}.public_layer", lambda: None)
+
+
+def test_the_installed_program_needs_only_an_empty_folder(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert (
+        "Make an empty folder `empty` beside `profile`, and add `--public-materials empty` to "
+        "every `mrf set-alloy` and `mrf solidify` below." in PROSE
+    )
+    _without_public_materials(monkeypatch)
     (folder / "empty").mkdir()
     (folder / "plate.mrcast").unlink()
     _follow(_command("import"))  # a project without an alloy yet
-    for step in ("set-alloy", "--estimate-only"):
+    for step in ("set-alloy", "--estimate-only", COARSE):
         args, shown = _command(step)
+        assert cli.main(args) == cli.EXIT_ERROR, "the option is needed"
         _check_output(shown, _run([*args, "--public-materials", "empty"]))
+
+
+def test_the_path_of_the_installed_program_is_that_of_the_installer() -> None:
+    script = (PAGE.parents[2] / "installer" / "mrfoundry.iss").read_text("utf-8")
+    (name,) = re.findall(r'^#define AppName "(.*)"', script, re.M)
+    assert "DefaultDirName={autopf}\\{#AppName}\n" in script
+    assert "PrivilegesRequired=lowest\n" in script  # {autopf} is then the folder of the user
+    assert f'Set-Alias mrf "$env:LOCALAPPDATA\\Programs\\{name}\\mrf.exe"' in TEXT
 
 
 @pytest.mark.slow
@@ -264,20 +290,47 @@ def test_the_page_calculates_correctly_with_the_quoted_times() -> None:
             float(re.findall(rf"^{body}.*?solid after ([\d.]+) s", shown, re.M)[0])
             for body in ("casting", "body riser")
         ]
-    (casting_s, riser_s), coarse_s = times[FINE], times[COARSE][0]
+    (casting_s, riser_s), (coarse_s, coarse_riser_s) = times[FINE], times[COARSE]
     later_s = f"{riser_s - casting_s:.1f} s"
     assert (
         f"The casting is solid after {casting_s} s and the riser after {riser_s} s, "
         f"{later_s} later." in PROSE
     )
     assert f"With 5 mm the casting took {coarse_s} s, with 3 mm {casting_s} s." in PROSE
-    assert f"by about {coarse_s - casting_s:.0f} s, much less than the {later_s}" in PROSE
+    assert f"The riser took {coarse_riser_s} s and {riser_s} s." in PROSE
+    assert (
+        f"changed the times by {coarse_s - casting_s:.1f} s and {coarse_riser_s - riser_s:.1f} s, "
+        f"much less than the {later_s}" in PROSE
+    )
     (height,) = re.findall(r"^last place to freeze: .* z ([\d.]+) mm", _command(FINE)[1], re.M)
     top = _bodies()["plate.stl"][2][2]
     assert (
         f"at a height of {height} mm. The top of the plate is at {top:g} mm, so this place is "
         f"{float(height) - top} mm above the casting." in PROSE
     )
+
+
+def test_the_page_converts_and_measures_correctly(folder: Path) -> None:
+    """The numbers in the words follow from the files and from the table of the bodies."""
+    inputs = tomllib.loads(_files()["solidify.toml"])
+    pour_k, sand_m = inputs["pour_temperature_k"]["value"], inputs["sand_thickness_m"]
+    assert f"{pour_k:.0f} K is {pour_k - 273.15:.2f} °C" in PROSE
+    assert f"{sand_m} m is {sand_m * 1000:.0f} mm" in PROSE
+    alloy = tomllib.loads(_files()["profile/materials/invented_alloy.toml"])
+    (fraction,) = [table for table in alloy["tables"] if table["property"] == "solid_fraction"]
+    _, solidus_k, liquidus_k, _ = fraction["temperature_k"]
+    assert f"freezes between {solidus_k:.0f} K and {liquidus_k:.0f} K" in PROSE
+
+    size, _, plate = _bodies()["plate.stl"]
+    _, low, high = _bodies()["riser.stl"]
+    gaps = [low[0], low[1], plate[0] - high[0], plate[1] - high[1]]
+    assert low[2] == plate[2]
+    assert gaps.count(15.0) == 3
+    assert "15 mm from three of its sides" in PROSE
+    x, y, z = size
+    assert 2 * x * y / (2 * (x * y + y * z + x * z)) == pytest.approx(0.75, abs=0.01)
+    assert "about three quarters of its surface" in PROSE
+    assert "`It takes voxels of about 0.0033 m or smaller`, which is 3.3 mm." in PROSE
 
 
 @pytest.fixture
@@ -326,16 +379,22 @@ def _press(button: Any) -> None:
 
 
 @pytest.mark.gui
-@pytest.mark.parametrize("run", [pytest.param(COARSE), pytest.param(FINE, marks=pytest.mark.slow)])
+@pytest.mark.parametrize(
+    ("run", "installed"),
+    [(COARSE, False), (COARSE, True), pytest.param(FINE, False, marks=pytest.mark.slow)],
+)
 def test_the_steps_in_the_app(
     qapp: "QApplication",
     window: "MainWindow",
     folder: Path,
     monkeypatch: pytest.MonkeyPatch,
     run: str,
+    installed: bool,
 ) -> None:
     """The steps give the result that the page quotes for the command with the same voxels."""
     from PySide6.QtWidgets import QFileDialog, QLineEdit
+
+    from mrfoundry.app.profile_setting import load_profile_dir
 
     answers: list[Path] = []
 
@@ -348,8 +407,9 @@ def test_the_steps_in_the_app(
     if run == FINE:
         _use_smaller_voxels(folder / "solidify.toml")
 
-    answers.append(folder / "profile")
-    _action(window, "File > Foundry profile > Choose directory...").trigger()
+    if installed:
+        _without_public_materials(monkeypatch)
+        (folder / "empty").mkdir()
     answers.append(folder / "plate.mrcast")
     _action(window, "File > Open project...").trigger()
     helpers.wait_until(qapp, lambda: not window.is_busy)
@@ -358,6 +418,13 @@ def test_the_steps_in_the_app(
     assert dialog is not None
     answers.append(folder / "solidify.toml")
     _press(dialog.inputs_button)
+    answers.append(folder / "profile")
+    _press(dialog.profile_button)
+    assert load_profile_dir(window._settings) is None, "the choice holds for this window only"
+    assert dialog.public_button.isVisible() == installed
+    if installed:
+        answers.append(folder / "empty")
+        _press(dialog.public_button)
     assert dialog.new_inputs_button.text().replace("&", "") == "New file..."
 
     _press(dialog.edit_inputs_button)
