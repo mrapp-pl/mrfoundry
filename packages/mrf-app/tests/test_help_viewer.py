@@ -1,5 +1,6 @@
 """The offline user guide window: pages, links between them, links it does not follow."""
 
+import errno
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -266,7 +267,7 @@ def test_a_link_with_a_nul_is_a_missing_page(viewer: "HelpViewer") -> None:
     assert viewer.link_notice.text() == "This page of the user guide is missing: a%00b.md"
 
 
-def test_a_path_that_cannot_be_checked_is_classified_missing(tmp_path: Path) -> None:
+def test_a_path_with_a_nul_is_classified_missing(tmp_path: Path) -> None:
     from PySide6.QtCore import QUrl
 
     from mrfoundry.app.help_viewer import LinkKind, classify_link
@@ -282,6 +283,7 @@ def test_a_page_that_is_not_utf8_is_not_shown_and_raises_nothing(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     dispose_window: Callable[["QApplication", "QWidget"], None],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QTextDocument
@@ -296,6 +298,8 @@ def test_a_page_that_is_not_utf8_is_not_shown_and_raises_nothing(
     resource = help_viewer.browser.loadResource(
         QTextDocument.ResourceType.MarkdownResource.value, QUrl.fromLocalFile(str(page))
     )
+    [message] = caplog.messages  # loadResource itself logs the reason
+    assert "codec can't decode byte 0xff" in message
     help_viewer.show_index()
     qapp.processEvents()
     dispose_window(qapp, help_viewer)
@@ -389,6 +393,92 @@ def test_the_browser_keys_to_a_removed_page_keep_the_page_and_say_so(
         _press(copied_viewer, copied_viewer.browser, key, alt=True)
         assert copied_viewer.current_page() == guide / "troubleshooting.md"
         assert copied_viewer.link_notice.text() == _missing_notice(guide / USER_GUIDE_INDEX_NAME)
+
+
+def _damage(page: Path) -> None:
+    """Make ``page`` a file that is not UTF-8, so that it is there but cannot be read."""
+    page.write_bytes(page.read_bytes()[:40] + b"\xff\xfe")
+
+
+def _unreadable_notice(address: str) -> str:
+    return f"This page of the user guide cannot be read: {address}"
+
+
+def _page_address(page: Path) -> str:
+    from PySide6.QtCore import QUrl
+
+    return QUrl.fromLocalFile(str(page)).toString()
+
+
+def test_a_link_to_an_unreadable_page_keeps_the_page_and_says_so(
+    copied_viewer: "HelpViewer", caplog: pytest.LogCaptureFixture
+) -> None:
+    page = copied_viewer.guide_dir / "solidification.md"
+    _damage(page)
+
+    _click(copied_viewer, "solidification.md")
+
+    assert copied_viewer.current_page() == copied_viewer.guide_dir / USER_GUIDE_INDEX_NAME
+    assert _first_line(copied_viewer) == "User guide"
+    assert copied_viewer.link_notice.text() == _unreadable_notice("solidification.md")
+    [message] = caplog.messages
+    assert str(page.resolve()) in message
+    assert "'utf-8' codec can't decode byte 0xff" in message
+
+
+def test_a_page_without_read_permission_is_refused(
+    copied_viewer: "HelpViewer",
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    page = (copied_viewer.guide_dir / "solidification.md").resolve()
+    read_text = Path.read_text
+
+    def refusing_read_text(path: Path, *args: str | None, **kwargs: str | None) -> str:
+        if path == page:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refusing_read_text)
+
+    _click(copied_viewer, "solidification.md")
+
+    assert _first_line(copied_viewer) == "User guide"
+    assert copied_viewer.link_notice.text() == _unreadable_notice("solidification.md")
+    [message] = caplog.messages
+    assert "Permission denied" in message
+
+
+def test_contents_and_back_to_an_unreadable_index_keep_the_page_and_say_so(
+    copied_viewer: "HelpViewer",
+) -> None:
+    index = copied_viewer.guide_dir / USER_GUIDE_INDEX_NAME
+    _click(copied_viewer, "troubleshooting.md")
+    _damage(index)
+
+    for button in (copied_viewer.home_button, copied_viewer.back_button):
+        copied_viewer.link_notice.clear()
+        button.click()
+        assert copied_viewer.current_page() == copied_viewer.guide_dir / "troubleshooting.md"
+        assert _first_line(copied_viewer) == "Troubleshooting"
+        assert copied_viewer.link_notice.text() == _unreadable_notice(_page_address(index))
+    assert copied_viewer.back_button.isEnabled()  # the history is kept as it was
+    assert not copied_viewer.forward_button.isEnabled()
+
+
+def test_forward_to_an_unreadable_page_keeps_the_page_and_says_so(
+    copied_viewer: "HelpViewer",
+) -> None:
+    page = copied_viewer.guide_dir / "troubleshooting.md"
+    _click(copied_viewer, "troubleshooting.md")
+    copied_viewer.back_button.click()
+    _damage(page)
+
+    copied_viewer.forward_button.click()
+
+    assert copied_viewer.current_page() == copied_viewer.guide_dir / USER_GUIDE_INDEX_NAME
+    assert _first_line(copied_viewer) == "User guide"
+    assert copied_viewer.link_notice.text() == _unreadable_notice(_page_address(page))
 
 
 def test_contents_before_any_page_says_the_index_is_missing(

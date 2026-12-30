@@ -2801,6 +2801,10 @@ prędkości</translation>
         <translation>Brak tej strony podręcznika użytkownika: {address}</translation>
     </message>
     <message>
+        <source>This page of the user guide cannot be read: {address}</source>
+        <translation>Nie można odczytać tej strony podręcznika użytkownika: {address}</translation>
+    </message>
+    <message>
         <source>User guide</source>
         <translation>Podręcznik użytkownika</translation>
     </message>
