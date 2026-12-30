@@ -711,7 +711,11 @@ def test_a_missing_project_file_needs_a_new_estimate(
 
 
 @pytest.mark.parametrize(
-    ("kind", "reason"), [("full", "not enough free disk space"), ("too large", "would need up to")]
+    ("kind", "reason"),
+    [
+        ("full", "not enough free disk space for the results file."),
+        ("too large", "would need up to"),
+    ],
 )
 @pytest.mark.real_child_process
 def test_a_failed_save_still_shows_the_summary(
