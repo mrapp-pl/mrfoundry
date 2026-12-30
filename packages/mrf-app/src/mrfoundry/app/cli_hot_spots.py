@@ -87,9 +87,10 @@ table (four significant digits, no exponent; a position is rounded to at most ha
 spacing, which far from the origin takes more digits), so both show the same text; a missing value
 is printed as ``-`` (``MISSING_ASCII``: the output stays ASCII for the Windows console code
 pages, which have no common em dash). The shape factor ``k`` is a number for comparison only, not
-a classification. The ``volumes:`` line says whether the volumes of the zones are exact or
-counted in whole voxels, and why. Exit codes as for the other commands: 0 success (warnings
-allowed), 1 error, 2 invalid command line. This module does not import Qt.
+a classification. The ``volumes:`` line says whether the volumes of the zones are exact,
+estimated in part or counted in whole voxels, and why. Exit codes as for the
+other commands: 0 success (warnings allowed), 1 error, 2 invalid command line. This module does not
+import Qt.
 """
 
 from __future__ import annotations
@@ -227,6 +228,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     Two errors are printed here and returned as an exit code instead: a riser zone that does
     not exist, and a convergence check over the cell limit, which comes after the results at h.
     """
+    from mrfoundry.analysis.modulus import is_volume_sampled
     from mrfoundry.analysis.stored_analysis import with_casting_named
     from mrfoundry.app.analysis_version_text import (
         CONVERGENCE_NOTE,
@@ -405,7 +407,11 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=out,
         )
     counted = result.volumes.fallback is not None
-    volumes = volume_method_text(counted, result.volumes.fallback)
+    volumes = volume_method_text(
+        counted,
+        result.volumes.fallback,
+        sampled=any(map(is_volume_sampled, result.moduli)),
+    )
     if turned and result.volumes.fallback is VolumeFallback.OTHER_SOLID:
         volumes = f"{volume_method_text(counted, None)} ({TURNED_SURFACE_REASON})"
     print(f"volumes: {volumes}", file=out)

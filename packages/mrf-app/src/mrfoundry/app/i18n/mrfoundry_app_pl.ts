@@ -392,6 +392,10 @@
         <translation>Objętości stref są dokładne.</translation>
     </message>
     <message>
+        <source>The volumes of the zones are estimated where bodies of the model overlap (see the warnings).</source>
+        <translation>Objętości stref są szacowane tam, gdzie bryły modelu nachodzą na siebie (patrz ostrzeżenia).</translation>
+    </message>
+    <message>
         <source>The volumes of the zones are counted in whole voxels (see the warnings).</source>
         <translation>Objętości stref są liczone w całych wokselach (patrz ostrzeżenia).</translation>
     </message>
@@ -756,8 +760,8 @@
         <translation>V (cm³)</translation>
     </message>
     <message>
-        <source>Volume of the zone, exact or counted in whole voxels; the summary above the table says which</source>
-        <translation>Objętość strefy, dokładna albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
+        <source>Volume of the zone, exact, estimated in part or counted in whole voxels; the summary above the table says which</source>
+        <translation>Objętość strefy: dokładna, częściowo szacowana albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
     </message>
     <message>
         <source>M (mm)</source>
@@ -1219,6 +1223,10 @@
         <translation>Objętość V: dokładna, z części każdego woksela wypełnionej metalem</translation>
     </message>
     <message>
+        <source>Volume V: from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)</source>
+        <translation>Objętość V: z części każdego woksela wypełnionej metalem, szacowana tam, gdzie bryły nachodzą na siebie (patrz ostrzeżenia)</translation>
+    </message>
+    <message>
         <source>The modulus lies between {low} mm and {high} mm: {share} % of the casting surface has no voxel near it and is missing from A</source>
         <translation>Moduł leży między {low} mm a {high} mm: {share} % powierzchni odlewu nie ma w pobliżu woksela i brakuje go w A</translation>
     </message>
@@ -1251,8 +1259,8 @@
         <translation>Objętość do modułu krzepnięcia jest liczona w całych wokselach, więc moduł strefy zasilania może być o kilka procent za duży albo za mały.</translation>
     </message>
     <message>
-        <source>The surfaces of two bodies of the model pass through the same voxel, and how much metal it holds is not known. Join the bodies into one in the CAD program.</source>
-        <translation>Powierzchnie dwóch brył modelu przechodzą przez ten sam woksel i nie wiadomo, ile jest w nim metalu. Połącz bryły w jedną w programie CAD.</translation>
+        <source>Overlapping bodies or voids of the model have surfaces in the same voxel, and how much metal it holds is not known. Join them into one in the CAD program.</source>
+        <translation>Powierzchnie nachodzących na siebie brył lub pustek modelu przechodzą przez ten sam woksel i nie wiadomo, ile jest w nim metalu. Połącz je w jedną w programie CAD.</translation>
     </message>
     <message>
         <source>A body of the model encloses part of the space twice or inside out. Join the bodies into one in the CAD program, or repair a body that crosses itself.</source>
@@ -1761,6 +1769,10 @@
     <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus is typically right within {share} %, not exact: bodies of the model overlap, and the volume where their surfaces meet is estimated. Join the bodies into one in the CAD program for the exact volume.</source>
+        <translation>Moduł krzepnięcia ma zwykle dokładność do {share} %: bryły modelu nachodzą na siebie, a objętość tam, gdzie ich powierzchnie się spotykają, jest szacowana. Połącz bryły w jedną w programie CAD, żeby objętość była dokładna.</translation>
     </message>
     <message>
         <source>Up to {share} % of the cooling surface of the solidification modulus has no voxel of the casting nearby and is not counted, because it has no metal on either side, whatever the voxel spacing: a part of the model is turned inside out, voids overlap, or a void reaches the outside of its body. The modulus is wrong where a part is turned inside out. Repair such a part in CAD.</source>
