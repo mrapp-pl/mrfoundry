@@ -3368,6 +3368,10 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Projekt {name} ma niezapisane zmiany. Czy je zapisać?</translation>
     </message>
     <message>
+        <source>The project file {name} may no longer hold all earlier analyses listed in this window. Save the project to keep them?</source>
+        <translation>W pliku projektu {name} może już nie być wszystkich wcześniejszych analiz wymienionych w tym oknie. Czy zapisać projekt, aby je zachować?</translation>
+    </message>
+    <message>
         <source>The parting plane was removed: place it again for the new mold top.</source>
         <translation>Płaszczyzna podziału została usunięta: ustaw ją ponownie dla nowej góry formy.</translation>
     </message>
@@ -3386,6 +3390,14 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>The project {name} has unsaved changes that the report would not show. Save them before exporting?</source>
         <translation>Projekt {name} ma niezapisane zmiany, których raport nie pokaże. Czy zapisać je przed eksportem?</translation>
+    </message>
+    <message>
+        <source>Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
+        <translation>Zapisanie zachowa też wcześniejsze analizy wymienione w tym oknie, gdyby nie było ich już w pliku.</translation>
+    </message>
+    <message>
+        <source>The project file {name} may no longer hold all earlier analyses listed in this window. The report would not show the missing ones. Save the project before exporting?</source>
+        <translation>W pliku projektu {name} może już nie być wszystkich wcześniejszych analiz wymienionych w tym oknie. Raport nie pokaże brakujących. Czy zapisać projekt przed eksportem?</translation>
     </message>
     <message>
         <source>Save and export</source>

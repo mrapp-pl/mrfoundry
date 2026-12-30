@@ -570,9 +570,11 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   says to save the project first (**File > Save**): another program may have replaced the file by an
   older one, and saving puts back the analyses that it lacks. If you do not save, the app asks
   "Unsaved changes" before it opens a project or a model, creates a new project or closes: Save keeps
-  the earlier analyses, Discard drops the ones that the file lacks. If the save fails too, for
-  example because the file is in use, choose Cancel when the app asks, remove the cause and save
-  again before you open the project.
+  the earlier analyses, Discard drops the ones that the file lacks. **File > Export report...** asks
+  too, because the report is made from the file: "Save and export" gives a report with all analyses
+  listed in the window, "Export saved version" one without those that the file lacks. If the save
+  fails too, for example because the file is in use, choose Cancel when the app asks, remove the
+  cause and save again before you open the project.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation

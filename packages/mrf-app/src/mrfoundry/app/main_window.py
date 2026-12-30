@@ -1140,7 +1140,18 @@ class MainWindow(QMainWindow):
         return False
 
     def _ask_save_changes(self, path: Path) -> QMessageBox.StandardButton:
-        """Ask whether to save the unsaved changes of the project ``path``."""
+        """Ask whether to save what the file of the project ``path`` does not, or may not, hold.
+
+        That is the unsaved changes, earlier analyses that the file may lack, or both.
+        """
+        if self._modified or not self._file_may_lack_analyses:
+            text = self.tr("The project {name} has unsaved changes. Save them?")
+        else:
+            text = self.tr(
+                "The project file {name} may no longer hold all earlier analyses listed in this "
+                "window. Save the project to keep them?"
+            )
+        text = main_window_report.with_earlier_analyses_note(self, text.format(name=path.name))
         buttons = (
             QMessageBox.StandardButton.Save
             | QMessageBox.StandardButton.Discard
@@ -1149,9 +1160,7 @@ class MainWindow(QMainWindow):
         return QMessageBox.question(
             self,
             self.tr("Unsaved changes"),
-            plain_box_text(
-                self.tr("The project {name} has unsaved changes. Save them?").format(name=path.name)
-            ),
+            plain_box_text(text),
             buttons,
             QMessageBox.StandardButton.Save,
         )

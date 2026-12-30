@@ -100,8 +100,9 @@ def export_report_dialog(window: "MainWindow") -> bool:
     (``ShownAnalysis.overwritten``; a file changed later is noticed only when the report is
     written, see :func:`_tell_report_differs`), the user is asked first whether to go on
     without it (:func:`_ask_export_without_shown_analysis`). Edits that are not saved yet (mold
-    top, parting plane, alloy) would be missing too, so with unsaved changes the user is asked
-    next: save and export, export the saved version, or cancel
+    top, parting plane, alloy) would be missing too, and so would earlier analyses that the file may
+    lack (``MainWindow._file_may_lack_analyses``). With either, or both, the user is asked one
+    question next: save and export, export the saved version, or cancel
     (see :func:`_ask_export_with_unsaved_changes`). Saving runs as a background job and the
     export starts once it has succeeded (``then`` of ``MainWindow.save_current_project``);
     when the save fails, its error dialog shows and nothing is exported. The file is
@@ -122,7 +123,7 @@ def export_report_dialog(window: "MainWindow") -> bool:
     ):
         return False
     save_first = False
-    if window._modified:
+    if window._could_lose_changes:
         answer = _ask_export_with_unsaved_changes(window, path)
         if answer is None:
             return False
@@ -178,24 +179,46 @@ def _ask_export_without_shown_analysis(window: "MainWindow", path: Path) -> bool
     )
 
 
-def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool | None:
-    """Ask what to do with the unsaved changes of ``path`` before a report export.
+def with_earlier_analyses_note(window: "MainWindow", question: str) -> str:
+    """Return ``question`` about unsaved changes, with a note when analyses are in doubt as well.
 
-    Returns ``True`` to save and export, ``False`` to export the saved version, ``None``
-    to cancel.
+    Without unsaved changes the question itself is about the analyses, so it gets no note.
     """
+    if not (window._modified and window._file_may_lack_analyses):
+        return question
+    note = QCoreApplication.translate(
+        "MainWindow",
+        "Saving also keeps the earlier analyses listed in this window, should the file no longer "
+        "hold them.",
+    )
+    return f"{question}\n\n{note}"
+
+
+def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool | None:
+    """Ask what to do before a report export with what the file ``path`` does not, or may not, hold.
+
+    That is the unsaved changes, earlier analyses that the file may lack, or both. Returns
+    ``True`` to save and export, ``False`` to export the saved version, ``None`` to cancel.
+    """
+    if window._modified or not window._file_may_lack_analyses:
+        text = QCoreApplication.translate(
+            "MainWindow",
+            "The project {name} has unsaved changes that the report would not show. "
+            "Save them before exporting?",
+        )
+    else:
+        text = QCoreApplication.translate(
+            "MainWindow",
+            "The project file {name} may no longer hold all earlier analyses listed in this "
+            "window. The report would not show the missing ones. Save the project before "
+            "exporting?",
+        )
     box = QMessageBox(window)
     box.setIcon(QMessageBox.Icon.Question)
     # A file name may contain "<": never read it as rich text.
     box.setTextFormat(Qt.TextFormat.PlainText)
     box.setWindowTitle(QCoreApplication.translate("MainWindow", "Unsaved changes"))
-    box.setText(
-        QCoreApplication.translate(
-            "MainWindow",
-            "The project {name} has unsaved changes that the report would not show. "
-            "Save them before exporting?",
-        ).format(name=path.name)
-    )
+    box.setText(with_earlier_analyses_note(window, text.format(name=path.name)))
     save_button = box.addButton(
         QCoreApplication.translate("MainWindow", "Save and export"),
         QMessageBox.ButtonRole.AcceptRole,
