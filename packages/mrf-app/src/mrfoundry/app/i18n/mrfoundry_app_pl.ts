@@ -1627,8 +1627,8 @@
         <translation>Podgląd wypełniania dzieli przepływ między wlewy doprowadzające (liczba: {count}) według prostej reguły. Prawdziwy podział zależy od prędkości i strat, więc nie polegaj na miejscach, w których spotyka się ich metal.</translation>
     </message>
     <message>
-        <source>In the preview of the filling, metal falls or runs down by up to {height} mm. The preview lets it arrive at once and without splashing.</source>
-        <translation>W podglądzie wypełniania metal spada lub spływa z wysokości nawet {height} mm. Podgląd przyjmuje, że dociera na dół od razu i bez rozbryzgu.</translation>
+        <source>In the preview of the filling, metal falls or runs down by up to {height} mm from the point of an ingate or from a rim. The preview lets it arrive at once and without splashing.</source>
+        <translation>W podglądzie wypełniania metal spada lub spływa o nawet {height} mm od punktu wlewu doprowadzającego lub od krawędzi przelewu. Podgląd przyjmuje, że dociera na dół od razu i bez rozbryzgu.</translation>
     </message>
     <message>
         <source>The casting is flat as it lies in the mold: its height is {ratio} of its width. Metal can shoot over the floor, which the preview of the filling does not show. The limit comes from our own study, without a source.</source>

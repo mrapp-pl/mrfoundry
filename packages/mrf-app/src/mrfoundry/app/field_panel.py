@@ -1848,8 +1848,8 @@ class FieldPanel(QDockWidget):
             ).format(count=self.number(f"{warning.value:.0f}"))
         if warning.quantity == FILL_FALL_QUANTITY and warning.value is not None:
             return self.tr(
-                "In the preview of the filling, metal falls or runs down by up to {height} mm. "
-                "The preview lets it arrive at once and without splashing."
+                "In the preview of the filling, metal falls or runs down by up to {height} mm "
+                "from the point of an ingate or from a rim. The preview lets it arrive at once and without splashing."
             ).format(height=self.mm(warning.value))
         if warning.quantity == FILL_FLAT_QUANTITY and warning.value is not None:
             return self.tr(

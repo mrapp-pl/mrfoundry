@@ -51,8 +51,8 @@ ingate 1: (1.5, 4.5, 1.5) mm, 2.598 mm from the given point, 100.0 % of the flow
 last to fill: 1 place(s) with the last 10.1 % of the metal
   1: (52.5, 4.5, 94.5) mm, 11.7 cm3, reached after 98.3 % of the metal
 warnings: 1
-fill times: fill.vti
 warning: metal falls or runs down by up to 60 mm from the point of an ingate or from a rim; the preview lets it arrive at once and without splashing
+fill times: fill.vti
 ```
 
 A **last place** is a connected region that fills with about the last 10 % of the metal. This 10 % is only a choice for the display. The program counts whole voxel layers, so the output says how much metal it really is; on a coarse grid it can be much more, and a small place can be missing. If the places matter to you, repeat the run with smaller voxels. The position is where the region fills last, and the percentage says how much metal is poured when the level stands at the middle of its last voxel.

@@ -273,20 +273,15 @@ def test_metal_without_room_counts_in_the_last_share() -> None:
 @pytest.mark.parametrize(
     ("up", "height_m"), [((1.0, 0.0, 0.0), 0.12), ((0.0, 1.0, 0.0), 0.10), (UP, 0.09)]
 )
+@pytest.mark.parametrize(("ratio", "warns"), [(0.199, False), (0.201, True)])
 def test_the_jet_is_measured_against_the_height_along_the_mold_top(
-    up: tuple[float, float, float], height_m: float
+    up: tuple[float, float, float], height_m: float, ratio: float, warns: bool
 ) -> None:
     cells = grid(np.ones((12, 5, 18), dtype=bool), (0.01, 0.02, 0.005))
-    # u and g are chosen so that S is the limit for a height of 0.095 m.
-    velocity = math.sqrt(MAX_JET_HEIGHT_RATIO * 2 * 10.0 * 0.095)
-    order = fill_order(
-        cells, up, FLOW, [at(cells, (0, 0, 0), FLOW / velocity)], gravity_m_per_s2=10.0
-    )
-    assert (FILL_JET_QUANTITY in quantities(order)) is (height_m < 0.095)
-    # Widest is always 0.12 m but for x up, where it is 0.10 m.
-    widest_m = 0.10 if up[0] else 0.12
-    flat = height_m / widest_m < MIN_HEIGHT_TO_WIDTH
-    assert (FILL_FLAT_QUANTITY in quantities(order)) is flat
+    velocity = math.sqrt(ratio * 2 * 10.0 * height_m)
+    ingate = at(cells, (0, 0, 0), FLOW / velocity)
+    order = fill_order(cells, up, FLOW, [ingate], gravity_m_per_s2=10.0)
+    assert quantities(order) == ({FILL_JET_QUANTITY} if warns else set())
 
 
 def test_one_voxel_is_its_own_last_place() -> None:
