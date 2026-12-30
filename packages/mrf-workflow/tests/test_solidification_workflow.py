@@ -2661,10 +2661,15 @@ def test_a_fin_lost_at_the_cell_limit_brings_no_advice_for_a_finer_grid() -> Non
 
 
 def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
-    boss = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.02, 0.01, 0.04), (0.04, 0.03, 0.055)))
+    block = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.02, 0.01, 0.04), (0.04, 0.03, 0.055)))
+    # The sides of the boss lean, or the search on the surface would name it with its width.
+    vertices = block.vertices_m.copy()
+    top = vertices[:, 2] > 0.054
+    vertices[top] = (0.03, 0.02, 0.055) + 0.6 * (vertices[top] - (0.03, 0.02, 0.055))
+    boss = SurfaceMesh.from_arrays(vertices, block.faces)
     free = _automatic(boss, 100_000_000)
-    # The 20 mm of the boss have 16 voxels, then 4.4, then 3.
-    resolved = _automatic(boss, 200_000, sand_thickness_m=0.1)
+    # The section of 14 mm in the boss has 7.8 voxels, then 5.3, then 2.1.
+    resolved = _automatic(boss, 1_000_000, sand_thickness_m=0.1)
     coarse = _automatic(boss, 80_000, sand_thickness_m=0.1)
     for prepared, end in (
         (free, SECTION_RESOLVED),
