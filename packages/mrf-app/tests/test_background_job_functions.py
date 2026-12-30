@@ -299,7 +299,7 @@ def test_analysis_job_refuses_a_project_file_replaced_during_the_calculation(
         if stage == STAGE_RESULTS_FILE:
             shutil.copyfile(other.path, opened.path)
 
-    with pytest.raises(ProjectReplacedError):  # the window says "the analysis was not stored"
+    with pytest.raises(ProjectReplacedError):  # the window says "there is no new analysis"
         analysis_worker.analyze_project(
             opened.path, opened.loaded, registry_source, AUTOMATIC, replace_at_the_end
         )
