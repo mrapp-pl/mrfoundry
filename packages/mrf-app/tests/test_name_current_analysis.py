@@ -581,13 +581,17 @@ def test_the_tool_tip_of_the_modulus_names_the_current_analysis(
 
 @pytest.mark.gui
 @pytest.mark.parametrize("edits", [(_old_and_unturned,), (_old_and_unturned, _no_field)])
-def test_the_tool_tip_asks_for_a_new_analysis_without_a_current_one(
+def test_the_tool_tip_asks_once_for_a_new_analysis_without_a_current_one(
     open_window: OpenWindow, make: Make, edits: tuple[Edit, ...]
 ) -> None:
-    assert _modulus_tool_tip(open_window(make(*edits), 0), 0) == [
-        f"Computed with an older modulus method {MODULUS_VERSIONS}; run the analysis again.",
+    window = open_window(make(*edits), 0)
+    assert _modulus_tool_tip(window, 0) == [
+        f"Computed with an older modulus method {MODULUS_VERSIONS}.",
         f"{TRIANGLES_TIP} Run the analysis again.",
     ]
+    window.set_language("pl")
+    lines = _modulus_tool_tip(window, 0)
+    assert ["ruchom analizę ponownie" in line for line in lines] == [False, True]
 
 
 @pytest.mark.gui

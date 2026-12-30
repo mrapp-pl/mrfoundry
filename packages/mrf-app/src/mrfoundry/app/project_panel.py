@@ -559,15 +559,16 @@ class ProjectPanel(QDockWidget):
             notices.append(
                 format_other_size(size, advise=advise, decimal_point=self.decimal_point())
             )
-        # One notice asks for a new analysis: the one about the size, when there is one.
+        # One notice asks for a new analysis: the one about the size, when there is one, then the
+        # one about the triangles.
         asked = bool(instead) or size is not None
+        unturned = predates_triangle_repair(record)
         stored = outdated_modulus_version(record.modulus)
         if stored is not None:
-            notices.append(self.outdated_modulus_text(stored, named=asked))
+            notices.append(self.outdated_modulus_text(stored, named=asked or unturned))
         newer = newer_modulus_version(record.modulus)
         if newer is not None:
             notices.append(self._newer_modulus_text(newer))
-        unturned = predates_triangle_repair(record)
         if unturned:
             notices.append(
                 self.tr(
