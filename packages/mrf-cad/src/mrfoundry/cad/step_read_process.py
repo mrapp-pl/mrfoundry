@@ -36,6 +36,7 @@ from OCP.TopoDS import TopoDS_Shape
 from mrfoundry.cad.step_errors import StepError, StepReadCrashError, StepReadTimeoutError
 from mrfoundry.cad.step_read import StepFindings, _read_step_in_process
 from mrfoundry.cad.step_units import StepLengthUnit
+from mrfoundry.core.current_folder import FolderForStart, current_folder
 from mrfoundry.core.units import format_significant
 
 _log = logging.getLogger(__name__)
@@ -387,60 +388,6 @@ def _standard_descriptors_filled() -> Iterator[None]:
                 os.close(descriptor)
 
 
-# Where a reader starts when the current folder of the program was deleted (POSIX only). It always
-# exists, and only an administrator can put a file there that the reader would import.
-_FALLBACK_FOLDER = os.sep
-
-# Held while a start may have moved the program to that folder.
-_CURRENT_FOLDER_LOCK = threading.Lock()
-
-
-@contextlib.contextmanager
-def _current_folder_for_start() -> Iterator[None]:
-    """Give this program a current folder while the block starts a reader process.
-
-    ``spawn`` asks for the current folder to pass it to the process, and fails when that was
-    deleted (#2813). :data:`_FALLBACK_FOLDER` then takes its place, for all threads of the program,
-    so the block must be short. Afterwards the program is back in the deleted folder: in any other
-    one a relative path could name a wrong file. An ``os.chdir`` of another thread during the block
-    is undone with it.
-
-    Nothing to do on Windows, which does not delete the current folder of a program.
-    """
-    if sys.platform == "win32":
-        yield
-        return
-    with _CURRENT_FOLDER_LOCK:
-        try:
-            os.getcwd()
-        except FileNotFoundError:
-            # ``O_PATH`` (Linux) needs no permission to read the folder.
-            deleted = os.open(".", getattr(os, "O_PATH", os.O_RDONLY))
-        else:
-            yield
-            return
-        try:
-            os.chdir(_FALLBACK_FOLDER)
-            try:
-                yield
-            finally:
-                os.fchdir(deleted)
-        finally:
-            os.close(deleted)
-
-
-def _current_folder() -> str | None:
-    """The current folder, never the one a start uses for a moment.
-
-    ``None`` if the system cannot name it, as a rule because it was deleted.
-    """
-    with _CURRENT_FOLDER_LOCK:
-        try:
-            return os.getcwd()
-        except OSError:
-            return None
-
-
 @contextlib.contextmanager
 def _sigint_held_back_for_start() -> Iterator[None]:
     """Hold SIGINT back while the block starts a reader process.
@@ -521,7 +468,7 @@ class _StepReader:
                 daemon=True,
             )
             try:
-                with _current_folder_for_start(), _sigint_held_back_for_start():
+                with FolderForStart(), _sigint_held_back_for_start():
                     self._process.start()
             except BaseException:
                 # For example a Ctrl-C, held back until the process ran: nobody else can stop it.
@@ -549,9 +496,10 @@ class _StepReader:
     ) -> tuple[bytes, StepLengthUnit, StepFindings] | BaseException:
         """Send one read and wait for its answer; raise if there is none within ``timeout_s``.
 
-        A relative path is not sent when :func:`_current_folder` is ``None``; the answer is then a
-        :class:`FileNotFoundError`. The reader is in another folder, where the path could name
-        another file: ``../part.step`` still names one in the caller on Linux.
+        A relative path is not sent when :func:`~mrfoundry.core.current_folder.current_folder` is
+        ``None``; the answer is then a :class:`FileNotFoundError`. The reader is in another folder,
+        where the path could name another file: ``../part.step`` still names one in the caller on
+        Linux.
 
         Raises:
             StepReadTimeoutError: no answer within ``timeout_s``.
@@ -560,7 +508,7 @@ class _StepReader:
                 latter one that may have lacked memory from one that crashed.
         """
         deadline = time.monotonic() + timeout_s
-        working_directory = _current_folder()
+        working_directory = current_folder()
         if working_directory is None and not file_path.is_absolute():
             return FileNotFoundError(
                 f"STEP file not found: {file_path} (the path is relative, and the current folder "
