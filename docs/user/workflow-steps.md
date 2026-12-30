@@ -134,7 +134,7 @@ right when the code around them moves.
    `packages/mrf-rules/src/mrfoundry/rules/riser.py::size_cylindrical_riser` and
    `packages/mrf-rules/src/mrfoundry/rules/riser.py::riser_feed_volume_check`. The only source
    code outside `packages/mrf-rules/` that imports them is `app/cli_size_riser.py` and
-   `workflow/risers.py`.
+   `packages/mrf-workflow/src/mrfoundry/workflow/risers.py`.
 8. **Gating system:** gating rules G1 to G9, listed in the module docstring of
    `packages/mrf-rules/src/mrfoundry/rules/gating.py`, for example
    `packages/mrf-rules/src/mrfoundry/rules/gating.py::choke_area_m2` and
