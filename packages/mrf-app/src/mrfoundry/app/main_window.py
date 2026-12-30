@@ -1148,7 +1148,7 @@ class MainWindow(QMainWindow):
 
         That is the unsaved changes, earlier analyses that the file may lack, or both.
         """
-        if self._modified or not self._file_may_lack_analyses:
+        if not main_window_report.only_analyses_in_doubt(self):
             text = self.tr("The project {name} has unsaved changes. Save them?")
         else:
             text = self.tr(

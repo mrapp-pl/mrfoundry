@@ -896,7 +896,7 @@ def test_without_analyses_the_replaced_file_is_only_to_be_opened_again(
 def _lose_one_of_two_analyses(
     window: "MainWindow", project: Path, monkeypatch: pytest.MonkeyPatch, title: str
 ) -> None:
-    """The file loses the second analysis while a third one runs that is not read back.
+    """The file loses the second analysis, then a third one runs that is not read back.
 
     The file still holds the first one, which the window shows, so no other dialog of the export
     has anything to say.
@@ -981,6 +981,39 @@ def test_the_export_asks_one_question_when_the_file_may_lack_analyses(
 
 
 @pytest.mark.usefixtures("dialogs")
+@pytest.mark.parametrize("changed", [False, True])
+def test_after_a_failed_save_the_questions_still_say_what_is_in_doubt(
+    window: "MainWindow", project: Path, monkeypatch: pytest.MonkeyPatch, changed: bool
+) -> None:
+    """A failed save marks the project as modified, also when the user changed nothing."""
+    from PySide6.QtWidgets import QMessageBox
+
+    _lose_one_of_two_analyses(window, project, monkeypatch, _NOT_SHOWN)
+    if changed:
+        assert window.set_mold_top("+z")
+    _save_fails(window, monkeypatch)
+    assert window.is_modified
+
+    _started, boxes, _report = _export_with_answer(window, monkeypatch, None)
+    asked: list[str] = []
+
+    def cancel(_parent: object, _title: str, text: str, *_args: object) -> object:
+        asked.append(text)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", cancel)
+    assert not window.maybe_save_changes(lambda: None)
+
+    texts = [f"{_EXPORT_CHANGES}\n\n{_NOTE}", f"{_CHANGES}\n\n{_NOTE}"]
+    if not changed:
+        texts = [_EXPORT_IN_DOUBT, _IN_DOUBT]
+    assert [text for _title, text, _buttons in boxes] + asked == [
+        text.format(name=project.name) for text in texts
+    ]
+
+
+@pytest.mark.usefixtures("dialogs")
+@pytest.mark.parametrize("changed", [False, True])
 @pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
 def test_saving_before_the_export_gives_a_report_with_all_analyses(
     window: "MainWindow",
@@ -988,8 +1021,11 @@ def test_saving_before_the_export_gives_a_report_with_all_analyses(
     monkeypatch: pytest.MonkeyPatch,
     tr: Callable[[str], str],
     title: str,
+    changed: bool,
 ) -> None:
     _lose_one_of_two_analyses(window, project, monkeypatch, title)
+    if changed:
+        assert window.set_mold_top("+z")
 
     started, boxes, report = _export_with_answer(window, monkeypatch, tr(_SAVE_AND_EXPORT))
 

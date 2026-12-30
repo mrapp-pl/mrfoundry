@@ -179,12 +179,26 @@ def _ask_export_without_shown_analysis(window: "MainWindow", path: Path) -> bool
     )
 
 
+def only_analyses_in_doubt(window: "MainWindow") -> bool:
+    """Whether the file may lack earlier analyses while the user has changed no setting.
+
+    ``MainWindow.is_modified`` does not tell: a failed save marks the analyses in doubt as an
+    unsaved change too (``main_window_project.mark_analyses_unsaved``).
+    """
+    loaded = window._loaded_project
+    return (
+        window._file_may_lack_analyses
+        and loaded is not None
+        and not changed_settings(window._saved_project, loaded)
+    )
+
+
 def with_earlier_analyses_note(window: "MainWindow", question: str) -> str:
     """Return ``question`` about unsaved changes, with a note when analyses are in doubt as well.
 
-    Without unsaved changes the question itself is about the analyses, so it gets no note.
+    When only the analyses are in doubt, the question itself is about them, so it gets no note.
     """
-    if not (window._modified and window._file_may_lack_analyses):
+    if not window._file_may_lack_analyses or only_analyses_in_doubt(window):
         return question
     note = QCoreApplication.translate(
         "MainWindow",
@@ -200,7 +214,7 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
     That is the unsaved changes, earlier analyses that the file may lack, or both. Returns
     ``True`` to save and export, ``False`` to export the saved version, ``None`` to cancel.
     """
-    if window._modified or not window._file_may_lack_analyses:
+    if not only_analyses_in_doubt(window):
         text = QCoreApplication.translate(
             "MainWindow",
             "The project {name} has unsaved changes that the report would not show. "
