@@ -146,8 +146,6 @@ class _Box(QWidget):
             # Only now: the panel puts its fields in order again when a row comes or goes, and
             # leaves out the texts that are no Tab stop.
             before = self.list.previousInFocusChain()
-            while before is not None and before.focusPolicy() == Qt.FocusPolicy.NoFocus:
-                before = before.previousInFocusChain()  # setTabOrder() ignores this one, too
             if before is not None and before is not watched:
                 QWidget.setTabOrder(before, cast(QWidget, watched))
         return super().eventFilter(watched, event)

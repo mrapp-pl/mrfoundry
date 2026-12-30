@@ -1043,6 +1043,42 @@ def test_no_key_changes_an_input_after_the_mold_types_went(
     assert _press_tab(shown) is panel.loss_offer.list
 
 
+def test_no_key_changes_an_input_after_the_chosen_mold_type_was_cleared(
+    shown: _Shown, all_offered: GatingInputPanel
+) -> None:
+    panel = all_offered
+    box = panel.mold_type_box
+    box.choose("a_green_sand")
+    _focus(shown, box.list)
+    panel.mold_class.set_choice("permanent")
+    shown.settle()
+    assert box.list.isHidden()
+    assert not box.isHidden()  # it says that the choice was cleared
+    _assert_keys_change_nothing(shown)
+    assert _press_tab(shown) is box.text_label
+
+
+def test_no_key_changes_an_input_after_the_profile_went_behind_another_window(
+    shown: _Shown, all_offered: GatingInputPanel
+) -> None:
+    panel = all_offered
+    _focus(shown, panel.loss_offer.list)
+    other = QWidget()
+    try:
+        other.show()
+        with pytest.deprecated_call():
+            QApplication.setActiveWindow(other)
+        assert not shown.window.isActiveWindow()
+        panel.set_profile(None, "fictitious_steel_a", _VOLUME_M3)
+        with pytest.deprecated_call():
+            QApplication.setActiveWindow(shown.window)
+        shown.settle()
+        _assert_keys_change_nothing(shown)
+    finally:
+        other.close()
+        other.deleteLater()
+
+
 def test_no_key_changes_an_input_after_the_button_was_disabled(
     shown: _Shown, all_offered: GatingInputPanel
 ) -> None:
@@ -1087,6 +1123,11 @@ def test_tab_goes_on_from_there_after_rows_came_and_went(
         rows.rows[0].remove_button.click()
     _focus(shown, at)
     assert _press_tab(shown) is _first_field(panel, name)
+    if name == "velocity_offer":
+        for rows in (panel.chart_points, panel.ingates, panel.risers):
+            rows.add_button.click()
+        _focus(shown, at)
+        assert _press_tab(shown, Qt.Key.Key_Backtab) is panel.system_type.editor
 
 
 def test_tab_goes_back_from_where_the_offer_was(
