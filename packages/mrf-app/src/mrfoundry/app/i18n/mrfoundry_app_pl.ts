@@ -4722,6 +4722,10 @@ wall [mm]</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}).</translation>
     </message>
     <message>
+        <source>Computed with a newer version of mrFOUNDRY (modulus method v{stored}, this program v{current}). Update mrFOUNDRY.</source>
+        <translation>Obliczono w nowszej wersji mrFOUNDRY (metoda modułu v{stored}, ten program v{current}). Zaktualizuj mrFOUNDRY.</translation>
+    </message>
+    <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong. Run the analysis again.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
     </message>
@@ -5592,6 +5596,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Symulacja nie przyjmie kierunku o długości 0.</translation>
     </message>
     <message>
+        <source>With an open top, a run refuses a direction that lies along no axis. Turn the model first, or choose an axis.</source>
+        <translation>Przy otwartej górnej powierzchni symulacja nie przyjmie kierunku, który nie leży wzdłuż żadnej osi. Najpierw obróć model albo wybierz oś.</translation>
+    </message>
+    <message>
         <source>A run refuses this name, which is that of the casting.</source>
         <translation>Symulacja nie przyjmie tej nazwy, ponieważ oznacza ona odlew.</translation>
     </message>
@@ -6247,6 +6255,14 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>{seconds} s ({minutes} min)</source>
         <translation>{seconds} s ({minutes} min)</translation>
+    </message>
+    <message>
+        <source>{seconds} s ({hours} h)</source>
+        <translation>{seconds} s ({hours} h)</translation>
+    </message>
+    <message>
+        <source>{seconds} s ({days} days)</source>
+        <translation>{seconds} s ({days} d)</translation>
     </message>
     <message>
         <source>Voxels: {cells}, {metal_cells} of them metal</source>
