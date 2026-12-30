@@ -69,6 +69,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
 from mrfoundry.app.analysis_version_text import (
     GRID_CHECKS_QUANTITY,
+    NEWER_DISTANCE_ANALYSIS_QUANTITY,
     OLD_DISTANCE_ANALYSIS_QUANTITY,
     OTHER_SIZE_QUANTITY,
     UNTURNED_TRIANGLES_QUANTITY,
@@ -89,6 +90,7 @@ from mrfoundry.app.modulus_text import (
     deviation_percent,
     has_volume,
     modulus_texts,
+    newer_modulus_version,
     outdated_modulus_version,
     volume_count_reason,
     volume_is_counted,
@@ -655,7 +657,13 @@ class FieldPanel(QDockWidget):
         notice = self._old_analysis_text(analysis.record, named=asked)
         if notice:
             lines.append(notice)
+        newer_analysis = newer_analysis_version(analysis.record)
+        if newer_analysis is not None:
+            lines.append(self._newer_analysis_text(newer_analysis))
         lines.append(self.modulus_text(analysis))
+        newer_modulus = newer_modulus_version(analysis.modulus)
+        if newer_modulus is not None:
+            lines.append(self._newer_modulus_text(newer_modulus))
         stored = outdated_modulus_version(analysis.modulus)
         if stored is not None:
             # The line about the triangles asks for the new analysis; no line asks for one when
@@ -789,6 +797,23 @@ class FieldPanel(QDockWidget):
         else:
             return ""
         return text.format(stored=stored, current=ANALYSIS_VERSION)
+
+    def _newer_analysis_text(self, stored: str) -> str:
+        """Return the notice about a distance analysis of a newer version of the program.
+
+        It does not ask for a new analysis: that would only add a result of an older method.
+        """
+        return self.tr(
+            "Computed with a newer version of mrFOUNDRY (distance analysis v{stored}, this program "
+            "v{current}). Update mrFOUNDRY."
+        ).format(stored=stored, current=ANALYSIS_VERSION)
+
+    def _newer_modulus_text(self, stored: str) -> str:
+        """Return the notice about a modulus of a newer version of the program."""
+        return self.tr(
+            "Computed with a newer version of mrFOUNDRY (modulus method v{stored}, this program "
+            "v{current}). Update mrFOUNDRY."
+        ).format(stored=stored, current=current_modulus_version())
 
     def modulus_text(self, analysis: ShownAnalysis) -> str:
         """Return the solidification-modulus line: M = V/A of the whole casting."""
@@ -1272,6 +1297,16 @@ class FieldPanel(QDockWidget):
             return " ".join(filter(None, (self.other_size_text(), self.current_analysis_text())))
         if warning.quantity == GRID_CHECKS_QUANTITY:
             return self._grid_checks_text()
+        if warning.quantity == NEWER_DISTANCE_ANALYSIS_QUANTITY and self._result is not None:
+            # The warning has no value (see the constant), so the version comes from the record.
+            newer = newer_analysis_version(self._result.record)
+            if newer is not None:
+                return self.tr(
+                    "The distance field was stored by a newer version of mrFOUNDRY (distance "
+                    "analysis v{stored}, this program v{current}): the radii of the hot spots, the "
+                    "shape factors, the feeding zones, the necks, the feeding routes and the "
+                    "padding advice that this program takes from it can be wrong. Update mrFOUNDRY."
+                ).format(stored=newer, current=ANALYSIS_VERSION)
         if warning.quantity in (OLD_DISTANCE_ANALYSIS_QUANTITY, UNTURNED_TRIANGLES_QUANTITY):
             instead = self.current_analysis_text()
             if instead:

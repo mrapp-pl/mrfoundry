@@ -707,7 +707,11 @@ def test_every_refused_place_has_a_message_and_no_question(
     [
         (PdfQtMissingError("no libEGL"), "cannot write a PDF"),
         (PdfFontsMissingError("no fonts"), "Save the sheet as HTML."),
-        (OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)), "A file operation failed"),
+        (
+            OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)),
+            "There is not enough free disk space for the sheet.",
+        ),
+        (OSError(errno.EIO, os.strerror(errno.EIO)), "A file operation failed"),
         (MemoryError(), "Not enough memory."),
     ],
 )

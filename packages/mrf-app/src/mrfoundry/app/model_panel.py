@@ -13,7 +13,8 @@ bodies that touch on flat faces are found by
 :func:`~mrfoundry.app.touching_faces.check_touching_faces` (its docstring states what it
 misses). When that check stops at its work limit, the area is withheld too, with a note that
 says so. So it is for several bodies with an import warning about their normals
-(``INCONSISTENT_WINDING`` or ``INVERTED``), because the check means nothing then.
+(``INCONSISTENT_WINDING`` or ``INVERTED``), because the check means nothing then, unless the
+bodies are clearly apart (:func:`~mrfoundry.app.touching_faces.contacts_cannot_be_checked`).
 One closed body that runs through itself (import warning ``SELF_CROSSING``) also has
 triangles inside the metal; its area is withheld with a reason of its own. The panel does not
 show the area of the material boundary instead: a triangle that a neighboring body covers only
