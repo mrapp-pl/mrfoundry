@@ -333,20 +333,22 @@ def test_wall_counts_without_a_requirement_are_compared_as_they_read() -> None:
 _RESOLVED = {HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED, NARROW_PLACE_QUANTITY: PLACE_RESOLVED}
 
 
-def _estimate_warning(quantity: str, resolved: bool) -> RuleWarning:
+def _estimate_warning(quantity: str, resolved: bool, thickness_m: float = 0.01) -> RuleWarning:
     end = f"so {_RESOLVED[quantity]}" if resolved else "if it is relevant, give its thickness"
     return RuleWarning(
-        code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=0.01, message=f"thin; {end}"
+        code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=thickness_m, message=f"thin; {end}"
     )
 
 
 def _check(
-    coarse: list[RuleWarning], fine: list[RuleWarning], doubtful: tuple[RuleWarning, ...] = ()
+    coarse: list[RuleWarning], fine: list[RuleWarning], spacing_m: float = 0.002
 ) -> HotSpotConvergence:
+    """A check with the spacing h = ``spacing_m``: 4 voxels are 8 mm at 2 mm."""
+    grid = SimpleNamespace(max_spacing_m=spacing_m)
     result = SimpleNamespace(
         warnings=(*coarse, *fine),
         grid_warnings=(tuple(coarse), tuple(fine)),
-        doubtful_warnings=doubtful,
+        study=SimpleNamespace(coarse=SimpleNamespace(field=SimpleNamespace(grid=grid))),
     )
     return cast(HotSpotConvergence, result)
 
@@ -362,16 +364,28 @@ def test_a_warning_about_the_estimate_alone_is_listed_for_one_grid(quantity: str
     assert listed is resolved
     assert warning_count_at_h(both) == 0
 
-    only_fine = _check([unresolved], [again])
+    only_fine = _check([unresolved], [again], 0.004)
     assert convergence_warnings(only_fine) == (unresolved, again)
     assert warning_count_at_h(only_fine) == 1
 
-    neither = _check([unresolved], [still_unresolved])
+    neither = _check([unresolved], [still_unresolved], 0.006)
     assert convergence_warnings(neither) == (unresolved, still_unresolved)
     assert warning_count_at_h(neither) == 1
 
     # Without one at h, nothing else tells it.
     assert convergence_warnings(_check([], [again])) == (again,)
+
+
+@pytest.mark.parametrize("quantity", [HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY])
+def test_a_place_that_only_the_finer_grid_resolves_stays_next_to_a_repeated_one(
+    quantity: str,
+) -> None:
+    # 10 mm have 5 voxels at h and 6 mm only 3; at h/2 both have enough.
+    wide, thin = (_estimate_warning(quantity, *of) for of in ((True, 0.01), (False, 0.006)))
+    wide_again, thin_resolved = (_estimate_warning(quantity, True, m) for m in (0.01, 0.006))
+    check = _check([wide, thin], [wide_again, thin_resolved])
+    assert convergence_warnings(check) == (wide, thin, thin_resolved)
+    assert warning_count_at_h(check) == 1
 
 
 def test_warnings_about_something_else_stay_for_both_grids() -> None:
@@ -384,10 +398,3 @@ def test_warnings_about_something_else_stay_for_both_grids() -> None:
     check = _check([section, other], [section.model_copy(), other.model_copy()])
     assert convergence_warnings(check) == (section, other, other)
     assert warning_count_at_h(check) == 1
-
-
-def test_a_warning_that_the_result_counts_as_a_doubt_is_listed() -> None:
-    # The message rounds the limit of 4 voxels a little, and the check does not.
-    place = _estimate_warning(NARROW_PLACE_QUANTITY, True)
-    fine = place.model_copy()
-    assert convergence_warnings(_check([place], [fine], (fine,))) == (place, fine)

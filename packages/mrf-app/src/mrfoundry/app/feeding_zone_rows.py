@@ -64,12 +64,17 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
-from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
+from mrfoundry.mesh.narrow_places import (
+    NARROW_PLACE_QUANTITY,
+    PLACE_RESOLVED,
+    narrow_place_warning_on,
+)
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
 from mrfoundry.mesh.resolution import (
     HIDDEN_SECTION_QUANTITY,
     SECTION_RESOLVED,
     VOXELS_ACROSS_WALL_QUANTITY,
+    hidden_section_warning_on,
 )
 from mrfoundry.project import AnalysisWarning, ModulusRecord
 from mrfoundry.workflow import FeedingZone
@@ -463,22 +468,32 @@ def _asks_for_nothing(warning: RuleWarning) -> bool:
     return ending is not None and warning.message.endswith(ending)
 
 
+def _resolved_on(warning: RuleWarning, spacing_m: float) -> bool:
+    """Whether a grid with this voxel edge has enough voxels at the section or place too."""
+    on_grid = (
+        hidden_section_warning_on
+        if warning.quantity == HIDDEN_SECTION_QUANTITY
+        else narrow_place_warning_on
+    )
+    return _asks_for_nothing(on_grid(warning, spacing_m))
+
+
 def convergence_warnings(result: HotSpotConvergence) -> tuple[RuleWarning, ...]:
     """The warnings of the check to list: ``result.warnings`` without the repeated ones at h/2.
 
     A warning that only the thinnest-wall estimate is concerned is left out for h/2 when the grid
-    at h has one of the same quantity that says so too (issue #3248). One that makes the agreement
-    doubtful always stays, because the result counts it.
+    at h has one of the same quantity that says so too, and enough voxels at the place named for
+    h/2 (issue #3248). One grid can name two narrow places, and h can resolve only one of them.
     """
     coarse, fine = result.grid_warnings
     named_at_h = {warning.quantity for warning in coarse if _asks_for_nothing(warning)}
-    doubtful = {id(warning) for warning in result.doubtful_warnings}
+    spacing_m = result.study.coarse.field.grid.max_spacing_m
     repeated = {
         id(warning)
         for warning in fine
         if warning.quantity in named_at_h
         and _asks_for_nothing(warning)
-        and id(warning) not in doubtful
+        and _resolved_on(warning, spacing_m)
     }
     return tuple(warning for warning in result.warnings if id(warning) not in repeated)
 
