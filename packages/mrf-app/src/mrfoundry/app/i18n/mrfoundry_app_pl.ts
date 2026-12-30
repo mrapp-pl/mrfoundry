@@ -6365,8 +6365,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Czas obliczeń na tym komputerze: około {duration}</translation>
     </message>
     <message>
-        <source>Simulated: {time}. Solid metal: {percent} %. Time left: at most {remaining}.</source>
-        <translation>Czas symulowany: {time}. Zakrzepły metal: {percent} %. Pozostały czas: najwyżej {remaining}.</translation>
+        <source>Simulated: {time}. Solid metal: {percent} %. Time left: at most about {remaining}.</source>
+        <translation>Czas symulowany: {time}. Zakrzepły metal: {percent} %. Pozostały czas: najwyżej około {remaining}.</translation>
     </message>
     <message>
         <source>Stopped by the user at {time}.</source>
