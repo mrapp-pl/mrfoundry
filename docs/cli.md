@@ -278,13 +278,16 @@ flat walls along the grid axes: largest thickness error 6.7 %: the wall from x =
 ...
 ```
 
-Only `mrf analyze` prints these lines. They are not stored, so `mrf info`, the app and the report do
-not show them.
+Of the commands only `mrf analyze` prints these lines. The desktop app shows the same figures in the
+[Distance field](desktop-app.md#distance-field) panel right after an analysis. They are not stored,
+so `mrf info`, the report and a stored analysis in the app do not have them.
 
 The thinnest wall is either
 the value given with `--thinnest-wall-mm`, or an estimate that the grid generation refines
-until it settles. Instead of an estimate it prints `not determined` when the grid does not
-resolve the whole solid, and `not found` when no voxel center lies inside the solid.
+until it settles. Instead of an estimate it prints `not determined (part of the solid is not resolved)`
+when the grid does not resolve the whole solid, `not determined (separate bodies nearly touch)` when the
+warnings name only a narrow gap between two bodies, and `not found` when no voxel center lies inside the
+solid.
 
 While it works, `mrf analyze` names each stage on stderr when the stage starts:
 
@@ -875,8 +878,9 @@ computer only and that a slower one takes longer. The time part has the
 meaning of the window's text: "the whole check took about L to H s on the measurement computer for
 shapes with few triangles and 1 million inside voxels or more at h; a model with many triangles can take
 longer, even with fewer voxels". The memory estimate counts the cells of the box and the inside
-voxels. It is for this command, which runs the check in its own process; the window gives a higher
-one, because it needs a child process for the check. For an analysis
+voxels. Both estimates are for this command, which runs the check in its own process; the window
+names a longer time and more memory, because it runs the check in a child process and its times were
+measured on a slower computer. For an analysis
 stored by a version that measured the distances to voxel centers, the radii at h in the `match:`
 lines can differ from those in the zone table, because the check measures them again, to the surface
 (unless two bodies face each other across less than one voxel diagonal). The convergence check

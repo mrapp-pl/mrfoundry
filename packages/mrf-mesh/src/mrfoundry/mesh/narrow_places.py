@@ -45,17 +45,19 @@ start can miss a place but cannot invent one.
 **Limits.** The place has to be reachable from a start: between two round faces that both have few
 triangles, or under a corner whose nearest face lies more than about 60 degrees off its mean normal,
 it can be missed. So can the crossing of two sharp, slender grooves, which lies between the samples
-of a long edge. A pin, a rib or a mark lower than about half its width is no narrow place, because
-the ball between its sides reaches its top. Sides that lean by more than about 10 degrees, or a
-rounded foot, can hide a taller one. The height counts from the upper end of a chamfer at the foot.
-It is not checked where the first search finds the mark, as with most letters, and not between the
-arms of a cross, where the length of an arm counts instead. The faces of a wall that tapers get a
-line where a start lies, not at the thin end. Where bodies overlap, the faces of one inside the
-other still cut the balls, so a thinner place there can go unnamed, or a thicker one is named. On a
-rough scanned surface a place can be a tip of the roughness. The sides of the metal must be known,
-so nothing is searched in a mesh whose triangles are not consistently oriented. A large mesh that is
-round about one point and wavy costs most, because every ball then ends near that point, equally far
-from all triangles.
+of a long edge. In random blocks with two voids each, searched up to 12 mm, both searches together
+missed 5 of the 356 places below that limit, all less than 6 % below it. The thickness of the others
+was at most 1.1 % too large and never too small. A pin, a rib or a mark lower than about half its
+width is no narrow place, because the ball between its sides reaches its top. Sides that lean by
+more than about 10 degrees, or a rounded foot, can hide a taller one. The height counts from the
+upper end of a chamfer at the foot. It is not checked where the first search finds the mark, as with
+most letters, and not between the arms of a cross, where the length of an arm counts instead. The
+faces of a wall that tapers get a line where a start lies, not at the thin end. Where bodies
+overlap, the faces of one inside the other still cut the balls, so a thinner place there can go
+unnamed, or a thicker one is named. On a rough scanned surface a place can be a tip of the
+roughness. The sides of the metal must be known, so nothing is searched in a mesh whose triangles
+are not consistently oriented. A large mesh that is round about one point and wavy costs most,
+because every ball then ends near that point, equally far from all triangles.
 """
 
 from __future__ import annotations

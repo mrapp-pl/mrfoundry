@@ -385,14 +385,26 @@ def test_the_warning_of_a_changed_route_names_its_cause(
             "obu siatkach: 1 i 4 tylko przy h, 3 i 4 tylko przy h/2.",
         ),
     )
-    for language, start, past in (
-        ("en", "The route changed", " The larger deficit comes from hot spot 1 on the way,"),
-        ("pl", "Droga zmieniła się", " Większy niedobór pochodzi od gorącego węzła 1 po drodze,"),
+    for language, start, guess, past in (
+        (
+            "en",
+            "The route changed",
+            " This can happen when two ways to a riser are nearly equally wide.",
+            " The larger deficit comes from hot spot 1 on the way,",
+        ),
+        (
+            "pl",
+            "Droga zmieniła się",
+            " Może tak być, gdy dwie drogi do nadlewu są prawie równie szerokie.",
+            " Większy niedobór pochodzi od gorącego węzła 1 po drodze,",
+        ),
     ):
         window.set_language(language)
         plain = line(None)
         assert start not in plain
-        before, after = plain.split(past)
+        # The guess at a cause stands only where the panel does not name the cause.
+        assert plain.count(guess) == 1
+        before, after = plain.replace(guess, "").split(past)
         for change, english, polish in cases:
             sentence = english if language == "en" else polish
             assert line(change) == f"{before} {sentence}{past}{after}"
