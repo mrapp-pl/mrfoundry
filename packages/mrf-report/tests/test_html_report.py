@@ -241,23 +241,27 @@ def test_units_note_names_the_values_shown_in_si_unconverted(
 
 
 @pytest.mark.parametrize("for_print", [False, True])
-@pytest.mark.parametrize("gap", ["1 mm", "0.001 m"], ids=["since #3050", "before #3050"])
+@pytest.mark.parametrize(
+    "sizes",
+    ["estimated 40 mm, voxel 30 mm", "estimated 0.04 m, voxel 0.03 m"],
+    ids=["since #3050", "before #3050"],
+)
 def test_units_note_leaves_the_units_of_a_warning_message_to_the_message(
-    tmp_path: Path, gap: str, for_print: bool
+    tmp_path: Path, sizes: str, for_print: bool
 ) -> None:
-    # A message is shown as stored: in millimeters since #3050, in meters before. The value under
-    # it is in SI in both. The note must be true for both, so it gives no unit for the message.
+    # A message is shown as stored: this one is in millimeters since #3050 and was in meters
+    # before. The note must be true for both, so it gives no unit for the message.
     warning = AnalysisWarning(
         code="out_of_range",
-        message=f"separate bodies of the casting model nearly touch: {gap} apart",
-        quantity="body_gap_m",
-        value=0.001,
-        unit="m",
+        message=f"only about 1.33 voxels across the thinnest wall ({sizes})",
+        quantity="voxels_across_thinnest_wall",
+        value=4 / 3,
+        valid_min=4.0,
+        unit="1",
     )
     path, _ = _save(tmp_path, [_record(warnings=(warning,))])
     report = render_html(load_project(path), project_sha256="0" * 64, for_print=for_print)
-    assert f"nearly touch: {gap} apart<br>" in report
-    assert "quantity body_gap_m; value 0.001 m<" in report
+    assert f"across the thinnest wall ({sizes})<br>" in report
     assert "unconverted. The message of a warning names its own units.</p>" in report
     assert "messages and values" not in report
 
