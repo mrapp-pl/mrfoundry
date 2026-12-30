@@ -140,7 +140,7 @@ from mrfoundry.app.solidification_sheet import SheetFailure, write_solidificatio
 from mrfoundry.app.solidification_texts import progress_text
 from mrfoundry.app.window_placement import fit_to_screen
 from mrfoundry.core.materials import material_files
-from mrfoundry.project import LoadedProject
+from mrfoundry.project import LoadedProject, ProjectFileError
 from mrfoundry.workflow import STAGE_RESULTS_FILE, RunProgress
 
 __all__ = ["SolidificationDialog"]
@@ -181,7 +181,8 @@ class SolidificationDialog(QWidget):
     Sent before :attr:`busy_changed` with the :class:`~mrfoundry.project.LoadedProject` that was
     read, without its files."""
     project_refused = Signal(object)
-    """A job found that the project file is gone or holds another casting model than the open one.
+    """A job found that the project file is gone, holds another casting model than the open one or
+    cannot be read as a project.
 
     Sent before :attr:`busy_changed` with the error."""
     profile_used = Signal(object, object)
@@ -459,7 +460,7 @@ class SolidificationDialog(QWidget):
             before is None
             or casting != simulated_casting(before)
             # The main window has just read or written the file, with its own casting model.
-            or isinstance(self._error, (ProjectMissingError, ProjectReplacedError))
+            or self._is_about_project(self._error)
         ):
             self._clear_result()  # an error can be about what was changed
 
@@ -934,7 +935,7 @@ class SolidificationDialog(QWidget):
         self._update_open_form()
         if isinstance(received, SolidificationPreview):
             self.project_read.emit(received.project)
-        elif isinstance(received, (ProjectMissingError, ProjectReplacedError)):
+        elif self._is_about_project(received):
             self.project_refused.emit(received)
         if self._profile is not None and not self._was_canceled:
             self.profile_used.emit(self._profile, self._used_profile_hash(received))
@@ -962,8 +963,15 @@ class SolidificationDialog(QWidget):
             self._unsure_file = self._results
             if self._results is not None and _is_file(self._results):
                 self._written = self._results  # so that the user can look at it
-        if isinstance(error, (InputsChangedError, ProjectMissingError, ProjectReplacedError)):
+        if isinstance(error, InputsChangedError) or self._is_about_project(error):
             self._preview = None
+
+    def _is_about_project(self, error: object) -> bool:
+        """Whether ``error`` tells that the project file is not the open project any more."""
+        return isinstance(error, (ProjectMissingError, ProjectReplacedError, ProjectFileError)) or (
+            # The error of a folder in place of the file; an input file can be a folder, too.
+            isinstance(error, IsADirectoryError) and error.filename == str(self._project)
+        )
 
     def _request_results(self) -> None:
         """Ask to show the results file; first say so when it is not as the run wrote it."""

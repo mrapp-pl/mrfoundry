@@ -1672,6 +1672,85 @@ def test_the_window_asks_once_it_has_found_no_readable_project(
     assert not window._could_lose_changes
 
 
+_STORED_THEN_SPOILED = (
+    "The analysis finished and was stored in the project {name}, but the project could not be read "
+    "back:\n{reason}\n"
+    "File > Save would be refused now, so save the project under another name (File > Save as). "
+    "The new file holds all that this window lists, but not the new analysis: run the analysis "
+    "again there."
+)
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("how", [_DAMAGED, _FOLDER, _NEWER])
+@pytest.mark.parametrize("earlier", [True, False])
+def test_the_advice_after_a_result_in_a_spoiled_file_is_save_as(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    how: str,
+    earlier: bool,
+) -> None:
+    """Issue #3295: the dialog advised File > Save, which is refused for such a file."""
+    from mrfoundry.app.error_texts import describe_error
+
+    if earlier:
+        _analyze(window, _COARSE)
+    errors: list[Exception] = []
+
+    def spoil_and_load(path: Path) -> LoadedProject:
+        _spoil(path, how)
+        try:
+            return load_project(path)
+        except Exception as error:
+            errors.append(error)
+            raise
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis_worker, "load_project", spoil_and_load)
+        assert window.start_analysis(_FINE)
+        _finish_job(window)
+    text = tr(_STORED_THEN_SPOILED).format(name=project.name, reason=describe_error(errors[0]))
+    assert boxes.shown == [(tr(_NOT_SHOWN), text)]
+
+    # The advice works.
+    kept = project.with_name("kept.mrcast")
+    assert window.save_project_as(kept)
+    _finish_job(window)
+    assert window.project_path == kept
+    _analyze(window, _FINE)
+    assert _spacings_mm(load_project(kept)) == ([5.0, 4.0] if earlier else [4.0])
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_the_advice_forgets_a_damage_that_was_repaired_before_the_analysis(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+) -> None:
+    from mrfoundry.app.error_texts import describe_error
+
+    _analyze(window, _COARSE)
+    complete = project.read_bytes()
+    _spoil(project, _DAMAGED)
+    _use_the_file(window, monkeypatch, _REPORT)
+    project.write_bytes(complete)
+    boxes.shown.clear()
+
+    error = _analyze_without_reading_back(window, monkeypatch, title)
+
+    text = _UNREAD_TEXTS[title] + _SAVE_AND_REOPEN[title]
+    assert boxes.shown == [(title, text.format(name=project.name, reason=describe_error(error)))]
+    boxes.shown.clear()
+    assert not _leave(window, monkeypatch, "close")
+    assert boxes.shown == [(_UNSAVED, _IN_DOUBT.format(name=project.name))]
+
+
 @pytest.mark.parametrize("changed", [False, True])
 def test_the_questions_say_that_the_file_is_no_readable_project(
     window: "MainWindow",
