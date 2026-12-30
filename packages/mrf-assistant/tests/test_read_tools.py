@@ -223,6 +223,17 @@ def test_codes_and_quantities_of_the_program_are_known(
     assert all(re.fullmatch(r"[a-z0-9_]+", name) for name in PROGRAM_QUANTITIES)
 
 
+_CROSS = [
+    ((-0.01, -0.049, 0.0), (0.01, 0.049, 0.12)),
+    ((-0.049, -0.01, 0.0), (0.049, 0.01, 0.12)),
+    ((-0.016, 0.017, 0.0), (0.016, 0.049, 0.12)),
+    ((-0.016, -0.049, 0.0), (0.016, -0.017, 0.12)),
+    ((0.017, -0.016, 0.0), (0.049, 0.016, 0.12)),
+    ((-0.049, -0.016, 0.0), (-0.017, 0.016, 0.12)),
+]
+"""A cross whose middle has a modulus above its radius (issue #3186), in meters."""
+
+
 @pytest.mark.parametrize(
     ("bosses", "quantity"), [(1, "zone_block_modulus"), (5, "zone_block_zones")]
 )
@@ -245,6 +256,17 @@ def test_the_quantities_of_the_thick_part_warnings_are_known(
     quantities = {warning.quantity for warning in _run(context, "feeding_zones").warnings}
     assert quantity in quantities
     assert quantities - {None} <= PROGRAM_QUANTITIES
+
+
+def test_the_quantity_of_a_modulus_above_the_radius_is_known(tmp_path: Path) -> None:
+    solid = t0.boxes_union_mesh(_CROSS)
+    _write_project(tmp_path, SurfaceMesh.from_arrays(solid.vertices, solid.faces), analyze=False)
+    path = tmp_path / "part.mrcast"
+    run_distance_analysis(path, 0.002, registry=STL_ONLY)
+    context = ToolContext(loaded=load_project(path), readers=STL_ONLY)
+    quantities = {warning.quantity for warning in _run(context, "feeding_zones").warnings}
+    assert "zone_modulus_above_radius" in quantities
+    assert {"zone_modulus_above_radius", "zone_moduli_above_radius"} <= PROGRAM_QUANTITIES
 
 
 @pytest.mark.parametrize(

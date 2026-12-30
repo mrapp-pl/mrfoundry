@@ -74,6 +74,10 @@ from mrfoundry.analysis.modulus import (
 )
 from mrfoundry.analysis.stored_analysis import OLDER_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
+from mrfoundry.analysis.zone_radius import (
+    ZONE_ABOVE_RADIUS_QUANTITY,
+    ZONES_ABOVE_RADIUS_QUANTITY,
+)
 from mrfoundry.app.analysis_version_text import (
     GRID_CHECKS_QUANTITY,
     NEWER_DISTANCE_ANALYSIS_QUANTITY,
@@ -579,6 +583,15 @@ class FieldPanel(QDockWidget):
     def mm(self, length_m: float) -> str:
         """Return a length in meters as millimeters (no unit), as :func:`format_mm`."""
         return format_mm(length_m, decimal_point=self.decimal_point())
+
+    def _above_mm(self, value_m: float, limit_m: float | None) -> tuple[str, str]:
+        """A length above its limit and the limit, in millimeters; they never read the same."""
+        if limit_m is None:
+            return self.mm(value_m), "?"
+        value, limit = outside_limit_texts(
+            m_to_mm(value_m), m_to_mm(limit_m), side="above", value_spec=".4g", limit_spec=".4g"
+        )
+        return self.number(value), self.number(limit)
 
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.LanguageChange:
@@ -1892,6 +1905,26 @@ class FieldPanel(QDockWidget):
                 "total volume of the zones they join. The last "
                 "column of the zone table shows the text for each zone when you point at it."
             ).format(percent=self.number(f"{warning.value * 100.0:.0f}"))
+        if warning.quantity == ZONE_ABOVE_RADIUS_QUANTITY and warning.value is not None:
+            modulus, radius = self._above_mm(warning.value, warning.valid_max)
+            return self.tr(
+                "The modulus of a feeding zone, {modulus} mm, is larger than the radius of its "
+                "largest sphere, at most {radius} mm. Where the zone joins other zones or bodies "
+                "it has no cooling surface, which raises its modulus. This need not be an error, "
+                "but compare the modulus, or the one for its thick part or its riser if another "
+                "warning gives one, with those of the zones around it before you size a riser."
+            ).format(modulus=modulus, radius=radius)
+        if warning.quantity == ZONES_ABOVE_RADIUS_QUANTITY and warning.value is not None:
+            modulus, radius = self._above_mm(warning.value, warning.valid_max)
+            return self.tr(
+                "The moduli of many feeding zones are larger than the radius of their largest "
+                "sphere. The largest of these moduli is {modulus} mm, with a radius of at most "
+                "{radius} mm. Where a zone joins other zones or bodies it has no cooling surface, "
+                "which raises its modulus. This need not be an error, but compare the modulus, or "
+                "the one for its thick part or its riser if another warning gives one, with those "
+                "of the zones around it before you size a riser. The last column of "
+                "the zone table shows the text for each zone when you point at it."
+            ).format(modulus=modulus, radius=radius)
         if warning.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY and warning.value is not None:
             return self.tr(
                 "Up to {share} % of the volume of many feeding zones could as well belong to other "

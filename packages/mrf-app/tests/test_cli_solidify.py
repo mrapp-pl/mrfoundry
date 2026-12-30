@@ -1923,7 +1923,8 @@ def test_the_progress_line_fits_the_terminal(monkeypatch: pytest.MonkeyPatch) ->
         line.show(RunProgress(2.0, 98765.4, 10, 20, 0.5, 1.0))
         first, second = err.getvalue().split("\r")[1:]
         assert len(first) == len(second) < columns  # the second covers the first
-        assert first.startswith("12.3 % solid at 1235 s, at mo")
+        whole = "12.3 % solid at 1235 s, at most about 123500 s (34.3 h) left (Ctrl-C stops)"
+        assert first == whole[: columns - 1]
 
 
 # --- the documentation --------------------------------------------------------------------
