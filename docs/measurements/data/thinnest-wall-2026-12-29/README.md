@@ -77,6 +77,7 @@ range on both.
 - **A wrong wall can still be printed with a range and without a warning.** See the fresh review below. Two kinds of places are not seen: the
   metal at a point or a line (drill point, V notch, V groove, small pore), and parallel faces so small that hardly any surface sample lies on
   them (a pin or a hole of 3 mm on a block of 200 mm).
+- Since #3055 a search on the mesh names most of these places (see "With the search for narrow places"). A pin lower than it is wide stays open.
 - Drafted ribs can be refined more than needed, and edges under 45 degrees still go to the cell limit.
 
 ## Fresh review
@@ -312,7 +313,10 @@ The 4 cases are the drafted ribs from above. Main names many places that are the
 stays, for places that are no wall on the grid, such as the metal between two small voids.
 
 This change had a measure of its own for a narrow section between two nearly parallel faces. With the search it added one warning in the 480
-runs, a false one (30 mm in two overlapping bodies that are 60 mm thick), so it was taken out. Apart from that warning, the merge changed no wall, no
+runs, a false one (30 mm in two overlapping bodies that are 60 mm thick), so it was taken out. That
+has a price outside these runs: it named a pin or rib that is lower than wide, which now goes without a warning, as on main. Of 36 pins and ribs of 6,
+10 and 16 mm on a block, 7 lost a right warning, for example a square pin of 10 mm that is 7 mm tall on a block of 50 mm. In 160 random pairs of voids it was
+wrong without a warning in 27, the search in none. Apart from that warning, the merge changed no wall, no
 range and no grid of the 480 runs.
 
 ## Older issues

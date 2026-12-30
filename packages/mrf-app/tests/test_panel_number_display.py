@@ -212,12 +212,12 @@ def test_the_share_of_the_surface_is_read_from_the_real_warning(
     inward = -normals / np.linalg.norm(normals, axis=1)[:, None]
     # What the grid of the program asks here: it warns about the narrow place instead, with its
     # position, but a section that is found only by its share still gets this message.
-    share = sections_thinner_than(corners, inward, 0.02593, (0.0065,) * 3, for_warning=True)
+    share = sections_thinner_than(corners, inward, 0.03815, (0.0095,) * 3, for_warning=True)
     assert share.section_m is not None
     estimate = WallEstimate(
-        max_distance_m=0.015,
-        spacing_m=0.0023,
-        thickness_m=0.0306,
+        max_distance_m=0.025,
+        spacing_m=0.00477,
+        thickness_m=0.04769,
         hidden_max_distance_m=None,
         hidden_thickness_m=None,
     )

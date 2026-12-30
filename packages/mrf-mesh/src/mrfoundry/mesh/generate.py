@@ -143,7 +143,8 @@ gives a coarser grid. (A search that aims at the larger ``N`` itself can end on 
 last try, on a coarser grid, confirms the estimate for one number and not for another.)
 
 The thinnest wall, its uncertainty and the warnings about the search and about thinner sections stay
-those of the settled grid; all other checks are those of the grid that is returned. A second
+those of the settled grid. Only what such a warning says about the voxels across the section is told
+for the grid that is returned, and all other checks are those of that grid. A second
 estimate on the finer grid has a smaller error, but on a grid much finer than the wall it takes the
 slope of a draft or the edge around a round boss for a thinner section, and names sections that do
 not exist in the demo model and in a box with a boss. In 480 runs it was right in

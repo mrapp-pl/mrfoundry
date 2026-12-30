@@ -520,6 +520,18 @@ def _write_grooved_block_mm(path: Path) -> None:
     trimesh.Trimesh(points, faces, process=False).export(path, file_type="stl")
 
 
+def _write_block_with_pore_mm(path: Path) -> None:
+    """80 x 80 x 40 mm with a round pore of 3 mm, 2.2 mm below the top."""
+    block = trimesh.creation.box((80.0, 80.0, 40.0))
+    pore = trimesh.creation.icosphere(subdivisions=2, radius=1.5)
+    pore.apply_translation((0.0, 0.0, 20.0 - 2.2 - 1.5))
+    pore.invert()
+    trimesh.Trimesh(
+        *trimesh.util.append_faces([block.vertices, pore.vertices], [block.faces, pore.faces]),
+        process=False,
+    ).export(path, file_type="stl")
+
+
 def _write_cube_with_a_30_mm_step(path: Path) -> None:
     _write_stepped_cube_mm(path, 30.0)
 
@@ -576,16 +588,16 @@ def test_too_few_voxels_across_the_section_keep_the_hint_at_a_finer_spacing(
 
 
 def test_a_narrow_place_alone_is_answered_by_its_thickness(project_of: ProjectOf) -> None:
-    """The V groove leaves 7 mm of metal over a line that no voxel spacing shows."""
-    project = project_of("groove.stl", _write_grooved_block_mm, "--unit", "mm")
+    """The pore leaves 2.2 mm of metal at one point, and the grid has 3.4 voxels across it."""
+    project = project_of("pore.stl", _write_block_with_pore_mm, "--unit", "mm")
     done = _mrf("analyze", project, "--no-field")
     assert done.returncode == 0, done.stderr
     assert done.stderr.count("warning:") == 1
-    assert "the metal is only about 7 mm thick at (" in done.stderr
+    assert "the metal is only about 2.2 mm thick at (0, 0, 18.9) mm" in done.stderr
     assert _hint(done.stderr) == (
         "hint: if that place matters, give its thickness with --thinnest-wall-mm"
     )
-    done = _mrf("analyze", project, "--thinnest-wall-mm", "7", "--no-field")
+    done = _mrf("analyze", project, "--thinnest-wall-mm", "2.2", "--no-field")
     assert done.returncode == 0, done.stderr
     assert "warning:" not in done.stderr
 
@@ -615,7 +627,7 @@ def test_a_resolved_section_does_not_hide_the_hint_about_a_narrow_place(
     from mrfoundry.mesh.narrow_places import PLACE_RESOLVED
     from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, SECTION_RESOLVED
 
-    project = project_of("groove.stl", _write_grooved_block_mm, "--unit", "mm")
+    project = project_of("pore.stl", _write_block_with_pore_mm, "--unit", "mm")
     done = _mrf("analyze", project, "--no-field")
     assert done.returncode == 0, done.stderr
     record = load_project(project).project.analyses[0]
