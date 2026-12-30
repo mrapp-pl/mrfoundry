@@ -678,11 +678,35 @@ def test_a_file_made_during_the_run_is_kept_and_the_window_says_so(
     assert "The results file out-2.h5 was written." in text
     assert "Another program made out.h5" in text
     assert dialog._written == bench.folder / "out-2.h5"
+    for next_results in (bench.folder / "second.h5", bench.folder / "out-2.h5", None):
+        dialog._results = next_results  # chosen for the next run, or cleared by File > Save as
+        assert dialog.message_text().startswith(
+            "The results file out-2.h5 was written. Another program made out.h5 during the run, "
+            "and that file was kept."
+        )
     asked, opened = _view_results(monkeypatch, dialog, "No")
     assert (asked, opened) == ([], [bench.folder / "out-2.h5"])
     (bench.folder / "out-2.h5").write_bytes(OLD)
     asked, opened = _view_results(monkeypatch, dialog, "No")
     assert (len(asked), opened) == (1, [])
+
+
+def test_another_results_file_for_the_next_run_was_not_made_by_another_program(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    _run(qapp, dialog, bench)
+    second = str(bench.folder / "second.h5")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_options: (second, ""))
+
+    assert dialog.choose_results()
+
+    assert dialog.results_edit.text() == second
+    text = dialog.message_label.text()
+    assert "The results file out.h5 was written." in text
+    assert "Another program" not in text
+    assert "second.h5" not in text
 
 
 def _view_results(

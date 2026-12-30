@@ -1286,16 +1286,17 @@ class SolidificationDialog(QWidget):
         )
 
     def _saved_text(self) -> str:
-        written = self._written
+        assert self._outcome is not None  # called for the result of a run
+        written, requested = self._written, self._outcome.requested_results
         assert written is not None  # an outcome without a file comes with an error
         text = self.tr("The results file {file} was written.").format(file=written.name)
-        if self._results is not None and written.name != self._results.name:
+        if written.name != requested.name:
             text = " ".join(
                 (
                     text,
                     self.tr(
                         "Another program made {file} during the run, and that file was kept."
-                    ).format(file=self._results.name),
+                    ).format(file=requested.name),
                 )
             )
         return text
