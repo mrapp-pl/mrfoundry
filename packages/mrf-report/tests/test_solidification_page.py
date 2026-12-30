@@ -992,6 +992,11 @@ def test_the_model_file_comes_from_the_run_of_a_project(tmp_path: Path) -> None:
     run = run_solidification(path, inputs, registry=registry, now=NOW)
     page = _page(inputs, run, model_unit_assumed=True)
     assert _row(page, "Model file") == ["input/part.stl"]
+    # The import of the run read the copy in the project, so its name is not the original one.
+    assert _row(page, "Original file name") == ["not known"]
+    named = _page(inputs, run, model_source_file="Cz\u0119\u015b\u0107 1.stl")
+    assert _row(named, "Original file name") == ["Cz\u0119\u015b\u0107 1.stl"]
+    assert _row(named, "Model file") == ["input/part.stl"]
     assert _row(page, "Model file SHA-256") == [imported.sha256]
     assert _row(page, "Input length unit") == [
         "mm, assumed (scale to meters 0.001 m per original unit)"
@@ -1010,7 +1015,7 @@ def test_a_model_file_that_nobody_knows_is_named_as_not_known(
     simple: tuple[SolidificationInputs, SolidificationRun],
 ) -> None:
     page = _page(*simple)
-    for label in ("Model file", "Model file SHA-256", "Input length unit"):
+    for label in ("Model file", "Original file name", "Model file SHA-256", "Input length unit"):
         assert _row(page, label) == ["not known"]
     page = _page(
         *simple,
@@ -1057,6 +1062,7 @@ def test_hostile_text_is_escaped() -> None:
             build_commit=HOSTILE,
             app_version=HOSTILE,
             model_path=HOSTILE,
+            model_source_file=HOSTILE,
             model_sha256=HOSTILE,
             model_length_unit=HOSTILE,
             model_scale_to_m=0.001,
@@ -1064,10 +1070,13 @@ def test_hostile_text_is_escaped() -> None:
         assert not re.search(r"<(script|img)", page)
         assert page.count(RLO) == page.count(PDF)
         assert page.count("</title>") == page.count("</h1>") == 1
-        # Title, heading, three rows of the model, two of the versions, code and message of the
+        # Title, heading, four rows of the model, two of the versions, code and message of the
         # warning, profile, source of the open surface, reason, key, and one
         # description for each of the five materials.
-        assert page.count(ESCAPED) >= 18
+        assert page.count(ESCAPED) >= 19
+        assert f"<code>{ESCAPED}</code>" in re.findall(
+            r"Original file name</th><td>(.*?)</td>", page, flags=re.S
+        )
         for name in names:
             assert html.escape(name) in page
 
