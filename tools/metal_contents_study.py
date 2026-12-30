@@ -56,7 +56,7 @@ material_domain: Any = importlib.import_module("mrfoundry.mesh.material_domain")
 VOXEL_M: Final = 0.0025
 WALL_SAND_M: Final = 0.04
 WALL_VOXELS: Final = (6.6, 7.0, 7.2, 7.4, 7.499, 7.501, 7.6, 7.8, 8.0)
-SHARES: Final = (0.05, 0.25, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
+SHARES: Final = (0.05, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 1.0)
 POSES: Final = ((0, 0, 0), (0, 30, 0), (20, 30, 10), (45, 0, 0))
 CASTINGS: Final[dict[str, Callable[[], SurfaceMesh]]] = {
     "mixed": contact.mixed_mesh,
@@ -130,14 +130,19 @@ def wall_reference_s(voxels: float, contact_w_per_m2_k: float) -> float:
     return float(solution.solidification_time_s)
 
 
-def wall_errors(voxels: float, contact_w_per_m2_k: float) -> tuple[float, float]:
-    """The errors of an endless wall of so many voxels, with full cells and with contents.
+def wall_domain(voxels: float, share: float | None = None) -> GeneratedMaterialDomain:
+    """An endless wall of so many voxels.
 
     The wall starts on a voxel face, so that only the other side does not fit.
     """
     mesh = t0.plate(voxels * VOXEL_M, 4 * VOXEL_M, 4 * VOXEL_M).mesh
     sides = tuple((WALL_SAND_M,) * 2 if axis == 2 else (0.0, 0.0) for axis in range(3))
-    domain = domain_of(mesh, VOXEL_M, sides, Alignment.none())
+    return domain_of(mesh, VOXEL_M, sides, Alignment.none(), share)
+
+
+def wall_errors(voxels: float, contact_w_per_m2_k: float) -> tuple[float, float]:
+    """The errors of an endless wall of so many voxels, with full cells and with contents."""
+    domain = wall_domain(voxels)
     reference_s = wall_reference_s(voxels, contact_w_per_m2_k)
     today, corrected = (
         float(np.nanmax(run(one, contact_w_per_m2_k).solidification_time_s)) / reference_s - 1.0
@@ -213,6 +218,21 @@ def castings_table(voxels_m: Sequence[float]) -> str:
             rows,
         )
     )
+
+
+def wall_share_table() -> str:
+    """The error of a wall at h = 300 and the steps against full cells, for each share."""
+    rows = []
+    for voxels in (3.501, 5.501, 7.501, 7.6):
+        reference_s = wall_reference_s(voxels, 300.0)
+        for share in SHARES:
+            domain = wall_domain(voxels, share)
+            result = run(domain, 300.0)
+            full = run(replace(domain, metal_contents=None), 300.0)
+            error = float(np.nanmax(result.solidification_time_s)) / reference_s - 1.0
+            steps = full.time_step.time_step_s / result.time_step.time_step_s
+            rows.append([f"{voxels:g}", f"{share:g}", f"{100 * error:+.2f}", f"{steps:.2f}"])
+    return str(study.markdown(["Voxels", "Share", "Error, %", "Steps per time"], rows))
 
 
 def share_table(voxel_m: float) -> str:
@@ -313,6 +333,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     elif options.part == "castings":
         print(castings_table(voxels_m))
     elif options.part == "share":
+        print(wall_share_table())
         print(share_table(voxels_m[0]))
     else:
         print(cost_table(voxels_m))

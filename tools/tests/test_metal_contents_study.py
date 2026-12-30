@@ -50,6 +50,16 @@ def test_a_wall_that_does_not_fit_takes_as_long_as_the_one_dimensional_program(
     assert abs(today) > 2.0 * abs(corrected)
 
 
+def test_a_half_empty_layer_costs_few_steps_and_no_accuracy() -> None:
+    free, held = (tool.run(tool.wall_domain(5.501, share), 300.0) for share in (0.05, None))
+    full = tool.run(replace(tool.wall_domain(5.501), metal_contents=None), 300.0)
+    assert full.time_step.time_step_s / free.time_step.time_step_s > 1.6
+    assert full.time_step.time_step_s / held.time_step.time_step_s < 1.3
+    assert np.nanmax(held.solidification_time_s) == pytest.approx(
+        np.nanmax(free.solidification_time_s), rel=1e-3
+    )
+
+
 @pytest.mark.parametrize("long_mold_steps", [False, True])
 def test_the_heat_balance_closes(long_mold_steps: bool) -> None:
     domain = tool.domain_of(tool.contact.turned(tool.contact.mixed_mesh(), 20, 30, 10), 0.0025)

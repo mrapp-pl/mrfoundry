@@ -51,8 +51,12 @@ type FloatArray = NDArray[np.float64]
 
 METAL_CONTENTS_VERSION: Final = "0"
 
-MIN_STEP_SHARE: Final = 0.7
-"""See the module docstring, "The time step". A numerical parameter."""
+MIN_STEP_SHARE: Final = 0.8
+"""See the module docstring, "The time step". A numerical parameter.
+
+The outer cells of a flat wall are at least half full, need ``5 s / 6`` for the share ``s`` and can
+get ``1 - s`` from the full cell behind them. So up to ``s = 9 / 11`` one layer is enough. The runs
+of ``tools/metal_contents_study.py share`` show no better share, and no error from it."""
 
 MAX_PASSES: Final = 50
 """How often cells may pass metal on. A software parameter: a pass moves it by one cell."""
