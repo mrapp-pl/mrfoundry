@@ -18,7 +18,12 @@ from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid, layout_voxel_grid
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, DEFAULT_ALIGNMENT, MAX_CELLS
-from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, NearBodies, near_bodies_warning
+from mrfoundry.mesh.near_bodies import (
+    GAP_SPACING_NOT_POSSIBLE,
+    NEAR_BODIES_QUANTITY,
+    NearBodies,
+    near_bodies_warning,
+)
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 from mrfoundry.project import AnalysisWarning
 
@@ -118,14 +123,18 @@ def test_the_panel_advises_only_a_spacing_within_the_cell_limit(
 def test_the_hint_advises_only_a_spacing_within_the_cell_limit(
     command: str, gap_mm: float, fits: bool, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The hint only: the ``warning:`` line above it is the message of ``mrf-mesh``."""
+    """The hint and the ``warning:`` line above it, which is the message of ``mrf-mesh``."""
     stl, project = tmp_path / "plate.stl", tmp_path / "plate.mrcast"
     _plate_with_risers_mm(gap_mm).export(stl, file_type="stl")
     assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(project)]) == cli.EXIT_OK
     capsys.readouterr()
 
     assert cli.main([command, str(project), "--spacing-mm", "4", "--no-field"]) == cli.EXIT_OK
-    hint = capsys.readouterr().err.splitlines()[-1]
+    lines = capsys.readouterr().err.splitlines()
+    hint = lines[-1]
+    (warning,) = [line for line in lines if "nearly touch, 2 pairs" in line]
+    assert ("voxel edges smaller than the narrowest one" in warning) is fits
+    assert (GAP_SPACING_NOT_POSSIBLE in warning) is not fits
     assert hint == _HINT + (_HINT_FINER if fits else _HINT_NO_SPACING)
 
 

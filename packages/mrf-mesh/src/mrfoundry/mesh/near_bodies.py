@@ -75,9 +75,10 @@ from typing import TYPE_CHECKING, Final
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.core.units import format_significant, m_to_mm
+from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.separate_bodies import gap_between_m
+from mrfoundry.mesh.alignment import layout_voxel_grid
 from mrfoundry.mesh.fill_check import (
     FINER_NOT_POSSIBLE,
     _Boundary,
@@ -90,10 +91,12 @@ from mrfoundry.native import TriangleBvh
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
+    from mrfoundry.mesh.alignment import Alignment
     from mrfoundry.mesh.fill_check import BoundaryTest
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
+    "GAP_SPACING_NOT_POSSIBLE",
     "JOINED_BODIES_QUANTITY",
     "MAX_LISTED_PAIRS",
     "NEAR_BODIES_QUANTITY",
@@ -102,6 +105,8 @@ __all__ = [
     "NearBodies",
     "NearBodiesText",
     "closed_gap_share_within_bodies",
+    "gap_spacing_exceeds_limit",
+    "narrowest_gap_mm",
     "near_bodies",
     "near_bodies_warning",
     "nearest_bodies",
@@ -141,6 +146,18 @@ next to 0 reads 0."""
 
 _GAP_DIGITS: Final = 3
 """Significant digits of a gap in the message. The gap itself can be 1 % too large."""
+
+_BELOW_GAP: Final = 0.985
+"""The spacing asked about in :func:`gap_spacing_exceeds_limit`, as a fraction of the gap. A
+numerical tolerance: the measured gap can be 1 % wider than the true one, and its three significant
+digits in the message can add 0.5 %, so a spacing this far below the number is below the true gap as
+well."""
+
+GAP_SPACING_NOT_POSSIBLE: Final = (
+    "if the gaps are meant, no voxel spacing within the cell limit is sure to keep the bodies apart"
+)
+"""Takes the place of the advice to give voxel edges smaller than the narrowest gap when such a grid
+has more cells than the limit (issue #3155)."""
 
 _DIAGONAL_DIGITS: Final = 4
 """Significant digits of the voxel diagonal in the message."""
@@ -668,23 +685,64 @@ def _state(pair: NearBodies) -> str:
     return _JOINED if pair.joined else _KEPT_APART
 
 
+def gap_spacing_exceeds_limit(
+    gap_mm: str,
+    bounds_m: NDArray[np.float64],
+    alignment: Alignment,
+    *,
+    padding_voxels: int = 1,
+    max_cells: int,
+) -> bool:
+    """Whether a voxel spacing just below a gap needs more cells than the limit.
+
+    Such a spacing surely keeps the bodies apart (module docstring), but the generator refuses it
+    then, so no text may advise it.
+
+    Args:
+        gap_mm: The narrowest gap in millimeters, as the message of :func:`near_bodies_warning`
+            gives it, so that every text about the same message says the same.
+        bounds_m: The box of the model: its lowest and its highest corner.
+        alignment: The alignment of the grid.
+        padding_voxels: Empty layers of the grid around the model.
+        max_cells: The cell limit.
+    """
+    spacing_m = _BELOW_GAP * mm_to_m(float(gap_mm))
+    try:
+        layout = layout_voxel_grid(bounds_m, spacing_m, alignment, padding_voxels=padding_voxels)
+    except ValueError:  # a gap of 0, or too many cells to count
+        return True
+    return layout.cell_count > max_cells
+
+
+def narrowest_gap_mm(pairs: tuple[NearBodies, ...]) -> str:
+    """The narrowest gap of the pairs (at least one), as :func:`near_bodies_warning` writes it."""
+    return _gap_mm(min(pair.gap_m for pair in pairs))
+
+
+def _gap_mm(gap_m: float) -> str:
+    return format_significant(m_to_mm(gap_m), _GAP_DIGITS)
+
+
 def near_bodies_warning(
     pairs: tuple[NearBodies, ...],
     spacing_m: tuple[float, float, float],
     *,
     finer_possible: bool = True,
+    gap_spacing_possible: bool = True,
 ) -> RuleWarning | None:
     """The one warning about all pairs, the narrowest gap first; ``None`` without a pair.
 
     With ``finer_possible=False`` the cell limit set the grid: the warning then says so instead of
-    the advice to give a finer spacing.
+    the advice to give a finer spacing. With ``gap_spacing_possible=False`` a finer grid is
+    possible, but not one with voxel edges smaller than the narrowest gap
+    (:func:`gap_spacing_exceeds_limit`).
     """
     if not pairs:
         return None
 
     listed = sorted(pairs, key=lambda pair: (pair.gap_m, pair.bodies))[:MAX_LISTED_PAIRS]
     texts = [
-        f"{format_significant(m_to_mm(pair.gap_m), _GAP_DIGITS)} mm apart at "
+        f"{_gap_mm(pair.gap_m)} mm apart at "
         f"({', '.join(_coordinate_mm(x) for x in pair.place_m)}) mm, "
         f"{_state(pair)}"
         for pair in listed
@@ -714,12 +772,15 @@ def near_bodies_warning(
             "the whole casting can be too large by up to about that, and by more next to the gap"
         )
     if joined or distances_affected:
-        advice.append(
-            "if the gaps are meant, voxel edges smaller than the narrowest one keep the bodies "
-            f"apart (now up to {format_significant(m_to_mm(max(spacing_m)))} mm)"
-            if finer_possible
-            else FINER_NOT_POSSIBLE
-        )
+        if not finer_possible:
+            advice.append(FINER_NOT_POSSIBLE)
+        elif not gap_spacing_possible:
+            advice.append(GAP_SPACING_NOT_POSSIBLE)
+        else:
+            advice.append(
+                "if the gaps are meant, voxel edges smaller than the narrowest one keep the bodies "
+                f"apart (now up to {format_significant(m_to_mm(max(spacing_m)))} mm)"
+            )
     pairs_text = "1 pair" if len(pairs) == 1 else f"{len(pairs)} pairs"
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,

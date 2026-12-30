@@ -12,6 +12,7 @@ from mrfoundry.core.validity import RuleWarning
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.fill_check import (
     FINER_INPUT_ADVICE,
     FINER_NOT_POSSIBLE,
@@ -24,7 +25,11 @@ from mrfoundry.mesh.fill_check import (
 )
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
-from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
+from mrfoundry.mesh.near_bodies import (
+    GAP_SPACING_NOT_POSSIBLE,
+    NEAR_BODIES_QUANTITY,
+    read_near_bodies_message,
+)
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
@@ -111,6 +116,31 @@ def test_the_pairs_of_near_bodies_are_still_read_from_the_message() -> None:
     assert read is not None
     assert len(read.listed) == 1
     assert read.diagonal_mm is not None
+
+
+@pytest.mark.parametrize("wall_m", [None, 0.02])
+def test_no_spacing_below_a_gap_is_advised_that_the_limit_refuses(wall_m: float | None) -> None:
+    """The gap of 0.2 mm needs 14 million cells: the limit decides, not the grid of the analysis."""
+
+    def message(max_cells: int) -> str:
+        made = generate_voxel_grid(
+            GAP, spacing_m=0.004, thinnest_wall_m=wall_m, max_cells=max_cells
+        )
+        return next(w.message for w in made.warnings if w.quantity == NEAR_BODIES_QUANTITY)
+
+    narrow, wide = message(10_000_000), message(20_000_000)
+    assert GAP_SPACING_NOT_POSSIBLE in narrow
+    assert FINER_NOT_POSSIBLE not in narrow
+    assert "voxel edges smaller than" not in narrow
+    assert GAP_SPACING_NOT_POSSIBLE not in wide
+    assert "voxel edges smaller than the narrowest one keep the bodies apart" in wide
+    # Everything else is the same, and the pairs are still read.
+    assert narrow.split("; if the gaps")[0] == wide.split("; if the gaps")[0]
+    assert read_near_bodies_message(narrow) == read_near_bodies_message(wide)
+    # The generator refuses or takes the spacing as the text says.
+    with pytest.raises(CellLimitError):
+        generate_voxel_grid(GAP, spacing_m=0.985 * 2e-4, max_cells=10_000_000)
+    assert generate_voxel_grid(GAP, spacing_m=0.985 * 2e-4, max_cells=20_000_000).grid.mask.any()
 
 
 def test_the_other_warnings_of_the_fill_check_say_that_the_limit_allows_no_finer_grid() -> None:
