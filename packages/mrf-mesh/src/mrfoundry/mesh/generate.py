@@ -1465,14 +1465,15 @@ def generate_voxel_grid(
                 if narrow is None:
                     continue
                 # A section of the same thickness is the same place: the warning that also says
-                # where it is replaces the other one. Any other section keeps its warning, and so
-                # does every one beside a low pin that is too small for the grid to compare them.
+                # where it is replaces the other one. Any other section keeps its warning. Beside a
+                # low pin that is too small for the grid, the thickness has to agree more closely:
+                # within the error of the grid there could be any other section.
                 same_m = WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
                 if (
                     narrow is low
                     and narrow.thickness_m < min_voxels_across_wall * estimate.spacing_m
                 ):
-                    same_m = 0.0
+                    same_m = 2.0 * BALL_TOLERANCE * narrow.thickness_m  # each can be off by it
                 warnings = [
                     w
                     for w in warnings

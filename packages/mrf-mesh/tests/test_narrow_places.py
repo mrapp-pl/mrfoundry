@@ -361,6 +361,22 @@ def test_a_low_pin_is_told_besides_the_place_that_was_named_before() -> None:
     assert middle[:2] == ("85", "85")
 
 
+def test_a_low_pin_replaces_only_the_hidden_section_that_it_is() -> None:
+    # 20 mm wide and 12 mm tall on voxels of 8 mm: found as a section, too, and named once.
+    pin = generate_voxel_grid(on_a_block(0.02, 0.012), 0.008)
+    assert [w.quantity for w in pin.warnings if "thickness" in str(w.quantity)] == [
+        NARROW_PLACE_QUANTITY
+    ]
+    # Beside a pin of 10 mm it stays, although 2 voxels are more than the difference.
+    block = ((0.0, 0.0, 0.0), (0.12, 0.12, 0.05))
+    wide = ((0.07, 0.07, 0.05), (0.09, 0.09, 0.062))
+    small = ((0.03, 0.03, 0.05), (0.04, 0.04, 0.057))
+    both = generate_voxel_grid(surface(t0.boxes_union_mesh([block, wide, small])), 0.008)
+    values = {w.quantity: w.value for w in both.warnings}
+    assert values[NARROW_PLACE_QUANTITY] == pytest.approx(0.01, rel=1e-6)
+    assert values[HIDDEN_SECTION_QUANTITY] == pytest.approx(0.02, rel=0.02)
+
+
 def test_a_low_pin_as_wide_as_the_place_that_was_named_before_brings_no_second_warning() -> None:
     block = ((0.0, 0.0, 0.0), (0.12, 0.12, 0.05))
     tall = ((0.08, 0.08, 0.05), (0.09, 0.09, 0.062))
