@@ -2821,6 +2821,10 @@ prędkości</translation>
         <translation>Brak tej strony podręcznika użytkownika: {address}</translation>
     </message>
     <message>
+        <source>This page of the user guide cannot be read: {address}</source>
+        <translation>Nie można odczytać tej strony podręcznika użytkownika: {address}</translation>
+    </message>
+    <message>
         <source>User guide</source>
         <translation>Podręcznik użytkownika</translation>
     </message>
@@ -4937,6 +4941,14 @@ Powód, po angielsku: {reason}</translation>
         <translation>Pliku wyników ostatniej symulacji nie zapisano, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
     </message>
     <message>
+        <source>Results file changed</source>
+        <translation>Plik wyników zmieniony</translation>
+    </message>
+    <message>
+        <source>The results file {name} was changed after this simulation. It may hold another simulation than the one that this window shows. Open it anyway?</source>
+        <translation>Plik wyników {name} został zmieniony po tej symulacji. Może zawierać inną symulację niż ta, którą pokazuje to okno. Otworzyć go mimo to?</translation>
+    </message>
+    <message>
         <source>The input file was changed after this simulation. The result is for the inputs as they were before.</source>
         <translation>Plik danych został zmieniony po tej symulacji. Wynik dotyczy danych sprzed zmiany.</translation>
     </message>
@@ -6236,6 +6248,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>{file} - Solidification results</source>
         <translation>{file} - Wyniki krzepnięcia</translation>
+    </message>
+    <message>
+        <source>File: {file}, written {time}</source>
+        <translation>Plik: {file}, zapisany {time}</translation>
     </message>
     <message>
         <source>File: {file}</source>
