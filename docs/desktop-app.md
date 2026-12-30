@@ -338,22 +338,21 @@ If the analysis itself goes wrong, the title of the dialog says what happened to
   [same entry](user/troubleshooting.md#analysis-not-run) covers this case.
 
 After "Cannot show analysis" and "Analysis may not be stored", the app does not know what the
-project file holds. If another program replaced it by an older state, only the window still holds the
-earlier analyses, and opening the project again without saving drops them without a question: the
-app does not count them as unsaved changes, because normally the file has them. **File > Save** adds
-the ones that the file lacks and keeps the new one, so save first, then open the project again.
-What kept the app from reading the file can also make the save fail. The app then counts the earlier
-analyses as unsaved changes: until a save works, it asks "Unsaved changes" before it opens a project,
-creates a new one or closes. Choose Cancel there, remove the cause and save again; Discard drops the
-analyses that the file lacks. It may not ask if you did something else with analyses between the
-dialog and the failed save: started or showed one, or ran Find hot spots, Check convergence (h/2) or
-Feeding routes.
+project file holds. If another program replaced it by an older state, only the window still holds
+the earlier analyses. **File > Save** adds the ones that the file lacks and keeps the new one, so
+save first, then open the project again. If the window lists earlier analyses, the app asks "Unsaved
+changes" before it opens a project or a model, creates a new project or closes, until a save works
+or another analysis ends with all of them in the file. Save keeps the earlier analyses; Discard
+drops the ones that the file lacks. What kept the app from reading the file can also make the save
+(or **Save as**) fail. The title bar then marks the project as changed. Choose Cancel when the app
+asks, remove the cause and save again.
 
 After "Analysis not run", **File > Save** is refused, because it would overwrite the other casting
 model. Only the window still holds the earlier analyses, and opening the project again drops them
-without a question. **File > Save as...** with a new name keeps them: the window then holds the new
-file, so analyze again there. "Analyses not merged" says that the analyses of the other casting
-model are not in the new file; the other file stays as it is.
+without a question, unless one of the two dialogs above came before and nothing was saved since.
+**File > Save as...** with a new name keeps them: the window then holds the new file, so analyze
+again there. "Analyses not merged" says that the analyses of the other casting model are not in the
+new file; the other file stays as it is.
 
 After every one of these dialogs except "Analysis not stored", no new result is on the screen. The
 status bar then says what happened to the new analysis:
@@ -379,14 +378,16 @@ failed" and "Analysis could not be stored".
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
 processor cores, the memory and the OpenCL devices of the computer, and asks for a number of
 threads: "All available threads" (the default) or "Number of threads:" with a whole number from 1
-to the number available. The distance field of the analysis runs on that many threads; fewer leave
-more of the processor to other programs, and the result is the same
+to the number available. The distance field of the analysis and the solidification simulation run on
+that many threads; fewer leave more of the processor to other programs, and the results are the same
 ([Threads](user/computer-resources.md#threads)). OK keeps the choice, also for the next start of
 the app; Cancel changes nothing.
 
-**Analysis > Analyze** and **Check convergence (h/2)** read the number when they start. Find hot
-spots, Feeding routes and the `mrf` commands do not read it. If the stored number is above the number
-available (for example after the settings were moved from another computer), both write a
+**Analysis > Analyze**, **Check convergence (h/2)** and the estimate and the run of the
+[solidification simulation](#solidification-simulation) read the number when they start. If it
+changes after the estimate, the simulation needs a new one. Find hot spots, Feeding routes and the
+`mrf` commands do not read the number. If the stored number is above the number available (for example
+after the settings were moved from another computer), each calculation that reads it writes a
 warning to the log; the dialog says so too and shows the reduced number, which OK then stores. The
 menu item is disabled while the app works.
 
@@ -488,7 +489,15 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
 several of these windows can be open to compare runs. It needs no project. A file that cannot be read gives
-a message in that window.
+a message in that window. The 3D view of such a window has keys that move the camera, see
+[The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
+
+The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
+plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
+table. The player moves the marker in both. They work on a computer that cannot show the 3D view, too. A
+file without thermocouples says there: "The file has no thermocouples. To record temperature curves, add
+[[thermocouples]] to the input file and run the simulation again."
+[Solidification simulation](user/solidification.md#in-the-app) explains how to read the curves.
 
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no
@@ -797,7 +806,8 @@ Two buttons work on the zones shown; both are disabled without zones and while t
   before the import turned triangles of the model, a line says not to take the result for the zones
   shown. From 625 000 voxels in the metal or 2.5 x 10^6 cells in the box around the
   solid, both at h, a question "Check
-  convergence (h/2)" asks first. The
+  convergence (h/2)" asks first. When the grid at h/2 would exceed the cell limit, the message
+  "Convergence check failed" says so at once, without the question. The
   check [can be canceled](#canceling-a-job) while it runs.
 - **Feeding routes** needs at least one zone chosen in the zone table (Ctrl+click for more);
   the chosen zones are the riser zones, there is no default. It shows, for every zone without a

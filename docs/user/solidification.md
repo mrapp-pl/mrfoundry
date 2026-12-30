@@ -115,6 +115,12 @@ and how much memory and time the run needs at most. A temperature that comes fro
 only after the run. Check the temperatures, the sand and the sizes first: a body of the wrong size has the
 wrong `unit`. Read the warnings, too.
 
+The line `casting volume on the voxel grid:` compares the casting that is simulated with your drawing. The
+simulation holds whole voxels, so a wall can become up to a voxel thicker or thinner. If the difference is
+too large for you, give a smaller `spacing_m`: more metal than drawn takes longer to freeze. A small
+difference is no proof that every wall is right, because one that is too thick and one that is too thin
+cancel each other. If the line says that the volume of the model is not available, a warning says why.
+
 The lines `material ...:` and `contact ...:` show the values of the profile that the run calculates with:
 density, latent heat, the temperatures at which the metal freezes, specific heat, thermal conductivity
 and heat transfer coefficients. **Compare them with your data sheets.** A number in another unit, such
@@ -282,12 +288,26 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    of the run only, unless the input file asks for more times with `output_times_s`.
    The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
    at the time shown. It also works on a computer that cannot show the 3D view.
+   The 3D view has keys that move the camera, see
+   [The solidification results window](keyboard-shortcuts.md#the-solidification-results-window).
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare
 two runs. It is not available while the app works.
 
-The curves of thermocouples are only in the results file.
+**The curves of thermocouples** are in the same window. A thermocouple is a point of the input file whose
+temperature is recorded in every step ([All keys](#all-keys)). The tab "Temperature curves" plots the
+temperature in °C over the time in s, and the tab "Curve values" lists every recorded value.
+
+- Each curve has a number, which is on the curve, in the list beside the plot and in the table. Color
+  and dashes differ as well.
+- The vertical line in the plot and the pointer in the table mark the time that the player shows. The list
+  gives the values of the last step up to that time and names the time of that step. Nothing is calculated
+  between two steps.
+- **"voxel" beside a value** means that another material or an open surface is too near to interpolate. The
+  curve is then that of the voxel, not of the point. In the sand beside the metal it can be hundreds of kelvin
+  too low, so do not compare it with a measurement. The warnings below name these thermocouples.
+- Without `[[thermocouples]]` in the input file the tabs say that the file has none.
 
 **In the installed program** the window also asks for the folder of the public materials that a foundry
 profile builds on, because the installation does not contain them. Press **Choose public materials...** and

@@ -149,7 +149,7 @@ class RouteChangeCause(StrEnum):
     changed")."""
 
     EQUAL_WAYS = "equal_ways"
-    """Two ways to the riser are nearly equally wide."""
+    """Two ways to a riser are nearly equally wide; they can end at different risers."""
     ONE_GRID_ZONES = "one_grid_zones"
     """Zones on the routes exist on one grid only (:attr:`RouteChange.zones`)."""
     ONE_GRID_CONTACTS = "one_grid_contacts"
@@ -192,7 +192,7 @@ class RouteChange:
     def text(self) -> str:
         """The cause in the words of the warning."""
         if self.cause is RouteChangeCause.EQUAL_WAYS:
-            return "two ways to the riser are nearly equally wide"
+            return "two ways to a riser are nearly equally wide"
         if self.cause is RouteChangeCause.ONE_GRID_ZONES:
             return ", ".join(
                 f"zone {one.zone} at {one.grid} has no counterpart at "
