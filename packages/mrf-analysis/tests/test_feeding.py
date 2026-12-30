@@ -16,6 +16,7 @@ from scipy.spatial.transform import Rotation
 from mrfoundry.analysis import feeding as feeding_module
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.feeding import (
+    FEEDING_ACROSS_GAP_QUANTITY,
     FEEDING_HEUVERS_DEFICIT_QUANTITY,
     FEEDING_METHOD,
     FEEDING_METHOD_VERSION,
@@ -23,6 +24,8 @@ from mrfoundry.analysis.feeding import (
     FEEDING_UNFED_ZONE_QUANTITY,
     FeedingRoute,
     NeckCheck,
+    _casting_warnings,
+    deficit_error_mm,
     feeding_routes,
 )
 from mrfoundry.analysis.hot_spots import (
@@ -689,6 +692,85 @@ def test_the_warning_for_a_neck_names_the_routes_with_an_undecided_inversion() -
         "one, by up to 0.40 mm (zone 1 against zone 3), too little for this voxel grid"
     ) in warning.message
     assert "is thicker than a nearer one" not in warning.message
+
+
+def _neck(far: int, near: int, deficit_mm: float) -> NeckCheck:
+    return NeckCheck(
+        near_zone=near,
+        far_zone=far,
+        neck_radius_m=0.005,
+        near_index=(1, 0, 0),
+        far_index=(0, 0, 0),
+        position_m=(0.0, 0.0, 0.0),
+        far_peak_zone=far,
+        far_peak_radius_m=0.005 + deficit_mm * 1e-3,
+        deficit_m=deficit_mm * 1e-3,
+    )
+
+
+def _made_route(
+    zone: int, *necks: NeckCheck, quantity: str = FEEDING_HEUVERS_DEFICIT_QUANTITY, **more: Any
+) -> FeedingRoute:
+    """A route to the riser on zone 9 whose own warning says only which zone it is about."""
+    deficit_m = max(neck.deficit_m for neck in necks)
+    warning = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE, quantity=quantity, value=deficit_m, message=f"own {zone}"
+    )
+    return FeedingRoute(
+        zone=zone,
+        riser_zone=9,
+        zones=(zone, 9),
+        necks=necks,
+        bottleneck_radius_m=0.005,
+        max_deficit_m=deficit_m,
+        inversion=None,
+        inversion_m=0.0,
+        warnings=(warning,),
+        **more,
+    )
+
+
+def test_the_list_for_the_casting_joins_only_what_belongs_together() -> None:
+    shared, other = _neck(8, 9, 4.0), _neck(7, 9, 4.0)
+    routes = [
+        _made_route(1, other),
+        _made_route(2, _neck(2, 8, 1.0), shared, max_deficit_error_m=0.0005),
+        # Across a gap: padding does not help, though the worst neck is the same.
+        _made_route(3, shared, quantity=FEEDING_ACROSS_GAP_QUANTITY),
+        _made_route(4, _neck(8, 9, 6.0), max_deficit_error_m=0.0001),
+        _made_route(5, _neck(5, 9, 4.0), other),  # equal deficits: the first neck is the worst
+        _made_route(6, _neck(6, 8, 0.0), shared, undecided_inversion=(6, 9)),
+        _made_route(8, _neck(8, 9, 3.0), _neck(1, 9, 2.0), max_deficit_error_m=0.0002),
+    ]
+    listed = _casting_warnings(routes, 0.00217)
+    assert [w.message for w in listed if w.message.startswith("own")] == ["own 1", "own 3", "own 5"]
+    # At the place of the first of its zones.
+    joined = listed[1]
+    assert len(listed) == 4
+    assert joined.value == 0.006
+    assert joined.message.startswith("zones 2, 4, 6, 8 have no riser of their own")
+    assert "; on the routes of zones 2, 8 other necks are too thin as well" in joined.message
+    # A difference that reads 0.00 mm is not named, as in the warning of one zone.
+    assert "measures thicker" not in joined.message
+    # Every route has a bound of its own: 4 + 0.5 mm, 6 + 0.1 mm and 3 + 0.2 mm.
+    error_mm = deficit_error_mm(0.006 + 0.0001 - 0.006)
+    assert joined.message.endswith(f"by at most {error_mm:.2f} mm)")
+
+
+def test_the_warning_for_a_neck_names_the_shorter_list_of_zones() -> None:
+    neck = _neck(8, 9, 4.0)
+    unclear = [
+        _made_route(zone, neck, undecided_inversion=(zone, 9), undecided_inversion_m=zone * 1e-4)
+        for zone in (2, 3, 5)
+    ]
+    (warning,) = _casting_warnings([_made_route(1, neck), *unclear], 0.00217)
+    assert (
+        "; on all of these routes except that of zone 1 a zone farther from the riser "
+        "measures thicker than a nearer one, by up to 0.50 mm (zone 5 against zone 9), too little "
+        "for this voxel grid to tell which is thicker (limit 2.17 mm); if it is thicker, padding "
+        "the necks alone is not enough"
+    ) in warning.message
+    assert "can be larger" not in warning.message  # no route has a bound
 
 
 def _with_radius(analysis: HotSpotAnalysis, zone: int, radius_m: float) -> HotSpotAnalysis:

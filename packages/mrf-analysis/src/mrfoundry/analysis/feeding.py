@@ -151,7 +151,7 @@ Warnings (rule 11)
   because that neck is what the engineer changes (issue #3204). It names every one of these zones,
   its value is the largest of their deficits, and it says when padding this neck is not enough. A
   zone next to a riser that the grid kept apart stays on its own there, for the advice that only it
-  has.
+  has, and so does one whose route crosses a gap.
 
 The warnings are recorded in the provenance of every route and of the whole analysis, in the
 same form as those of :mod:`.hot_spots`.
@@ -894,10 +894,17 @@ def _same_neck_warning(routes: Sequence[FeedingRoute], tolerance_m: float) -> Ru
     def on_routes(some: Sequence[FeedingRoute]) -> str:
         if len(some) == len(routes):
             return "on all of these routes"
-        names = ", ".join(str(route.zone) for route in some)
-        if len(some) == 1:
-            return f"on the route of zone {names}"
-        return f"on the routes of zones {names}"
+        zones = [route.zone for route in some]
+        others = [route.zone for route in routes if route.zone not in zones]
+        if len(others) < len(zones):  # the shorter list
+            return "on all of these routes except " + (
+                f"that of zone {others[0]}"
+                if len(others) == 1
+                else f"those of zones {', '.join(map(str, others))}"
+            )
+        if len(zones) == 1:
+            return f"on the route of zone {zones[0]}"
+        return f"on the routes of zones {', '.join(map(str, zones))}"
 
     worst = _worst_neck(_worst_neck(route.necks) for route in routes)
     largest_m = worst.deficit_m
