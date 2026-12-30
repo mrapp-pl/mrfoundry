@@ -31,10 +31,15 @@ from mrfoundry.analysis.modulus import (
     Shape,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
+from mrfoundry.analysis.zone_radius import (
+    ZONE_ABOVE_RADIUS_QUANTITY,
+    ZONES_ABOVE_RADIUS_QUANTITY,
+)
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VolumeFallback, VoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
     STAGE_ZONE_MODULI,
@@ -1007,3 +1012,68 @@ def test_the_zones_of_a_turned_casting_add_up_to_its_volume() -> None:
     assert casting.modulus.volume_m3 == pytest.approx(volume_m3, rel=1e-9)
     assert math.fsum(zone.volume_m3 for zone in result.zones) == pytest.approx(volume_m3, rel=1e-9)
     assert abs(casting.analysis.grid.volume_m3 / volume_m3 - 1.0) > 1e-4
+
+
+_BoxM = tuple[tuple[float, float, float], tuple[float, float, float]]
+
+
+def _crosses(count: int) -> list[_BoxM]:
+    """``count`` crosses of issue #3186 above each other, 30 mm apart: a middle of 20 x 20 mm with
+    four arms of 20 x 7 mm that end in blocks of 32 x 32 mm, 120 mm high."""
+    boxes: list[_BoxM] = []
+    for n in range(count):
+        low, high = 0.15 * n, 0.15 * n + 0.12
+        boxes += [
+            ((-0.010, -0.049, low), (0.010, 0.049, high)),
+            ((-0.049, -0.010, low), (0.049, 0.010, high)),
+            ((-0.016, 0.017, low), (0.016, 0.049, high)),
+            ((-0.016, -0.049, low), (0.016, -0.017, high)),
+            ((0.017, -0.016, low), (0.049, 0.016, high)),
+            ((-0.049, -0.016, low), (-0.017, 0.016, high)),
+        ]
+    return boxes
+
+
+def _above_radius(warnings: tuple[AnalysisWarning, ...]) -> list[AnalysisWarning]:
+    names = {ZONE_ABOVE_RADIUS_QUANTITY, ZONES_ABOVE_RADIUS_QUANTITY}
+    return [w for w in warnings if w.quantity in names]
+
+
+def test_a_zone_with_a_modulus_above_its_radius_warns_and_keeps_its_modulus() -> None:
+    mesh = _boxes(*_crosses(1))
+    spacing_m = 0.001
+    result = analyze_hot_spots(distance_field_m(generate_voxel_grid(mesh, spacing_m)), mesh)
+    *blocks, middle = result.zones
+    assert len(blocks) == 4
+    # The blocks are in contact too, but their modulus is below the radius.
+    assert all(
+        block.contact_area_m2 > 0.0 and not _above_radius(block.warnings) for block in blocks
+    )
+    # By hand: 81.6 cm3 over 47.2 cm2, with the arms cut in half.
+    assert middle.modulus_m == pytest.approx(81.6e-6 / 47.2e-4, rel=0.002)
+    assert middle.modulus_m == result.moduli[-1].modulus_m
+    (warning,) = _above_radius(middle.warnings)
+    assert warning.quantity == ZONE_ABOVE_RADIUS_QUANTITY
+    assert warning.value == middle.modulus_m
+    assert warning.valid_max == pytest.approx(
+        middle.inscribed_radius_m + math.sqrt(3.0) / 2.0 * spacing_m
+    )
+    assert _above_radius(result.warnings) == [warning]
+
+
+@pytest.mark.parametrize("count", [4, 5])
+def test_more_than_four_zones_above_their_radius_give_the_casting_one_warning(count: int) -> None:
+    mesh = _boxes(*_crosses(count))
+    result = analyze_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.002)), mesh)
+    own = {zone.zone: _above_radius(zone.warnings) for zone in result.zones}
+    warned = [zone for zone, warnings in own.items() if warnings]
+    assert len(warned) == count
+    assert all(w.quantity == ZONE_ABOVE_RADIUS_QUANTITY for ws in own.values() for w in ws)
+    listed = _above_radius(result.warnings)
+    if count == 4:
+        assert listed == [own[zone][0] for zone in warned]
+        return
+    (warning,) = listed
+    assert warning.quantity == ZONES_ABOVE_RADIUS_QUANTITY
+    assert warning.value == max(own[zone][0].value or 0.0 for zone in warned)
+    assert f"the moduli of 5 zones ({', '.join(map(str, warned))})" in warning.message

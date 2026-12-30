@@ -14,6 +14,10 @@ import pytest
 
 from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_VOLUME_QUANTITY
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
+from mrfoundry.analysis.zone_radius import (
+    ZONE_ABOVE_RADIUS_QUANTITY,
+    ZONES_ABOVE_RADIUS_QUANTITY,
+)
 from mrfoundry.mesh.material_domain import (
     CUT_BODY_QUANTITY,
     DISPUTED_CELLS_QUANTITY,
@@ -119,3 +123,37 @@ def test_the_polish_text_shows_the_same_value_and_unit(case: _Case) -> None:
 
     assert message != untranslated
     assert _AMOUNT.findall(message) == [amount]
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("qapp")
+@pytest.mark.parametrize("quantity", [ZONE_ABOVE_RADIUS_QUANTITY, ZONES_ABOVE_RADIUS_QUANTITY])
+@pytest.mark.parametrize(
+    ("value_m", "limit_m", "amounts"),
+    [
+        (0.01729, 0.014223, ["17.29 mm", "14.22 mm"]),
+        # Both round to 14.22 mm, so the modulus gets more digits.
+        (0.0142233, 0.014223, ["14.2233 mm", "14.223 mm"]),
+    ],
+)
+def test_a_modulus_above_the_radius_shows_both_lengths(
+    quantity: str, value_m: float, limit_m: float, amounts: list[str]
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message="ENGLISH MESSAGE OF THE ANALYSIS",
+        quantity=quantity,
+        value=value_m,
+        valid_max=limit_m,
+    )
+    panel = FieldPanel()
+    english = panel.warning_message(warning)
+    assert _AMOUNT.findall(english) == amounts
+    assert "need not be an error" in english
+    panel.decimal_point = lambda: ","
+    with _polish():
+        polish = panel.warning_message(warning)
+    assert _AMOUNT.findall(polish) == [amount.replace(".", ",") for amount in amounts]
+    assert "Nie musi to być błąd" in polish

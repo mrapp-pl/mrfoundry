@@ -204,8 +204,9 @@ For the ideal solids `k` is exact: 1 for an infinite plate, 2 for an infinite cy
 for a sphere. A real zone is none of these, so read `k` as a rough hint of how compact the
 zone is, and only to compare zones with each other. Do not use it to classify a zone as a
 plate, a bar or a block: a finite cylinder has a larger `k` than an infinite one because its
-end faces add cooling area, and a cube has `k = 3` like a sphere. No threshold is applied to
-`k` anywhere in the code, and none is offered here.
+end faces add cooling area, and a cube has `k = 3` like a sphere. The program does not classify by
+`k` either. Its one comparison is a warning when a zone in contact with others has a modulus larger
+than the radius, so `k` below 1 (see [Warnings](#warnings)).
 
 `k` also carries the errors of the voxel grid. The inscribed radius `r` is the distance to the
 surface at a voxel center, so it is never above the true radius and at most half a voxel diagonal
@@ -370,7 +371,23 @@ and modulus depend on the choice too, although only the zone that got the metal 
 calculate the modulus of the thick part by hand. No warning is no proof that the zones are shared
 out evenly: equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
 
-**Many zones with the same warning.** When more than four zones have one of the last two warnings,
+**The modulus is larger than the radius of the largest sphere.** Where a zone joins another zone or
+a touching body, it has no cooling surface. A zone with much contact and little other surface can
+therefore get a very large modulus. Example: a cross 120 mm high, with a middle of 20 x 20 mm and on
+each of its four sides an arm 20 mm wide and 7 mm long that ends in a block of 32 x 32 mm. The middle
+has a smaller sphere than the blocks (14.1 mm against 16 mm), but a modulus of 17.3 mm against
+8.2 mm. Such a zone warns: "The modulus of a feeding zone, N mm, is larger than the radius of its
+largest sphere, at most N mm. Where the zone joins other zones or bodies it has no cooling surface,
+which raises its modulus. This need not be an error, but compare the modulus with those of the zones
+around it before you size a riser from it." A riser sized from this modulus gets very large. The
+program does not say which modulus to use instead: we have no source for it.
+
+The radius in this warning is the inscribed radius of the zone table plus half a voxel diagonal, the
+most by which the grid can make it too small. A zone just above its radius can therefore warn only
+on a finer grid. A zone without contact never gets this warning, although its modulus can be larger
+than the radius too, for example in a block with many narrow holes.
+
+**Many zones with the same warning.** When more than four zones have one of the last three warnings,
 the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
 7, 8 and 375 more)") and the largest value in the text. Nothing is lost: every zone still counts its warning
 in the last column of the zone table, and the text for that zone appears when you point at the

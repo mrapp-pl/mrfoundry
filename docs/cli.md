@@ -1024,7 +1024,9 @@ today's words. A stored warning about the voxel volume is left out when an older
 it: the command checks the volumes of its own moduli with the current method. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
-undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot
+undecided metal. It also holds for zones whose modulus is larger than the radius of their largest
+sphere ([warnings](user/hot-spots-and-feeding-zones.md#warnings)); for those it
+does not name, compare the `M` and `r` of the `zone` lines. Too few voxels across the thinnest wall are also reported once: when the hot spot
 step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
 the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
 zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing
