@@ -13,6 +13,7 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.analysis import convergence, distance_analysis
 from mrfoundry.analysis.convergence import (
@@ -24,7 +25,7 @@ from mrfoundry.analysis.inscribed_radius import (
     INSCRIBED_RADIUS_TOLERANCE_VOXELS as RADIUS_TOLERANCE_VOXELS,
 )
 from mrfoundry.analysis.inscribed_radius import inscribed_radius
-from mrfoundry.geometry import t0
+from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import Alignment, PlanePlacement, ReferencePlane
 from mrfoundry.mesh.alignment import Axis
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
@@ -336,7 +337,8 @@ def test_a_radius_with_a_wide_bound_is_not_counted_as_exact(
         "inscribed_radius",
         functools.partial(inscribed_radius, max_program_cubes=0),
     )
-    study = convergence_study(t0.sphere(0.05).mesh, 0.0125, reference_max_distance_m=0.05)
+    tube = trimesh.creation.annulus(r_min=0.04, r_max=0.05, height=0.04, sections=64)
+    study = convergence_study(SurfaceMesh.from_arrays(tube.vertices, tube.faces), 0.004)
     for analysis, rtol in (
         (study.coarse, study.max_distance.coarse_zero_rtol),
         (study.fine, study.max_distance.fine_zero_rtol),

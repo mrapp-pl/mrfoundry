@@ -281,3 +281,20 @@ def test_a_linear_program_without_a_solution_leaves_a_valid_bound(
     result = inscribed_radius(field, solid.mesh, max_program_cubes=2000)
     assert result.upper_bound_m is not None
     assert result.radius_m <= solid.inscribed_radius_m + 1e-14 <= result.upper_bound_m + 2e-14
+
+
+@pytest.mark.parametrize("turned", [False, True])
+def test_blocks_of_voxels_settle_a_large_flat_wall(turned: bool) -> None:
+    solid = t0.plate(0.008, 0.6, 0.5)
+    mesh = solid.mesh
+    if turned:
+        turn, _ = np.linalg.qr(np.array([[1.0, 0.2, 0.1], [-0.3, 1.0, 0.2], [0.1, -0.2, 1.0]]))
+        turn *= np.sign(np.linalg.det(turn))
+        mesh = SurfaceMesh.from_arrays(mesh.vertices_m @ turn.T, mesh.faces)
+    field = distance_field_m(generate_voxel_grid(mesh, 0.002 if not turned else 0.003))
+    result = inscribed_radius(field, mesh)
+    assert result.radius_m == pytest.approx(0.004, rel=1e-9)
+    assert result.warnings == ()
+    if not turned:
+        # 150,000 voxels are close enough to the middle of the wall to matter.
+        assert result.examined_cubes < 50_000

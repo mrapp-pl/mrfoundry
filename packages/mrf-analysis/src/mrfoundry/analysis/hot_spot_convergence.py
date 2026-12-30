@@ -203,6 +203,7 @@ from mrfoundry.analysis.hot_spots import (
     difference_rounding_m,
     find_hot_spots,
 )
+from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_ERROR_QUANTITY
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import m_to_mm, mm_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -272,6 +273,8 @@ _NOT_ABOUT_EXISTENCE: Final = frozenset(
         # Which zone some metal belongs to. Its hot spots are found either way.
         HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
         HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+        # The largest sphere, which hot spots do not use.
+        INSCRIBED_RADIUS_ERROR_QUANTITY,
     }
 )
 """Quantity names of the warnings about a grid that cannot hide or invent a hot spot, so that they
@@ -1288,6 +1291,7 @@ def hot_spot_convergence(
         alignment=alignment,
         min_voxels_across_wall=min_voxels_across_wall,
         parallel=parallel,
+        search_radius=False,  # hot spots come from the values at the voxel centers
         check_cancelled=check_cancelled,
     )
     if check_cancelled is not None:

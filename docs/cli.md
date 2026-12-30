@@ -240,12 +240,12 @@ warnings: 0
 results file: results/distance_field_001.npz
 flat walls along the grid axes: no thickness error on the grid; these walls make up about 100 % of the surface
 timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, inscribed_radius 0.060 s, modulus 0.005 s, results_file 0.000 s
-total time: 0.416 s
+total time: 0.475 s
 ```
 
-Spacing, wall thickness and distances are printed in millimeters. The maximum distance is taken at
-the voxel centers, so it can be up to half a voxel diagonal below the radius of the largest
-inscribed sphere: 16.67 mm here, against 20 mm for a block 40 mm high. The solidification modulus
+Spacing, wall thickness and distances are printed in millimeters. The maximum distance is
+the radius of the largest inscribed sphere: 20 mm for this block, 40 mm high. The largest distance
+at a voxel center, up to half a voxel diagonal smaller, is printed beside it. The solidification modulus
 of the whole casting is printed in millimeters with its volume and cooling area; the
 shape-factor values `r/k` are only a comparison, not the modulus. The `modulus volume:` line says
 how the volume was taken

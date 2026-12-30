@@ -12,10 +12,11 @@ Both are for the surface *mesh*; how well the mesh follows a curved surface is a
 
 **Search.** The voxels whose center is inside are cubes that could hold the center of a larger
 sphere. A cube is discarded when a bound of the distance everywhere in it is not above ``r`` by
-more than the tolerance. The cubes with the largest bounds are halved in every direction first,
-and a climb from the most promising of them raises ``r``. The search ends when no cube is left,
-or when a number of cubes has needed a linear program (below). The limit counts cubes, not
-time, so the result does not depend on the computer.
+more than the tolerance. Blocks of voxels are tried before single voxels, which settles large flat
+walls quickly. Then the cubes with the largest bounds are halved in every direction first, and a
+climb from the most promising of them raises ``r``. The search ends when no cube is left, or when
+a number of cubes has needed a linear program (below). The limit counts cubes, not time, so the
+result does not depend on the computer.
 
 **Two bounds**, for a cube with center ``c`` and half diagonal ``e``. Both are derived here, not
 taken from the literature.
@@ -87,9 +88,9 @@ tolerance, not a physical constant."""
 MAX_PROGRAM_CUBES: Final = 40_000
 """Number of cubes after which the search ends that needed a linear program for the second
 bound. A software limit, not a physical constant: such a cube takes 0.2 to 0.4 ms, and every
-other cube is decided in much less time and is not halved. Only curved walls of constant
-thickness have been seen to reach it. The first pass over the voxels comes before the limit; it
-takes about 7 us for each voxel that can hold a larger sphere."""
+other cube is decided in much less time. Curved walls of constant thickness reach it, and flat
+ones whose faces are split into triangles only a few voxels large. The first pass over the voxels
+comes before the limit; it takes about 14 us for each voxel that no block settles."""
 
 INSCRIBED_RADIUS_ERROR_QUANTITY: Final = "inscribed_radius_error_voxels"
 """Quantity of the warning about a radius whose error can be above the tolerance."""
@@ -107,6 +108,9 @@ bands of the grid: its three components are at most 1.42, 1.74 and 1.24 bands.""
 
 _BATCH_CUBES: Final = 2048
 """Cubes examined between two climbs."""
+
+_BLOCK_VOXELS: Final = (8, 3)
+"""Edges of the blocks of voxels in the first pass."""
 
 _CLIMBS: Final = 2
 """Climbs of a batch: from the cubes with the largest distances at the center."""
@@ -137,7 +141,8 @@ class InscribedRadius:
             because the field is not measured to the surface: then :attr:`radius_m` is the
             largest value of the field.
         tolerance_m: Error at which the search ended early or would have ended.
-        examined_cubes: Number of cubes examined; a voxel left by the first pass counts twice.
+        examined_cubes: Number of cubes examined; a voxel left by the first pass counts twice, and
+            a block of voxels once.
         program_cubes: Number of them that needed a linear program.
         warnings: Warning when the error can be above the tolerance (rule 11).
     """
@@ -204,13 +209,14 @@ def inscribed_radius(
     mask_step_m = _MASK_STEP_BANDS * band_m + rounding_m
     solid = _Solid(np.asarray(surface.triangles_m, dtype=np.float64))
 
+    half_edges = 0.5 * np.asarray(grid.spacing_m)
     radius_m = 0.0
     center_m: _Floats | None = None
     if field.max_m > 2.0 * mask_step_m:
         center_m = _centers_m(field, np.array([np.argmax(values)]))[0]
-        radius_m, _ = solid.nearest(center_m)
+        # A larger radius settles more voxels in the passes below.
+        radius_m, center_m = solid.climb(center_m, half_edges)
     # The voxels that can hold a larger sphere by the first bound.
-    half_edges = 0.5 * np.asarray(grid.spacing_m)
     reach_m = float(np.linalg.norm(half_edges))
     stored_scale = 1.0 + field.rounding_rtol(field.max_m)
     # Compared with the values as they are stored: a float64 copy of a large field would take as
@@ -225,6 +231,28 @@ def inscribed_radius(
         inside=values[index] > 2.0 * mask_step_m,
     )
     examined = programs = 0
+    # Blocks of voxels before single ones: a block settles a large flat wall at once.
+    voxels = np.column_stack(index)
+    for block_edge in _BLOCK_VOXELS:
+        if len(voxels) == 0:
+            break
+        block = np.ravel_multi_index(tuple((voxels // block_edge).T), grid.shape)
+        order = np.argsort(block, kind="stable")
+        starts = np.flatnonzero(np.diff(block[order], prepend=-1))
+        lowest = np.minimum.reduceat(voxels[order], starts, axis=0)
+        highest = np.maximum.reduceat(voxels[order], starts, axis=0)
+        middle_m = np.asarray(grid.origin_m) + (lowest + highest + 1) * half_edges
+        halves = (highest - lowest + 1) * half_edges
+        settled = np.zeros(len(starts), dtype=bool)
+        for first in range(0, len(starts), _BATCH_CUBES):
+            part = slice(first, first + _BATCH_CUBES)
+            bound_m, _ = solid.weighted_bound(middle_m[part], halves[part], math.inf)
+            settled[part] = bound_m + rounding_m <= radius_m + tolerance_m
+        examined += len(starts)
+        left = np.empty(len(voxels), dtype=bool)
+        left[order] = ~np.repeat(settled, np.diff(starts, append=len(voxels)))
+        rows = np.flatnonzero(left)
+        voxels, cubes = voxels[rows], cubes.take(rows)
     # The second bound with equal weights of two triangles is cheap and decides most voxels of
     # a flat wall, so every voxel gets it before the first linear program.
     for first in range(0, len(cubes.level), _BATCH_CUBES):
@@ -249,10 +277,13 @@ def inscribed_radius(
                 radius_m, center_m = found_m, at_m
         target_m = radius_m + tolerance_m
         batch = batch.take(np.flatnonzero(batch.bound_m > target_m))
-        halves = half_edges * 0.5 ** batch.level[:, None]
-        bound_m, hard = solid.weighted_bound(batch.center_m, halves, target_m - rounding_m)
+        # A whole voxel has had the second bound with simple weights, and a linear program seldom
+        # discards it: it is halved at once.
+        parts = np.flatnonzero(batch.level > 0)
+        halves = half_edges * 0.5 ** batch.level[parts, None]
+        bound_m, hard = solid.weighted_bound(batch.center_m[parts], halves, target_m - rounding_m)
         programs += hard
-        np.minimum(batch.bound_m, bound_m + rounding_m, out=batch.bound_m)
+        batch.bound_m[parts] = np.minimum(batch.bound_m[parts], bound_m + rounding_m)
         batch = batch.take(np.flatnonzero(batch.bound_m > target_m))
         cubes = cubes.take(np.flatnonzero(cubes.bound_m > target_m))
         cubes = cubes.joined(solid.halved(batch, half_edges, rounding_m))
@@ -414,9 +445,8 @@ class _Solid:
         the center stays in the solid. The result needs no proof of its own: it is an exact
         distance.
         """
-        from scipy.optimize import (
-            linprog,  # imported here: the panels of the app import this module
-        )
+        # Imported here, because the panels of the app import this module.
+        from scipy.optimize import linprog
 
         near = set(np.asarray(self.tree.nearest(start_m + _PROBES * half_m)[1]).tolist())
         point_m = start_m

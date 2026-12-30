@@ -162,8 +162,9 @@ class DistanceAnalysis:
         thinnest_wall_uncertainty_m: Stated uncertainty of an estimated thinnest wall;
             ``None`` for a given one, without a value, or for an estimate of fewer than
             four voxels (not stated).
-        inscribed: The largest sphere inside the casting, or ``None`` when the field is not
-            measured to the surface (a bare grid, or bodies that nearly touch) or nothing is inside.
+        inscribed: The largest sphere inside the casting, or ``None`` when it was not asked for,
+            the field is not measured to the surface (a bare grid, or bodies that nearly touch) or
+            nothing is inside.
     """
 
     field: DistanceField
@@ -235,6 +236,7 @@ def analyze_distance_field(
     min_voxels_across_wall: float | None = None,
     grid_generation_s: float | None = None,
     parallel: int = 1,
+    search_radius: bool = True,
 ) -> DistanceAnalysis:
     """Compute the distance field of a grid and check that it resolves the thinnest wall.
 
@@ -251,6 +253,8 @@ def analyze_distance_field(
         parallel: Number of threads of the exact distance to the surface, at least 1. The
             distance transform of a bare grid does not use it
             (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        search_radius: ``False`` leaves out the search for the largest sphere, for a caller that
+            does not use it: the maximum distance is then the largest value at a voxel center.
 
     Returns:
         The analysis result.
@@ -296,7 +300,8 @@ def analyze_distance_field(
     timings[STAGE_DISTANCE_FIELD] = time.perf_counter() - start
     inscribed: InscribedRadius | None = None
     if (
-        field.reference is DistanceReference.SURFACE
+        search_radius
+        and field.reference is DistanceReference.SURFACE
         and field.surface_mesh is not None
         and field.max_m > 0.0
     ):

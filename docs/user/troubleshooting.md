@@ -812,7 +812,7 @@ Cancel (`mrf-app/src/mrfoundry/app/analysis_resolution.py`).
 
 These do not stop the analysis. The Distance field panel lists them and the status bar counts
 them: "Distance field ready. Voxel spacing ... mm, warnings: N." The numbers they concern are not
-reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source column):
+reliable. Each text names the remedy, except the one about the maximum distance (texts: `i18n/mrfoundry_app_pl.ts`, source column):
 
 - "Only N voxels across the thinnest wall (at least M are needed); the distance field may be
   inaccurate." Use a finer spacing.
@@ -826,6 +826,10 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   "Analysis resolution". When the cell limit set the grid, the text is "The thinnest-wall estimate is
   unreliable: the cell limit stopped the refinement of the voxel grid. Give the thinnest wall
   thickness explicitly.", because a finer spacing is not possible there.
+- "The maximum distance can be too small by up to X of a voxel edge." The search for the largest
+  sphere inside the casting ended early. This happens in curved walls of constant thickness, such as
+  pipes, and in flat walls split into very small triangles. The error is usually far below the voxel
+  spacing and concerns only the maximum distance. There is nothing to correct.
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the

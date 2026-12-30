@@ -227,7 +227,7 @@ class ConvergenceStudy:
         requested_spacing_m: The requested coarse spacing h.
         coarse: Analysis on the grid with spacing h.
         fine: Analysis on the grid with spacing h/2.
-        max_distance: Comparison of the distance field maxima.
+        max_distance: Comparison of the maximum distances.
         volume: Comparison of the voxel volumes.
     """
 
@@ -296,6 +296,7 @@ def _analyze(
     alignment: Alignment,
     min_voxels_across_wall: float | None,
     parallel: int,
+    search_radius: bool,
 ) -> DistanceAnalysis:
     start = time.perf_counter()
     generated = generate_voxel_grid(surface_mesh, spacing_m, alignment=alignment)
@@ -305,6 +306,7 @@ def _analyze(
         min_voxels_across_wall=min_voxels_across_wall,
         grid_generation_s=elapsed,
         parallel=parallel,
+        search_radius=search_radius,
     )
 
 
@@ -329,6 +331,7 @@ def convergence_study(
     reference_volume_m3: float | None = None,
     min_voxels_across_wall: float | None = None,
     parallel: int = 1,
+    search_radius: bool = True,
     check_cancelled: Callable[[], None] | None = None,
 ) -> ConvergenceStudy:
     """Run the distance-field analysis at spacing h and h/2 and compare the results.
@@ -338,15 +341,18 @@ def convergence_study(
         spacing_m: Coarse voxel spacing h, one value or one per axis. Each value may be
             any real number and is used as the ``float`` it converts to.
         alignment: Grid placement used for both grids.
-        reference_max_distance_m: Reference for the distance field maximum, e.g. the
-            analytic inscribed radius; ``None`` compares with the finer grid. Any real
-            number is used and recorded as the ``float`` it converts to.
+        reference_max_distance_m: Reference for the maximum distance: the radius of the
+            largest sphere inside the surface mesh; ``None`` compares with the finer grid. Any
+            real number is used and recorded as the ``float`` it converts to.
         reference_volume_m3: Reference volume, e.g. the analytic volume; ``None`` compares
             with the finer grid. Converted as ``reference_max_distance_m``.
         min_voxels_across_wall: Required voxels across the thinnest wall (see
             :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field`).
         parallel: Number of threads of the exact distance to the surface, at least 1. The
             distance transform does not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        search_radius: ``False`` compares the largest values at a voxel center instead of the
+            radii of the largest sphere, which take longer (see
+            :func:`~mrfoundry.analysis.distance_analysis.analyze_distance_field`).
         check_cancelled: Called before each of the two grids; raises to stop.
 
     Returns:
@@ -371,12 +377,17 @@ def convergence_study(
     # Checked here as well, so that a bad thread count fails before any grid is generated.
     thread_count(parallel)
 
+    def analyze(spacing: tuple[float, float, float]) -> DistanceAnalysis:
+        return _analyze(
+            surface_mesh, spacing, alignment, min_voxels_across_wall, parallel, search_radius
+        )
+
     if check_cancelled is not None:
         check_cancelled()
-    coarse = _analyze(surface_mesh, coarse_spacing, alignment, min_voxels_across_wall, parallel)
+    coarse = analyze(coarse_spacing)
     if check_cancelled is not None:
         check_cancelled()
-    fine = _analyze(surface_mesh, fine_spacing, alignment, min_voxels_across_wall, parallel)
+    fine = analyze(fine_spacing)
 
     def quantity(
         name: str,
