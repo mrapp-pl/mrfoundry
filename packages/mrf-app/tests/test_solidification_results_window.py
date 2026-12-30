@@ -742,10 +742,8 @@ def test_the_name_is_beside_the_button_whenever_it_fits_there(
     ],
 )
 def test_the_window_opens_no_larger_than_its_screen(
-    qapp: QApplication,
     make_parent: Callable[[QRect], QWidget],
     make_window: Callable[..., SolidificationResultsWindow],
-    results: Path,
     available_px: tuple[int, int],
     opens_at_px: tuple[int, int],
 ) -> None:
@@ -753,15 +751,26 @@ def test_the_window_opens_no_larger_than_its_screen(
 
     available = QRect(0, 0, *available_px)
     window = make_window(parent=make_parent(available))
+    # Before it is shown: a small real screen (a Windows CI runner) can limit the size then.
     assert window.size().toTuple() == opens_at_px
     assert available.contains(QRect(window.pos(), window.size() + QSize(16, 40)))
 
+
+def test_the_window_keeps_its_least_height_on_a_lower_screen(
+    qapp: QApplication,
+    make_parent: Callable[[QRect], QWidget],
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+) -> None:
+    from PySide6.QtCore import QRect
+
+    window = make_window(parent=make_parent(QRect(0, 0, 600, 240)))
+    assert window.size().toTuple() == (584, 200)
     window.show()
     assert _open(qapp, window, results)
     for _ in range(5):
         qapp.processEvents()
-    # On a screen that is too low, the window still has the height that its texts need.
-    assert window.height() == max(opens_at_px[1], window.minimumHeight())
+    assert window.height() == window.minimumHeight() > 200
     _assert_texts_are_whole(window)
 
 

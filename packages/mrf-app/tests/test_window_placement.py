@@ -65,6 +65,27 @@ def test_the_steps_stay_within_the_screen(
     assert [w.pos().toTuple() for w in windows] == [(32, 0), (64, 0), (32, 0), (32, 0)]
 
 
+def test_a_larger_window_leaves_the_corner_of_a_smaller_one_in_sight(
+    parent: "QWidget", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (small,) = _open_windows(parent, monkeypatch, 1, (760, 600))
+    (large,) = _open_windows(parent, monkeypatch, 1, (900, 640))
+    assert large.x() - small.x() >= 16
+
+
+def test_a_place_that_qt_rounds_counts_as_taken(
+    parent: "QWidget", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At a scale such as 150 %, ``pos()`` can be 1 px away from the place given to ``move()``."""
+    from PySide6.QtCore import QPoint
+
+    (first,) = _open_windows(parent, monkeypatch, 1, (400, 300))
+    place = first.pos()
+    first.move(place - QPoint(1, 0))
+    (second,) = _open_windows(parent, monkeypatch, 1, (400, 300))
+    assert second.pos() == place + QPoint(32, 32)
+
+
 def test_the_place_of_a_hidden_window_is_free(
     parent: "QWidget", monkeypatch: pytest.MonkeyPatch
 ) -> None:

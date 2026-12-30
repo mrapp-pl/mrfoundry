@@ -16,16 +16,22 @@ __all__ = ["fit_to_screen"]
 # and the title bar with the lower border. The frame's own size is not known until the window
 # is shown.
 _FRAME_SIZE_PX: Final = (16, 40)
-# How far a window opens right of and below another one of its kind, which it would hide otherwise.
+# How far a window moves right and down at a time while it would hide another one.
 _CASCADE_STEP_PX: Final = 32
+# How much of the upper left corner of another window stays in sight. Less than a step, because
+# Qt can report a place 1 px away from the one it was given when the screen is scaled.
+_IN_SIGHT_PX: Final = _CASCADE_STEP_PX // 2
 
 
 def fit_to_screen(window: QWidget, default_size_px: tuple[int, int]) -> None:
     """Set the default size, or less where the screen has no room, and center on the parent.
 
     Call it before the window is first shown. The screen is that of the parent. A window without a
-    parent gets only the size. A shown window of the same class and parent stays in sight: the new
-    one opens a step right of it and below it, as far as the screen has room.
+    parent gets only the size.
+
+    The other windows of the parent have the same center. The new one moves right and down until
+    the upper left corner of each of them is in sight. Where the screen has no room for that, it
+    is centered and can hide them.
 
     A window that needs more room than its screen has grows to its least size when it is shown. It
     starts at the upper left edges then, so its title bar can be reached.
@@ -45,13 +51,17 @@ def fit_to_screen(window: QWidget, default_size_px: tuple[int, int]) -> None:
     outer.moveCenter(parent.window().frameGeometry().center())
     outer = _moved_inside(outer, available)
     direct = Qt.FindChildOption.FindDirectChildrenOnly
-    taken = [
-        other.pos()
-        for other in parent.findChildren(type(window), options=direct)
-        if other is not window and other.isVisible()
+    corner = QPoint(_IN_SIGHT_PX, _IN_SIGHT_PX)
+    corners = [
+        other.pos() + corner
+        for other in parent.findChildren(QWidget, options=direct)
+        if other is not window
+        and other.windowType() == Qt.WindowType.Window
+        and other.isVisible()
+        and not other.isMinimized()
     ]
     place = outer
-    while place.topLeft() in taken:
+    while any(place.contains(point) for point in corners):
         step = QPoint(_CASCADE_STEP_PX, _CASCADE_STEP_PX)
         further = _moved_inside(place.translated(step), available)
         if further == place:  # in the corner of the screen

@@ -164,13 +164,14 @@ def test_the_window_and_the_form_open_no_larger_than_their_screen(
     monkeypatch.setattr(QWidget, "screen", lambda _widget: Screen())
     dialog = SolidificationDialog(parent)
     try:
+        form = dialog._form()
+        # Before they are shown: a small real screen (a Windows CI runner) can limit the size then.
+        assert dialog.size().toTuple() == dialog_px
+        assert form.size().toTuple() == form_px
         dialog.show()
         dialog.new_inputs_button.click()
-        form = dialog._input_form
-        assert form is not None
         assert form.isVisible()
-        for window, size_px in ((dialog, dialog_px), (form, form_px)):
-            assert window.size().toTuple() == size_px  # shown, so no least size is above it
+        for window in (dialog, form):  # no least size of the content is above that
             assert available.contains(QRect(window.pos(), window.size() + QSize(16, 40)))
     finally:
         dispose_window(qapp, dialog)
