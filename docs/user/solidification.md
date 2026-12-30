@@ -370,7 +370,11 @@ When none differs, the window says "No input that the files hold differs."
 - **"unknown" does not mean equal.** A results file does not hold everything. It has a hash of the surface of the
   casting, but not the shape of a riser, a chill or another body. The window takes such a body as the same only when
   both runs have the same voxels and the volumes and areas are equal. A shift that is so small
-  that no voxel changes is not noticed. With other voxels it says "unknown", although the volume is equal.
+  that no voxel changes is not noticed. In all other cases it says "unknown", although the volume is equal:
+  with another voxel size, for the risers that stay when you remove one of several, and for two risers that
+  are just alike, because they could have changed places.
+- The casting counts as another one when its surface has other triangles, also when the shape is the same.
+  Export and import the model once and use that project for both runs.
 - Bodies are matched by name. A riser that has another `name` in the second input file is
   listed twice, each time with "not in this run" for the other file. Use the same names in both input files.
 - A file from an older version may lack the times of the single bodies, or which casting it is for. The

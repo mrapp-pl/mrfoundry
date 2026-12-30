@@ -18,9 +18,9 @@ are the same within a relative :data:`_SAME_RTOL`, which only leaves out roundin
 **Unknown is not equal.** What a file does not hold is :attr:`Word.UNKNOWN`, and it is listed as an
 input that differs, also when neither file holds it. A results file does not hold the shape of a
 body other than the casting. It counts as the same only where both runs have the same voxels, and
-the same volumes and surface areas. Otherwise it is unknown, unless something of the body is known
-to differ. Two runs with the same record and the same solidification times are one calculation, so
-nothing about their inputs is open then.
+the same volumes and surface areas, and no other body of the run is just like it. Otherwise it is
+unknown, unless something of the body is known to differ. Two runs with the same record and the same
+solidification times are one calculation, so nothing about their inputs is open then.
 
 Units (rule 1): the records are in SI. The cells have degrees Celsius, millimeters and cubic
 centimeters.
@@ -75,6 +75,8 @@ _MINUTES_FROM_S: Final = 60.0
 _SAME_RTOL: Final = 1e-9
 """Two numbers that differ by less are the same up to rounding, such as a voxel edge that was
 calculated from another box. Not physics."""
+_SHOWN_DIFFERENCE_RTOL: Final = 0.1
+"""How far the difference of two times as they are shown may be from the exact one."""
 _LISTED_TIMES: Final = 4
 """A longer list of output times is shown as its number and its range."""
 _RAW_CHARACTERS_PER_DIGIT: Final = 12
@@ -341,6 +343,7 @@ class InputKind(StrEnum):
     UPDATE_STEP = "update_step"
     GRID_VERSION = "grid_version"
     CONTACT_AREA = "contact_area"
+    WORKFLOW_VERSION = "workflow_version"
 
 
 @dataclass(frozen=True)
@@ -402,9 +405,10 @@ def compare_runs(
     """The rows and notes for two runs."""
     one_calculation = _is_one_calculation(first, second)
     inputs = () if one_calculation else tuple(_inputs(first, second, decimal_point))
-    notes = list(_notes(first, second, decimal_point, one_calculation=one_calculation))
-    solver_differs = any(note.kind is NoteKind.SOLVER_DIFFERS for note in notes)
-    if not inputs and not solver_differs and first.times_sha256 != second.times_sha256:
+    notes = list(_notes(first, second, decimal_point))
+    # A stop by the user is no input, and neither is the version of the solver.
+    explained = any(note.kind in {NoteKind.SOLVER_DIFFERS, NoteKind.STOPPED} for note in notes)
+    if not inputs and not explained and first.times_sha256 != second.times_sha256:
         notes.append(Note(NoteKind.UNEXPLAINED))
     return Comparison(tuple(_results(first, second, decimal_point)), inputs, tuple(notes))
 
@@ -475,6 +479,8 @@ def _unit_text(unit: str) -> str:
 
 
 def _celsius(temperature_k: float, decimal_point: str, digits: int) -> str:
+    if temperature_k < 0.0:  # a file can hold it, but it has no value in °C
+        return f"{_number(temperature_k, decimal_point, digits)} K"
     text = _number(k_to_degc(temperature_k), decimal_point, max(digits, _CELSIUS_DIGITS))
     return f"{text} °C"
 
@@ -572,12 +578,11 @@ def _time_row(
     category: MaterialCategory | None = None,
 ) -> ResultRow:
     if isinstance(first, float) and isinstance(second, float):
-        if _same(first, second):
-            cells = _time_of(first, decimal_point), _time_of(second, decimal_point)
-        else:
-            cells = _apart(
-                first, second, lambda time_s, digits: _time_of(time_s, decimal_point, digits)
-            )
+        digits = _time_digits(first, second)
+        cells = (
+            _time_of(first, decimal_point, digits),
+            _time_of(second, decimal_point, digits),
+        )
         difference, percent = _difference(first, second, decimal_point)
     else:
         cells = _time_or_reason(first, decimal_point), _time_or_reason(second, decimal_point)
@@ -586,6 +591,23 @@ def _time_row(
         reason = _NOTHING if without & {cell.word for cell in cells} else UNKNOWN_CELL
         difference = percent = reason
     return ResultRow(kind, *cells, difference, percent, name, category)
+
+
+def _time_digits(first_s: float, second_s: float) -> int:
+    """The digits with which two times agree with the difference that is shown beside them."""
+    if _same(first_s, second_s):
+        return _DIGITS
+    difference_s = second_s - first_s
+    for digits in range(_DIGITS, _MOST_DIGITS):
+        first, second = (float(_time_number(time_s, digits)) for time_s in (first_s, second_s))
+        if math.isclose(second - first, difference_s, rel_tol=_SHOWN_DIFFERENCE_RTOL):
+            return digits
+    return _MOST_DIGITS
+
+
+def _time_number(time_s: float, digits: int) -> str:
+    """A time with ``digits`` significant digits, but never without its whole seconds."""
+    return format_significant(time_s, max(digits, len(str(int(time_s)))))
 
 
 def _time_or_reason(time: _Time, decimal_point: str) -> Cell:
@@ -600,7 +622,7 @@ def _time_of(time_s: float, decimal_point: str, digits: int = _DIGITS) -> Cell:
     minutes = (
         _number(s_to_min(time_s), decimal_point, digits) if time_s >= _MINUTES_FROM_S else None
     )
-    seconds = _number(time_s, decimal_point, digits)
+    seconds = localize_number(_time_number(time_s, digits), decimal_point)
     return Cell(Word.TIME, seconds, time=TimeCell(time_s, seconds, minutes))
 
 
@@ -647,15 +669,12 @@ def _solver_version(run: RunRecord) -> str | None:
 # --- notes ----------------------------------------------------------------------------------
 
 
-def _notes(
-    first: RunRecord, second: RunRecord, decimal_point: str, *, one_calculation: bool
-) -> Iterator[Note]:
+def _notes(first: RunRecord, second: RunRecord, decimal_point: str) -> Iterator[Note]:
     runs = first, second
     hashes = [_casting_sha256(run) for run in runs]
     without = tuple(number for number, sha256 in enumerate(hashes) if sha256 is _UNKNOWN)
     if without:
-        if not one_calculation:
-            yield Note(NoteKind.CASTING_UNKNOWN, without)
+        yield Note(NoteKind.CASTING_UNKNOWN, without)
     elif hashes[0] != hashes[1]:
         yield Note(NoteKind.CASTING_DIFFERS)
     if not _same(first.spacing_m, second.spacing_m):
@@ -786,6 +805,9 @@ def _inputs(first: RunRecord, second: RunRecord, decimal_point: str) -> Iterator
     yield from _setting_inputs(a, b, decimal_point)
     yield from _thermocouple_inputs(first, second, decimal_point)
     yield from _program_inputs(a, b)
+    if first.workflow is not None and second.workflow is not None:  # else a note says so
+        versions = [_get_text(run.workflow, "workflow", "version") for run in (first, second)]
+        yield from _rows(InputKind.WORKFLOW_VERSION, versions[0], versions[1], _text_cell)
 
 
 def _casting_sha256(run: RunRecord) -> Any:
@@ -798,8 +820,9 @@ class _Body:
 
     category: MaterialCategory | None
     material: str | None
-    material_id: Any
+    material_id: int | None
     volume_m3: float | None
+    cells: Any
 
 
 def _table(run: RunRecord) -> dict[Any, tuple[MaterialCategory | None, str | None]]:
@@ -825,14 +848,16 @@ def _bodies(run: RunRecord) -> dict[str, _Body] | None:
     table = _table(run)
     bodies = {}
     for body in given:
-        number = body.get("material_id")
-        category, material = table.get(number if isinstance(number, int) else None, (None, None))
+        given_id = body.get("material_id")
+        number = given_id if isinstance(given_id, int) else None
+        category, material = table.get(number, (None, None))
         volume = _get_number(body, "fill_check", "mesh_volume_m3")
         bodies[body["name"]] = _Body(
             category,
             material,
             number,
             None if volume is _UNKNOWN else volume,
+            body.get("cell_count"),
         )
     return bodies
 
@@ -868,7 +893,7 @@ def _body_inputs(first: RunRecord, second: RunRecord, decimal_point: str) -> Ite
             one, other = ours.get(name), theirs.get(name)
             if one is None or other is None or not _is_same_body(one, other):
                 yield InputRow(InputKind.BODY, *_apart(one, other, cell), name)
-            elif not same_voxels:
+            elif not same_voxels or _has_twin(ours, name):
                 yield InputRow(InputKind.BODY_SHAPE, UNKNOWN_CELL, UNKNOWN_CELL, name)
     for kind, group, detail in (
         (InputKind.OPEN_TOPS, "open_tops", "up"),
@@ -876,6 +901,21 @@ def _body_inputs(first: RunRecord, second: RunRecord, decimal_point: str) -> Ite
     ):
         texts = [_named_faces(run, group, detail) for run in (first, second)]
         yield from _rows(kind, texts[0], texts[1], _text_cell)
+
+
+def _has_twin(bodies: Mapping[str, _Body], name: str) -> bool:
+    """Whether another body could be at the place of this one in a run with the same voxels.
+
+    Bodies of one kind and material share a material ID, so the voxels do not tell them apart.
+    """
+    body = bodies[name]
+    return any(
+        other_name != name
+        and other.material_id == body.material_id
+        and _same(other.cells, body.cells)
+        and _same(other.volume_m3, body.volume_m3)
+        for other_name, other in bodies.items()
+    )
 
 
 def _is_same_body(first: _Body, second: _Body) -> bool:
@@ -1274,7 +1314,10 @@ def _program_inputs(first: Any, second: Any) -> Iterator[InputRow]:
 
     def corrected(node: Any) -> Any:
         area = _get(node, "domain", "generation", "contact_area")
-        return area if area is _UNKNOWN else area is not None
+        return None if area is None else _get_text(area, "version")
+
+    def version(value: str | None, digits: int) -> Cell:
+        return Cell(Word.NO) if value is None else _text_cell(value, digits)
 
     def observers(node: Any) -> Any:
         given = _get(node, "observers")
@@ -1285,7 +1328,7 @@ def _program_inputs(first: Any, second: Any) -> Iterator[InputRow]:
     yield from _rows(
         InputKind.MAX_VOXELS, limits[0], limits[1], lambda value, _: Cell(Word.TEXT, str(value))
     )
-    yield from _rows(InputKind.CONTACT_AREA, corrected(first), corrected(second), _flag_cell)
+    yield from _rows(InputKind.CONTACT_AREA, corrected(first), corrected(second), version)
     yield from _rows(InputKind.OBSERVERS, observers(first), observers(second), _text_cell)
     for kind, names in (
         (InputKind.UPDATE_STEP, ("solver", "update_step")),

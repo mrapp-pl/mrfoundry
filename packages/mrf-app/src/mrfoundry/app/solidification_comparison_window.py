@@ -644,8 +644,8 @@ class SolidificationComparisonWindow(QWidget):
         if not count:
             return self.tr("No input that the files hold differs.")
         return self.tr(
-            "Inputs that differ or are not known ({count}). The other inputs that the files hold "
-            "are equal; sources and notes of the values are not compared."
+            "Inputs that differ or are not known ({count}). The other inputs that are compared are "
+            "equal; sources, notes and labels of the values are not compared."
         ).format(count=count)
 
     def result_texts(self, row: ResultRow) -> tuple[str, ...]:
@@ -704,7 +704,8 @@ class SolidificationComparisonWindow(QWidget):
             InputKind.OBSERVERS: self.tr("Additional evaluations"),
             InputKind.UPDATE_STEP: self.tr("Calculation step of the solver"),
             InputKind.GRID_VERSION: self.tr("Version of the voxel grid generator"),
-            InputKind.CONTACT_AREA: self.tr("Correction of the contact area"),
+            InputKind.CONTACT_AREA: self.tr("Correction of the contact area (version)"),
+            InputKind.WORKFLOW_VERSION: self.tr("Version of the preparation of the run"),
         }
         # A contact whose data are missing has no property.
         prop = _property_label(row.prop) if row.prop else MISSING

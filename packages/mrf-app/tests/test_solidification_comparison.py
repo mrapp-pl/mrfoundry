@@ -168,6 +168,16 @@ def test_two_times_that_differ_do_not_read_the_same(records: dict[str, RunRecord
     assert (row.difference.text, row.percent.text) == ("0", "0")
 
 
+def test_long_times_agree_with_their_difference(records: dict[str, RunRecord]) -> None:
+    first, second = (
+        dataclasses.replace(records["base"], end_time_s=time_s) for time_s in (12344.0, 12346.0)
+    )
+    row = _row(compare_runs(first, second), ResultKind.END)
+    assert (row.first.text, row.second.text, row.difference.text) == ("12344", "12346", "+2")
+    row = _row(compare_runs(first, first), ResultKind.END)
+    assert row.first.text == "12344"
+
+
 def test_a_time_of_zero_has_no_percentage(records: dict[str, RunRecord]) -> None:
     zero = dataclasses.replace(records["base"], end_time_s=0.0)
     row = _row(compare_runs(zero, records["base"]), ResultKind.END)
@@ -199,7 +209,11 @@ def test_a_file_compared_with_itself_has_no_difference(files: dict[str, Path]) -
         comparison = compare_runs(load_run_record(path), load_run_record(path))
         assert comparison.inputs == (), name
         assert NoteKind.CASTING_DIFFERS not in _notes(comparison)
-        assert NoteKind.CASTING_UNKNOWN not in _notes(comparison)
+        # A file without the hash of the casting says so, also beside itself.
+        assert (NoteKind.CASTING_UNKNOWN in _notes(comparison)) is (
+            name in {"version 2", "no record"}
+        )
+        assert NoteKind.UNEXPLAINED not in _notes(comparison)
         differences = {row.difference.text for row in comparison.results}
         assert differences <= {"", "0"}, name
 
@@ -500,6 +514,50 @@ def test_thermocouples_are_compared_by_name(records: dict[str, RunRecord]) -> No
     )
 
 
+def test_two_risers_that_are_alike_can_have_changed_places(
+    records: dict[str, RunRecord],
+) -> None:
+    def twins(times_s: tuple[float, float]) -> RunRecord:
+        def change(run: dict[str, Any]) -> None:
+            bodies = run["domain"]["generation"]["bodies"]
+            bodies[1]["name"] = "left"
+            bodies.append({**bodies[1], "name": "right"})
+
+        record = _changed(records["base"], change)
+        assert record.bodies is not None
+        bodies = tuple(
+            dataclasses.replace(record.bodies[1], name=name, last_solidification_time_s=time_s)
+            for name, time_s in zip(("left", "right"), times_s, strict=True)
+        )
+        workflow = {**(record.workflow or {}), "bodies": times_s}
+        return dataclasses.replace(record, bodies=bodies, workflow=workflow)
+
+    comparison = compare_runs(twins((2.0, 3.0)), twins((3.0, 2.0)))
+    assert comparison.inputs == tuple(
+        InputRow(InputKind.BODY_SHAPE, _UNKNOWN, _UNKNOWN, name) for name in ("left", "right")
+    )
+    assert compare_runs(twins((2.0, 3.0)), twins((2.0, 3.0))).inputs == ()
+
+
+def test_a_stop_by_the_user_needs_no_other_explanation(records: dict[str, RunRecord]) -> None:
+    comparison = compare_runs(records["base"], records["stopped"])
+    assert comparison.inputs == ()
+    assert set(_notes(comparison)) == {NoteKind.STOPPED, NoteKind.UNFINISHED}
+
+
+def test_versions_of_the_preparation_are_compared(records: dict[str, RunRecord]) -> None:
+    base = records["base"]
+    other = _changed(
+        base, lambda run: run["domain"]["generation"]["contact_area"].update(version="0")
+    )
+    workflow = {**(base.workflow or {}), "workflow": {"version": "1"}}
+    other = dataclasses.replace(other, workflow=workflow)
+    assert compare_runs(base, other).inputs == (
+        InputRow(InputKind.CONTACT_AREA, Cell(Word.TEXT, "1"), Cell(Word.TEXT, "0")),
+        InputRow(InputKind.WORKFLOW_VERSION, Cell(Word.TEXT, "2"), Cell(Word.TEXT, "1")),
+    )
+
+
 # -- files that lack something -------------------------------------------------------------
 
 
@@ -573,6 +631,17 @@ def test_a_provenance_of_any_shape_gives_unknown(
 
 
 # -- the module ----------------------------------------------------------------------------
+
+
+def test_odd_values_do_not_stop_the_comparison(records: dict[str, RunRecord]) -> None:
+    def change(run: dict[str, Any]) -> None:
+        run["domain"]["generation"]["bodies"][1]["material_id"] = [2]
+        run["initial"]["pour_temperature_k"] = -5.0
+
+    rows = compare_runs(records["base"], _changed(records["base"], change)).inputs
+    texts = {row.kind: row.second.text for row in rows}
+    assert texts[InputKind.POUR_TEMPERATURE] == "-5 K"
+    assert InputKind.BODY in texts
 
 
 def test_a_record_keeps_no_field(files: dict[str, Path]) -> None:

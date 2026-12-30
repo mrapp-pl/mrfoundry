@@ -4964,7 +4964,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>Different versions of the solver calculated the runs (A: {first}, B: {second}). That alone can change the times.</source>
-        <translation>Symulacje obliczyły różne wersje solvera (A: {first}, B: {second}). Już to może zmienić czasy.</translation>
+        <translation>Symulacje obliczono różnymi wersjami solvera (A: {first}, B: {second}). Już to może zmienić czasy.</translation>
     </message>
     <message>
         <source>Neither file says which version of the solver calculated it.</source>
@@ -4984,7 +4984,7 @@ wall [mm]</source>
     </message>
     <message>
         <source>The runs calculated different times although no input that the files hold differs. A results file does not hold everything, for example not the exact shape of the risers.</source>
-        <translation>Symulacje obliczyły różne czasy, choć dane wejściowe zapisane w plikach nie różnią się. Plik wyników nie zawiera wszystkiego, na przykład dokładnego kształtu nadlewów.</translation>
+        <translation>Symulacje dały różne czasy, choć dane wejściowe zapisane w plikach nie różnią się. Plik wyników nie zawiera wszystkiego, na przykład dokładnego kształtu nadlewów.</translation>
     </message>
     <message>
         <source>Neither file holds the times of the single bodies.</source>
@@ -5007,8 +5007,8 @@ wall [mm]</source>
         <translation>Dane wejściowe zapisane w plikach nie różnią się.</translation>
     </message>
     <message>
-        <source>Inputs that differ or are not known ({count}). The other inputs that the files hold are equal; sources and notes of the values are not compared.</source>
-        <translation>Dane wejściowe, które się różnią lub nie są znane ({count}). Pozostałe dane zapisane w plikach są równe; źródła wartości i uwagi do nich nie są porównywane.</translation>
+        <source>Inputs that differ or are not known ({count}). The other inputs that are compared are equal; sources, notes and labels of the values are not compared.</source>
+        <translation>Dane wejściowe, które się różnią lub nie są znane ({count}). Pozostałe porównywane dane są równe; źródła, uwagi i opisy wartości nie są porównywane.</translation>
     </message>
     <message>
         <source>All metal solid after</source>
@@ -5159,8 +5159,12 @@ wall [mm]</source>
         <translation>Wersja generatora siatki wokselowej</translation>
     </message>
     <message>
-        <source>Correction of the contact area</source>
-        <translation>Korekta powierzchni styku</translation>
+        <source>Correction of the contact area (version)</source>
+        <translation>Korekta powierzchni styku (wersja)</translation>
+    </message>
+    <message>
+        <source>Version of the preparation of the run</source>
+        <translation>Wersja przygotowania symulacji</translation>
     </message>
     <message>
         <source>unknown</source>
