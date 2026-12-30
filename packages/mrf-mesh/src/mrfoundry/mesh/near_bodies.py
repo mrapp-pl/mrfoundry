@@ -90,7 +90,7 @@ from mrfoundry.native import TriangleBvh
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
-    from mrfoundry.mesh.fill_check import BoundaryTest
+    from mrfoundry.mesh.fill_check import BoundaryTest, OrderedTriangles
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
@@ -454,6 +454,10 @@ def closed_gap_share_within_bodies(
     body_of_face: NDArray[np.int64],
     on_boundary: BoundaryTest | None,
     *,
+    between_voids: BoundaryTest | None = None,
+    has_material: BoundaryTest | None = None,
+    material_known: bool = False,
+    ordered: OrderedTriangles | None = None,
     parallel: int = 1,
 ) -> float:
     """The share of the surface in closed gaps that no other body has a part in.
@@ -468,11 +472,21 @@ def closed_gap_share_within_bodies(
         body_of_face: The body of every triangle, as in :func:`near_bodies`.
         on_boundary: Which points lie on the boundary of the material, as in
             :func:`~mrfoundry.mesh.fill_check.check_fill`.
+        between_voids: As there. With the arguments of the fill check this is a part of its share:
+            both refer to the same samples.
+        has_material: As there.
+        material_known: Whether the triangles are consistently oriented.
+        ordered: As there.
         parallel: Number of threads of the distance queries. It does not change the result.
     """
-    samples = _Samples.of(surface_mesh.triangles_m, grid.spacing_m)
-    boundary = _Boundary(samples.points, samples.index, on_boundary)
-    flags = _neighborhood_flags(grid, samples.points, boundary)
+    samples = _Samples.of(surface_mesh.triangles_m, grid.spacing_m, ordered)
+    flags = _neighborhood_flags(
+        grid,
+        samples.points,
+        _Boundary(samples.points, samples.index, on_boundary, between_voids),
+        _Boundary(samples.points, samples.index, has_material),
+        material_known=material_known,
+    )
     closed = np.flatnonzero(flags.without_outside)
     if len(closed) == 0:
         return 0.0
@@ -495,7 +509,7 @@ def closed_gap_share_within_bodies(
         own = body_of_face[samples.index[rows]]
         alone = np.all(body[cell_of].reshape(len(rows), len(steps)) == own[:, None], axis=1)
         within += int(np.count_nonzero(alone))
-    return within / len(samples.points)
+    return within / int(np.count_nonzero(flags.in_total))
 
 
 def _gap_m(
