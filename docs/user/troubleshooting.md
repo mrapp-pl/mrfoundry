@@ -435,7 +435,8 @@ the dialog is a short translated sentence, given under **The dialog shows** in e
 The English message quoted under **Details** is under **Show Details...** in the dialog (as
 `<ExceptionType>: <message>`), in the log file, and printed by `mrf` after `error:`. These
 messages come from `mrf-project/src/mrfoundry/project/archive.py` and `migrations.py`; the
-dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
+dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`,
+`describe_write_error`).
 
 ### The project is newer than the app
 
@@ -690,6 +691,18 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   keep your work in a new project. If the window lists analyses, or a setting is not saved, the app
   asks before it closes or opens something else, and offers **Save as...** there too.
 
+### The folder of the project is gone
+
+- **The dialog shows:** "Cannot save project" after **File > Save**, **File > Save as...** or
+  **File > New project from model...**, with the reason "The folder \<folder> was not found. Create
+  the folder or choose another file."
+- **Details:** `cannot save the project: its folder '<folder>' does not exist: '<file>'`
+  (`FileNotFoundError`).
+- **Cause:** the folder was deleted, moved or renamed after you opened the project or chose the
+  file. No project file is written.
+- **What to do:** create the folder again and repeat the command, or write the project to another
+  folder: after **File > Save**, use **File > Save as...**.
+
 ### Save says that another program changed the project file
 
 - **The dialog shows:** "Project file changed" after **File > Save**, **File > Save as...** or an
@@ -904,6 +917,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
     A body so thin that no voxel center lies in it is missing from the grid and also counts as
     kept apart.
 
+  In a STEP model the text can add that the modulus takes a narrow gap for contact. The entry about
+  the error of the facets, below, explains it.
+
   Which of these it is depends on where the voxel centers lie, so it can change with the voxel
   spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
@@ -979,8 +995,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   real, the modulus shown is too large, and the warning gives the one with that surface. The
   warning comes when that surface is more than 1 % of the whole. The distance field and the
   feeding routes do not follow this rule: bodies that touch nowhere stay separate there, and the
-  warning that they nearly touch can appear as well. Join bodies that belong together into one in
-  the CAD program.
+  warning that they nearly touch can appear as well. That warning and those of the feeding routes
+  then say both: no metal flows across the gap, but the modulus takes it for contact. Join
+  bodies that belong together into one in the CAD program.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason.
   Mostly the model is drawn as several bodies: join them into one in the CAD program. See
@@ -1092,17 +1109,20 @@ again.
 - "The report \<name> could not be written:\n\<reason>" for every other error, for example when the
   report file cannot be written.
 
-The reason in the dialog is a short translated sentence (`error_texts.py`, `describe_error`). The
-English message (from `mrf-app/src/mrfoundry/app/report_export.py`, given here in parentheses after
-the dialog text where the command has the same case) is under **Show Details...** in the dialog and
+The reason in the dialog is a short translated sentence (`error_texts.py`, `describe_error`,
+`describe_write_error`). The English message (from `mrf-app/src/mrfoundry/app/report_export.py`,
+given here in parentheses after the dialog text where the command has the same case) is under **Show Details...** in the dialog and
 in the log file; `mrf report` prints it after `error:`.
 
 - "The output file must differ from the project file." (`the report file must differ from the
   project file: <path>`). Choose another name.
 - "The file was not found." after "The project \<name> could not be opened:" (`project file not
   found: <path>`). The report is made from the saved file; save the project first. If the window lists
-  analyses, the app asks "Unsaved changes" before it drops them. After "The report
-  \<name> could not be written:" the same reason means that the folder of the report does not exist.
+  analyses, the app asks "Unsaved changes" before it drops them.
+- "The folder \<folder> was not found. Create the folder or choose another file." after "The report
+  \<name> could not be written:" (under **Show Details...**: `cannot write the report: its
+  folder '<folder>' does not exist: '<report>'`; `mrf report` prints `output folder not found:
+  <folder>`). The folder was deleted, moved or renamed. Create it, or export to another folder.
 - "The file is damaged or is not a valid mrFOUNDRY project." after "The project \<name> could not be
   opened:". The window still holds the project: use **File > Save as...** to write it to a new file
   (see [Save as](../desktop-app.md#save-as)), then export again. See also [The project file is
@@ -1241,9 +1261,10 @@ opened:\n\<reason>" when the app cannot read the project file, for example becau
 ("The file was not found.") or damaged ("The file is damaged or is not a valid mrFOUNDRY project.")
 after you opened the project. For every other error it says "The STEP file \<name> could not be
 written:\n\<reason>". The reason is a short translated sentence (`error_texts.py`,
-`describe_error`), for example "The solid fails the geometry validity check." for an invalid
-solid, "The exported STEP file failed the read-back check, so it was discarded and an existing
-file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
+`describe_write_error`), for example "The folder \<folder> was not found. Create the folder or choose
+another file." when the folder of the STEP file is gone, "The solid fails the geometry validity
+check." for an invalid solid, "The exported STEP file failed the read-back check, so it was
+discarded and an existing file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
 surface)." or "The STEP solid could not be read or written." For a stored solid of the wrong size it
 is "The solid stored in the project does not have the size of its STEP model. An earlier version of
 mrFOUNDRY may have stored it in the wrong size, or another program may have changed the project

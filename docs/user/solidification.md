@@ -142,6 +142,17 @@ stops with a message. It stops as early as it can, so the message can name a par
 reach nearly twice the limit, and the program itself needs up to about 0.4 GB on top, most of it when
 the model is a STEP file. The line `estimate memory` leaves out the program itself, too.
 
+**Many triangles need much more than that**, in the casting or in the file of a riser or another body.
+Neither the limit nor the line `estimate memory` counts the memory for reading and checking the surfaces,
+and a run that the limit refuses can already have used it. We measured the whole command with
+`--estimate-only` on invented castings from STL files. A plate with about 12,000 triangles took 0.19 GB,
+and the same plate with about 194,000 took 0.46 GB; the line said 27.8 MB both times. A larger plate with
+about 1.3 million triangles took 2.2 GB, and the line said 102.3 MB. Your model can need more.
+
+If the memory is not enough, export the STL file with fewer triangles. For the casting, import that file
+again with `mrf import`; the project keeps the old model until then. A larger voxel size helps less: with
+voxels of 10 mm instead of 5 mm the plate with 1.3 million triangles still took 1.5 GB.
+
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
 
@@ -183,6 +194,10 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
   With coarse voxels the times are normally too long: with 4 to 10 voxels across the part, 2 to 13 %
   in examples with made-up materials. The program warns when the area is still wrong by more than 10 %. Give
   smaller voxels then.
+- When bodies of an STL file touch on a round face, a riser neck in its hole for example, that warning can
+  come although the area is right: the thin slits between the facets of the two bodies count as surface, so
+  the factor in the warning is too small. Smaller voxels do not help. Join the bodies in CAD, or use a STEP
+  file, where slits as thin as the error of the facets are left out.
 - **Read every warning.** The most important one says that the grid is coarse for the heat that the
   sand takes up. The times can then be wrong by a large factor. Repeat the run with the voxel size
   that it names, or as near to it as time and memory allow. Set `end_time_s` a little above the time of the

@@ -141,6 +141,7 @@ from mrfoundry.app.demo_model import DEMO_COLOR
 from mrfoundry.app.demo_model import demo_solid as demo_solid
 from mrfoundry.app.error_texts import (
     describe_error,
+    describe_write_error,
     log_error,
     plain_box_text,
     show_error_dialog,
@@ -1414,14 +1415,15 @@ class MainWindow(QMainWindow):
         if saving:
             title = self.tr("Cannot save project")
             text = self.tr("The project {name} could not be saved:\n{reason}")
+            reason = describe_write_error(
+                error,
+                path,
+                window_holds_analyses=main_window_unsaved.holds_earlier_analyses(self),
+            )
         else:
             title = self.tr("Cannot open project")
             text = self.tr("The project {name} could not be opened:\n{reason}")
-        reason = describe_error(
-            error,
-            opening_project=not saving,
-            window_holds_analyses=saving and main_window_unsaved.holds_earlier_analyses(self),
-        )
+            reason = describe_error(error, opening_project=True)
         log_error(_log, f"project {path.name}", error)
         show_error_dialog(self, title, text.format(name=path.name, reason=reason), error)
 
