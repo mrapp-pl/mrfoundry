@@ -20,10 +20,17 @@ pytestmark = pytest.mark.gui
 def parent(
     qapp: "QApplication", dispose_window: Callable[["QApplication", "QWidget"], None]
 ) -> Iterator["QWidget"]:
+    from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QWidget
 
-    parent = QWidget()
-    parent.setGeometry(0, 0, 1280, 680)
+    class Parent(QWidget):
+        """Keeps its place: a small real screen (a Windows CI runner) makes a wide window narrower
+        when its first child is shown, which would move the center."""
+
+        def frameGeometry(self) -> QRect:
+            return QRect(0, 0, 1280, 680)
+
+    parent = Parent()
     yield parent
     dispose_window(qapp, parent)
 
