@@ -2586,12 +2586,12 @@ def test_the_warnings_about_a_given_spacing_do_not_ask_for_the_thinnest_wall() -
         assert walled.domain.domain.spacing_m == prepared.domain.domain.spacing_m
         for run in (prepared, walled):
             # The solver gives those of the domain again with its result.
-            for w in (*run.warnings, *run.domain.warnings):
-                assert "give the thinnest wall" not in w.message
-                assert "as the thinnest wall" not in w.message
-                assert "or the thinnest wall" not in w.message
-                if "give a finer voxel spacing" in w.message:
-                    quantities.add(w.quantity)
+            texts = [(w.quantity, w.message) for w in run.warnings]
+            texts += [(w.quantity, w.message) for w in run.domain.warnings]
+            for quantity, text in texts:
+                assert not re.search("(give|as|or) the thinnest wall", text)
+                if "give a finer voxel spacing" in text:
+                    quantities.add(quantity)
     assert quantities >= {
         "voxels_across_thinnest_wall",
         "thin_section_fraction",
