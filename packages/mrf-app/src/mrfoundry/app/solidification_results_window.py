@@ -146,8 +146,8 @@ def _read(
 ) -> SolidificationPlayback | ResultsFileError | ImportError:
     """The job of the worker thread.
 
-    The errors that only a results file has are returned: ``JobWorker`` would log them as
-    unexpected.
+    A file that cannot be used and a missing h5py are returned, not raised: the window logs every
+    problem itself, and ``JobWorker`` would log these two as well, the missing h5py as unexpected.
     """
     try:
         return load_playback(path)

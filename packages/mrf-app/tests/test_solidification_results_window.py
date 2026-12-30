@@ -11,6 +11,7 @@ import ast
 import dataclasses
 import importlib
 import inspect
+import logging
 import os
 import shutil
 import sys
@@ -55,6 +56,7 @@ from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.solid import (
     RESULTS_FORMAT_VERSION,
+    ResultsFileError,
     ResultsFileTooLargeError,
     RunSettings,
     SolidificationResult,
@@ -920,6 +922,26 @@ def test_without_h5py_the_window_says_what_is_missing(
         "run.h5 was not opened. This installation cannot read results files, because it has no "
         "h5py component."
     )
+
+
+@pytest.mark.parametrize("error", [ResultsFileError("made up"), ImportError("made up")])
+def test_the_worker_does_not_log_what_the_window_logs(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    def fail(_path: Path) -> SolidificationPlayback:
+        raise error
+
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.load_playback", fail)
+    window = make_window()
+    with caplog.at_level(logging.WARNING, logger="mrfoundry"):
+        assert not _open(qapp, window, results)
+    (record,) = caplog.records
+    assert record.name == "mrfoundry.app.solidification_results_window"
 
 
 # -- reading and closing -------------------------------------------------------------------
