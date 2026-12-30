@@ -11,7 +11,7 @@ works and where these errors come from: [How the solidification solver works](..
 > `tools/solid_convergence_study.py` leaves the correction out, so its numbers can be made again. What the correction
 > changes is on [a page of its own](contact-area.md). For walls along the grid it changes nothing.
 > It also measures without the longer steps in the mold, which came with version 6: they shorten the times by less than
-> 0.06 % ([measured here](long-mold-steps.md)).
+> 0.06 % in most cases and by up to 0.34 % ([measured here](long-mold-steps.md)).
 
 **In short**, for the last solidification time:
 

@@ -7,8 +7,8 @@ compares it with equal steps in all cells: the times of the metal, and how long 
 > **All materials on this page are fictitious.** The page says how well the solver solves its equations, not how well it
 > predicts a real casting.
 
-**In short:** the solidification times change by less than 0.06 %, always toward shorter times, and a run takes 1.9 to
-3.1 times less time with one thread.
+**In short:** a run takes 1.9 to 3.1 times less time with one thread. The solidification times get slightly shorter: by
+less than 0.06 % in the 14 cases below, and by up to 0.34 % for [thin plates in little sand](#where-the-change-is-larger).
 
 ## Solidification times
 
@@ -34,7 +34,29 @@ cells of the metal, each in percent of the time with equal steps.
 | side held cold, 2 voxels of sand | 127.96 | 9 | -0.024 | -0.028 | 0.05 |
 
 The heat in the grid and the heat through its outer sides agreed within 1e-15 of the heat of the metal in every case,
-and each run gave the same warnings as with equal steps.
+and each of these runs gave the same warnings as with equal steps.
+
+## Where the change is larger
+
+A review looked for worse cases. The largest changes came from thin plates in sand that warms through, above all with an
+alloy that conducts well. Half plates of 5 voxels of 4 mm, no heat through the sides, a safety factor of 0.5. The alloys
+are invented: "light" conducts 150 W/(m K), "heavy" 30 W/(m K).
+
+| Alloy | Sand, voxels | Last, % | Mean, % |
+| --- | ---: | ---: | ---: |
+| light | 8 | -0.342 | -0.344 |
+| light | 12 | -0.137 | -0.138 |
+| light | 20 | -0.091 | -0.092 |
+| heavy | 8 | -0.131 | -0.143 |
+| heavy | 20 | -0.065 | -0.073 |
+
+- In 1600 plates with random properties the change was above 0.06 % in about a third, above 0.15 % in about one of a
+  hundred, and 0.32 % at most. The times were always shorter.
+- All five runs of the table also warn that the outer side of the mold gets warm.
+- Blocks of the same alloys stayed within 0.06 %.
+- **The share of the heat that leaves through a cooled side** of the mold comes out slightly low, by 1 to 3 % of its value
+  near the limit of its warning. A run just at a limit can so have a warning more or less than with equal steps.
+- Thermocouples in the sand differed by at most 0.7 K.
 
 ## Duration
 

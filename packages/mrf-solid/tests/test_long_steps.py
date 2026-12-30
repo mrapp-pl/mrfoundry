@@ -36,15 +36,18 @@ from mrfoundry.solid import (
     UpdateStep,
     conduction,
     simulate_solidification,
+    solver,
 )
 from mrfoundry.solid.cell_box import CellBox
 from mrfoundry.solid.conduction import step_limit, step_limits_by_planes
 from mrfoundry.solid.long_steps import (
     LONG_STEP_TIME_SHARE,
     LongStepPlan,
+    LongSteps,
     StepCounts,
     plan_long_steps,
 )
+from mrfoundry.solid.update_step import ThermalState
 
 type Array = NDArray[np.float64]
 
@@ -497,9 +500,59 @@ def test_an_observer_sees_the_metal_at_every_step() -> None:
     np.testing.assert_array_equal(kept[-1], result.outputs[-1].temperature_k[metal])
 
 
+def test_both_states_see_the_same_mold_beside_the_box_during_a_long_step() -> None:
+    """The short steps use two states in turn, and only the first one has the mold of the start."""
+    problem = BLOCK.problem()
+    plan = plan_long_steps(problem, METAL_IDS)
+    assert plan is not None
+    step = NumpyUpdateStep(problem)
+    long = LongSteps(plan, step.split(plan.box), problem.shape)
+    rng = np.random.default_rng(3131)
+    first, second = (
+        ThermalState(*(rng.uniform(300.0, 1800.0, problem.shape) for _ in range(2)))
+        for _ in range(2)
+    )
+    inside = second.temperature_k[plan.box.slices].copy()
+    assert long.begin(first, second, 10**6, 0.0)
+    sides = plan.box.sides(problem.shape)
+    assert len(sides) == 6
+    for side in sides:
+        np.testing.assert_array_equal(
+            second.temperature_k[side.beyond], first.temperature_k[side.beyond]
+        )
+    np.testing.assert_array_equal(second.temperature_k[plan.box.slices], inside)
+
+
+def test_the_heat_of_the_outer_faces_adds_up_to_that_of_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One layer of sand between metal and cooled side, so faces of the box and others count."""
+    kept: list[Any] = []
+    original = solver._box_warnings
+
+    def keep(run: Any, *others: Any) -> Any:
+        kept.append(run)
+        return original(run, *others)
+
+    monkeypatch.setattr(solver, "_box_warnings", keep)
+    side = Convection(500.0, 300.0, "invented")
+    case = Case(block((10, 8, 6), 8)[:, 7:], closed(y_min=side))
+    result = case.run(settings={"stop_when_solid": True})
+    long_steps(result)
+    (run,) = kept
+    near_j, far_j = (
+        math.fsum(float(heat.heat_j_per_m2.sum()) for heat in heats) * SPACING_M**2
+        for heats in (run._near_side_heats, run._far_side_heats)
+    )
+    # Counted as positive where it leaves the mold.
+    assert near_j > 0.0
+    assert far_j > 0.0
+    assert near_j + far_j == pytest.approx(-result.outputs[-1].outer_heat_j, rel=1e-12)
+
+
 @pytest.mark.parametrize("name", ["side held cold", "open riser"])
 def test_the_heat_through_the_sides_of_the_mold_is_that_of_equal_steps(name: str) -> None:
-    """A held side draws off heat; its warning gives the largest share of one face."""
+    """A held side draws off heat, here through faces around the box."""
     case = CASES[name]
     if name == "open riser":
         case = replace(
