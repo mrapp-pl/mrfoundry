@@ -36,10 +36,12 @@ REGISTRY = ReaderRegistry([StlReader()])
 
 
 def test_the_analysis_of_a_casting_measures_to_its_surface() -> None:
-    # A cube of 0.1 m with 10 voxels: the deepest centers are half a voxel off the middle.
+    # A cube of 0.1 m with 10 voxels: the deepest centers are half a voxel off the middle, where
+    # the largest sphere is.
     analysis = analyze_casting_model(t0.cube(0.1).mesh, spacing_m=0.01).analysis
     assert analysis.field.reference is DistanceReference.SURFACE
-    assert analysis.max_distance_m == pytest.approx(0.045)
+    assert analysis.sampled_max_distance_m == pytest.approx(0.045)
+    assert analysis.max_distance_m == pytest.approx(0.05, abs=1e-5)
 
 
 def test_a_stored_field_knows_what_it_is_measured_to(tmp_path: Path) -> None:

@@ -1,5 +1,6 @@
 """Tests of the distance-field analysis: resolution check, timings and provenance."""
 
+import functools
 import json
 from fractions import Fraction
 
@@ -12,10 +13,12 @@ from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_VERSION,
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
+    STAGE_INSCRIBED_RADIUS,
     STAGE_THINNEST_WALL,
     analyze_distance_field,
 )
 from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_ERROR_QUANTITY
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, VoxelGrid, generate_voxel_grid
@@ -50,7 +53,8 @@ def test_fine_grid_resolves_the_plate_without_warnings() -> None:
     assert count >= MIN_VOXELS_ACROSS_WALL
     # The field is the same as the one computed directly.
     np.testing.assert_array_equal(analysis.field.values_m, distance_field_m(generated).values_m)
-    assert analysis.max_distance_m == analysis.field.max_m
+    assert analysis.sampled_max_distance_m == analysis.field.max_m
+    assert analysis.max_distance_m == pytest.approx(PLATE_THICKNESS_M / 2, abs=1e-3 * h)
 
 
 def test_coarse_grid_warns_about_the_thinnest_wall() -> None:
@@ -132,7 +136,11 @@ def test_timings_are_recorded_per_stage() -> None:
     generated = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 6)
     analysis = analyze_distance_field(generated, grid_generation_s=0.25)
     # The generator estimated the thinnest wall, within the grid generation time.
-    assert set(analysis.timings_s) == {STAGE_GRID_GENERATION, STAGE_DISTANCE_FIELD}
+    assert set(analysis.timings_s) == {
+        STAGE_GRID_GENERATION,
+        STAGE_DISTANCE_FIELD,
+        STAGE_INSCRIBED_RADIUS,
+    }
     bare = analyze_distance_field(generated.grid)
     assert set(bare.timings_s) == {STAGE_DISTANCE_FIELD, STAGE_THINNEST_WALL}
     assert analysis.timings_s[STAGE_GRID_GENERATION] == 0.25
@@ -151,7 +159,7 @@ def test_provenance_carries_the_grid_and_the_analysis() -> None:
     json.dumps(record)
     assert record["grid"] == generated.to_provenance()
     assert record["analysis"]["name"] == ANALYSIS_NAME
-    assert record["analysis"]["version"] == ANALYSIS_VERSION == "6"
+    assert record["analysis"]["version"] == ANALYSIS_VERSION == "7"
     assert record["analysis"]["distance_reference"] == "surface"
     assert record["analysis"]["max_distance_m"] == analysis.max_distance_m
     assert record["analysis"]["voxels_across_thinnest_wall"] == (
@@ -244,3 +252,36 @@ def test_the_thinnest_wall_uncertainty_is_carried_and_recorded() -> None:
     # A given wall has none.
     given = analyze_distance_field(generate_voxel_grid(PLATE.mesh, thinnest_wall_m=0.02))
     assert given.thinnest_wall_uncertainty_m is None
+
+
+def test_the_maximum_distance_is_searched_between_the_voxel_centers() -> None:
+    """A cube with an even number of voxels has no voxel center in its middle (issue #1068)."""
+    generated = generate_voxel_grid(t0.cube(0.1).mesh, 0.0125)
+    analysis = analyze_distance_field(generated)
+    assert analysis.max_distance_m == pytest.approx(0.05, abs=1e-3 * 0.0125)
+    assert analysis.sampled_max_distance_m == pytest.approx(0.05 - 0.00625, rel=1e-6)
+    assert analysis.sampled_max_distance_m == analysis.field.max_m
+    assert analysis.warnings == ()
+    recorded = analysis.to_provenance()["analysis"]
+    assert recorded["max_distance_m"] == analysis.max_distance_m
+    assert recorded["sampled_max_distance_m"] == analysis.sampled_max_distance_m
+    assert 0.0 < recorded["max_distance_error_m"] <= 1.001e-3 * 0.0125
+
+
+def test_without_a_surface_the_maximum_distance_is_that_of_the_field() -> None:
+    grid = generate_voxel_grid(t0.cube(0.1).mesh, 0.0125).grid
+    analysis = analyze_distance_field(grid)
+    assert analysis.inscribed is None
+    assert analysis.max_distance_m == analysis.sampled_max_distance_m == analysis.field.max_m
+    assert analysis.to_provenance()["analysis"]["max_distance_error_m"] is None
+
+
+def test_a_wide_bound_of_the_radius_warns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule 11: the warning of the search is one of the analysis."""
+    monkeypatch.setattr(
+        distance_analysis,
+        "inscribed_radius",
+        functools.partial(distance_analysis.inscribed_radius, max_program_cubes=0),
+    )
+    analysis = analyze_distance_field(generate_voxel_grid(t0.sphere(0.05).mesh, 0.0125))
+    assert INSCRIBED_RADIUS_ERROR_QUANTITY in [w.quantity for w in analysis.warnings]

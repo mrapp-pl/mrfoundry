@@ -34,7 +34,7 @@ def test_t0_report_prints_markdown_tables(
     )
     assert status == 0
     text = capsys.readouterr().out
-    assert "### Distance field maximum" in text
+    assert "### Radius of the largest inscribed sphere" in text
     assert "### Voxel volume" in text
     assert "### Resolution and timing" in text
     assert "| T0 cube | 7.692 | 4 | analytic | 50 | 50 | 50 |" in text
@@ -138,7 +138,7 @@ def test_t0_options_with_a_mesh_file_and_t0_run_both(
 
 
 def test_check_passes_when_both_grids_are_exact(capsys: pytest.CaptureFixture[str]) -> None:
-    # Issue #26: with the symmetry planes on voxel centers the distance field maximum of the
+    # Issue #26: with the symmetry planes on voxel centers the maximum distance of the
     # cube and the plate is exact on both grids up to the float32 rounding of the field.
     tool = _load_tool()
     assert tool.main(["--t0-solids", "cube", "plate", "--voxel-mm", "5", "--check"]) == 0

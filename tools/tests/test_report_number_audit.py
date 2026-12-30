@@ -114,13 +114,13 @@ def test_method_results_with_a_source_row_are_class_b(block_project: Path) -> No
     numbers = _audit(block_project)
     largest = _by_context(numbers, "Analysis 1", "Largest distance")
     modulus = _by_context(numbers, "Analysis 1", "Solidification modulus")
-    # Half of the 20 mm height less half a voxel of 3.333 mm (6 voxels across).
-    assert [(n.number_class, n.text) for n in largest] == [("b", "8.33333")]
+    # Half of the 20 mm height, and the value at a voxel center: half a voxel of 3.333 mm less.
+    assert [(n.number_class, n.text) for n in largest] == [("b", "10"), ("b", "8.33333")]
     assert [n.number_class for n in modulus] == ["b"]
     # Without a key in SOURCE_KEYS the report records TODO(source); with one, the key.
     from mrfoundry.report.html import SOURCE_KEYS
 
-    for found in (largest[0], modulus[0]):
+    for found in (*largest, modulus[0]):
         keys = [key for key in SOURCE_KEYS.values() if key in found.detail]
         assert keys or "TODO(source)" in found.detail
 

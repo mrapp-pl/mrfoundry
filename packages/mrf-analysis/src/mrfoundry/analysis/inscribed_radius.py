@@ -294,6 +294,8 @@ def _centers_m(field: DistanceField, voxels: NDArray[np.intp]) -> _Floats:
 def _error_warning(
     radius_m: float, upper_m: float, error_voxels: float, tolerance_voxels: float
 ) -> RuleWarning:
+    # No advice for a finer voxel spacing: on a curved wall of constant thickness it would not end
+    # the warning.
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=INSCRIBED_RADIUS_ERROR_QUANTITY,
@@ -302,8 +304,7 @@ def _error_warning(
         message=(
             f"the radius of the largest sphere inside the casting, {radius_m * 1e3:.6g} mm, can "
             f"be too small by up to {(upper_m - radius_m) * 1e3:.3g} mm ({error_voxels:.2g} "
-            f"voxels): no sphere there is larger than {upper_m * 1e3:.6g} mm. A finer voxel "
-            "spacing makes the difference smaller"
+            f"voxels): no sphere there is larger than {upper_m * 1e3:.6g} mm"
         ),
     )
 

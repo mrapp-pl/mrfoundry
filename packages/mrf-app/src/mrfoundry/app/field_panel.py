@@ -56,6 +56,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
+from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_ERROR_QUANTITY
 from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
@@ -1202,6 +1203,14 @@ class FieldPanel(QDockWidget):
                 "at its smallest dimension), so it cannot be its thinnest wall. Give the "
                 "thinnest wall of the model itself."
             ).format(wall=wall_text, extent=extent_text)
+        if (
+            warning.quantity == INSCRIBED_RADIUS_ERROR_QUANTITY
+            and warning.value is not None
+            and self._result is not None
+        ):
+            return self.tr("The maximum distance can be too small by up to {error} mm.").format(
+                error=self.mm(warning.value * max(self._result.spacing_m))
+            )
         if warning.quantity == CELL_LIMIT_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
                 spacing=self.mm(warning.value)

@@ -227,19 +227,19 @@ Without `--spacing-mm` the spacing is chosen from the thinnest wall:
 ```text
 $ mrf analyze block.mrcast
 analyzed block.mrcast
-analysis: mrfoundry.analysis.distance_field v6
+analysis: mrfoundry.analysis.distance_field v7
 created: 2026-12-23T22:36:19.097712+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
-max distance: 16.67 mm
+max distance: 20 mm (at a voxel center: 16.67 mm)
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus volume: exact, from the part of every voxel that is metal
-shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 flat walls along the grid axes: no thickness error on the grid; these walls make up about 100 % of the surface
-timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
+timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, inscribed_radius 0.060 s, modulus 0.005 s, results_file 0.000 s
 total time: 0.416 s
 ```
 
@@ -381,15 +381,15 @@ options:
 $ mrf run block.mrcast
 pipeline: analysis
 ran block.mrcast
-analysis: mrfoundry.analysis.distance_field v6
+analysis: mrfoundry.analysis.distance_field v7
 created: 2026-12-23T22:36:20.744587+00:00
 grid: 20 x 14 x 8 voxels
 spacing: 6.667 mm
 thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
-max distance: 16.67 mm
+max distance: 20 mm (at a voxel center: 16.67 mm)
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus volume: exact, from the part of every voxel that is metal
-shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 total time: 0.403 s
@@ -551,10 +551,13 @@ The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as 
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
-`analysis note: computed with an older distance analysis (v5, current v6); run the analysis again (mrf analyze)`.
+`analysis note: computed with an older distance analysis (v5, current v7); run the analysis again (mrf analyze)`.
 One that a later version of the program stored gets a line in the same place that advises to update:
-`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v7, this program v6); update mrFOUNDRY`.
+`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v8, this program v7); update mrFOUNDRY`.
 Do not run the analysis again for it: that would use the older method.
+An analysis of version 6 gets no such line: its distance field is that of version 7. Its `max
+distance:` line shows the largest value at a voxel center alone, which can be up to half a voxel
+diagonal below the radius that version 7 finds between the voxel centers.
 An analysis from before mrFOUNDRY turned triangles that face the wrong way at import, of a model
 that has such triangles, gets this line in the same place:
 `analysis note: stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again (mrf analyze)`.
@@ -564,7 +567,7 @@ STEP files 1000 times too small, gets this line before the others:
 The size of the voxel grid is that of the solid in it, up to one voxel larger at each end.
 When the project also holds a current analysis with a distance field, these lines and the `modulus
 note:` below name it instead of asking for a new one, for example
-`analysis note: computed with an older distance analysis (v5, current v6); analysis 1 is current`.
+`analysis note: computed with an older distance analysis (v5, current v7); analysis 1 is current`.
 Current means the same as for [`mrf hot-spots`](#mrf-hot-spots).
 An analysis from before a check of the voxel grid was added gets this line in the same place, but
 only when no other note asks for a new analysis or for an update of the program:

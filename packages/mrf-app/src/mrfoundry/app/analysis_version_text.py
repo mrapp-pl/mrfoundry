@@ -407,7 +407,7 @@ def old_distance_analysis_warnings(
             message=f"{message}; {advice}",
             quantity=UNTURNED_TRIANGLES_QUANTITY if unturned else OLD_DISTANCE_ANALYSIS_QUANTITY,
             value=None if stored is None else float(int(stored)),
-            valid_min=None if stored is None else float(int(OLDEST_CURRENT_FIELD_VERSION)),
+            valid_min=None if stored is None else float(int(ANALYSIS_VERSION)),
             unit=None if stored is None else "1",
         ),
     )

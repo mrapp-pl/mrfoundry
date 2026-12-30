@@ -8,8 +8,8 @@ Usage::
 For every input the tool runs :func:`mrfoundry.analysis.convergence.convergence_study` at
 the voxel spacing h (``--voxel-mm``) and h/2 and prints Markdown tables:
 
-* the radius of the largest sphere inside the casting and the voxel volume at h and h/2, their relative
-  errors against the reference, the observed order of convergence and whether the error
+* the radius of the largest sphere inside the casting and the voxel volume at h and h/2, their
+  relative errors against the reference, the observed order of convergence and whether the error
   decreased;
 * per grid: shape, voxels inside, the thinnest wall in millimeters and in voxels (the one
   value decided by the grid generator, see ``mrfoundry.mesh.generate``), the warnings

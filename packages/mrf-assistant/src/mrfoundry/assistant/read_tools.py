@@ -21,6 +21,7 @@ from mrfoundry.analysis import fill_profile as analysis_fill_profile
 from mrfoundry.analysis import gating_inputs as analysis_gating_inputs
 from mrfoundry.analysis import hot_spot_convergence as analysis_hot_spot_convergence
 from mrfoundry.analysis import hot_spots as analysis_hot_spots
+from mrfoundry.analysis import inscribed_radius as analysis_inscribed_radius
 from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis import zone_block as analysis_zone_block
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ZERO_ERROR_RTOL
@@ -213,6 +214,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         analysis_gating_inputs,
         analysis_hot_spot_convergence,
         analysis_hot_spots,
+        analysis_inscribed_radius,
         analysis_modulus,
         analysis_zone_block,
         mesh_fill_check,

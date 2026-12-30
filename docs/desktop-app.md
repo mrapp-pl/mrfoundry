@@ -682,10 +682,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
   minimum trigger a warning.
-- **Maximum distance**: the largest distance from a voxel center inside the casting to its
-  surface. It can be up to half a voxel diagonal below the radius of the largest inscribed sphere.
-  The slice is colored by this distance, from 0 at the surface up to this value, as the legend
-  shows.
+- **Maximum distance**: the radius of the largest sphere inside the casting, found between the voxel
+  centers. In brackets stands the largest distance from a voxel center to the surface, which can be
+  up to half a voxel diagonal smaller. The slice is colored by the distance at the voxel centers,
+  from 0 at the surface up to the value in brackets, as the legend shows. An analysis stored by an
+  older version shows only the largest distance at a voxel center.
 - **Solidification modulus**: M = V/A of the whole casting, shown as "\<M> mm (V = \<V> cm³, A =
   \<A> cm²)": V is the volume of the casting in cm³ (see [How the volume is
   taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)) and A is the cooling area,
@@ -696,9 +697,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   in the **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an
   older modulus method (v3, current v4); run the analysis again." When the whole analysis was stored
   by an older version, the panel also says "Computed with an older distance analysis (v5, current
-  v6); run the analysis again." An analysis from before mrFOUNDRY turned triangles that face the
+  v7); run the analysis again." An analysis from before mrFOUNDRY turned triangles that face the
   wrong way at import, of a model that has such triangles, gets one line for both instead: "Computed
-  with an older distance analysis (v5, current v6), before the program turned triangles that face
+  with an older distance analysis (v5, current v7), before the program turned triangles that face
   the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis
   again." The line about the modulus method then does not ask for it once more. When the project
   also holds a current analysis with a distance field, the panel and the tooltip name its row in the

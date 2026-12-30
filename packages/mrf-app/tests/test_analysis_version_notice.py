@@ -7,13 +7,18 @@ spot radius of 13.33 mm is measured to voxel centers and not to the surface of t
 import io
 import shutil
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from mrfoundry.analysis.distance_analysis import ANALYSIS_NAME, ANALYSIS_VERSION
+from mrfoundry.analysis.distance_analysis import (
+    ANALYSIS_NAME,
+    ANALYSIS_VERSION,
+    OLDEST_CURRENT_FIELD_VERSION,
+)
 from mrfoundry.app import cli, cli_analysis
 from mrfoundry.app.analysis_version_text import (
     OLD_DISTANCE_ANALYSIS_QUANTITY,
@@ -26,6 +31,8 @@ from mrfoundry.project import AnalysisInputRef, AnalysisRecord, load_project
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.field_panel import FieldPanel
 
 OLD_FILE = Path(__file__).parents[2] / "mrf-project/tests/data/v2_with_analysis.mrcast"
 OLD = "4"
@@ -54,6 +61,7 @@ def test_only_an_older_version_is_reported() -> None:
     assert warning.quantity == OLD_DISTANCE_ANALYSIS_QUANTITY
     assert (warning.value, warning.valid_min) == (float(OLD), float(ANALYSIS_VERSION))
     for fine in (
+        _record(OLDEST_CURRENT_FIELD_VERSION),
         _record(ANALYSIS_VERSION),
         _record(NEWER),
         _record("x"),
@@ -64,7 +72,7 @@ def test_only_an_older_version_is_reported() -> None:
         assert old_distance_analysis_warnings(fine) == ()
 
 
-@pytest.mark.parametrize("version", [OLD, ANALYSIS_VERSION])
+@pytest.mark.parametrize("version", [OLD, OLDEST_CURRENT_FIELD_VERSION, ANALYSIS_VERSION])
 def test_the_command_line_prints_the_note(version: str) -> None:
     out = io.StringIO()
     cli_analysis._print_analysis(_record(version), out, "  ")
@@ -105,6 +113,29 @@ def test_the_report_has_the_note() -> None:
     ) in report
 
 
+def test_the_report_has_no_note_for_the_oldest_version_with_the_same_field() -> None:
+    """Version 7 changed the maximum distance and not the field (issue #1068)."""
+    loaded = load_project(OLD_FILE)
+    record = loaded.project.analyses[-1].model_copy(
+        update={"version": OLDEST_CURRENT_FIELD_VERSION}
+    )
+    project = loaded.project.model_copy(update={"analyses": (record,)})
+    report = render_loaded_report_html(replace(loaded, project=project), "0" * 64, "html")
+    assert "older distance analysis" not in report
+
+
+def test_the_value_at_a_voxel_center_stands_beside_the_maximum_distance() -> None:
+    searched = _record(ANALYSIS_VERSION).model_copy(update={"sampled_max_distance_m": 0.045})
+    for record, line in (
+        (_record(OLDEST_CURRENT_FIELD_VERSION), "max distance: 50 mm\n"),
+        (searched, "max distance: 50 mm (at a voxel center: 45 mm)\n"),
+    ):
+        out = io.StringIO()
+        cli_analysis._print_analysis(record, out, "")
+        assert line in out.getvalue()
+        assert "r/1 = 50 mm (plate)" in out.getvalue()
+
+
 @pytest.fixture
 def polish(qapp: "QApplication") -> Iterator[None]:
     from PySide6.QtCore import QTranslator
@@ -118,7 +149,7 @@ def polish(qapp: "QApplication") -> Iterator[None]:
     qapp.removeTranslator(translator)
 
 
-def _field_info(version: str) -> str:
+def _panel(version: str, sampled_max_distance_m: float | None = None) -> "FieldPanel":
     import numpy as np
 
     from mrfoundry.analysis.edt_field import distance_field_m
@@ -126,19 +157,31 @@ def _field_info(version: str) -> str:
     from mrfoundry.app.field_panel import FieldPanel
     from mrfoundry.mesh import VoxelGrid
 
-    record = _record(version)
+    record = _record(version).model_copy(update={"sampled_max_distance_m": sampled_max_distance_m})
     mask = np.zeros((3, 3, 3), dtype=bool)
     mask[1, 1, 1] = True
     grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=record.spacing_m)
     panel = FieldPanel()
     panel.set_result(ShownAnalysis.from_record(record, distance_field_m(grid)))
-    return panel.info_text()
+    return panel
+
+
+def _field_info(version: str, sampled_max_distance_m: float | None = None) -> str:
+    return _panel(version, sampled_max_distance_m).info_text()
 
 
 @pytest.mark.gui
 def test_the_field_panel_has_the_note(qapp: "QApplication") -> None:
     assert f"C{NOTE[1:]}; run the analysis again." in _field_info(OLD)
     assert "older distance analysis" not in _field_info(ANALYSIS_VERSION)
+    assert "older distance analysis" not in _field_info(OLDEST_CURRENT_FIELD_VERSION)
+
+
+@pytest.mark.gui
+def test_the_field_panel_shows_the_value_at_a_voxel_center(qapp: "QApplication") -> None:
+    assert "Maximum distance: 50 mm\n" in _field_info(OLDEST_CURRENT_FIELD_VERSION)
+    text = _field_info(ANALYSIS_VERSION, 0.045)
+    assert "Maximum distance: 50 mm (at a voxel center: 45 mm)\n" in text
 
 
 @pytest.mark.gui
@@ -150,3 +193,24 @@ def test_the_texts_are_translated(qapp: "QApplication", polish: None) -> None:
     (warning,) = old_distance_analysis_warnings(_record(OLD))
     text = FieldPanel().warning_message(warning)
     assert f"starsza wersja analizy odległości {versions}" in text
+
+
+@pytest.mark.gui
+def test_the_warning_about_the_radius_is_translated(qapp: "QApplication", polish: None) -> None:
+    from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_ERROR_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    warning = AnalysisWarning(
+        code="out_of_range",
+        message="x",
+        quantity=INSCRIBED_RADIUS_ERROR_QUANTITY,
+        value=0.005,
+        valid_min=0.0,
+        valid_max=0.001,
+        unit="1",
+    )
+    panel = _panel(ANALYSIS_VERSION)
+    # 0.005 voxels of 10 mm.
+    assert panel.warning_message(warning) == (
+        "Największa odległość może być za mała o najwyżej 0.05 mm."
+    )
