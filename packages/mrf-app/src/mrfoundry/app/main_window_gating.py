@@ -31,11 +31,11 @@ The keyboard focus
 ------------------
 
 Qt lets a panel behind another tab keep the focus, so a key press could change an input that nobody
-sees. When one of the two panels covers the one with the focus, it therefore takes the focus over,
-on its scroll area: the arrow keys scroll the panel there and change nothing. Tab also reaches the
-fields of a covered panel, which then comes to the front (:class:`_FocusKeeper`). The scroll area
-also has the focus while the button that calculates is disabled, because Qt would give it to the
-next input field.
+sees. When one of the two panels, or the panel Risers beside them, covers the one with the focus, it
+therefore takes the focus over, on its scroll area: the arrow keys scroll the panel there and
+change nothing. Tab also reaches the fields of a covered panel, which then comes to the front
+(:class:`_FocusKeeper`). The scroll area also has the focus while the button that calculates is
+disabled, because Qt would give it to the next input field.
 
 The input panel stays in front of the result while the user works in it: when an input was changed
 while the calculation ran, or when the user went to another field meanwhile. The next keys belong
@@ -98,6 +98,7 @@ from mrfoundry.app.main_window_profile import refresh_profile
 from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT, JOB_IMPORT, JOB_OPEN_PROJECT
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.recent_projects import read_setting
+from mrfoundry.app.riser_panel import RiserPanel
 from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY
 from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant, m_to_mm
 from mrfoundry.core.validity import Result
@@ -121,6 +122,7 @@ __all__ = [
     "calculate",
     "close_gating",
     "gating_error_text",
+    "is_loading",
     "model_replaced",
     "on_ingate_placed",
     "on_placing_changed",
@@ -130,6 +132,7 @@ __all__ = [
     "retranslate_gating_actions",
     "show_gating_inputs",
     "show_gating_result",
+    "show_tab",
     "stop_placing_without_panel",
     "update_gating",
 ]
@@ -178,8 +181,19 @@ class GatingState:
 # -- panels and actions ----------------------------------------------------------------
 
 
+type _TabPanel = GatingInputPanel | GatingResultPanel | RiserPanel
+
+
+def _tab_panels(window: MainWindow) -> tuple[_TabPanel, ...]:
+    """The panels that are tabs of the Casting model panel, in the order of the tabs."""
+    return window.gating_input_panel, window.gating_result_panel, window.riser_panel
+
+
 def add_gating_panels(window: MainWindow) -> None:
     """Create the two panels, hidden, as tabs of the Casting model panel.
+
+    The panel Risers, which is there already (:mod:`mrfoundry.app.main_window_risers`), becomes the
+    tab after them.
 
     As tabs they take no room from the 3D view but the width of the wider panel or of the tabs.
     """
@@ -192,6 +206,8 @@ def add_gating_panels(window: MainWindow) -> None:
         panel.hide()
         panel.decimal_point = window.decimal_point
         _put_scroll_area_before_body(panel)
+    window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, window.riser_panel)
+    window.riser_panel.hide()
     _stack_panels(window)
     _TabWidthKeeper(window)
     _FocusKeeper(window)
@@ -235,7 +251,7 @@ class _TabWidthKeeper(QObject):
 
 
 class _FocusKeeper(QObject):
-    """Keeps the keyboard focus out of a gating panel that is behind another tab.
+    """Keeps the keyboard focus out of a panel of :func:`_tab_panels` behind another tab.
 
     A child of the window, so that Qt ends its connection to the application with the window.
     """
@@ -243,7 +259,7 @@ class _FocusKeeper(QObject):
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
         self._window = window
-        self._panels = (window.gating_input_panel, window.gating_result_panel)
+        self._panels = _tab_panels(window)
         # Qt reports the panel that is covered before the one in front: wait for both.
         self._tab_timer = QTimer(self)
         self._tab_timer.setSingleShot(True)
@@ -279,7 +295,7 @@ class _FocusKeeper(QObject):
             panel.raise_()
 
     def _covered_panel(self) -> QDockWidget | None:
-        """The gating panel that has the focus behind another tab."""
+        """The panel that has the focus behind another tab."""
         focused = _covered_focus(self._window)
         if focused is None:
             return None
@@ -302,7 +318,7 @@ def _put_scroll_area_before_body(panel: GatingInputPanel | GatingResultPanel) ->
 
 def _stack_panels(window: MainWindow) -> None:
     before: QDockWidget = window.model_panel
-    for panel in (window.gating_input_panel, window.gating_result_panel):
+    for panel in _tab_panels(window):
         window.tabifyDockWidget(before, panel)
         before = panel
 
@@ -343,6 +359,8 @@ def place_panels_after_restore(window: MainWindow, settings: QSettings) -> None:
     # Qt writes the object name of every panel into the layout, in UTF-16.
     if window.gating_input_panel.objectName().encode("utf-16-be") not in stored.data():
         _stack_panels(window)
+    elif window.riser_panel.objectName().encode("utf-16-be") not in stored.data():
+        window.tabifyDockWidget(window.gating_result_panel, window.riser_panel)
 
 
 def retranslate_gating_actions(window: MainWindow) -> None:
@@ -385,19 +403,20 @@ def show_gating_inputs(window: MainWindow) -> str:
     When that leaves too little of the 3D view, the Workflow steps panel is closed; the View menu
     shows it again. Return the message about that, or an empty text.
     """
-    window.gating_input_panel.show()
-    window.gating_input_panel.raise_()
-    closed = _make_room_for_the_view(window)
-    _take_covered_focus(window, window.gating_input_panel)
-    return closed
+    return show_tab(window, window.gating_input_panel)
 
 
 def show_gating_result(window: MainWindow) -> str:
     """Show the result panel in front, with room for the 3D view; return what was closed for it."""
-    window.gating_result_panel.show()
-    window.gating_result_panel.raise_()
+    return show_tab(window, window.gating_result_panel)
+
+
+def show_tab(window: MainWindow, panel: _TabPanel) -> str:
+    """Show ``panel`` in front, with room for the 3D view; return what was closed for it."""
+    panel.show()
+    panel.raise_()
     closed = _make_room_for_the_view(window)
-    _take_covered_focus(window, window.gating_result_panel)
+    _take_covered_focus(window, panel)
     return closed
 
 
@@ -419,7 +438,7 @@ def _drop_covered_focus(window: MainWindow) -> None:
         covered.clearFocus()
 
 
-def _take_covered_focus(window: MainWindow, panel: GatingInputPanel | GatingResultPanel) -> None:
+def _take_covered_focus(window: MainWindow, panel: _TabPanel) -> None:
     """Give the focus to ``panel``, just shown, if nothing has it or nobody sees what has it."""
     if _covered_focus(window) is None and window.focusWidget() is not None:
         return
@@ -468,7 +487,7 @@ def _request(window: MainWindow) -> GatingRequest | None:
     )
 
 
-def _is_loading(window: MainWindow) -> bool:
+def is_loading(window: MainWindow) -> bool:
     """Whether a job runs that ends with another casting."""
     return window.is_busy and window._worker_kind in _LOADING_JOBS
 
@@ -529,7 +548,7 @@ def update_gating(window: MainWindow) -> None:
     missing = _missing_text(window, request)
     can_calculate = request is not None and not window.is_busy
     _set_calculation_state(window, can_calculate, missing)
-    loading = _is_loading(window)
+    loading = is_loading(window)
     panel.set_editable(not loading)
     if loading and state.picker is not None:
         _stop_placing(window, state.picker)
@@ -585,7 +604,7 @@ def model_replaced(window: MainWindow, result: ImportResult) -> None:
     window.gating_result_panel.set_result(None)
     window.gating_result_panel.set_note("")
     window.gating_result_panel.hide()
-    if not window.gating_input_panel.isHidden():
+    if not (window.gating_input_panel.isHidden() and window.riser_panel.isHidden()):
         _make_room_for_the_view(window)  # a project has just brought the Workflow steps back
 
 
@@ -890,7 +909,7 @@ def _show_placing(window: MainWindow) -> None:
 
 def _can_place(window: MainWindow) -> bool:
     shows_casting = window.has_shown_model and window._import_result is not None
-    return shows_casting and not _is_loading(window)
+    return shows_casting and not is_loading(window)
 
 
 def _current_picker(window: MainWindow, *, create: bool) -> IngatePicker | None:

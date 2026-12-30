@@ -14,7 +14,14 @@ from typing import Any
 
 import pytest
 
-from mrfoundry.app.riser_rows import RiserRow, RiserRowMessage, row_from_spec, spec_from_row
+from mrfoundry.app.riser_rows import (
+    RiserProblem,
+    RiserRow,
+    RiserRowMessage,
+    duplicate_id_messages,
+    row_from_spec,
+    spec_from_row,
+)
 from mrfoundry.core.constants import SourceRef
 from mrfoundry.core.risers import RiserDimensions, RiserNeck, RiserPlacement, RiserSpec
 
@@ -199,6 +206,64 @@ def test_non_finite_base_and_axis_are_one_message_each(value: float) -> None:
 def test_every_wrong_field_gets_a_message() -> None:
     row = _row(id="Bad", kind="side", body_d_mm=0.0, neck_h_mm=None, axis=(0.0, 0.0, 3.0))
     assert _fields(row) == ["id", "kind", "body_d_mm", "neck_h_mm", "axis"]
+
+
+@pytest.mark.parametrize(
+    ("field", "text"),
+    [
+        ("body_d_mm", "The body diameter is missing."),
+        ("body_h_mm", "The body height is missing."),
+    ],
+)
+def test_an_empty_size_is_missing(field: str, text: str) -> None:
+    [message] = _messages(_row(**{field: None}))
+    assert (message.field, message.text) == (field, text)
+    assert message.problem is RiserProblem.MISSING
+
+
+def test_an_empty_kind_is_missing() -> None:
+    [message] = _messages(_row(kind=""))
+    assert (message.field, message.text) == ("kind", "The kind is missing.")
+
+
+def test_empty_components_are_named() -> None:
+    base, axis = _messages(_row(base_mm=(None, 0.0, None), axis=(None, None, None)))
+    assert (base.field, base.text) == ("base_mm", "Missing from the base point: x, z.")
+    assert base.components == ("x", "z")
+    assert (axis.field, axis.text) == ("axis", "Missing from the axis: x, y, z.")
+
+
+def test_an_id_that_an_earlier_riser_has_is_a_message() -> None:
+    messages = duplicate_id_messages(["a", "b", "", "a", "", "a"])
+    assert {index: message.values["other"] for index, message in messages.items()} == {
+        3: "1",
+        5: "1",
+    }
+    assert messages[3].field == "id"
+    assert messages[3].text == (
+        "The id 'a' is also the id of riser 1: every riser needs an id of its own."
+    )
+
+
+def test_unchanged_lengths_keep_the_exact_value_of_the_original() -> None:
+    # Lengths that a conversion to millimeters and back changes in the last digit.
+    drifting = [n / 997 for n in range(1, 997) if n / 997 * 1000.0 / 1000.0 != n / 997][:7]
+    assert len(drifting) == 7
+    d, h, neck_d, neck_h, x, y, z = drifting
+    spec = RiserSpec(
+        id="riser_1",
+        kind="blind",
+        dimensions=RiserDimensions(body_d_m=d, body_h_m=h, neck=RiserNeck(d_m=neck_d, h_m=neck_h)),
+        placement=RiserPlacement(base_m=(x, y, z), axis=(0.0, 0.0, 1.0)),
+    )
+    row = row_from_spec(spec)
+    assert spec_from_row(row) != spec
+    assert spec_from_row(row, spec) == spec
+    changed = spec_from_row(dataclasses.replace(row, body_d_mm=80.0), spec)
+    assert isinstance(changed, RiserSpec)
+    assert changed.dimensions.body_d_m == 0.08
+    assert changed.dimensions.body_h_m == h
+    assert changed.placement == spec.placement
 
 
 def test_importing_the_module_does_not_load_qt() -> None:
