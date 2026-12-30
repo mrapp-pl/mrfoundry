@@ -24,6 +24,7 @@
 #include "basins.hpp"
 #include "column_pieces.hpp"
 #include "conduction_step.hpp"
+#include "fill_order.hpp"
 #include "parallel_blocks.hpp"
 #include "spheres.hpp"
 #include "triangle_bvh.hpp"
@@ -713,6 +714,44 @@ ResultArray<std::int32_t> basins_of_ways(nb::handle next) {
     return to_numpy(std::move(basins), count);
 }
 
+// --- the order of filling -----------------------------------------------------------------
+
+nb::tuple fill_order(nb::handle metal, nb::handle inlets, nb::handle shares) {
+    const GridShape shape = grid_shape(metal, "metal");
+    const InputArray inside = plain_array<bool>(metal, "metal", "bool", {shape.x, shape.y, shape.z});
+    const std::size_t count = array_argument(inlets, "inlets").size();
+    const InputArray cells = plain_array<std::int64_t>(inlets, "inlets", "int64", {count});
+    const InputArray parts = plain_array<double>(shares, "shares", "float64", {count});
+    if (shape.cells() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) {
+        throw std::invalid_argument("metal must have fewer than 2^31 cells");
+    }
+    const auto* is_metal = static_cast<const unsigned char*>(inside.data());
+    const auto* cell = static_cast<const std::int64_t*>(cells.data());
+    const auto* part = static_cast<const double*>(parts.data());
+    double sum = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (cell[i] < 0 || static_cast<std::size_t>(cell[i]) >= shape.cells() ||
+            is_metal[cell[i]] == 0) {
+            throw std::invalid_argument("every inlet must be a cell of the metal");
+        }
+        if (!(part[i] > 0.0)) throw std::invalid_argument("shares must be positive");
+        sum += part[i];
+    }
+    if (!(std::abs(sum - 1.0) <= 1e-9)) {
+        throw std::invalid_argument("shares must add up to 1");
+    }
+    std::unique_ptr<double[]> reached;
+    mrfoundry::native::FillSummary summary;
+    {
+        const nb::gil_scoped_release release;
+        reached.reset(new double[shape.cells()]);
+        summary = mrfoundry::native::fill_order(shape, is_metal, {cell, cell + count},
+                                                {part, part + count}, reached.get());
+    }
+    return nb::make_tuple(to_numpy(std::move(reached), shape.cells()), summary.largest_fall,
+                          summary.refused);
+}
+
 // --- the thick part of a feeding zone ------------------------------------------------------
 
 ResultArray<std::uint8_t> cover_with_spheres(nb::handle level, nb::handle radii_m,
@@ -852,6 +891,10 @@ NB_MODULE(_native, m) {
           "touch.");
     m.def("basins_of_ways", &basins_of_ways, nb::arg("next"),
           "Return for every voxel the number of the end of its way.");
+    m.def("fill_order", &fill_order, nb::arg("metal"), nb::arg("inlets"), nb::arg("shares"),
+          "Return (reached, largest_fall, refused): the metal poured, in cells, when the level "
+          "stands at the middle of each cell, the largest fall in layers, and the metal that found "
+          "no room. The first axis of metal is the height, the lowest layer first.");
     m.def("cover_with_spheres", &cover_with_spheres, nb::arg("level"), nb::arg("radii_m"),
           nb::arg("spacing_m"), nb::arg("doubt"), nb::kw_only(), nb::arg("threads") = 1,
           "Return for every voxel whether a sphere holds its center: 0 no, 2 in doubt, 3 yes.");

@@ -422,3 +422,27 @@ def climb_to_covered(
         ValueError: Wrong shape, an array that is not C-contiguous, a code that leads out of the
             mask, or a number out of range.
     """
+
+def fill_order(
+    metal: NDArray[np.bool_],
+    inlets: NDArray[np.int64],
+    shares: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], int, float]:
+    """Return the order in which metal fills a casting: level pools without inertia.
+
+    The result is ``(reached, largest_fall, refused)``. ``reached`` holds for every cell, in C
+    order, the metal poured, in cells, when the level stands at the middle of the cell; NaN outside
+    the metal and where none arrives. ``largest_fall`` is the largest height in layers that metal
+    comes down. ``refused`` is the metal, in cells, that arrived after everything connected to its
+    inlet was full, until the last cell filled. The rules are in ``src/fill_order.hpp``.
+
+    Args:
+        metal: The cells to fill. The first axis is the height, the lowest layer first.
+        inlets: The flat index of the metal cell of every inlet.
+        shares: The part of the metal that each inlet brings, positive, adding up to 1.
+
+    Raises:
+        TypeError: An argument is not an array, or has another dtype.
+        ValueError: Wrong shape, an array that is not C-contiguous, an inlet outside the metal, or
+            shares that are not positive or do not add up to 1.
+    """

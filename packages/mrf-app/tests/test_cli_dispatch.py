@@ -14,6 +14,7 @@ import pytest
 from mrfoundry.app import (
     cli,
     cli_analysis,
+    cli_fill,
     cli_hot_spots,
     cli_profile,
     cli_project_edit,
@@ -53,6 +54,11 @@ def test_every_command_sets_a_handler() -> None:
         (["hot-spots", "p.mrcast"], cli_hot_spots, "run_hot_spots"),
         (["report", "p.mrcast", "-o", "r.html"], cli, "_report_command"),
         (["export-step", "p.mrcast", "-o", "o.step"], cli_step, "_export_step_command"),
+        (
+            ["fill", "p.mrcast", "--flow-cm3-per-s", "1", "--ingate-mm", "0", "0", "0"],
+            cli_fill,
+            "run_fill",
+        ),
         (["solidify", "p.mrcast", "--inputs", "i.toml", "--no-file"], cli_solidify, "run_solidify"),
         (["profile", "show", "dir"], cli_profile, "run_profile"),
         (["profile", "check", "dir"], cli_profile, "run_profile"),
