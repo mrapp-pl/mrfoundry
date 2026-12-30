@@ -804,7 +804,12 @@ def test_the_inputs_of_a_locked_form_are_as_readable_as_before(
         if not isinstance(entry.editor, QLineEdit) or entry.editor.text():
             texts.append(entry.editor)
     shown = [text for text in texts if text.isVisible()]
-    assert {type(text).__name__ for text in shown} >= {"QLabel", "LineEdit", "QCheckBox"}
+    assert {type(text).__name__ for text in shown} >= {
+        "QLabel",
+        "LineEdit",
+        "QCheckBox",
+        "_ChoiceBox",
+    }
     # 4.5 to 1 is the least contrast of WCAG 2.2, success criterion 1.4.3.
     pale = [text.accessibleName() or text for text in shown if _text_contrast(text) < 4.5]
     assert pale == []
@@ -897,6 +902,30 @@ def test_tab_passes_the_fields_of_a_locked_form_by(
     for _stop in range(20):
         QTest.keyClick(form.window().focusWidget(), Qt.Key.Key_Tab)
         assert not form.form.isAncestorOf(form.window().focusWidget())
+
+
+@pytest.mark.parametrize("how", ["new", "open", "close"])
+def test_a_job_that_begins_during_the_question_about_changes_keeps_them(
+    dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Else the form would show other inputs, in rows that are not locked."""
+    from PySide6.QtWidgets import QMessageBox
+
+    form = _edit(dialog, bench)
+    form.form.spacing.edit.setText("10")
+    state = form.form.state()
+
+    def discard(*_args: object) -> object:
+        form.set_blocked(True)
+        return QMessageBox.StandardButton.Discard
+
+    monkeypatch.setattr(QMessageBox, "question", discard)
+    act = {"new": form.new_file, "open": lambda: form.open_file(bench.inputs), "close": form.close}
+    assert not act[how]()
+    assert form.isVisible()
+    assert form.form.state() == state
+    assert all(row.name.edit.isReadOnly() for row in form.form.bodies.rows)
+    form.set_blocked(False)
 
 
 def test_a_file_chosen_after_the_lock_changes_no_body(

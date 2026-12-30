@@ -515,7 +515,8 @@ class SolidificationInputPanel(QWidget):
         )
         if answer == buttons.Save:
             return self.save()
-        return answer == buttons.Discard
+        # A calculation may have begun while the question was open.
+        return answer == buttons.Discard and not self._is_blocked
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Ask about unsaved changes; discarded ones are not there when the panel opens again."""
