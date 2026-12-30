@@ -80,6 +80,14 @@ def kind_text(category: MaterialCategory) -> str:
 
 def time_text(cell: TimeCell) -> str:
     """A time with its units."""
+    if cell.days is not None:
+        return QCoreApplication.translate(
+            "SolidificationTexts", "{seconds} s ({days} days)"
+        ).format(seconds=cell.seconds, days=cell.days)
+    if cell.hours is not None:
+        return QCoreApplication.translate("SolidificationTexts", "{seconds} s ({hours} h)").format(
+            seconds=cell.seconds, hours=cell.hours
+        )
     if cell.minutes is None:
         return QCoreApplication.translate("SolidificationTexts", "{seconds} s").format(
             seconds=cell.seconds
