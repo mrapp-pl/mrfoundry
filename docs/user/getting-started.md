@@ -263,5 +263,8 @@ Set-Alias mrf "$env:ProgramFiles\mrFOUNDRY Cast Design\mrf.exe"
 ```
 
 These are the folders that the installer suggests. If you chose another one, write its path instead,
-in quotation marks. Then type the commands as they stand in this guide; `mrf --version` shows
-whether it works. The line holds until you close the window.
+in quotation marks. `mrf --version` then shows whether it works. The line holds until you close the
+window.
+
+Go to the folder of your files with `cd`, and type the commands of this guide there. Where a page shows
+a `$` at the start of a command, leave it out.

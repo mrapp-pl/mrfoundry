@@ -63,3 +63,9 @@ def test_no_other_page_repeats_the_lines() -> None:
 )
 def test_the_other_pages_link_to_the_section(page: str) -> None:
     assert f"{HOME}#{heading_slug(HEADING)}" in markdown_links(_text(page))
+
+
+@pytest.mark.parametrize("start", ["1. Install and start", "8. Export the casting as a STEP file"])
+def test_the_page_itself_links_to_the_section(start: str) -> None:
+    (part,) = re.findall(rf"^## {re.escape(start)}\n(.*?)(?=^## )", _text(HOME), re.M | re.S)
+    assert f"#{heading_slug(HEADING)}" in markdown_links(part)
