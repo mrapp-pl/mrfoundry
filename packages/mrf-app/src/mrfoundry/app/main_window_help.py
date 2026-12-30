@@ -21,7 +21,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app.error_texts import plain_box_text
-from mrfoundry.app.help_viewer import USER_GUIDE_INDEX_NAME, HelpViewer
+from mrfoundry.app.help_viewer import USER_GUIDE_INDEX_NAME, HelpViewer, LinkKind, classify_link
 from mrfoundry.app.logging_setup import current_log_file, log_file_write_error
 from mrfoundry.app.notices import NOTICES_NAME
 from mrfoundry.app.path_checks import path_is_file
@@ -111,6 +111,12 @@ def show_user_guide(window: "MainWindow") -> None:
                         "MainWindow", "The user guide is missing: {path}"
                     ).format(path=guide_dir)
                 ),
+            )
+            return
+        kind, _url = classify_link(QUrl(), QUrl.fromLocalFile(str(index)), guide_dir)
+        if kind is LinkKind.UNREADABLE:  # classify_link has logged the reason
+            _show_not_opened(
+                window, QCoreApplication.translate("MainWindow", "User guide"), str(index)
             )
             return
         if window.help_viewer is not None:  # the guide moved: drop the old window

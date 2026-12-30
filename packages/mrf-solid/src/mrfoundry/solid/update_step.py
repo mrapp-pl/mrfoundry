@@ -67,7 +67,7 @@ type UpdateStepFactory = Callable[[ConductionProblem], UpdateStep]
 class NumpyUpdateStep:
     """The reference step: readable and vectorized, not fast."""
 
-    name = "mrfoundry.solid.update_step.NumpyUpdateStep 1"
+    name = "mrfoundry.solid.update_step.NumpyUpdateStep 2"
 
     def __init__(self, problem: ConductionProblem) -> None:
         self._problem = problem

@@ -632,6 +632,31 @@ def test_user_guide_missing_is_explained(
     assert window.help_viewer is None
 
 
+def test_user_guide_with_an_unreadable_first_page_is_explained(
+    window: "MainWindow",
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from mrfoundry.app import main_window as main_window_module
+
+    index = tmp_path / "README.md"
+    index.write_bytes(b"# Guide \xff\xfe")
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(main_window_module, "user_guide_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        staticmethod(lambda _parent, title, text: shown.append((title, text))),
+    )
+    window.user_guide_action.trigger()
+    assert shown == [("User guide", f"The file could not be opened: {index}")]
+    assert window.help_viewer is None
+    assert any("codec can't decode byte 0xff" in message for message in caplog.messages)
+
+
 def test_about_qt_action_shows_the_qt_dialog(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ) -> None:
