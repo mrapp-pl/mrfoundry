@@ -378,10 +378,10 @@ failed" and "Analysis could not be stored".
 **Analysis > Computation settings** opens the dialog "Computation settings". It shows the
 processor cores, the memory and the OpenCL devices of the computer, and asks for a number of
 threads: "All available threads" (the default) or "Number of threads:" with a whole number from 1
-to the number available. The distance field of the analysis and the solidification simulation run on
-that many threads; fewer leave more of the processor to other programs, and the results are the same
-([Threads](user/computer-resources.md#threads)). OK keeps the choice, also for the next start of
-the app; Cancel changes nothing.
+to the number available. The distance field, the narrow gap checks of the analysis and the
+solidification simulation run on that many threads; fewer leave more of the processor to other
+programs, and the results are the same ([Threads](user/computer-resources.md#threads)). OK keeps the
+choice, also for the next start of the app; Cancel changes nothing.
 
 **Analysis > Analyze**, **Check convergence (h/2)** and the estimate and the run of the
 [solidification simulation](#solidification-simulation) read the number when they start. If it
