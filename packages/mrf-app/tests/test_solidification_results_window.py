@@ -8,6 +8,7 @@ or mirrored axis gives other values.
 from __future__ import annotations
 
 import ast
+import copy
 import dataclasses
 import importlib
 import inspect
@@ -49,8 +50,10 @@ from mrfoundry.app.side_panel import BREAK_OPPORTUNITY
 from mrfoundry.app.solidification_job import FileMark
 from mrfoundry.app.solidification_rows import solidification_rows
 from mrfoundry.app.solidification_series import (
+    DECIDED_SOLVER_VERSION,
     SolidificationPlayback,
     load_playback,
+    older_solver_can_differ,
     playback_of,
     solid_fraction_series,
     temperature_series,
@@ -66,6 +69,7 @@ from mrfoundry.solid import (
     load_solidification_result,
     save_solidification_result,
 )
+from mrfoundry.solid.solver import SOLVER_VERSION
 from mrfoundry.workflow import (
     BodyRole,
     MoldAssemblyBody,
@@ -357,6 +361,61 @@ def test_an_alloy_without_a_solid_fraction_has_no_such_series(no_fraction: Path)
     assert load_playback(no_fraction).solid_fraction is None
 
 
+def test_the_note_about_older_solvers_was_decided_for_the_solver_of_today() -> None:
+    """If this fails, ``SOLVER_VERSION`` went up. Do what the comment in ``older_solver_can_differ``
+    says before you change ``DECIDED_SOLVER_VERSION``."""
+    assert DECIDED_SOLVER_VERSION == SOLVER_VERSION
+
+
+@pytest.mark.parametrize(
+    ("version", "differs"), [(None, True), (1, True), (4, True), (5, True), (6, True), (7, False)]
+)
+def test_when_an_older_solver_can_give_other_times(version: int | None, differs: bool) -> None:
+    assert older_solver_can_differ(version) is differs
+
+
+def _with_record(results: Path, name: str, change: Callable[[dict[str, Any]], object]) -> Path:
+    """A results file like ``results`` with a changed record of the solver."""
+    record = copy.deepcopy(load_solidification_result(results).provenance)
+    change(record)
+    return _changed(results, name, provenance=record)
+
+
+def _version(version: object) -> Callable[[dict[str, Any]], None]:
+    """Change the version of the solver."""
+
+    def change(record: dict[str, Any]) -> None:
+        record["solver"]["version"] = version
+
+    return change
+
+
+def _drop(record: dict[str, Any], *names: str) -> None:
+    for name in names[:-1]:
+        record = record[name]
+    del record[names[-1]]
+
+
+@pytest.mark.parametrize(
+    ("name", "change", "older"),
+    [
+        ("version of today", _version(SOLVER_VERSION), False),
+        ("version 3", _version("3"), True),
+        ("version 6", _version("6"), True),
+        ("no version", lambda record: _drop(record, "solver", "version"), True),
+        ("no solver", lambda record: _drop(record, "solver"), True),
+        ("solver is a text", lambda record: record.update(solver="4"), True),
+        ("no number", _version("5a"), True),
+        ("version is a number", _version(7), True),
+        ("too many digits", _version("5" * 5000), True),
+    ],
+)
+def test_the_record_of_the_file_decides_about_an_older_solver(
+    results: Path, name: str, change: Callable[[dict[str, Any]], None], older: bool
+) -> None:
+    assert load_playback(_with_record(results, f"{name}.h5", change)).older_solver is older
+
+
 def test_the_series_module_does_not_import_qt() -> None:
     tree = ast.parse(inspect.getsource(solidification_series))
     modules = [
@@ -625,6 +684,31 @@ def test_a_run_that_ended_before_all_metal_was_solid_says_so(
     for path in (results, stopped):
         assert _open(qapp, window, path)
         assert "before all metal was solid" not in window.notes_label.text()
+
+
+def test_a_file_of_an_older_solver_says_so(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+) -> None:
+    window = make_window()
+    note = (
+        "An older version of the solver calculated this run. Its times and temperatures can differ "
+        "from those of today. Run the simulation again."
+    )
+    assert _open(qapp, window, _with_record(results, "old.h5", _version("6")))
+    assert note in window.notes_label.text().split("\n")
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert (
+        "Tę symulację obliczyła starsza wersja solvera. Jej czasy i temperatury mogą się różnić od "
+        "tych, które daje obecna wersja. Uruchom symulację ponownie."
+    ) in window.notes_label.text().split("\n")
+    switcher.set_language("en")
+    qapp.processEvents()
+    assert _open(qapp, window, results)
+    assert "older version" not in window.notes_label.text()
 
 
 def test_one_frame_is_shown_and_does_not_play(
