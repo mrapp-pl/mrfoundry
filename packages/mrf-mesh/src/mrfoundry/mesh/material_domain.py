@@ -127,11 +127,13 @@ told from the surface towards the mold; the surface areas and ratios are then ``
 Bodies that touch on a curved face have slits between their facets, and the grid closes nearly all
 of them. As for the modulus, a gap no wider than the error that a STEP import recorded for its
 facets counts as contact (:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`, issue #3046), so
-neither side of it is surface; :attr:`MetalInterface.contact_gap_area_m2` says how much was left
-out. The largest such width of the metal bodies holds for all of them, because the slit between a
-body of a STEP file and one without a record has the width of the facets of the first. A real gap
-that narrow is left out too: the ratio then does not show that the run has no heat flow through it.
-An STL file records no error, so there the slits stay in the surface and make the ratio too small.
+neither side of it is surface where the grid closes it; :attr:`MetalInterface.contact_gap_area_m2`
+says how much was left out. Where the grid has mold in the gap, the voxel faces on both sides count,
+so the surface stays as well. The largest such width of the metal bodies holds for all of them: one
+body with a record is enough to find the slits that its own facets leave, but not wider ones from
+coarser facets of a body without a record. A real gap that narrow is left out too when the grid
+closes it, also between two bodies without a record. When no body has a record, as in STL files, the
+slits stay in the surface and make the ratio too small.
 
 Along the border where a metal body meets another one and the mold, the split is accurate to
 about a voxel. :attr:`MetalInterface.surface_tolerance_m2` states that uncertainty:
@@ -876,7 +878,8 @@ class MetalInterface:
         surface_tolerance_m2: Uncertainty of that area from the border of the region with other
             metal bodies; 0 without such a border.
         contact_gap_area_m2: Surface of the region that is not in ``surface_area_m2`` because it
-            lies in gaps between metal bodies that count as contact (module docstring).
+            lies in gaps between metal bodies that count as contact (module docstring); ``None``
+            when that is not known.
         mold_areas_m2: ``voxel_area_m2`` split by the material ID of the mold cell, for the
             mold materials the region touches.
     """
@@ -887,7 +890,7 @@ class MetalInterface:
     surface_area_m2: float | None
     surface_tolerance_m2: float
     mold_areas_m2: tuple[tuple[int, float], ...]
-    contact_gap_area_m2: float = 0.0
+    contact_gap_area_m2: float | None = None
 
     @property
     def area_ratio(self) -> float | None:
@@ -2658,7 +2661,9 @@ def _attribute_metal(
     metal[list(table.metal_ids)] = table.metal_ids
     labels = metal[ids]
     grid = VoxelGrid.from_layout(layout, labels != 0)
-    return attribute_surface(grid, labels, surface, deflection_m=deflection_m, contact_gap_m=gap_m)
+    return attribute_surface(
+        grid, labels, surface, deflection_m=deflection_m, contact_gap_m=gap_m, closed_gaps_only=True
+    )
 
 
 def _metal_interfaces(
@@ -2668,7 +2673,7 @@ def _metal_interfaces(
     result = []
     for number in domain.table.metal_ids:
         areas = [(mold, domain.face_area_m2(number, mold)) for mold in domain.table.mold_ids]
-        surface, in_gaps = None, 0.0
+        surface = in_gaps = None
         if attribution is not None:
             surface = attribution.area_by_label_m2.get(number, 0.0)
             in_gaps = attribution.contact_gap_area_by_label_m2.get(number, 0.0)

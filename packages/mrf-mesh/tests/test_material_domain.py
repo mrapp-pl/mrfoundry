@@ -906,6 +906,54 @@ def test_the_record_of_the_interface_has_the_area_in_contact_gaps() -> None:
     assert areas == pytest.approx([SLIT_AREA_M2, 0.0], rel=0.02)
 
 
+def test_the_area_in_contact_gaps_is_that_of_each_region() -> None:
+    # The plate and the neck lose about the same area at the slits, each on its own side: which
+    # region a point next to both gets is known to about a voxel. The coarse record of a chill does
+    # not matter: the slits are between metal bodies.
+    plate, neck = _neck_in_its_hole()
+    deflection_m = 1.01 * NECK_SAGITTA_M
+    chill = _imported(_box((-5, -5, -7), (5, 5, -5)), deflection_m)
+
+    def areas(first_m: float | None, second_m: float | None) -> list[float | None]:
+        result = _domain(
+            _body("casting", CASTING, _imported(plate, first_m)),
+            _body("riser", RISER, _imported(neck, second_m)),
+            _body("chill", CHILL, chill, CHILL_METAL),
+            lattice=_lattice(0.002),
+        )
+        return [interface.contact_gap_area_m2 for interface in result.interfaces]
+
+    for given in ((deflection_m, None), (None, deflection_m)):
+        casting, riser = areas(*given)
+        assert casting is not None
+        assert riser is not None
+        assert casting + riser == pytest.approx(SLIT_AREA_M2, rel=0.02)
+        assert min(casting, riser) > 0.3 * SLIT_AREA_M2
+    assert areas(None, None) == [0.0, 0.0]
+
+
+def test_the_area_in_contact_gaps_is_unknown_with_the_surface() -> None:
+    box = _box((0, 0, 0), (4, 4, 4))
+    faces = box.faces.copy()
+    faces[0] = faces[0][::-1]
+    turned = SurfaceMesh.from_arrays(box.vertices_m, faces)
+    (interface,) = _domain(_body("casting", CASTING, turned)).interfaces
+    assert interface.surface_area_m2 is None
+    assert interface.contact_gap_area_m2 is None
+
+
+def test_a_narrow_gap_that_the_grid_opens_keeps_its_surface() -> None:
+    # Two boxes with a gap of 0.4 cells around a layer of voxel centers: the grid has a layer of
+    # sand there, so the faces on both sides count, and so does the surface.
+    low = _imported(_box((0, 0, 0), (20, 20, 10.3)), 0.5 * H)
+    high = _imported(_box((0, 0, 10.7), (20, 20, 21)), 0.5 * H)
+    result = _domain(_body("casting", CASTING, low), _body("riser", RISER, high))
+    for interface in result.interfaces:
+        assert interface.voxel_area_m2 == pytest.approx((2 * 400 + 80 * 10) * H**2)
+        assert interface.contact_gap_area_m2 == 0.0
+        assert interface.surface_area_m2 == pytest.approx((2 * 400 + 80 * 10.3) * H**2)
+
+
 def test_a_gap_wider_than_the_deflection_keeps_its_surface() -> None:
     # As above, a gap of 0.2 cells between flat faces, 144 faces on each side.
     casting = _box((0, 0, 0), (20, 20, 19.9))
@@ -914,7 +962,9 @@ def test_a_gap_wider_than_the_deflection_keeps_its_surface() -> None:
     for name, deflection_m in (("wider", 0.15 * H), ("no wider", 0.25 * H)):
         body = _body("casting", CASTING, _imported(casting, deflection_m))
         counted[name] = _totals(_domain(body, riser))[1]
-    assert counted["wider"] - counted["no wider"] == pytest.approx(288 * H**2, rel=0.02)
+    # The edge of the contact, 48 cells long, is found to half the distance of two sample points.
+    strip = 48 * H**2 / surface_attribution.SURFACE_SAMPLES_PER_VOXEL_EDGE / 2
+    assert counted["wider"] - counted["no wider"] == pytest.approx(288 * H**2, abs=strip)
 
 
 def _uncertain(result: GeneratedMaterialDomain) -> list[RuleWarning]:

@@ -1381,6 +1381,7 @@ def attribute_surface(
     *,
     deflection_m: float | None = None,
     contact_gap_m: float = 0.0,
+    closed_gaps_only: bool = False,
 ) -> SurfaceAttribution:
     """Split the casting surface among the labeled regions (module docstring).
 
@@ -1395,6 +1396,8 @@ def attribute_surface(
             what the import of the surface mesh recorded.
         contact_gap_m: Width up to which a gap between two bodies counts as contact (module
             docstring); by default none does.
+        closed_gaps_only: Whether such a gap counts only where the grid closes it
+            (:mod:`mrfoundry.mesh.contact_gaps`), for a comparison with the faces of the voxels.
     """
     return attribute_labels(
         grid,
@@ -1402,6 +1405,7 @@ def attribute_surface(
         surface,
         deflection_m=deflection_m,
         contact_gap_m=contact_gap_m,
+        closed_gaps_only=closed_gaps_only,
     )
 
 
@@ -1412,10 +1416,16 @@ def attribute_labels(
     *,
     deflection_m: float | None = None,
     contact_gap_m: float = 0.0,
+    closed_gaps_only: bool = False,
 ) -> SurfaceAttribution:
     """:func:`attribute_surface` of labels already validated."""
     return attribute_label_arrays(
-        grid, (label_array,), surface, deflection_m=deflection_m, contact_gap_m=contact_gap_m
+        grid,
+        (label_array,),
+        surface,
+        deflection_m=deflection_m,
+        contact_gap_m=contact_gap_m,
+        closed_gaps_only=closed_gaps_only,
     )[0]
 
 
@@ -1426,6 +1436,7 @@ def attribute_label_arrays(
     *,
     deflection_m: float | None = None,
     contact_gap_m: float = 0.0,
+    closed_gaps_only: bool = False,
 ) -> tuple[SurfaceAttribution, ...]:
     """:func:`attribute_labels` of each of ``label_arrays``, in their order.
 
@@ -1442,7 +1453,8 @@ def attribute_label_arrays(
     parts = () if joined is None else body_parts(grid, label_arrays, joined[0])
     # The gaps are those of the whole casting, also where every body is taken on its own: both
     # sides of a gap then stay with their own body.
-    gaps = None if joined is None else ContactGaps.of(joined[0], contact_gap_m)
+    closed_on = grid if closed_gaps_only else None
+    gaps = None if joined is None else ContactGaps.of(joined[0], contact_gap_m, closed_on)
     if not parts:
         return _attribute(grid, label_arrays, surface, deflection_m, gaps)
     is_divided = [divides_the_casting(grid, labels) for labels in label_arrays]
