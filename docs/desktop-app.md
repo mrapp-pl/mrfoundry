@@ -179,7 +179,7 @@ the app is working, like the other entries that open a dialog. The submenu sits 
 because the profile is opened from a directory, like a project or a model, and the app has no
 separate settings menu.
 
-The profile is loaded at start, after every change and when **Material > Alloy...** opens, and the
+The profile is loaded at start, after every change and at the moments listed below the table, and the
 right corner of the status bar shows the result. It stays there while other messages come and go,
 and needs no dialog. Only a chosen directory whose path is not valid UTF-8 (possible on Linux)
 opens a message: it is not stored, and the directory chosen before stays set. The status bar shows:
@@ -195,10 +195,23 @@ opens a message: it is not stored, and the directory chosen before stays set. Th
 | "No foundry profile" | No directory is chosen. |
 
 A long text is cut in the middle so the other status bar messages keep their room; the tool tip
-of the label shows the whole text and the chosen directory. The profile is read when the app
-starts, when a directory is chosen, and each time **Material > Alloy...** opens, so a directory
-moved, deleted or brought back while the app runs shows up there and in the status bar; a slow
-network share delays the window for that time.
+of the label shows the whole text and the chosen directory.
+
+The app reads the profile:
+
+- when it starts and when a directory is chosen or forgotten;
+- each time **Material > Alloy...** opens;
+- each time the panel "Gating inputs" is opened from the **Analysis** or the **View** menu; the
+  entry of the **Analysis** menu also reads it when the panel is open already;
+- after an estimate or a run of the [solidification simulation](user/solidification.md) that used the
+  same directory, when the simulation failed or the profile is not the one that the app had. The simulation
+  itself reads the profile at every estimate and run.
+
+So a profile changed, moved, deleted or brought back while the app runs shows up in the status bar
+and in the offered values then, and not before. A slow network share delays the window for that time,
+so the app does not read the profile whenever its window becomes active. A profile chosen only for
+the simulation window changes nothing here.
+
 **Material > Alloy...** lists the profile's alloys (see [Alloy](#alloy)), and the panel "Gating
 inputs" offers its values (see
 [Values of the foundry profile](user/gating.md#values-of-the-foundry-profile)). The analyses and the report do not use the profile yet.
