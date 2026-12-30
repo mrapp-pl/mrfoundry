@@ -33,3 +33,4 @@
 
    Name this in the PR text for partner B. One assertion cannot hold any more: that the given wall makes the grid more than 100 times coarser. With at least 1 million cells both grids are the same.
 3. Raise `MODULUS_METHOD_VERSION` to the next free number, with a sentence in its docstring: the limit of the surface samples is 40 million instead of 4 million (8d701a08), so the moduli of the zones change by up to 0.05 % on grids that needed more samples. The number depends on the order of the PRs, so it is not set yet.
+4. If #3228 is merged by then, merge main again and rebuild mrf-native: it makes `mrf analyze` on the second grid 20 to 34 % faster with the same results.
