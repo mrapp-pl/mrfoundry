@@ -31,6 +31,13 @@ remembers the numbers that a key came with (:class:`_KeptKeys`), from a picked v
 or fields in which it recognizes a value of the profile, and takes the key out of its field when the
 user changes one of them. Any other key that the user typed is left alone: it may be typed before
 its number.
+
+The keyboard focus
+------------------
+
+A list, a button or a text that goes away with its value would pass the focus on to the next field,
+where Qt selects the number and the next key replaces it. :class:`_Box` gives the focus to the text
+above the box first: no key changes anything there, and Tab goes on from there.
 """
 
 from __future__ import annotations
@@ -40,8 +47,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, cast
 
-from PySide6.QtCore import QCoreApplication, Qt, Signal
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, Signal
+from PySide6.QtGui import QKeyEvent, QWheelEvent
 from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from mrfoundry.app.gating_profile_offers import (
@@ -100,22 +107,68 @@ class _List(QComboBox):
         event.ignore()
 
 
-class MoldTypeBox(QWidget):
+class _Box(QWidget):
+    """Part of the panel that hides its widgets without their focus going to an input field."""
+
+    def __init__(self, parent: QWidget, text_above: Callable[[], QLabel]) -> None:
+        super().__init__(parent)
+        self._text_above = text_above
+        """Returns the label above the box, which is never hidden."""
+        self.list = _List(self)
+        self.list.addItem("")  # stands for no choice
+
+    def show_if(self, shown: bool, *widgets: QWidget) -> None:
+        """Show or hide ``widgets``, which are the box itself or in it."""
+        if not shown:
+            self._take_focus_from(*widgets)
+        for widget in widgets:
+            widget.setVisible(shown)
+
+    def _take_focus_from(self, *widgets: QWidget) -> None:
+        """Give the focus to the text above the box if it is in one of ``widgets``."""
+        # Not hasFocus(), which also needs the window to be active.
+        focused = self.window().focusWidget()
+        if focused is not None and any(
+            widget is focused or widget.isAncestorOf(focused) for widget in widgets
+        ):
+            text = self._text_above()
+            if text.focusPolicy() == Qt.FocusPolicy.NoFocus:
+                text.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # or setTabOrder() ignores it
+            text.installEventFilter(self)
+            text.setFocus()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Let Tab go on from the text above the box to what stands below it."""
+        if event.type() == QEvent.Type.KeyPress and cast(QKeyEvent, event).key() in (
+            Qt.Key.Key_Tab,
+            Qt.Key.Key_Backtab,
+        ):
+            # Only now: the panel puts its fields in order again when a row comes or goes, and
+            # leaves out the texts that are no Tab stop.
+            before = self.list.previousInFocusChain()
+            while before is not None and before.focusPolicy() == Qt.FocusPolicy.NoFocus:
+                before = before.previousInFocusChain()  # setTabOrder() ignores this one, too
+            if before is not None and before is not watched:
+                QWidget.setTabOrder(before, cast(QWidget, watched))
+        return super().eventFilter(watched, event)
+
+
+class MoldTypeBox(_Box):
     """The mold types of the profile, of which the engineer can choose one."""
 
     chosen_by_user = Signal()
     """The choice in the list changed, other than by :meth:`set_mold_types` or :meth:`forget`."""
 
-    def __init__(self, parent: QWidget, wrap_width_px: int) -> None:
-        super().__init__(parent)
+    def __init__(
+        self, parent: QWidget, wrap_width_px: int, text_above: Callable[[], QLabel]
+    ) -> None:
+        super().__init__(parent, text_above)
         self._records: tuple[MoldRecord, ...] = ()
         self._cleared = ""
         """The mold type whose choice was cleared, until the user makes another choice."""
         self.label = QLabel(self)
         self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setWordWrap(True)
-        self.list = _List(self)
-        self.list.addItem("")  # stands for no choice
         self.label.setBuddy(self.list)
         self.text_label = WrapAnywhereLabel(self)
         self.text_label.wrap_width_px = wrap_width_px
@@ -168,12 +221,11 @@ class MoldTypeBox(QWidget):
             self._cleared = ""  # that was in a profile before the last one
         self.label.setText(self.tr("Mold type of the profile"))
         self.list.setAccessibleName(self.label.text())
-        for widget in (self.label, self.list):
-            widget.setVisible(bool(records))
+        self.show_if(bool(records), self.label, self.list)
         text = self.text()
         self.text_label.set_full_text(text)
         self.list.setAccessibleDescription(text)
-        self.setVisible(bool(text))
+        self.show_if(bool(text), self)
 
     def _on_chosen(self) -> None:
         self._cleared = ""
@@ -201,14 +253,16 @@ class MoldTypeBox(QWidget):
         return "\n\n".join(paragraphs)
 
 
-class OfferBox(QWidget):
+class OfferBox(_Box):
     """The values that the profile offers for one input: a list, a button and what to know."""
 
     picked = Signal(object)
     """The user pressed the button: the :class:`ProfileCandidate` to fill in."""
 
-    def __init__(self, parent: QWidget, wrap_width_px: int) -> None:
-        super().__init__(parent)
+    def __init__(
+        self, parent: QWidget, wrap_width_px: int, text_above: Callable[[], QLabel]
+    ) -> None:
+        super().__init__(parent, text_above)
         self.offer: Offer[OfferedValue] = Offer()
         self.keys_removed = False
         """Whether a hand-made change has just taken the profile's key away."""
@@ -219,8 +273,6 @@ class OfferBox(QWidget):
         self.heading = QLabel(self)
         self.heading.setTextFormat(Qt.TextFormat.PlainText)
         self.heading.setWordWrap(True)
-        self.list = _List(self)
-        self.list.addItem("")  # stands for no choice
         self.heading.setBuddy(self.list)
         self.button = QPushButton(self)
         self.text_label = WrapAnywhereLabel(self)
@@ -283,17 +335,18 @@ class OfferBox(QWidget):
         self.list.setAccessibleName(f"{input_name}: {self.heading.text()}")
         self.button.setText(self.tr("Use this value"))
         self.button.setAccessibleName(f"{input_name}: {self.button.text()}")
-        for widget in (self.heading, self.list, self.button):
-            widget.setVisible(bool(offer.candidates))
+        self.show_if(bool(offer.candidates), self.heading, self.list, self.button)
         self._show_state()
 
     def _show_state(self) -> None:
-        # Enabled also for the value in the fields: Qt would pass the focus of a button that is
-        # disabled by its own click to the next field, and select the text there.
+        # Enabled also for the value in the fields, so that the button keeps the focus after its
+        # own click. Qt passes the focus of a disabled button on, as that of a hidden one.
+        if self.chosen is None:
+            self._take_focus_from(self.button)
         self.button.setEnabled(self.chosen is not None)
         text = self.text()
         self.text_label.set_full_text(text)
-        self.text_label.setVisible(bool(text))
+        self.show_if(bool(text), self.text_label)
         self.list.setAccessibleDescription(text)
 
     # -- texts -------------------------------------------------------------------------
@@ -489,17 +542,30 @@ class ProfilePicker:
 
     def add_mold_type_box(self, body: QWidget) -> MoldTypeBox:
         """Create the list of the mold types."""
-        self._mold_type_box = MoldTypeBox(body, self._wrap_width_px)
+        self._mold_type_box = MoldTypeBox(
+            body, self._wrap_width_px, lambda: self._panel.profile_label
+        )
         self._mold_type_box.hide()
         return self._mold_type_box
 
     def add_box(self, body: QWidget) -> OfferBox:
         """Create the box of the next input."""
-        box = OfferBox(body, self._wrap_width_px)
+        box = OfferBox(body, self._wrap_width_px, lambda: self._heading_of(box))
         box.hide()
         box.picked.connect(lambda candidate: self._take(box, candidate))
         self._boxes.append(box)
         return box
+
+    def _heading_of(self, box: OfferBox) -> QLabel:
+        """The heading of the input that ``box`` offers values for."""
+        panel = self._panel
+        return {
+            panel.loss_offer: panel.loss_heading,
+            panel.pour_time_offer: panel.pour_time_heading,
+            panel.ratio_offer: panel.ratio_heading,
+            panel.velocity_offer: panel.velocity_heading,
+            panel.filter_offer: panel.filters_heading,
+        }[box]
 
     def set_source(
         self, profile: Profile | None, alloy_id: str | None, casting_volume_m3: float | None
@@ -522,29 +588,18 @@ class ProfilePicker:
         panel, profile = self._panel, self._profile
         self._refresh_mold_types()  # before the values are looked up for the one that is chosen
         for box in self._boxes:
-            box.setVisible(profile is not None and not self._offers_problem())
+            box.show_if(profile is not None and not self._offers_problem(), box)
         if profile is None:
             return
         offers = self._offers
-        for box, offer, name, sources in (
-            (panel.loss_offer, offers.loss_coefficient, panel.loss_heading, (panel.loss.source,)),
-            (
-                panel.pour_time_offer,
-                offers.pour_time,
-                panel.pour_time_heading,
-                self._pour_time_sources(),
-            ),
-            (panel.ratio_offer, offers.gating_ratio, panel.ratio_heading, (panel.ratio_source,)),
-            (
-                panel.velocity_offer,
-                offers.velocity_limit,
-                panel.velocity_heading,
-                (panel.velocity_limit.source,),
-            ),
+        for box, offer, sources in (
+            (panel.loss_offer, offers.loss_coefficient, (panel.loss.source,)),
+            (panel.pour_time_offer, offers.pour_time, self._pour_time_sources()),
+            (panel.ratio_offer, offers.gating_ratio, (panel.ratio_source,)),
+            (panel.velocity_offer, offers.velocity_limit, (panel.velocity_limit.source,)),
             (
                 panel.filter_offer,
                 offers.filters,
-                panel.filters_heading,
                 (panel.filter_capacity.source, panel.filter_ratio.source)
                 if panel.filters_check.isChecked()
                 else (),
@@ -566,7 +621,7 @@ class ProfilePicker:
                 in_fields,
                 in_part=in_fields is not None and len(held) < _part_count(in_fields.value),
                 names_profile=any(map(_profile_keys, sources)),
-                input_name=name.text(),
+                input_name=self._heading_of(box).text(),
                 decimal_point=panel.decimal_point(),
             )
 
