@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mrfoundry.app.child_jobs import ChildJob, _name_temporary_paths, _temporary_folder
 from mrfoundry.app.cli_solidify import _ONLY_CHECKED, _PROPERTIES
@@ -196,6 +196,7 @@ class SolidificationPreview:
         body_sizes_m: the size along x, y and z of each body in ``given.bodies``.
         prepared: the rest; ``None`` when inputs are missing.
         casting: what was read from the project.
+        project: the project that was read, without its files.
     """
 
     estimate: SolidificationEstimate
@@ -203,6 +204,7 @@ class SolidificationPreview:
     body_sizes_m: tuple[tuple[float, float, float], ...]
     prepared: PreparedValues | None
     casting: SimulatedCasting
+    project: LoadedProject
 
 
 def solidification_preview_job(request: SolidificationRequest) -> ChildJob[SolidificationPreview]:
@@ -275,6 +277,7 @@ def _preview_job(
         body_sizes_m=tuple(_size_m(body.surface_mesh.extent_m) for body in read.bodies.bodies),
         prepared=values,
         casting=simulated_casting(read.project),
+        project=replace(read.project, files={}),
     )
 
 
