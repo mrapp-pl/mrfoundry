@@ -504,6 +504,22 @@ def test_an_alloy_without_a_solid_fraction_offers_only_the_temperature(
     assert window.player.legend_title() == "Temperature [°C]"
 
 
+def test_another_file_keeps_the_chosen_quantity(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    window.quantity_combo.setCurrentIndex(1)
+    assert _open(qapp, window, stopped)
+    assert window.path == stopped
+    assert window.quantity_combo.currentText() == "Solid fraction"
+    assert window.player is not None
+    assert window.player.legend_title() == "Solid fraction [%]"
+
+
 def test_a_stopped_run_says_so(
     qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], stopped: Path
 ) -> None:
