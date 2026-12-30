@@ -159,28 +159,36 @@ def _both(bench: Any, switcher: LanguageSwitcher, label: str, polish: str) -> tu
     return _value(shown("en"), f"• {label}: "), _value(shown("pl"), f"• {polish}: ")
 
 
+@pytest.mark.parametrize(
+    ("radius_mm", "height_mm", "spacing_m"),
+    [
+        (21.0, 33.0, 0.005),  # far enough from the model to tell which volume is the reference
+        (143.0, 277.0, 0.03),  # a model volume of more than four digits, as mrf info writes it
+    ],
+)
 def test_the_estimate_compares_the_volume_with_the_model_as_the_command_does(
-    bench: Any, switcher: LanguageSwitcher, capsys: pytest.CaptureFixture[str]
+    bench: Any,
+    switcher: LanguageSwitcher,
+    capsys: pytest.CaptureFixture[str],
+    radius_mm: float,
+    height_mm: float,
+    spacing_m: float,
 ) -> None:
-    # The model volume has more than four digits, as mrf info writes it.
-    _model(bench, trimesh.creation.cylinder(radius=143.0, height=277.0, sections=64))
-    bench.write(fake.INPUTS.replace("spacing_m = 0.005", "spacing_m = 0.03"))
+    _model(bench, trimesh.creation.cylinder(radius=radius_mm, height=height_mm, sections=64))
+    bench.write(fake.INPUTS.replace("spacing_m = 0.005", f"spacing_m = {spacing_m}"))
     printed = _value(
         _command(bench, capsys, "--estimate-only"), "casting volume on the voxel grid: "
     )
     grid, text = printed.split(" cm3, ")
     difference, model = text.removesuffix(" cm3").split(" % from the model volume of ")
-    assert len(model) > 4
 
     english, polish = _both(
         bench, switcher, "Casting volume in voxels", "Objętość odlewu w wokselach"
     )
 
     assert english == f"{grid} cm³, {difference} % from the model volume of {model} cm³"
-    assert polish == (
-        f"{grid} cm³, {difference} % względem objętości modelu {model} cm³".replace(".", ",")
-    )
-    assert "," in polish.replace(", ", "")  # the difference has a decimal comma
+    grid, difference, model = (text.replace(".", ",") for text in (grid, difference, model))
+    assert polish == f"{grid} cm³, {difference} % względem objętości modelu {model} cm³"
 
 
 def test_the_estimate_says_that_the_volume_of_the_model_is_not_known(
@@ -201,6 +209,21 @@ def test_the_estimate_says_that_the_volume_of_the_model_is_not_known(
     assert _both(bench, switcher, "Casting volume in voxels", "Objętość odlewu w wokselach") == (
         "96 cm³; the volume of the model is not known (see the warnings)",
         "96 cm³; objętość modelu nie jest znana (zobacz ostrzeżenia)",
+    )
+
+
+@pytest.mark.parametrize("model_m3", [None, 0.0, -1.0e-6])
+def test_a_model_volume_that_mrf_info_withholds_is_not_compared(
+    bench: Any, switcher: LanguageSwitcher, model_m3: float | None
+) -> None:
+    bench.write(fake.INPUTS)
+    request = SolidificationRequest(bench.project, bench.inputs, bench.profile)
+    preview = solidification_preview_job(request)(lambda _stage: None)
+    assert preview.prepared is not None
+    changed = replace(preview, prepared=replace(preview.prepared, model_volume_m3=model_m3))
+    switcher.set_language("en")
+    assert _value(preview_lines(changed, "."), "• Casting volume in voxels: ") == (
+        "64 cm³; the volume of the model is not known (see the warnings)"
     )
 
 

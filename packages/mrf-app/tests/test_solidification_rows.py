@@ -259,10 +259,11 @@ def test_a_body_without_a_voxel_has_no_time(
 @pytest.mark.parametrize(
     ("riser_s", "casting_s", "early"),
     [
+        (1000.01, None, True),  # the end of the run, 1000.02 s, is the same with four digits
         (88.93, 96.09, True),
         (1000.01, 1000.02, True),  # the same with four digits
         (88.93, None, True),
-        (999.99, None, True),  # the end of the run is 1000 s
+        (999.99, None, True),
         (96.09, 96.09, False),
         (96.09 * (1.0 - 1e-12), 96.09, False),  # differs by the rounding only
         (120.0, 96.09, False),
@@ -288,7 +289,7 @@ def test_a_riser_that_was_solid_before_the_casting_has_the_note_of_the_command(
             replace(casting, last_solidification_time_s=casting_s),
             replace(riser, last_solidification_time_s=riser_s),
         ),
-        result=replace(solid.result, end_time_s=1000.0),
+        result=replace(solid.result, end_time_s=1000.02),
         warnings=(*solid.warnings, *([warning] if separate else [])),
     )
     printed = solidification_lines(run, solidification_rows(run))

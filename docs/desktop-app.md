@@ -441,7 +441,9 @@ project: the result is only in the results file." [Solidification simulation](us
   without a result" writes nothing, and asks first once the simulation has begun.
 - **After the run** the window shows the summary and all warnings, and "View results" plays the file in a
   window of its own. The summary names each riser that was solid before the casting: "Riser (\<name>) was
-  solid after \<time> s, before the casting (\<time> s): from then on it feeds nothing."
+  solid after \<time> s, before the casting (\<time> s): from then on it feeds nothing." It also says when a
+  part of the casting was not solid at the end of the run, and when the model holds separate castings, with
+  which the riser is compared together.
   If another program made a file with the chosen name during the run, that file is kept and the result gets a number in its name, unless you had agreed to replace a file of that name; the
   window says so. If the results file cannot be written,
   the summary and the warnings are still shown.
