@@ -961,7 +961,7 @@ class _ProgressLine:
         row = progress_row(progress)
         text = (
             f"{row.solid_percent} % solid at {row.time.seconds} s, "
-            f"at most {_time(row.remaining)} left (Ctrl-C stops)"
+            f"at most about {_time(row.remaining)} left (Ctrl-C stops)"
         )[: self._columns() - 1]  # a line that wraps could not be written again
         # The spaces cover the rest of a longer line before.
         self._write("\r" + text.ljust(self._width))

@@ -241,7 +241,7 @@ def test_a_long_duration_is_in_hours_or_days_in_the_command_and_the_window(
     )
     left = progress_row(RunProgress(1.0, 2.0, 1, 2, 0.5, duration_s))
     assert _time(left.remaining) == text
-    assert texts.progress_text(left).endswith(f"Time left: at most {text}.")
+    assert texts.progress_text(left).endswith(f"Time left: at most about {text}.")
 
 
 @pytest.mark.parametrize("unit_s", [3600.0, 86_400.0])
@@ -399,7 +399,8 @@ def test_the_progress_the_estimate_and_the_stages(switcher: LanguageSwitcher) ->
     )
     switcher.set_language("pl")
     assert texts.progress_text(progress) == (
-        "Czas symulowany: 90 s (1,5 min). Zakrzepły metal: 25,0 %. Pozostały czas: najwyżej 12,5 s."
+        "Czas symulowany: 90 s (1,5 min). Zakrzepły metal: 25,0 %. "
+        "Pozostały czas: najwyżej około 12,5 s."
     )
     assert texts.estimate_texts(estimate, may_end_earlier=True) == [
         "Woksele: 10, w tym metal: 2",
