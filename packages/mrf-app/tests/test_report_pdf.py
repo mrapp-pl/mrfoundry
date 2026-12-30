@@ -446,6 +446,149 @@ point_m = [0.0, 0.04, 0.0]
 """
 """Fictitious round numbers, with source keys that name no real source."""
 
+
+def _page_texts(raw: bytes) -> list[str]:
+    """The text of every page without its number and without any white space.
+
+    The text of a table cell is in one piece there; a line break in it depends on the font.
+    """
+    document, buffer = _open_pdf_bytes(raw)
+    texts = []
+    for page in range(document.pageCount()):
+        text = document.getAllText(page).text()
+        assert text.rstrip().endswith(str(page + 1))
+        # PDFium marks a hyphen at the end of a line with U+0002 or U+FFFE.
+        text = re.sub(r"[\x02\ufffe]", "-", text.rstrip().removesuffix(str(page + 1)))
+        texts.append(re.sub(r"\s", "", text))
+    buffer.close()
+    return texts
+
+
+def _fillers(count: int) -> str:
+    return "".join(f"<p>filler{i}.</p>" for i in range(count))
+
+
+TABLE_CSS = "<style>table{width:100%}th,td{padding:.25em .6em;border-bottom:1px solid #ddd}</style>"
+WARNING = AnalysisWarning(code="out_of_range", message="the spacing is outside the range")
+# What follows the heading; "Next" is a title too, and not the last line of a page either.
+AFTER_A_HEADING = {
+    "paragraph": "<p>words</p>",
+    "list": "<ul><li>some</li><li>words</li></ul>",
+    "heading": "<h3>Next</h3><h4>Next</h4><p>words</p>",
+    "table": "<table><tr><td>some</td><td>words</td></tr><tr><td>a</td><td>b</td></tr></table>",
+    "table-with-header": (
+        "<table><thead><tr><th>Next</th></tr></thead><tr><td>words</td></tr></table>"
+    ),
+    "warnings": _warnings_block([WARNING]).replace("Warnings (1)", "Next"),
+}
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+@pytest.mark.parametrize("after", AFTER_A_HEADING.values(), ids=AFTER_A_HEADING.keys())
+def test_pdf_heading_is_not_the_last_line_of_a_page(after: str) -> None:
+    pages_of_heading = set()
+    for filler in range(20, 50):
+        body = f"{_fillers(filler)}<h2>Heading</h2>{after}<p>end</p>"
+        pages = _page_texts(html_to_pdf_bytes(TABLE_CSS + body))
+        page = next(i for i, text in enumerate(pages) if "Heading" in text)
+        pages_of_heading.add(page)
+        assert not pages[page].endswith(("Heading", "Next")), (filler, pages[page][-40:])
+        assert all(pages), (filler, "an empty page")
+        assert "".join(pages).count("Heading") == 1
+    # Guard: the heading really slid over the page break.
+    assert pages_of_heading == {0, 1}
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+@pytest.mark.parametrize("header_rows", [0, 1, 2])
+def test_pdf_table_row_is_not_cut_by_a_page_break(header_rows: int) -> None:
+    header = "".join(f"<tr><th>Name{i}</th><th>Value{i}</th></tr>" for i in range(header_rows))
+    cells = [
+        (f"row{i:02d}.{'name' * 3}.", " ".join(f"w{i:02d}x{word}." for word in range(20 + 9 * i)))
+        for i in range(25)
+    ]
+    rows = "".join(f"<tr><td>{name}</td><td>{value}</td></tr>" for name, value in cells)
+    table = f"<table><thead>{header}</thead>{rows}</table>" if header else f"<table>{rows}</table>"
+    for filler in range(6):
+        body = f"{_fillers(filler)}<h2>Heading</h2>{table}<p>end</p>"
+        pages = _page_texts(html_to_pdf_bytes(TABLE_CSS + body))
+        assert len(pages) >= 3
+        assert pages[-1].endswith("end")
+        for name, value in cells:
+            # The two cells of a row are on the same page, each in one piece.
+            whole = [i for i, t in enumerate(pages) if name in t and value.replace(" ", "") in t]
+            assert len(whole) == 1, (filler, name)
+        for index in range(header_rows):
+            assert all(f"Name{index}Value{index}" in text for text in pages if "row" in text)
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+def test_pdf_table_row_longer_than_a_page_is_cut_without_losing_a_line() -> None:
+    words = [f"w{i:04d}." for i in range(1500)]
+    long_row = f"<tr><td>long</td><td>{' '.join(words)}</td></tr>"
+    table = (
+        "<table><thead><tr><th>Name</th><th>Value</th></tr></thead>"
+        f"<tr><td>before</td><td>x</td></tr>{long_row}<tr><td>after</td><td>x</td></tr></table>"
+    )
+    for filler in (0, 10, 20):
+        body = f"{_fillers(filler)}<h2>Heading</h2>{table}<p>end</p>"
+        document, buffer = _open_pdf_bytes(html_to_pdf_bytes(TABLE_CSS + body))
+        on_sheet: list[tuple[int, str]] = []
+        for page in range(document.pageCount()):
+            height = document.pagePointSize(page).height()
+            for match in re.finditer(r"w\d{4}\.|before|after", document.getAllText(page).text()):
+                box = document.getSelectionAtIndex(page, match.start(), len(match.group()))
+                # The line of the neighboring page lies outside the sheet.
+                if 0 < box.boundingRectangle().center().y() < height:
+                    on_sheet.append((page, match.group()))
+        assert [word for _page, word in on_sheet] == ["before", *words, "after"], filler
+        # The row starts under the row before it, not on a page of its own.
+        assert [page for page, _word in on_sheet[:2]] == [0, 0], filler
+        assert {page for page, _word in on_sheet} == set(range(document.pageCount()))
+        buffer.close()
+
+
+@pytest.mark.usefixtures("pdf_fonts")
+@pytest.mark.parametrize("command", ["report", "gating"])
+def test_pdf_pages_of_the_app_have_no_heading_as_last_line_and_no_cut_cell(
+    project: Path, tmp_path: Path, command: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pages_for_print: list[str] = []
+
+    def keep(page: str) -> bytes:
+        pages_for_print.append(page)
+        return b"%PDF"
+
+    monkeypatch.setattr(report_pdf, "html_to_pdf_bytes", keep)
+    source, output = tmp_path / "block.mrcast", tmp_path / "out.pdf"
+    shutil.copyfile(project, source)
+    if command == "report":
+        args = ["report", str(source), "-o", str(output)]
+    else:
+        assert cli.main(["set-mold", str(source), "--top", "+z"]) == cli.EXIT_OK
+        inputs = tmp_path / "inputs.toml"
+        inputs.write_text(GATING_INPUTS, encoding="utf-8")
+        args = ["gating", str(source), "--inputs", str(inputs), "--pdf", str(output)]
+    assert cli.main(args) == cli.EXIT_OK
+    (page_html,) = pages_for_print
+
+    def texts(pattern: str) -> set[str]:
+        found = re.findall(pattern, page_html, re.S)
+        plain = (html.unescape(re.sub(r"<[^>]*>", "", text)) for text in found)
+        return {re.sub(r"\s", "", text) for text in plain} - {""}
+
+    headings = tuple(texts(r"<h[1-4][^>]*>(.*?)</h[1-4]>"))
+    cells = texts(r"<t[dh][^>]*>((?:(?!<h3>).)*?)</t[dh]>")  # without the frame of the warnings
+    assert len(headings) >= 5
+    assert len(cells) >= 20
+    for filler in range(0, 30, 2):
+        pages = _page_texts(
+            html_to_pdf_bytes(page_html.replace("<body>", "<body>" + _fillers(filler)))
+        )
+        assert [text[-60:] for text in pages if text.endswith(headings)] == [], filler
+        assert [cell for cell in cells if not any(cell in text for text in pages)] == [], filler
+
+
 linux_only = pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="the offscreen platform is chosen only on Linux"
 )
