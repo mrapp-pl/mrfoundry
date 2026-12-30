@@ -17,7 +17,7 @@ What a region is
 * A cell is **not solid** while its enthalpy is above the one at which the alloy is fully solid,
   the same limit as for the solidification time. Casting, riser and gating cells all count. In
   this module "liquid" means these cells, also where they are nearly solid; a volume here is
-  that of whole cells, not of the liquid metal in them.
+  that of all metal in these cells, not of the liquid metal alone.
 * Two such cells are connected when they share a face (connectivity 6, the default). With
   connectivity 26 an edge or a corner is enough. At any one time 6 gives at least as many regions
   as 26, and at least as many without a riser cell, because every region with 26 consists of
@@ -242,7 +242,7 @@ class Isolation:
         seen_s: the last time the state before was seen; ``None`` for a region at time zero.
         time_s: the time of the labeling that showed the region without a riser cell.
         cell_count: number of cells of the region at ``time_s``.
-        volume_m3: volume of these cells.
+        volume_m3: volume of the metal in these cells.
         centroid_m: mean of their centers, in the coordinates of the model.
         casting_cell_count: how many of them are cells of the casting; the others are gating.
         casting_center_m: center of the one of these casting cells that is nearest to the mean of
@@ -268,7 +268,7 @@ class LastToFreeze:
 
     Attributes:
         cells: their linear indices in the grid of the run, increasing; read-only.
-        volume_m3: volume of these cells.
+        volume_m3: volume of the metal in these cells.
         centroid_m: mean of the cell centers, in the coordinates of the model.
         seen_s: the last time these cells were seen not solid.
         solid_by_s: the time by which all of them were solid.
@@ -296,7 +296,7 @@ class LiquidRegion:
         parents: numbers of the regions it came from.
         start_s: the time of the labeling at which it began.
         start_cell_count: number of its cells then.
-        start_volume_m3: volume of these cells.
+        start_volume_m3: volume of the metal in these cells.
         start_centroid_m: mean of their centers, in the coordinates of the model.
         start_riser_cell_count: how many of them were riser cells.
         isolations: when and why it was without a riser cell that was not solid, by time; empty

@@ -447,7 +447,8 @@ project: the result is only in the results file." [Solidification simulation](us
   the duration, the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. "Casting volume in voxels" compares the volume of the casting on the grid with that
   of the model, or says that the volume of the model is not known. If the run counts another volume of
-  metal, because voxels at the surface are not always full, the line gives it too. "Voxel size" says what set the size when the
+  metal, because voxels at the surface are not always full, the line gives it too. "Every metal voxel counts as
+  full." stands there when the input file has `metal_contents = false`. "Voxel size" says what set the size when the
   input file does not give it. More warnings can come with the result. The memory is that of the simulation
   only: the program needs several hundred MB more.
   With an open top, "Direction that is up" names the direction and whether it comes from the input file

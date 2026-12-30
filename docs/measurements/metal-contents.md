@@ -177,8 +177,8 @@ right.
 - **Metal in parts so thin that no cell is metal** is left out of the run, with a warning that gives its volume. Parts
   thinner than about 0.13 voxels that do have cells get more metal than they have, also with a warning.
 - **Chills and sleeves** keep whole voxels, as before.
-- **Corner cells** can still need two to three times the steps. In 40 mm cubes with a box riser at a random place it was
-  1.2 to 2.3 times at voxels of 1.6 to 4 mm, and 3.2 times in one case at 6.3 mm. With round risers it was 1.1 to 1.4.
+- **Corner cells** can still need two to three times the steps. On a cube of 40 mm with a box riser at a random place it was
+  1.0 to 2.3 times at voxels of 1.6 to 4 mm, and 3.2 times at 6.3 mm for a riser that overlaps the cube. With round risers it was 1.1 to 1.4.
 
 The tables come from `tools/metal_contents_study.py` (`wall`, `share`, `cost`, `castings`). The bracket and the housing
 are invented castings that are not in this repository.

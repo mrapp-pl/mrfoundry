@@ -109,7 +109,7 @@ The names in `workflow_provenance_json`, all of them required:
 - `estimate`: `cells`, `metal_cells`, `memory_bytes`, `time_step_s`, `time_steps` and `limiting_material`, as estimated before the run. The last three can be `null`. The estimated duration is left out: it is measured on the machine, and two equal runs should give equal files.
 - `bodies`: when each metal body froze, such as one of several risers: a list with one object per body, the casting first, or `null` when it is not known, because the result was loaded from a file of version 3. The names of an object:
   - `name` and `category` (`casting`, `riser` or `gating`) of the body.
-  - `volume_m3`: volume of the metal in the cells that the body keeps. From workflow version 3 on, a cell at the surface holds only the metal that the model has there, unless `metal_contents` is `false`; before, every cell counted as full. A cell where bodies overlap counts only for the body that got it. `0` for a body without a cell.
+  - `volume_m3`: volume of the metal in the cells that the body keeps. If `generation` in `domain` has `metal_contents`, a cell at the surface holds only the metal that the model has there; without it every cell counts as full. A cell where bodies overlap counts only for the body that got it. `0` for a body without a cell.
   - `last_solidification_time_s`: when its last cell became fully solid; `null` when part of it was not solid at the end, or when it has no cell.
   - `unfinished_volume_m3`: volume of the metal in its cells that were not fully solid at the end.
 

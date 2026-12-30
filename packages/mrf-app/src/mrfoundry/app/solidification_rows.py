@@ -155,8 +155,8 @@ class PocketRow:
         cause: why.
         time: when; ``None`` for metal that had no riser from the start.
         position_mm: a place in the middle of it, in millimeters.
-        volume_cm3: volume of its casting voxels that were not solid then.
-        casting_percent: share of this volume in that of the casting.
+        volume_cm3: volume of the metal in its casting voxels that were not solid then.
+        casting_percent: share of these voxels in those of the casting.
         connected_again: when it was connected with a riser again, or ``None``.
     """
 
