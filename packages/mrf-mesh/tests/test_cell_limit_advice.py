@@ -189,8 +189,8 @@ def test_the_cells_are_those_of_the_grid_asked_for(
 
 KEEPS_APART = "voxel edges smaller than the narrowest one keep the bodies apart"
 SHORT_DIAGONAL = (
-    "a finer voxel spacing whose voxel diagonal is smaller than the narrowest one removes this "
-    "error of the distances (now 6.643 mm)"
+    "a voxel spacing of at most 3.41 mm makes the voxel diagonal smaller than the narrowest one, "
+    "which removes this error of the distances"
 )
 
 
@@ -213,7 +213,7 @@ def test_a_grid_with_edges_below_the_gap_is_advised_a_shorter_diagonal() -> None
     read = read_near_bodies_message(text)
     assert read is not None
     assert (read.diagonal_mm, len(read.listed)) == ("6.643", 1)
-    finer = _near_message(mesh, 0.985 * 0.006 / 3**0.5)
+    finer = _near_message(mesh, 0.00341)
     assert finer is not None
     assert "distances" not in finer
     assert "if the gaps are meant" not in finer
@@ -230,7 +230,7 @@ def test_no_shorter_diagonal_is_advised_that_the_limit_refuses() -> None:
         (((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)),), (((0.036, 0.0, 0.0), (0.076, 0.03, 0.03)),)
     )
     cells = layout_voxel_grid(
-        mesh.bounds_m, 0.985 * 0.006 / 3**0.5, DEFAULT_ALIGNMENT, padding_voxels=1
+        mesh.bounds_m, 0.00341, DEFAULT_ALIGNMENT, padding_voxels=1
     ).cell_count
     allowed, refused = (_near_message(mesh, 0.004, limit) for limit in (cells, cells - 1))
     assert allowed is not None

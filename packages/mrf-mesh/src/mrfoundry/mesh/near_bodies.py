@@ -36,7 +36,9 @@ may or may not join two bodies, depending on where its voxel centers lie.
 voxel diagonal, the distances can be too large even on a grid that keeps the bodies apart
 (:mod:`mrfoundry.mesh.shell_gaps`, "The width"). When all voxel edges are below the narrowest gap
 already, the warning advises a voxel diagonal below it instead (:func:`only_diagonal_too_long`,
-issue #3253). Voxel edges below the gap divided by ``sqrt(3)`` have such a diagonal.
+issue #3253). It gives the voxel spacing for that, a little below the gap divided by ``sqrt(3)``:
+the diagonal of the present grid can be just below the gap as measured, but not surely below the
+true one.
 
 **What it costs.** The two sampled points lie within one voxel edge of the surfaces of both bodies.
 Only voxels in such places are looked at: blocks of voxels that are farther from one of the two
@@ -169,7 +171,7 @@ has more cells than the limit (issue #3155)."""
 
 GAP_DIAGONAL_NOT_POSSIBLE: Final = (
     "if the gaps are meant, no voxel spacing within the cell limit is sure to have a voxel "
-    "diagonal smaller than the narrowest one, so this error of the distances remains"
+    "diagonal smaller than the narrowest one, so this error of the distances can remain"
 )
 """The same for the advice to give a voxel diagonal smaller than the narrowest gap (issue #3253)."""
 
@@ -720,12 +722,12 @@ def gap_spacing_exceeds_limit(
         alignment: The alignment of the grid.
         padding_voxels: Empty layers of the grid around the model.
         max_cells: The cell limit.
-        diagonal: Ask about the spacing whose voxel diagonal is just below the gap, instead of its
-            voxel edges.
+        diagonal: Ask about the spacing that the warning advises to get a voxel diagonal just below
+            the gap, instead of voxel edges just below it.
     """
     spacing_m = _BELOW_GAP * mm_to_m(float(gap_mm))
     if diagonal:
-        spacing_m /= math.sqrt(3.0)
+        spacing_m = mm_to_m(float(_diagonal_spacing_mm(gap_mm)))
     try:
         layout = layout_voxel_grid(bounds_m, spacing_m, alignment, padding_voxels=padding_voxels)
     except ValueError:
@@ -758,6 +760,14 @@ def only_diagonal_too_long(
 def _diagonal_too_long(gap_m: float, spacing_m: tuple[float, float, float]) -> bool:
     # The measured gap can be too wide by this much, and the field looks at the true one.
     return gap_m * (1.0 - _GAP_TOLERANCE) < math.hypot(*spacing_m)
+
+
+def _diagonal_spacing_mm(gap_mm: str) -> str:
+    """The voxel spacing whose voxel diagonal is just below a gap (above 0) that is written like
+    this, rounded down to the digits of the gap."""
+    spacing_mm = _BELOW_GAP * float(gap_mm) / math.sqrt(3.0)
+    step_mm = 10.0 ** (math.floor(math.log10(spacing_mm)) + 1 - _GAP_DIGITS)
+    return format_significant(math.floor(spacing_mm / step_mm) * step_mm, _GAP_DIGITS)
 
 
 def _gap_mm(gap_m: float) -> str:
@@ -820,8 +830,9 @@ def near_bodies_warning(
             advice.append(GAP_DIAGONAL_NOT_POSSIBLE if only_diagonal else GAP_SPACING_NOT_POSSIBLE)
         elif only_diagonal:
             advice.append(
-                "if the gaps are meant, a finer voxel spacing whose voxel diagonal is smaller than "
-                f"the narrowest one removes this error of the distances (now {diagonal_mm} mm)"
+                "if the gaps are meant, a voxel spacing of at most "
+                f"{_diagonal_spacing_mm(_gap_mm(listed[0].gap_m))} mm makes the voxel diagonal "
+                "smaller than the narrowest one, which removes this error of the distances"
             )
         else:
             advice.append(

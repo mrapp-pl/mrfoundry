@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -28,6 +30,7 @@ from mrfoundry.mesh.near_bodies import (
     near_bodies,
     near_bodies_warning,
     nearest_bodies,
+    only_diagonal_too_long,
     read_near_bodies_message,
 )
 from mrfoundry.mesh.surface_distance import nearest_triangle
@@ -472,6 +475,58 @@ def test_a_face_on_a_voxel_center_plane_of_an_stl_is_not_missed(
     mesh = SurfaceMesh.from_arrays(vertices, both.faces, merge_vertices=False)
     [message] = _warnings(generate_voxel_grid(mesh, 0.002))
     assert "1 pair (1 joined by the grid" in message
+
+
+@pytest.mark.parametrize(
+    ("gaps_mm", "spacing_mm", "joined", "expected"),
+    [
+        ((6.0,), (4.0, 3.75, 3.75), False, True),
+        ((6.0,), (3.4, 3.3, 3.3), False, False),  # the diagonal is below the gap
+        # A diagonal of 5.957 mm: below the gap as measured, which can be 1 % too wide.
+        ((6.0,), (3.44, 3.44, 3.4394), False, True),
+        ((9.0, 6.0), (4.0, 4.0, 4.0), False, True),
+        ((6.0, 3.5), (4.0, 4.0, 4.0), False, False),  # the edges are not below the narrower gap
+        ((6.0,), (6.5, 2.0, 2.0), False, False),  # one long edge is enough
+        ((6.0,), (4.0, 4.0, 4.0), True, False),
+    ],
+)
+def test_the_advice_is_about_the_diagonal_only_when_the_edges_are_short_enough(
+    gaps_mm: tuple[float, ...],
+    spacing_mm: tuple[float, float, float],
+    joined: bool,
+    expected: bool,
+) -> None:
+    pairs = tuple(
+        NearBodies((0, i + 1), 0, (0.0, 0.0, 0.0), 1e-3 * gap_mm, joined_through_others=joined)
+        for i, gap_mm in enumerate(gaps_mm)
+    )
+    x, y, z = (1e-3 * edge_mm for edge_mm in spacing_mm)
+    assert only_diagonal_too_long(pairs, (x, y, z)) is expected
+    assert not only_diagonal_too_long((), (x, y, z))
+    warning = near_bodies_warning(pairs, (x, y, z))
+    assert warning is not None
+    assert ("a voxel spacing of at most 3.41 mm makes the voxel diagonal" in warning.message) is (
+        expected
+    )
+
+
+@pytest.mark.parametrize("gap_mm", [0.000123, 0.0999, 0.176, 0.2, 1.0, 1.76, 6.0, 17.6, 999.0])
+def test_the_spacing_advised_for_the_diagonal_is_followed_by_no_further_advice(
+    gap_mm: float,
+) -> None:
+    """Also when the gap was written up by half a digit and is 1 % too wide."""
+    pair = NearBodies((0, 1), 0, (0.0, 0.0, 0.0), 1e-3 * gap_mm)
+    edge_m = 0.8e-3 * gap_mm
+    warning = near_bodies_warning((pair,), (edge_m,) * 3)
+    assert warning is not None
+    found = re.search(r"a voxel spacing of at most ([0-9.]+) mm makes", warning.message)
+    assert found is not None
+    advised_mm = float(found[1])
+    assert 0.97 * gap_mm < math.sqrt(3.0) * advised_mm <= 0.985 * gap_mm * (1.0 + 1e-12)
+    followed = near_bodies_warning((pair,), (1e-3 * advised_mm,) * 3)
+    assert followed is not None
+    assert "distances" not in followed.message
+    assert "if the gaps are meant" not in followed.message
 
 
 def test_the_listed_pairs_can_be_read_from_the_message() -> None:
