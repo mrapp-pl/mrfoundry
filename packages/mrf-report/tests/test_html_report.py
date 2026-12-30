@@ -390,8 +390,8 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # showed the note under the title as the only change.
 # Re-taken after the note under the title named what the project does not store (#3076): a diff of
 # the rendered fixture against main showed that note as the only change.
-# Re-taken after a browser's print could break a warning block and repeats the header row of a
-# table (#3167): a diff of the rendered fixture against main showed the ``@media print`` line and a
+# Re-taken after a browser's print could break a warning block and repeated the header row of
+# a table (#3167): a diff of the rendered fixture against main showed the ``@media print`` line and a
 # ``<thead>`` around three header rows as the only change; the print variant of the fixture is
 # byte-identical to main.
 _DEFAULT_REPORT_SHA256 = "7f0ec3d609bc3d9ca6d2bf59e0831a3d00ed4d762c0453253f9235d7a7245c1c"
