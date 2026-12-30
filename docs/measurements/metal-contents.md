@@ -77,10 +77,10 @@ the sand and contents:
 
 | Casting | Voxel | Both, times as fast as before | Long steps alone |
 | --- | ---: | ---: | ---: |
-| Bracket | 5 mm | 0.62 to 1.00 (runs of 2 to 5 s) | 1.05 to 1.18 |
+| Bracket | 5 mm | 0.62 to 1.00 (runs of 2 to 5 s) | 1.05 to 1.14 |
 | Bracket | 2.5 mm | 1.03 to 1.37 | 1.34 to 1.56 |
 | Housing | 2.5 mm | 0.91 to 1.18 | 1.16 to 1.52 |
-| Plate and mixed casting | 2.5 mm | 1.04 to 1.58 | 1.31 to 1.58 |
+| Plate and mixed casting | 2.5 mm | 1.04 to 1.58 | 1.31 to 1.56 |
 | Plate and mixed casting | 1.67 mm | 1.25 to 1.97 | 1.52 to 1.98 |
 
 So the long steps about pay for the contents at 2.5 mm, and more than that on finer grids. The sand is 30 mm thick here;
@@ -94,15 +94,39 @@ with more sand the long steps save more.
 | 2 mm | 2.2 million | 27,000 | 0.2 s | 1.2 s | 0.4 MB | 73 MB |
 | 1.25 mm | 9.0 million | 69,000 | 0.4 s | 2.1 s | 1.1 MB | 77 MB |
 
+## Which numbers count the contents
+
+One rule: **a volume of metal counts the contents, a number of cells counts voxels.**
+
+| Count the contents | Count whole voxels |
+| --- | --- |
+| Heat stored in the run, and heat per cooling area | Every number of cells: regions, last place to freeze, Niyama |
+| Volume of each body, also what is not solid at the end | Centroid of a liquid region |
+| Volume of liquid regions, isolated metal and the last place to freeze | Percentages in the warnings about Niyama and the freezing zone |
+| Volume in the warnings about Niyama, the freezing zone and metal that is not solid | Volume of the grid, in the record of the domain and in the warning that it differs from the model |
+
+The last line on the right is a statement about the grid. Next to a run with contents it can mislead: it gives a second
+volume, which the run does not use. Its text has to say so before the contents are offered to users.
+
+A cell at the joint of two bodies holds metal of both and counts for the body it belongs to. The sum of the bodies is
+right.
+
+## Limits
+
+- **Overlapping bodies.** Where the surfaces of both pass through one voxel, the fraction of the union is not known. The
+  voxel counts as a whole, as without contents, and a warning says how far the metal can be off if that is more than 1 %.
+  Issue #1070 brings a better value for these voxels.
+- **Gaps thinner than a voxel.** The metal in them goes to both sides. Two plates of 3.4 and 3.0 voxels with a gap of 0.6
+  voxels get 3.2 each.
+- **Metal in parts so thin that no cell is metal** is left out of the run, with a warning that gives its volume. Parts
+  thinner than about 0.13 voxels that do have cells get more metal than they have, also with a warning.
+- **Chills and sleeves** keep whole voxels, as before.
+- **Corner cells on coarse grids** can still need twice the steps.
+
 ## What is missing
 
-- **Volumes in the results.** The heat, the times and the volume that is not solid at the end count the contents. The
-  volumes of bodies, liquid regions and Niyama warnings still count whole voxels.
-- **Chills and sleeves** keep whole voxels, as before.
-- **Metal in parts so thin that no cell is metal** is left out of the run, with a warning that gives its volume.
 - **A switch** in the workflow and the app, a new solver version, the theory page and the memory estimate.
-- **Corner cells on coarse grids**, which can still need twice the steps.
-- **A review** by someone who did not write it.
+- **The text of the warning about the volume of the grid**, see above.
 
 The tables come from `tools/metal_contents_study.py` (`wall`, `share`, `cost`, `castings`). The bracket and the housing
 are invented castings that are not in this repository.

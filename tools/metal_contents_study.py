@@ -272,7 +272,7 @@ def cost_table(voxels_m: Sequence[float]) -> str:
     rows = []
     kept: list[tuple[Any, ...]] = []
 
-    def keep(*given: Any, **named: Any) -> MetalContents:
+    def keep(*given: Any, **named: Any) -> MetalContents | None:
         kept.append((given, named))
         return original(*given, **named)
 
@@ -289,6 +289,7 @@ def cost_table(voxels_m: Sequence[float]) -> str:
         started = time.perf_counter()
         contents = original(*given, **named)
         own_s = time.perf_counter() - started
+        assert contents is not None
         tracemalloc.start()
         original(*given, **named)
         peak = tracemalloc.get_traced_memory()[1]

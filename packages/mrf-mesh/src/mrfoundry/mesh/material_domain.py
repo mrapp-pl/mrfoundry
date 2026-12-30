@@ -2805,7 +2805,8 @@ def _metal_contents_warnings(
                 message=(
                     "how much metal the cells at the surface hold is not known: the triangles of a "
                     "body are not consistently oriented, a body encloses itself twice, or a part "
-                    "without a metal cell lies too far away. Every metal cell counts as full: a wall that does not fit the grid freezes too early or too late"
+                    "without a metal cell lies too far away. Every metal cell counts as full: a "
+                    "wall that does not fit the grid freezes too early or too late"
                 ),
             )
         ]
