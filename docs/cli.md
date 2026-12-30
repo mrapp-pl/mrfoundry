@@ -1643,7 +1643,9 @@ wrote cube.h5
   program already finds wrong or doubtful is a `warning:` at this point, for example a body outside the
   mold or without contact with the casting, or a mold too hot to freeze the metal. The time steps and the duration
   are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file
-  has `stop_when_solid = false`. `--estimate-only` stops after these lines.
+  has `stop_when_solid = false`. The duration, and the time left that is shown during the run, are in
+  seconds and minutes, from 2 h on in seconds and hours, and from 2 days on in seconds and days. From 2 h
+  on they are rounded up. `--estimate-only` stops after these lines.
 - **`material ...:` and `contact ...:`** show, before the run, the values of the foundry profile that the
   run calculates with: one line for the alloy, the sand and the material of every other body, then one
   for each of them that touches the metal. A table is shortened to its lowest and highest value and its

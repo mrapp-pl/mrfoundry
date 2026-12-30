@@ -4722,6 +4722,10 @@ wall [mm]</source>
         <translation>Obliczono starszą metodą modułu (v{stored}, obecnie v{current}).</translation>
     </message>
     <message>
+        <source>Computed with a newer version of mrFOUNDRY (modulus method v{stored}, this program v{current}). Update mrFOUNDRY.</source>
+        <translation>Obliczono w nowszej wersji mrFOUNDRY (metoda modułu v{stored}, ten program v{current}). Zaktualizuj mrFOUNDRY.</translation>
+    </message>
+    <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong. Run the analysis again.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
     </message>
@@ -6251,6 +6255,14 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>{seconds} s ({minutes} min)</source>
         <translation>{seconds} s ({minutes} min)</translation>
+    </message>
+    <message>
+        <source>{seconds} s ({hours} h)</source>
+        <translation>{seconds} s ({hours} h)</translation>
+    </message>
+    <message>
+        <source>{seconds} s ({days} days)</source>
+        <translation>{seconds} s ({days} d)</translation>
     </message>
     <message>
         <source>Voxels: {cells}, {metal_cells} of them metal</source>
