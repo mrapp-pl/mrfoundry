@@ -14,8 +14,9 @@ What the comparison says
 A convex body cooled on all sides has ``V/A <= r``: a wide plate reaches ``r``, a long cylinder
 ``r/2``, a sphere ``r/3``. It does not hold for every body cooled on all sides: a large block with
 parallel holes of 1 mm diameter every 10 mm has ``V/A = 31.6 mm`` at ``r = 6.6 mm`` (by hand,
-without its ends). So a modulus above the radius is not an error, and only a zone in contact with
-other zones or bodies warns. Which modulus sizes the riser of such a zone is open: TODO(source).
+without its ends; zones inside such a block touch each other and can warn). So a modulus above the
+radius is not an error, and only a zone in contact with other zones or bodies warns. Which modulus
+sizes the riser of such a zone is open: TODO(source).
 
 Accuracy
 --------
@@ -60,8 +61,8 @@ their moduli, in meters, and its range ends at :func:`largest_radius_m` of that 
 
 _ADVICE: Final = (
     "where a zone joins other zones or bodies it has no cooling surface, which raises its modulus; "
-    "this need not be an error, but compare the modulus with those of the zones around it before "
-    "you size a riser from it"
+    "this need not be an error, but compare the modulus, and that of its thick part if one is "
+    "given, with those of the zones around it before you size a riser from it"
 )
 """End of both warnings."""
 

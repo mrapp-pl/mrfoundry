@@ -1767,8 +1767,8 @@ class FieldPanel(QDockWidget):
                 "The modulus of a feeding zone, {modulus} mm, is larger than the radius of its "
                 "largest sphere, at most {radius} mm. Where the zone joins other zones or bodies "
                 "it has no cooling surface, which raises its modulus. This need not be an error, "
-                "but compare the modulus with those of the zones around it before you size a riser "
-                "from it."
+                "but compare the modulus, and that of its thick part if one is given, with those "
+                "of the zones around it before you size a riser from it."
             ).format(modulus=modulus, radius=radius)
         if warning.quantity == ZONES_ABOVE_RADIUS_QUANTITY and warning.value is not None:
             modulus, radius = self._above_mm(warning.value, warning.valid_max)
@@ -1776,8 +1776,9 @@ class FieldPanel(QDockWidget):
                 "The moduli of many feeding zones are larger than the radius of their largest "
                 "sphere. The largest of these moduli is {modulus} mm, with a radius of at most "
                 "{radius} mm. Where a zone joins other zones or bodies it has no cooling surface, "
-                "which raises its modulus. This need not be an error, but compare the modulus with "
-                "those of the zones around it before you size a riser from it. The last column of "
+                "which raises its modulus. This need not be an error, but compare the modulus, and "
+                "that of its thick part if one is given, with those of the zones around it before "
+                "you size a riser from it. The last column of "
                 "the zone table shows the text for each zone when you point at it."
             ).format(modulus=modulus, radius=radius)
         if warning.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY and warning.value is not None:

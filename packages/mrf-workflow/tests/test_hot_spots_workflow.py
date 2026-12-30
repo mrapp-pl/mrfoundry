@@ -1041,7 +1041,7 @@ def _above_radius(warnings: tuple[AnalysisWarning, ...]) -> list[AnalysisWarning
 
 def test_a_zone_with_a_modulus_above_its_radius_warns_and_keeps_its_modulus() -> None:
     mesh = _boxes(*_crosses(1))
-    spacing_m = 0.001
+    spacing_m = (0.001, 0.001, 0.0015)
     result = analyze_hot_spots(distance_field_m(generate_voxel_grid(mesh, spacing_m)), mesh)
     *blocks, middle = result.zones
     assert len(blocks) == 4
@@ -1056,7 +1056,7 @@ def test_a_zone_with_a_modulus_above_its_radius_warns_and_keeps_its_modulus() ->
     assert warning.quantity == ZONE_ABOVE_RADIUS_QUANTITY
     assert warning.value == middle.modulus_m
     assert warning.valid_max == pytest.approx(
-        middle.inscribed_radius_m + math.sqrt(3.0) / 2.0 * spacing_m
+        middle.inscribed_radius_m + math.hypot(*spacing_m) / 2.0
     )
     assert _above_radius(result.warnings) == [warning]
 
@@ -1075,5 +1075,6 @@ def test_more_than_four_zones_above_their_radius_give_the_casting_one_warning(co
         return
     (warning,) = listed
     assert warning.quantity == ZONES_ABOVE_RADIUS_QUANTITY
-    assert warning.value == max(own[zone][0].value or 0.0 for zone in warned)
+    largest = max((own[zone][0] for zone in warned), key=lambda one: one.value or 0.0)
+    assert (warning.value, warning.valid_max) == (largest.value, largest.valid_max)
     assert f"the moduli of 5 zones ({', '.join(map(str, warned))})" in warning.message
