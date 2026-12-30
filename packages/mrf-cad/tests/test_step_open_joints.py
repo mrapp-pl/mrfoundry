@@ -83,16 +83,18 @@ def _elbow(seam: gp_Dir) -> TopoDS_Shape:
     return BRepAlgoAPI_Cut(body, bore).Shape()
 
 
-def _cylinder_without_a_face() -> TopoDS_Shape:
-    """A solid with a hole in its shell; the faces that are there meet."""
+def _cylinder_without_a_cap() -> TopoDS_Shape:
+    """A solid with a hole in its shell; the side and the other cap share an edge and meet."""
     builder = BRep_Builder()
     shell = TopoDS_Shell()
     builder.MakeShell(shell)
-    faces = TopExp_Explorer(BRepPrimAPI_MakeCylinder(30.0, 80.0).Shape(), TopAbs_FACE)
-    faces.Next()  # leaves the first face out
-    while faces.More():
-        builder.Add(shell, faces.Current())
-        faces.Next()
+    explorer = TopExp_Explorer(BRepPrimAPI_MakeCylinder(30.0, 80.0).Shape(), TopAbs_FACE)
+    faces = []
+    while explorer.More():
+        faces.append(explorer.Current())
+        explorer.Next()
+    for face in faces[:-1]:  # the side comes first, then the caps
+        builder.Add(shell, face)
     return BRepBuilderAPI_MakeSolid(shell).Solid()
 
 
@@ -182,7 +184,7 @@ def test_the_same_elbow_with_faces_that_meet_gives_no_warning(tmp_path: Path) ->
 
 def test_a_missing_face_is_not_called_a_joint_that_does_not_meet() -> None:
     # In memory: OCCT reads an open solid from a file as a shell, which has no edges to measure.
-    cylinder = _cylinder_without_a_face()
+    cylinder = _cylinder_without_a_cap()
     _loosen_every_edge(cylinder, 5.0)
     assert widest_open_joint(cylinder, 0.1, ANGLE_RAD) is None
 
@@ -200,7 +202,7 @@ def test_a_solid_with_a_closed_mesh_is_not_blamed_for_another_open_part(tmp_path
     builder = BRep_Builder()
     builder.MakeCompound(both)
     builder.Add(both, box)
-    builder.Add(both, _cylinder_without_a_face())
+    builder.Add(both, _cylinder_without_a_cap())
 
     assert JOINT_TEXT not in _not_watertight_message(_read(both, tmp_path))
 
