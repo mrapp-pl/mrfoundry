@@ -139,7 +139,7 @@ def _handler(handler: Any) -> tuple[object, ...]:
             (_PROJECT,),
             {},
             "_on_project_opened",
-            "_show_project_error",
+            "_on_open_project_failed",
             (_PROJECT,),
         ),
     ],

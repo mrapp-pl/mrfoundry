@@ -176,8 +176,9 @@ its own temperature, and `R` the contact resistance in m2 K/W
 - **Same material:** `R = 0`. With equal conductivities `K = A * k / dx`, as expected.
 - **Two mold materials:** `R = 0`. The contact is perfect. The poorer conductor sets most of the
   resistance, and an arithmetic mean of the two conductivities would miss this.
-- **Metal and mold:** `R = 1 / h` with the heat transfer coefficient `h` of the interface
-  (`set_up_run` in `run_setup.py`). The temperature jumps by `q * R` across the face. The two cells
+- **Metal and mold:** `R = 1 / (f * h)` with the heat transfer coefficient `h` of the interface
+  (`set_up_run` in `run_setup.py`). The factor `f` is 1 on a wall along the grid and smaller on a
+  curved or oblique one ([below](#staircase-area-of-curved-walls)). The temperature jumps by `q * R` across the face. The two cells
   hold the temperatures at their centers. The temperatures of the two surfaces are not stored.
 - **A cell outside the domain:** `R` is infinite and `K = 0`.
 
@@ -472,20 +473,49 @@ A_voxel / A = |n_x| + |n_y| + |n_z|        from 1 (along the grid) to sqrt(3)
 times the area. **The voxel spacing does not appear in it.** For a round bar along the grid the mean
 is `4 / pi`, for a sphere 3/2.
 
-Each of these faces gets the full `h` of the interface. When the cells are small, the temperature on
-each side hardly changes from one stair to the next. The wall then passes `h * A_voxel` watts per
-kelvin instead of `h * A`, as if `h` were larger by the ratio. So the run converges to the solution
-of **another problem**, one with a contact that is too good, and the solidification time of a curved
-or oblique wall becomes too short. The conduction in the sand and in the metal behind the contact
+Were each of these faces to get the full `h` of the interface, the wall would pass too much heat.
+When the cells are small, the temperature on each side hardly changes from one stair to the next. The
+wall then passes `h * A_voxel` watts per kelvin instead of `h * A`, as if `h` were larger by the
+ratio. The run converges to the solution of **another problem**, one with a contact that is too
+good, and the solidification time of a curved or oblique wall becomes too short. This is how solver
+versions 1 to 4 worked. The conduction in the sand and in the metal behind the contact
 does not get this factor, and with a perfect contact the area error vanishes. The effect is
 therefore small where the contact is a small part of the whole resistance, that is for a large `h`
 and thick walls.
 
-On a coarse grid this error and the grid error in sand have opposite signs and can hide each other.
-Good agreement at one voxel spacing proves nothing here. The generated domain reports the ratio
-(`MetalInterface.area_ratio` in `mrfoundry.mesh`) and warns about it (`_ratio_warning` in
-`material_domain.py`). The solver does not correct it. Whether it should is open, with measurements,
-in issue [#2408](https://github.com/mrapp-pl/mrfoundry/issues/2408).
+Since version 5 each face between metal and mold has a factor `f` for its `h`. It comes from the
+surface mesh around the face (`contact_area_factors` in `mrfoundry.mesh.contact_area`):
+
+```text
+f = sum(w * A) / sum(w * A * (|n_x| + |n_y| + |n_z|))
+```
+
+The sums go over the pieces of the metal surface up to about 2 voxels away, with the normal `n` and
+the area `A` of each piece and a weight `w` that falls with the distance. What follows from this:
+
+- `f` lies between `1 / sqrt(3)` and 1.
+- On a flat wall `f` is exactly the inverse of the ratio above, away from its edges.
+- On walls along the grid `f` is exactly 1, unless a curved or oblique surface lies within about 2
+  voxels, for example the foot of a round riser or a round core behind a thin web. A casting whose
+  walls all lie along the grid gets the same bits as from version 4.
+- Next to such a surface the factors of a flat wall fall below 1 and those of the other surface rise.
+  The sum over both keeps the right area; only its distribution is less exact.
+- A surface counts only where the domain goes on behind it: not at an open top, and not at a plane
+  where the model is cut. At such a plane the surface is mirrored for the sums.
+- Sand, chills, sleeves and cores are handled alike, because `f` depends on the metal surface only.
+- The half cells of metal and mold do not get the factor. The staircase makes no lasting error there:
+  with a perfect contact the times converge to the right ones.
+
+`GeneratedMaterialDomain.contact_area` holds the factors. A run on a plain `MaterialDomain`, or on a
+metal body whose triangles are not consistently oriented, has none, and then the error above is
+there. The domain warns (`contact_area_ratio`) when the faces of a region with their factors still
+differ from its surface by more than 10 %, which happens when the grid closes a gap or shows a
+region too coarsely.
+
+On a coarse grid the area error and the grid error in sand have opposite signs. Without the factors
+they hid each other in part, so on such a grid the times of version 5 can be farther from the right
+ones than those of version 4. They are too long, as on walls along the grid. The errors before and
+after are [measured](../measurements/contact-area.md).
 
 ## Times inside a step
 

@@ -127,6 +127,9 @@ class ConductionStep:
             infinite for ID 0.
         outer_faces: one tuple for each group of faces: flat indices of the cells (int64, none
             twice), the axis, the temperature behind the faces and the resistance to it.
+        own_contacts: the faces that have a contact resistance of their own, at most one tuple for
+            each axis: the axis, the flat index of the cell on the lower side of every face
+            (int64, ascending) and the resistances (float64).
 
     Raises:
         TypeError: An argument has another type or dtype.
@@ -152,6 +155,7 @@ class ConductionStep:
         ],
         contact_resistance_m2_k_per_w: NDArray[np.float64],
         outer_faces: list[tuple[NDArray[np.int64], int, float, float]],
+        own_contacts: list[tuple[int, NDArray[np.int64], NDArray[np.float64]]] = ...,
     ) -> None: ...
     def advance(
         self,

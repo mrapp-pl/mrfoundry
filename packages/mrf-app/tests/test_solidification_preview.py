@@ -171,6 +171,20 @@ def test_missing_inputs_leave_the_rest_of_the_file(bench: Any) -> None:
     assert preview.given.sand_material == fake.SAND
 
 
+def test_a_missing_contact_that_only_the_grid_shows_is_named(bench: Any) -> None:
+    (bench.profile / "materials" / f"contact_{fake.CHILL}.toml").unlink()
+
+    preview = _preview(bench)
+
+    assert preview.estimate.missing == (
+        f"interface of {fake.ALLOY} and {fake.CHILL}: heat_transfer_coefficient_w_per_m2_k",
+    )
+    assert preview.estimate.estimate is None
+    assert preview.prepared is None
+    # Those of the grid are not known; the one of the riser model is.
+    assert [warning.message[:9] for warning in preview.estimate.warnings] == ["riser 1: "]
+
+
 def test_a_contact_that_the_metal_does_not_have_is_left_out(bench: Any) -> None:
     import trimesh
 
