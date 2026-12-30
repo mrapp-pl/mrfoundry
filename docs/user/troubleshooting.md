@@ -435,7 +435,8 @@ the dialog is a short translated sentence, given under **The dialog shows** in e
 The English message quoted under **Details** is under **Show Details...** in the dialog (as
 `<ExceptionType>: <message>`), in the log file, and printed by `mrf` after `error:`. These
 messages come from `mrf-project/src/mrfoundry/project/archive.py` and `migrations.py`; the
-dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
+dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`,
+`describe_write_error`).
 
 ### The project is newer than the app
 
@@ -675,16 +676,26 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Cause:** the file at that path was replaced by a different project after you opened yours.
   Save also shows "Cannot save project" when the file cannot be read (with the reasons of the
   entries above) or written (for example "Access to the file was denied." or "A file operation
-  failed (disk, permissions, or the file is in use)."). When the folder of the project is gone, the
-  reason is "The folder \<folder> was not found. Create the folder or choose another file.": use
-  **File > Save as...** to write the project to another folder. **File > Save as...** to a new file
-  still saves, then warns "Analyses not merged" with "The project was saved as \<new>, but the open file
+  failed (disk, permissions, or the file is in use)."). **File > Save as...** to a new file still
+  saves, then warns "Analyses not merged" with "The project was saved as \<new>, but the open file
   \<old> now holds another casting model, so its analyses are not in \<new>.", because analyses
   another program added to the open file cannot be taken over. The English **Details** message
   above is under **Show Details...** of that warning and in the log file.
 - **What to do:** do not overwrite the other file. Use **File > Save as...** with a new file name to
   keep your work in a new project. If the window lists analyses, or a setting is not saved, the app
   asks before it closes or opens something else, and offers **Save as...** there too.
+
+### The folder of the project is gone
+
+- **The dialog shows:** "Cannot save project" after **File > Save**, **File > Save as...** or
+  **File > New project from model...**, with the reason "The folder \<folder> was not found. Create
+  the folder or choose another file."
+- **Details:** `cannot save the project: its folder '<folder>' does not exist: '<file>'`
+  (`FileNotFoundError`).
+- **Cause:** the folder was deleted, moved or renamed after you opened the project or chose the
+  file. No project file is written.
+- **What to do:** create the folder again and repeat the command, or write the project to another
+  folder: after **File > Save**, use **File > Save as...**.
 
 ### Save says that another program changed the project file
 
@@ -1087,9 +1098,9 @@ again.
 - "The report \<name> could not be written:\n\<reason>" for every other error, for example when the
   report file cannot be written.
 
-The reason in the dialog is a short translated sentence (`error_texts.py`, `describe_error`). The
-English message (from `mrf-app/src/mrfoundry/app/report_export.py`, given here in parentheses after
-the dialog text where the command has the same case) is under **Show Details...** in the dialog and
+The reason in the dialog is a short translated sentence (`error_texts.py`, `describe_error`,
+`describe_write_error`). The English message (from `mrf-app/src/mrfoundry/app/report_export.py`,
+given here in parentheses after the dialog text where the command has the same case) is under **Show Details...** in the dialog and
 in the log file; `mrf report` prints it after `error:`.
 
 - "The output file must differ from the project file." (`the report file must differ from the
@@ -1098,9 +1109,9 @@ in the log file; `mrf report` prints it after `error:`.
   found: <path>`). The report is made from the saved file; save the project first. If the window lists
   analyses, the app asks "Unsaved changes" before it drops them.
 - "The folder \<folder> was not found. Create the folder or choose another file." after "The report
-  \<name> could not be written:" (`cannot write the report: its folder '<folder>' does not exist:
-  '<report>'`). The folder was deleted, moved or renamed, or its disk or network share is not
-  connected. Create or connect it, or export to another folder.
+  \<name> could not be written:" (under **Show Details...**: `cannot write the report: its
+  folder '<folder>' does not exist: '<report>'`; `mrf report` prints `output folder not found:
+  <folder>`). The folder was deleted, moved or renamed. Create it, or export to another folder.
 - "The file is damaged or is not a valid mrFOUNDRY project." after "The project \<name> could not be
   opened:". The window still holds the project: use **File > Save as...** to write it to a new file
   (see [Save as](../desktop-app.md#save-as)), then export again. See also [The project file is
@@ -1241,8 +1252,8 @@ after you opened the project. For every other error it says "The STEP file \<nam
 written:\n\<reason>". The reason is a short translated sentence (`error_texts.py`,
 `describe_write_error`), for example "The folder \<folder> was not found. Create the folder or choose
 another file." when the folder of the STEP file is gone, "The solid fails the geometry validity
-check." for an invalid solid, "The exported STEP file failed the read-back check, so it was discarded and an existing
-file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
+check." for an invalid solid, "The exported STEP file failed the read-back check, so it was
+discarded and an existing file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
 surface)." or "The STEP solid could not be read or written." For a stored solid of the wrong size it
 is "The solid stored in the project does not have the size of its STEP model. An earlier version of
 mrFOUNDRY may have stored it in the wrong size, or another program may have changed the project
