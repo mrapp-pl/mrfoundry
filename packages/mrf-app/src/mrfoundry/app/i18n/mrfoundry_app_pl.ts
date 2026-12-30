@@ -4301,6 +4301,10 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Liczba odwróconych trójkątów: {count}.</translation>
     </message>
     <message>
+        <source>Faces of the model do not meet near the point x = {x} mm, y = {y} mm, z = {z} mm: the gap between them is {gap} mm wide there. Rebuild this joint in CAD.</source>
+        <translation>Ściany modelu nie stykają się w pobliżu punktu x = {x} mm, y = {y} mm, z = {z} mm: szczelina między nimi ma tam szerokość {gap} mm. Zbuduj to połączenie na nowo w programie CAD.</translation>
+    </message>
+    <message>
         <source>The surface, or one of the separate bodies of the model, is closed but its normals point inwards, so the volume of the surface is wrong. Fix the orientation in CAD.</source>
         <translation>Siatka powierzchniowa lub jedna z oddzielnych brył modelu jest zamknięta, ale jej normalne są skierowane do wewnątrz, więc objętość siatki powierzchniowej jest błędna. Popraw orientację w programie CAD.</translation>
     </message>

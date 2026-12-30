@@ -14,6 +14,7 @@ the composition root is a static import that import-linter checks.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
@@ -27,6 +28,7 @@ from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
 
 from mrfoundry.cad.step_io import StepError, _read_step_with_findings
+from mrfoundry.cad.step_open_joints import widest_open_joint
 from mrfoundry.cad.step_units import StepLengthUnit
 from mrfoundry.cad.tessellation import (
     TessellationError,
@@ -120,6 +122,10 @@ class StepReader:
     solid. When the surface is not watertight after these steps, they are therefore repeated with
     equal vertices merged within each solid only, so that no solid can make another one look open.
     A solid that is open itself stays open.
+
+    When the surface is still not watertight and the faces of a solid miss each other by more than
+    the linear deflection, the ``not_watertight`` warning gives the width and the place of the
+    widest gap (:mod:`mrfoundry.cad.step_open_joints`).
     """
 
     name = "step"
@@ -290,11 +296,19 @@ class StepReader:
                 f"cannot tessellate {path}: {exc}{_size_hint(diagonal_m, unit.message_name)}"
             ) from exc
         found.extend(oriented.warnings())
-        found.extend(
-            check_surface_mesh(
-                mesh, source_unit=unit.message_name, deflection_m=linear_deflection_m
-            )
+        checked = check_surface_mesh(
+            mesh, source_unit=unit.message_name, deflection_m=linear_deflection_m
         )
+        joint = None if mesh.is_watertight else widest_open_joint(shape, linear_deflection_m)
+        if joint is not None:
+            text = joint.message(unit.message_name, unit.scale_to_m)
+            checked = [
+                replace(warning, message=f"{warning.message}; {text}")
+                if warning.code is ImportWarningCode.NOT_WATERTIGHT
+                else warning
+                for warning in checked
+            ]
+        found.extend(checked)
         return SurfaceMeshReadResult(
             mesh=mesh,
             source_unit=unit.name,
@@ -308,6 +322,7 @@ class StepReader:
                 "collapsed_triangles_removed": collapsed,
                 "triangles_turned": oriented.triangles_turned,
                 "touching_body_edges_separated": separated,
+                **({} if joint is None else joint.parameters()),
             },
         )
 
