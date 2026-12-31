@@ -52,6 +52,9 @@ An error of the calculation names the parameters of its functions and counts lis
 It is printed with the keys of the input file, counted from 1 as the reader of the file does
 (:func:`_with_file_keys`).
 
+``mrf report --gating FILE`` makes the same calculation for the project report
+(:func:`gating_for_report`).
+
 Exit codes: 0 success (warnings allowed), 1 error, 2 invalid command line. ``cli.py`` registers
 the command with :func:`add_gating_parser`. This module imports Qt only to write a PDF.
 """
@@ -65,6 +68,7 @@ import os
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from functools import partial
 from itertools import combinations
 from pathlib import Path
@@ -100,18 +104,30 @@ from mrfoundry.report.gating_words import (
 if TYPE_CHECKING:
     # Imported in the functions that use them: they load trimesh and SciPy, which
     # ``mrf --help`` and the commands without a model do not need.
+    from mrfoundry.app.gating_input_file import GatingInputFile
     from mrfoundry.app.gating_rows import GatingCell, GatingRow, GatingRows, IngateRow
-    from mrfoundry.core.validity import RuleWarning, ValidityRange
+    from mrfoundry.core.validity import Result, RuleWarning, ValidityRange
     from mrfoundry.geometry import ImportWarning
+    from mrfoundry.project import LoadedProject, MoldOrientation
+    from mrfoundry.report import ReportedGating
     from mrfoundry.workflow import (
         FilterInput,
+        GatingCalculation,
         GatingInputs,
+        ImportResult,
         IngateInput,
         PourTimeInput,
         SourcedValue,
     )
 
-__all__ = ["add_gating_parser", "gating_json", "gating_lines", "run_gating"]
+__all__ = [
+    "add_gating_parser",
+    "gating_for_report",
+    "gating_json",
+    "gating_lines",
+    "require_other_than_inputs",
+    "run_gating",
+]
 
 NOT_VALIDATED: Final = (
     "quasi-steady hydraulic calculation, not validated against measured pours and not a filling "
@@ -261,41 +277,42 @@ def add_gating_parser(commands: argparse._SubParsersAction[argparse.ArgumentPars
     parser.set_defaults(handler=run_gating)
 
 
-def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    """Run ``mrf gating``; errors are raised as the exceptions ``cli.main`` reports."""
-    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
-    from mrfoundry.app.gating_input_file import (
-        GatingInputFileError,
-        read_gating_input_file,
-        same_mold_top,
-    )
-    from mrfoundry.app.gating_rows import gating_rows
-    from mrfoundry.app.model_readers import build_reader_registry
-    from mrfoundry.app.report_export import write_report_bytes
-    from mrfoundry.report.gating_page import render_gating_page
-    from mrfoundry.workflow import calculate_gating, import_casting_model_from_project
+@dataclass(frozen=True)
+class _ProjectGating:
+    """A calculation for the model of a project, and what it was made with."""
 
-    # The check and its text are the ones of cli._require_project_file (``cli`` imports this
-    # module, so it cannot be imported from there).
-    project, inputs_path = Path(args.project), Path(args.inputs)
-    if not path_is_file(project):
-        raise FileNotFoundError(f"project file not found: {project}")
-    paths = {
-        kind: Path(path)
-        for kind, path in (("JSON", args.json), ("HTML", args.html), ("PDF", args.pdf))
-        if path is not None
-    }
-    for kind, output in paths.items():
-        _require_replaceable(kind, output, project, inputs_path, overwrite=args.force)
-    for (first_kind, first), (kind, output) in combinations(paths.items(), 2):
-        if _same_file(first, output):
-            raise ValueError(f"the {kind} file must differ from the {first_kind} file: {output}")
+    inputs: GatingInputs
+    result: Result[GatingCalculation]
+    imported: ImportResult
+    mold_top: MoldOrientation
+    gate_level_source: str
+    """A key of :data:`_GATE_LEVEL_SOURCES`."""
+
+
+def _read_inputs(inputs_path: Path) -> GatingInputFile:
+    from mrfoundry.app.gating_input_file import GatingInputFileError, read_gating_input_file
 
     try:
-        given = read_gating_input_file(inputs_path)
+        return read_gating_input_file(inputs_path)
     except GatingInputFileError as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see cli.main()
-    loaded = load_project(project)
+
+
+def _calculate(
+    loaded: LoadedProject,
+    given: GatingInputFile,
+    project: Path,
+    inputs_path: Path,
+    err: TextIO,
+) -> _ProjectGating:
+    """Calculate for ``loaded`` with the content ``given`` of the input file.
+
+    ``project`` and ``inputs_path`` are the two files; the errors name them.
+    """
+    from mrfoundry.app.gating_input_file import same_mold_top
+    from mrfoundry.app.model_readers import build_reader_registry
+    from mrfoundry.workflow import calculate_gating, import_casting_model_from_project
+
     reference = loaded.project.casting_model
     if reference is None:
         raise ValueError(f"project {loaded.project.name!r} has no casting model")
@@ -332,6 +349,81 @@ def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         raise ValueError(
             f"gating calculation with {inputs_path}: {_with_file_keys(str(exc))}"
         ) from exc
+    return _ProjectGating(
+        inputs=inputs,
+        result=result,
+        imported=imported,
+        mold_top=mold_top,
+        gate_level_source=gate_level_source,
+    )
+
+
+def require_other_than_inputs(output: Path, inputs_path: Path) -> None:
+    """Refuse to write the report over the input file of its gating calculation."""
+    if _same_file(output, inputs_path):
+        raise ValueError(f"the report file must differ from the input file: {output}")
+
+
+def gating_for_report(
+    loaded: LoadedProject,
+    *,
+    project: Path,
+    inputs_path: Path,
+    warning_lines: list[str],
+    err: TextIO,
+) -> ReportedGating:
+    """Calculate as ``mrf gating`` does, with its errors, for the report of ``loaded``.
+
+    ``project`` is the file ``loaded`` was read from; errors name it. The lines that ``mrf gating``
+    prints for the warnings are added to ``warning_lines``, to print once the report is written.
+    """
+    from mrfoundry.report import ReportedGating
+
+    done = _calculate(loaded, _read_inputs(inputs_path), project, inputs_path, err)
+    warning_lines += _warning_lines([*done.imported.warnings, *done.result.warnings])
+    return ReportedGating(
+        inputs=done.inputs,
+        result=done.result,
+        # A name that is not valid text could not be written to the report.
+        input_file=os.fsencode(inputs_path.name).decode("utf-8", "replace"),
+        mold_top=done.mold_top,
+        gate_level_source=_GATE_LEVEL_SOURCES[done.gate_level_source],
+        model_sha256=done.imported.sha256,
+        model_length_unit=done.imported.source_unit,
+        model_scale_to_m=done.imported.scale_to_m,
+    )
+
+
+def run_gating(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """Run ``mrf gating``; errors are raised as the exceptions ``cli.main`` reports."""
+    from mrfoundry.app.feeding_zone_rows import MISSING_ASCII
+    from mrfoundry.app.gating_rows import gating_rows
+    from mrfoundry.app.report_export import write_report_bytes
+    from mrfoundry.report.gating_page import render_gating_page
+
+    # The check and its text are the ones of cli._require_project_file (``cli`` imports this
+    # module, so it cannot be imported from there).
+    project, inputs_path = Path(args.project), Path(args.inputs)
+    if not path_is_file(project):
+        raise FileNotFoundError(f"project file not found: {project}")
+    paths = {
+        kind: Path(path)
+        for kind, path in (("JSON", args.json), ("HTML", args.html), ("PDF", args.pdf))
+        if path is not None
+    }
+    for kind, output in paths.items():
+        _require_replaceable(kind, output, project, inputs_path, overwrite=args.force)
+    for (first_kind, first), (kind, output) in combinations(paths.items(), 2):
+        if _same_file(first, output):
+            raise ValueError(f"the {kind} file must differ from the {first_kind} file: {output}")
+
+    given = _read_inputs(inputs_path)
+    loaded = load_project(project)
+    done = _calculate(loaded, given, project, inputs_path, err)
+    inputs, result, imported = done.inputs, done.result, done.imported
+    mold_top, gate_level_source = done.mold_top, done.gate_level_source
+    reference = loaded.project.casting_model
+    assert reference is not None  # the calculation needs its model
 
     rows = gating_rows(result.value, missing=MISSING_ASCII)
     # Every text is made before the first one is printed, so an error leaves no partial output.

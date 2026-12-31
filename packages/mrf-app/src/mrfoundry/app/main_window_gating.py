@@ -563,7 +563,30 @@ def update_gating(window: MainWindow) -> None:
         )
     )
     window.export_gating_action.setEnabled(state.shown is not None and not window.is_busy)
+    window.export_report_with_gating_action.setEnabled(
+        state.shown is not None and not window.is_busy
+    )
+    tip = _report_tip(window)
+    window.export_report_with_gating_action.setStatusTip(tip)
+    window.export_report_with_gating_action.setToolTip(tip)
     _show_markers(window)
+
+
+def _report_tip(window: MainWindow) -> str:
+    """What the export of the report with the calculation does, or why it is not available."""
+    if window._gating.shown is not None:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "Write an HTML or PDF report of the open project as saved in its file, with the shown "
+            "gating calculation",
+        )
+    if window._gating.outdated:
+        return _note(window)
+    return QCoreApplication.translate(
+        "MainWindow",
+        "Not available: the panel Gating calculation has no result. Use Analysis > Calculate "
+        "gating system first.",
+    )
 
 
 def _casting_volume_m3(window: MainWindow) -> float | None:

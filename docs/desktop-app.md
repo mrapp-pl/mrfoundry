@@ -129,6 +129,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
 | **Save as...** | Writes the open project to a new file, or creates a project from a model opened with Open model. Enabled with a project or a model open. See [Save as](#save-as). |
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
+| **Export report with gating calculation...** | Writes the same report with the gating calculation that the panel "Gating calculation" shows. Disabled without a result; the tool tip and the status bar then say why. See [Report](#report). |
 | **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Foundry profile** | **Choose directory...** chooses the foundry profile directory, **Forget directory** stops using it. See [Foundry profile](#foundry-profile). |
@@ -1069,6 +1070,8 @@ for the 3D view, the Workflow steps panel is closed; the View menu shows it agai
   suggested name is the project file name with `-gating.html`. The status bar says "Gating
   calculation written: \<file>". Without a result it is disabled. It never replaces a project or the
   file of the gating inputs.
+- **File > Export report with gating calculation...** puts the shown result into the project report
+  instead. See [Report](#report).
 
 Two limits apply:
 
@@ -1293,6 +1296,33 @@ unsaved changes you chose not to save with "Export saved version" and an analysi
 in the report" already named. If the question before the export said that some analyses may be
 missing, those not shown are named only together with the one shown.
 
+**File > Export report with gating calculation...** is the same export, HTML or PDF, with one more
+section: the [gating calculation](report.md#gating-calculation) that the panel "Gating calculation"
+shows, with its yield. Nothing is calculated again, and nothing of it is stored in the project. The
+entry is disabled without a result, also after a change has removed it. The questions above come as
+usual. "Unsaved changes" then also says: "The report will also show the gating calculation of this
+window. It was made with the mold top and the parting plane of this window, also when the project file
+has others." With "Export saved version" the section says when the project stores another mold top,
+or another parting plane than the one the gate level was taken from.
+
+![The entry in the File menu, with the result it takes; the inputs are invented and the 3D view is off](images/export-report-with-gating.png)
+
+The export is refused in "Cannot export report", and nothing is written, when the calculation is out
+of date:
+
+- "The gating calculation does not belong to the project any more: an input, the model, the mold top
+  or the parting plane has changed since. No report was written. Calculate the gating system again,
+  then export again." This happens when the result goes after you chose the entry, for example because
+  "Save and export" took over a parting plane that another program had set.
+- "Another program changed the mold top or the parting plane in the project file, so the gating
+  calculation of this window does not belong to it any more. Use File > Save, which takes over the
+  change or asks about it, calculate the gating system again, then export again." Another parting
+  plane matters only when the gate level was taken from it.
+
+The report cannot replace the file of the gating inputs either.
+An input that you change while the report is being written does not stop it: the report has the
+calculation from the moment the writing started.
+
 If another program replaced the project file with another casting model since the project was
 opened, the export is refused with "The project file was replaced by another program. Reopen it,
 then export again." and nothing is written. If the window lists analyses, only the window still
@@ -1404,7 +1434,7 @@ convergence (h/2), Feeding routes and the gating calculation run in the backgrou
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
 project, Open recent, Open model, Foundry profile, Analyze, Find hot spots, Calculate gating
 system, Export gating calculation, Open solidification results, Computation settings, Save, Save
-as, Export report, Export STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
+as, Export report, Export report with gating calculation, Export STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
 panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
 Feeding zones panel) are disabled, and files dropped on the window are refused.
 
