@@ -504,6 +504,7 @@ class MainWindow(QMainWindow):
         self.feeding_zone_panel.routes_requested.connect(self.find_feeding_routes)
         self._zone_markers: ZoneMarkerView | None = None
         self._gating = main_window_gating.GatingState()
+        self._riser_view = main_window_risers.RiserView()
         main_window_risers.add_riser_panel(self)
         main_window_gating.add_gating_panels(self)
         self._solidification = main_window_solidification.SolidificationWindows()
@@ -1641,6 +1642,7 @@ class MainWindow(QMainWindow):
 
     def _stop_placing_without_panel(self) -> None:
         main_window_gating.stop_placing_without_panel(self)
+        main_window_risers.stop_placing_without_panel(self)
 
     def _on_placing_changed(self, _active: bool) -> None:
         main_window_gating.on_placing_changed(self)
@@ -1935,6 +1937,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         main_window_gating.close_gating(self)
+        main_window_risers.close_risers(self)
         main_window_solidification.close_windows(self)
         save_window_layout(self._settings, self)
         self._closed = True

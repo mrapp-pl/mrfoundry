@@ -5307,6 +5307,18 @@ wall [mm]</source>
         <translation>Usuń nadlew {number}</translation>
     </message>
     <message>
+        <source>Place in the 3D view</source>
+        <translation>Wskaż w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Place riser {number} in the 3D view</source>
+        <translation>Wskaż nadlew {number} w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Click on the casting to set the base point of this riser. Drag a riser to move it, or click another one to place that. Esc ends the placing.</source>
+        <translation>Kliknij odlew, aby wskazać punkt podstawy tego nadlewu. Przeciągnij nadlew, aby go przesunąć, albo kliknij inny, aby wskazać miejsce dla niego. Esc kończy wskazywanie.</translation>
+    </message>
+    <message>
         <source>Id</source>
         <translation>Identyfikator</translation>
     </message>
