@@ -24,11 +24,6 @@ was not solid at the end of the run has no time and gets a color of its own. The
 and of the table is at the end of the run then, and goes back with the next quantity to the frame
 that was shown before.
 
-**Solidification time.** It has nothing to play, so the controls of the player are off. Metal that
-was not solid at the end of the run has no time and gets a color of its own. The marker of the plot
-and of the table is at the end of the run then, and goes back with the next quantity to the frame
-that was shown before.
-
 **Units.** The series are in SI (:mod:`mrfoundry.app.solidification_series`). The window shows
 degrees Celsius, percent and seconds; :class:`_DisplayedSeries` converts each frame
 when the player asks for it, for display only.
