@@ -36,6 +36,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_RTOL,
     MODULUS_VOLUME_SAMPLED_QUANTITY,
@@ -56,6 +57,7 @@ __all__ = [
     "comparison_mm",
     "current_modulus_version",
     "deviation_percent",
+    "has_unresolved_walls",
     "has_volume",
     "modulus_texts",
     "newer_modulus_version",
@@ -118,6 +120,8 @@ class ModulusTexts:
         interval: The interval the modulus lies in when casting surface is missing from the
             cooling area and the volume is exact; ``None`` when its ends read the same, the
             modulus is undefined or the volume was counted.
+        not_for_riser: A part of the cooling surface is on walls that the voxel grid does not
+            resolve, so a riser sized from the modulus can be too small; a warning says so.
     """
 
     modulus_mm: str | None
@@ -125,6 +129,7 @@ class ModulusTexts:
     area_cm2: str
     volume_deviation_percent: str | None = None
     interval: ModulusInterval | None = None
+    not_for_riser: bool = False
 
 
 def _number(value: float) -> str:
@@ -190,6 +195,12 @@ def volume_is_counted(record: ModulusRecord, warnings: Iterable[AnalysisWarning]
     return older or volume_count_reason(warnings) is not None
 
 
+def has_unresolved_walls(warnings: Iterable[AnalysisWarning]) -> bool:
+    """Whether the modulus counts walls that the voxel grid does not resolve
+    (:data:`~mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY`)."""
+    return any(w.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY for w in warnings)
+
+
 def volume_is_sampled(warnings: Iterable[AnalysisWarning]) -> bool:
     """Whether the ``warnings`` stored with a modulus say that its volume is estimated from sample
     lines where bodies of the model overlap."""
@@ -230,6 +241,7 @@ def modulus_texts(
     :data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_DEVIATION_RTOL`
     (:func:`deviation_percent`).
     """
+    warnings = tuple(warnings)
     reference = record.reference_volume_m3
     deviation = (
         None
@@ -242,6 +254,7 @@ def modulus_texts(
         area_cm2=_number(m2_to_cm2(record.cooling_area_m2)),
         volume_deviation_percent=deviation,
         interval=None if counted else _interval(record, warnings),
+        not_for_riser=has_unresolved_walls(warnings),
     )
 
 

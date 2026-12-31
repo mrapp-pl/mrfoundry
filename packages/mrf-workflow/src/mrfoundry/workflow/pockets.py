@@ -13,9 +13,9 @@ What is a pocket
 ----------------
 
 A region of metal that is not fully solid and came to hold no riser cell that is not solid. From
-then on no riser can give it metal. Its volume is that of its whole casting cells at that time, also
-where they are nearly solid; it is not the volume of a cavity. Cells of the gating are not counted,
-and a region of gating alone is left out.
+then on no riser can give it metal. Its volume is that of the metal in its casting cells at that
+time, also where they are nearly solid; it is not the volume of a cavity. Cells of the gating are
+not counted, and a region of gating alone is left out.
 
 A pocket that falls apart later is listed once, with its volume when it was cut off. One that was
 connected with a riser again, itself or a part of it, because metal melted, keeps its place in the
@@ -66,8 +66,9 @@ class CutOffPocket:
         center_m: center of a casting cell in the middle of the pocket, in the coordinates of the
             model.
         cell_count: number of its casting cells that were not solid then.
-        volume_m3: volume of these cells.
-        casting_share: this volume over that of all casting cells, from 0 to 1.
+        volume_m3: volume of the metal in these cells, as the run counts it.
+        casting_share: number of these cells over that of all casting cells, from 0 to 1. With cells
+            that are not full it differs a little from the share of the volume.
         connected_again_s: when it, or the first part of it, was connected with a riser again, or
             ``None``.
     """

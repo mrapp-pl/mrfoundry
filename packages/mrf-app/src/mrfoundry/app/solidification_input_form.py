@@ -113,6 +113,7 @@ def empty_content(path: Path) -> SolidificationInputFile:
         sand_thickness_m=None,
         spacing_m=None,
         thinnest_wall_m=None,
+        metal_contents=True,  # the same
         open_casting_top=False,
         up=None,
         mold_above_open_top_m=None,
@@ -233,12 +234,14 @@ class SolidificationInputForm(QWidget):
         self.sand_sides = tuple(length_entry(self, _Allowed.NOT_NEGATIVE) for _ in _BOX_SIDES)
         self.spacing = length_entry(self, _Allowed.POSITIVE)
         self.thinnest_wall = length_entry(self, _Allowed.POSITIVE)
+        self.metal_contents = CheckEntry(self)
         self._add(
             self.sand_by_side,
             self.sand_thickness,
             *self.sand_sides,
             self.spacing,
             self.thinnest_wall,
+            self.metal_contents,
         )
 
         self.open_top_heading = self._section()
@@ -272,6 +275,7 @@ class SolidificationInputForm(QWidget):
             rows.changed.connect(self._on_changed)
             rows.count_changed.connect(self._on_rows_changed)
         self.stop_when_solid.box.setChecked(empty_content(Path()).stop_when_solid)
+        self.metal_contents.box.setChecked(empty_content(Path()).metal_contents)
         self.retranslate_ui()
 
     def _add(self, *entries: _Entry) -> None:
@@ -382,6 +386,7 @@ class SolidificationInputForm(QWidget):
             sand_thickness_m=self._sand_thickness_m(),
             spacing_m=self.spacing.value,
             thinnest_wall_m=self.thinnest_wall.value,
+            metal_contents=self.metal_contents.box.isChecked(),
             open_casting_top=self.open_casting_top.box.isChecked(),
             up=self._up(),
             mold_above_open_top_m=self.mold_above.value,
@@ -456,6 +461,7 @@ class SolidificationInputForm(QWidget):
                 entry.set_value(value, point)
             self.spacing.set_value(content.spacing_m, point)
             self.thinnest_wall.set_value(content.thinnest_wall_m, point)
+            self.metal_contents.box.setChecked(content.metal_contents)
             self.open_casting_top.box.setChecked(content.open_casting_top)
             self._show_up(content.up, point)
             self.mold_above.set_value(content.mold_above_open_top_m, point)
@@ -972,6 +978,7 @@ class SolidificationInputForm(QWidget):
         self.thinnest_wall.set_label(
             self.tr("Thickness of the thinnest wall (mm, optional: estimated)")
         )
+        self.metal_contents.set_label(self.tr("Count the true metal in the voxels at its surface"))
 
         self.open_top_heading.setText(self.tr("Open tops"))
         self.open_casting_top.set_label(self.tr("The top of the casting is open"))

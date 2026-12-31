@@ -55,6 +55,10 @@ def test_the_text_names_the_zone_and_both_numbers_and_calls_nothing_impossible()
     assert "the modulus of zone 5, 17.29 mm, is larger than the radius" in warning.message
     assert "at most 14.22 mm" in warning.message
     assert "need not be an error" in warning.message
+    # Another warning can say to size the riser from its value and not from this modulus (#2528).
+    assert "or the one for its thick part or its riser if another warning gives one" in (
+        warning.message
+    )
 
 
 def test_one_warning_for_many_zones_has_the_largest_modulus() -> None:

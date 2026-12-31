@@ -22,6 +22,7 @@ from mrfoundry.mesh import (
     attribute_volume,
     cut_cell_fractions,
     generate_voxel_grid,
+    nearest_voxel,
     volume_attribution,
     volume_fractions,
 )
@@ -198,15 +199,15 @@ def test_the_nearest_voxel_is_found_in_every_part_of_the_mask(
 ) -> None:
     # Voxels of different edges, and a mask searched in slabs and in several trees. Every voxel
     # has a label of its own, so the label tells the voxel; the last one is far from the points.
-    monkeypatch.setattr(volume_attribution, "_SLAB_CELLS", slab_cells)
-    monkeypatch.setattr(volume_attribution, "_TREE_VOXELS", tree_voxels)
+    monkeypatch.setattr(nearest_voxel, "_SLAB_CELLS", slab_cells)
+    monkeypatch.setattr(nearest_voxel, "_TREE_VOXELS", tree_voxels)
     spacing_m = (0.001, 0.0025, 0.004)
     mask = np.random.default_rng(1).random((24, 10, 6)) < 0.02
     mask[-1, -1, -1] = True
     grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=spacing_m)
     labels = np.where(mask, np.arange(1, mask.size + 1).reshape(mask.shape), 0)
     points = np.argwhere(~mask)[::7]
-    found = volume_attribution._nearest_labels(grid, labels, points)
+    found = nearest_voxel.nearest_labels(grid, labels, points)
     voxels = np.stack(np.unravel_index(found - 1, mask.shape), axis=1)
     assert mask[tuple(voxels.T)].all()
     distances = np.linalg.norm((voxels - points) * spacing_m, axis=1)
@@ -270,7 +271,7 @@ def test_labels_too_large_for_one_bin_each() -> None:
 def test_two_label_arrays_give_the_volumes_of_two_calls(
     opened: bool, far_voxels: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("mrfoundry.mesh.volume_attribution._FAR_VOXELS", far_voxels)
+    monkeypatch.setattr("mrfoundry.mesh.volume_attribution.FAR_VOXELS", far_voxels)
     wedge = _wedge(100.0, 10.0, 30.0)  # its tip is far from every voxel inside
     grid = generate_voxel_grid(wedge, 0.005).grid
     arrays = (_bands(grid, 5), _bands(grid, 2))
@@ -466,7 +467,7 @@ def test_the_size_of_the_tiles_does_not_change_the_volume(
     labels = _bands(grid, 3)
     whole = attribute_volume(grid, labels, mesh)
     monkeypatch.setattr(volume_fractions, "_TILE_CELLS", cells)
-    monkeypatch.setattr(volume_attribution, "_SLAB_CELLS", cells)
+    monkeypatch.setattr(nearest_voxel, "_SLAB_CELLS", cells)
     tiled = attribute_volume(grid, labels, mesh)
     assert tiled.fallback is whole.fallback is None
     assert tiled.cells_by_label == pytest.approx(whole.cells_by_label, rel=RTOL)
@@ -501,18 +502,18 @@ def test_metal_far_from_the_mask_is_not_collected_for_the_whole_grid(
     labels = _bands(grid, 4)
     monkeypatch.setattr(volume_fractions, "_TILE_CELLS", 1 << 15)
     looked_up: list[int] = []
-    nearest_labels = volume_attribution._nearest_labels
+    nearest_labels = nearest_voxel.nearest_labels
 
     def counted(*args: Any) -> NDArray[np.integer[Any]]:
         looked_up.append(len(args[2]))
         return nearest_labels(*args)
 
-    monkeypatch.setattr(volume_attribution, "_nearest_labels", counted)
+    monkeypatch.setattr(volume_attribution, "nearest_labels", counted)
     at_once = attribute_volume(grid, labels, mesh)
     (far,) = looked_up
     assert far > 50_000
     looked_up.clear()
-    monkeypatch.setattr(volume_attribution, "_FAR_VOXELS", 1 << 13)
+    monkeypatch.setattr(volume_attribution, "FAR_VOXELS", 1 << 13)
     in_parts = attribute_volume(grid, labels, mesh)
     assert sum(looked_up) == far
     assert max(looked_up) < (1 << 13) + (1 << 15)
