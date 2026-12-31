@@ -13,7 +13,9 @@ import errno
 import hashlib
 import os
 import stat
+from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, OLDEST_CURRENT_FIELD_VERSION
 from mrfoundry.app.analysis_version_text import (
@@ -28,8 +30,12 @@ from mrfoundry.core.tempfiles import create_temp_file
 from mrfoundry.project import LoadedProject, load_project_bytes
 from mrfoundry.project.archive import existing_regular_file, keep_owner_and_mode
 
+if TYPE_CHECKING:
+    from mrfoundry.report import ReportedGating
+
 __all__ = [
     "REPORT_FORMATS",
+    "GatingSource",
     "OutputIsProjectFileError",
     "PdfFontsMissingError",
     "PdfQtMissingError",
@@ -45,6 +51,9 @@ __all__ = [
 ]
 
 REPORT_FORMATS = ("html", "pdf")
+
+type GatingSource = Callable[[LoadedProject], ReportedGating]
+"""Gives the gating calculation to show in the report of the project just read from its file."""
 
 # Most file systems limit one name to 255 bytes (ext4, APFS, XFS) or 255 UTF-16 units (NTFS);
 # a name never has fewer UTF-8 bytes than UTF-16 units, so 255 UTF-8 bytes fits both.
@@ -93,7 +102,12 @@ def report_format(output: Path, requested: str | None = None) -> str:
 
 
 def write_project_report(
-    project: Path, output: Path, *, overwrite: bool, fmt: str | None = None
+    project: Path,
+    output: Path,
+    *,
+    overwrite: bool,
+    fmt: str | None = None,
+    gating: GatingSource | None = None,
 ) -> None:
     """Render the report of ``project`` and write it atomically to ``output``.
 
@@ -110,9 +124,12 @@ def write_project_report(
     ``libEGL.so.1``) and :class:`PdfFontsMissingError` when Qt has no fonts; neither writes
     ``output``. ``fmt`` is ``html`` or ``pdf`` (draft); by default it follows the suffix of
     ``output`` (see :func:`report_format`).
+
+    ``gating`` gives a gating calculation to show. It is called with the project as read for the
+    report, after the checks of the arguments; an error it raises leaves ``output`` unchanged.
     """
     kind = report_format(output, fmt)
-    html = render_report_html(project, output, overwrite=overwrite, fmt=fmt)
+    html = render_report_html(project, output, overwrite=overwrite, fmt=fmt, gating=gating)
     content = render_pdf_bytes(html) if kind == "pdf" else html.encode("utf-8")
     write_report_bytes(output, content)
 
@@ -137,7 +154,12 @@ def render_pdf_bytes(html: str, *, subject: str = "the PDF report") -> bytes:
 
 
 def render_report_html(
-    project: Path, output: Path, *, overwrite: bool, fmt: str | None = None
+    project: Path,
+    output: Path,
+    *,
+    overwrite: bool,
+    fmt: str | None = None,
+    gating: GatingSource | None = None,
 ) -> str:
     """Check the arguments of :func:`write_project_report` and return the report HTML.
 
@@ -147,7 +169,9 @@ def render_report_html(
     """
     kind = check_report_arguments(project, output, overwrite=overwrite, fmt=fmt)
     loaded, project_sha256 = read_project_once(project)
-    return render_loaded_report_html(loaded, project_sha256, kind)
+    return render_loaded_report_html(
+        loaded, project_sha256, kind, gating=None if gating is None else gating(loaded)
+    )
 
 
 def check_report_arguments(
@@ -198,7 +222,13 @@ def read_project_once(project: Path) -> tuple[LoadedProject, str]:
     return load_project_bytes(content, name=project), hashlib.sha256(content).hexdigest()
 
 
-def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: str) -> str:
+def render_loaded_report_html(
+    loaded: LoadedProject,
+    project_sha256: str,
+    fmt: str,
+    *,
+    gating: ReportedGating | None = None,
+) -> str:
     """Return the report HTML of an already loaded project (the bytes of ``render_report_html``)."""
     # Here, because the child processes of the window import this module and write no report.
     from mrfoundry.app.workflow_status import current_field_analysis
@@ -215,6 +245,7 @@ def render_loaded_report_html(loaded: LoadedProject, project_sha256: str, fmt: s
         predates_triangle_repair=predates_triangle_repair,
         predates_grid_checks=predates_grid_checks,
         current_analysis_number=None if current is None else current + 1,
+        gating=gating,
     )
 
 

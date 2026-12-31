@@ -219,8 +219,8 @@ without one. It is there for checking and reproducing a result, not for reading 
 
 ### Gating calculation
 
-Shown only when the program that makes the report passes a gating calculation (see
-[below](#a-gating-calculation-in-the-report)). `mrf report` and the desktop app do not pass one yet.
+Shown only when you ask for it: with **File > Export report with gating calculation...** in the
+desktop app or with `mrf report --gating FILE` (see [below](#a-gating-calculation-in-the-report)).
 **Nothing of this section is stored in the project**: neither the inputs nor the results, the
 warnings or the yield. The section says so, and that it comes from the open window of the app or from
 an input file, with the name of the file.
@@ -235,7 +235,7 @@ A table under this text names what the calculation was made with:
 | Calculated with model SHA-256 | The hash of the model file. It is always that of "Model import". |
 | Calculated with length unit | The length unit the model was read in and its scale to meters. It is always that of "Model import". |
 | Calculated with mold top | The direction the levels were measured along. The row says so when the project stores another direction or none. |
-| Calculated with gate level from | Where the reference gate level comes from, for example the parting plane of the project when the input file gives no level. |
+| Calculated with gate level from | Where the reference gate level comes from, for example the parting plane of the project when the input file gives no level. The row says so when the level is that of a parting plane that is set in the window but not saved. |
 
 The rest is that of the page of [`mrf gating`](cli.md#mrf-gating): the warnings in full, the inputs
 with their sources and validity ranges, the method, the heights and the effective head, the masses
@@ -367,8 +367,15 @@ it also equals the hash recorded for the source file in the `import` workflow st
 
 ## A gating calculation in the report
 
-The project report can show one gating calculation beside what the project stores. No command and no
-menu action does it yet; Python code can:
+The project report can show one gating calculation beside what the project stores:
+
+- **From the window:** **File > Export report with gating calculation...** takes the result that the
+  panel "Gating calculation" shows. See [Report](desktop-app.md#report) of the desktop app.
+- **From a terminal:** `mrf report block.mrcast -o block.html --gating gating.toml` calculates with the
+  input file of `mrf gating`. See [`mrf report`](cli.md#mrf-report).
+
+For the same model, mold settings and inputs both give the same numbers. Only the rows that say where
+the calculation and its gate level come from differ. Python code can do it too:
 
 ```python
 from mrfoundry.report import ReportedGating, render_project_file

@@ -13,6 +13,8 @@ module exposes:
   the mesh and the nearest triangle (see below);
 - `ConductionStep(...)`, one explicit step of heat conduction on a grid of cells, for the
   solidification simulation of `mrf-solid` (see below);
+- `FillingFlow(...)`, the flow of a liquid with a free surface into a mold, for the filling
+  simulation of `mrf-flow` (see below);
 - `ColumnPieces(...)`, triangles clipped to the columns of a grid, for the volume fractions of
   `mrf-mesh` (see below);
 - `steepest_ascent(...)` and `basin_passes(...)`, the two loops over neighboring voxels with which
@@ -123,6 +125,17 @@ where its accuracy is derived.
 
 `tools/bench_solidification_step.py` measures its time and memory next to those of the NumPy step.
 
+## The filling of a mold
+
+`FillingFlow` holds a grid of open cells, inlets and the liquid in them. `advance(time_s, max_steps=...,
+threads=1)` goes on to a time and returns whether it got there within the steps. Use it through
+`mrfoundry.flow.FillingSolver`. [How the solvers work](../../docs/theory/filling-solver.md) derives the
+method and gives its accuracy, time and memory.
+
+- **Close to the NumPy solver, not the same bits**: the pressure comes from an iteration.
+- **The same bits for every number of threads.**
+- **One Python thread at a time**: calls on the same object wait for each other.
+
 ## Layout
 
 | Path | What |
@@ -133,7 +146,10 @@ where its accuracy is derived.
 | `src/conduction_step.hpp`, `src/conduction_step.cpp` | The conduction step, plain C++ without Python. |
 | `src/basins.hpp`, `src/basins.cpp` | The loops of the hot spots, plain C++ without Python. |
 | `src/spheres.hpp`, `src/spheres.cpp` | The two loops of the thick parts, plain C++ without Python. |
-| `src/parallel_blocks.hpp` | The threads of all of them: runs a list of blocks. |
+| `src/filling_flow.hpp`, `src/filling_flow.cpp` | The filling of a mold, plain C++ without Python. |
+| `src/pressure_system.hpp`, `src/pressure_system.cpp` | Its pressure: conjugate gradients with a hierarchy of grids. |
+| `src/thread_team.hpp` | Its threads, which stay for a whole call: its loops are too short to start new ones. |
+| `src/parallel_blocks.hpp` | The threads of all the others: runs a list of blocks. |
 | `src/mrfoundry/native/__init__.py` | Re-exports the public names of `mrfoundry.native._native`. |
 | `src/mrfoundry/native/_native.pyi` | Hand-written type stub for mypy. Update it with every change to the bindings. |
 | `tests/` | pytest tests run against the compiled module. |

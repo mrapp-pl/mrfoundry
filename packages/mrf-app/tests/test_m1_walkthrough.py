@@ -257,15 +257,6 @@ def test_window_offers_an_alloy_selection(window: "MainWindow") -> None:
     assert any("alloy" in text for text in _action_texts(window))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "no riser action: the window only computes feeding routes for riser zones the user "
-        "selects (packages/mrf-app/src/mrfoundry/app/main_window_menus.py, build_menus; "
-        "packages/mrf-app/src/mrfoundry/app/feeding_zone_panel.py, FeedingZonePanel.risers_text)"
-    ),
-)
 def test_window_offers_a_riser_action(window: "MainWindow") -> None:
     assert any("riser" in text for text in _action_texts(window))
 

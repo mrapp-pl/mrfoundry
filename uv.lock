@@ -1114,6 +1114,7 @@ version = "0.0.0"
 source = { editable = "packages/mrf-flow" }
 dependencies = [
     { name = "mrf-core" },
+    { name = "mrf-native" },
     { name = "numpy" },
     { name = "scipy" },
 ]
@@ -1121,6 +1122,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "mrf-core", editable = "packages/mrf-core" },
+    { name = "mrf-native", editable = "packages/mrf-native" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "scipy", specifier = ">=1.14" },
 ]
