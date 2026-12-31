@@ -40,7 +40,6 @@ from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, format_analysis_time
 from mrfoundry.workflow import (
     STAGE_DISTANCE_FIELD,
-    STAGE_FINER_GRID,
     STAGE_GRID_GENERATION,
     STAGE_HOT_SPOTS,
     STAGE_MODEL_IMPORT,
@@ -48,6 +47,7 @@ from mrfoundry.workflow import (
     STAGE_RESULTS_FILE,
     STAGE_ZONE_MODULI,
 )
+from mrfoundry.workflow.distance_analysis import STAGE_FINER_GRID
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow

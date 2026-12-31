@@ -68,7 +68,6 @@ from mrfoundry.core import current_folder
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.project import LoadedProject, load_project
 from mrfoundry.workflow import (
-    STAGE_FINER_GRID,
     STAGE_GRID_GENERATION,
     STAGE_HOT_SPOTS,
     STAGE_MODEL_IMPORT,
@@ -77,6 +76,7 @@ from mrfoundry.workflow import (
     AnalysisTooLargeToStoreError,
     analyze_casting_model,
 )
+from mrfoundry.workflow.distance_analysis import STAGE_FINER_GRID
 
 # The child inherits ``sys.path`` and imports the helpers from this directory.
 _TESTS_DIRECTORY = str(Path(__file__).resolve().parent)

@@ -721,7 +721,7 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
 @pytest.mark.gui
 @pytest.mark.usefixtures("qapp")
 def test_the_window_says_that_the_memory_was_too_small_for_the_finer_grid() -> None:
-    from mrfoundry.workflow import FINER_GRID_MEMORY_QUANTITY
+    from mrfoundry.workflow.distance_analysis import FINER_GRID_MEMORY_QUANTITY
 
     text = _panel().warning_message(
         AnalysisWarning(

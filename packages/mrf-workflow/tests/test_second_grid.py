@@ -15,9 +15,7 @@ from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.project import load_project
 from mrfoundry.workflow import (
-    FINER_GRID_MEMORY_QUANTITY,
     STAGE_DISTANCE_FIELD,
-    STAGE_FINER_GRID,
     STAGE_GRID_GENERATION,
     STAGE_MODULUS,
     analyze_casting_model,
@@ -27,6 +25,7 @@ from mrfoundry.workflow import (
     import_casting_model,
     run_distance_analysis,
 )
+from mrfoundry.workflow.distance_analysis import FINER_GRID_MEMORY_QUANTITY, STAGE_FINER_GRID
 
 NOW = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
 FIRST_CELLS = 20_000
