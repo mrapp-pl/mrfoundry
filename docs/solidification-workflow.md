@@ -77,6 +77,14 @@ inputs = SolidificationInputs(
 - A casting that is not symmetric can be cut as well, without a warning. Each half then gives the time of its own mirrored copy, not that of the casting.
 - The checks of the grid see only the given part. Where the plane cuts a wall along its middle, they take half the wall for its thickness: the automatic voxel spacing is finer than needed, and warnings can say that the grid is too coarse. The cell budget makes it finer as well, because half a model needs fewer cells. `spacing_m` avoids the finer spacing, but not all of the warnings.
 
+## Metal in the voxels at the surface
+
+A voxel is metal as a whole or not at all, so a wall that does not fit the grid has too much or too little metal there. The run corrects this: each metal voxel at the surface holds the metal that the model has there ([theory](theory/solidification-solver.md#metal-in-the-voxels-at-the-surface), [measured errors](measurements/metal-contents.md)). `metal_contents=False` switches it off, and then every metal voxel counts as full.
+
+- `PreparedSolidification.casting_volume_m3` is the volume of the casting that the run counts, and `casting_voxel_volume_m3` that of its voxels. Compare both with `model_volume_m3`.
+- The volumes of the bodies in the result count this metal. A voxel at the joint of two metal bodies holds metal of both and counts for the body it belongs to, so the sum is right, but the volume of each can be off. With a riser of 60 x 50 mm on a shelf of 13 mm, the volume of the casting was between 4.2 % too small and 4.9 % too large at voxels of 3.3 to 5 mm.
+- Where the surfaces of overlapping bodies pass through one voxel, it counts as a whole, and the run warns when the metal can be off by more than 1 %.
+
 ## Estimate and limits
 
 | Figure | How it is found |
@@ -161,6 +169,10 @@ A result outside a range of validity is never silent (rule 11). This table lists
 | Outer sides of the mold box warm up or cool before the metal is solid | `mrfoundry.solid.solver` | `outer_mold_temperature_rise_k` | `test_a_small_mold_box_reaches_the_result` |
 | Heat passes through a side of the mold box that is held at a temperature or cooled by convection before the metal is solid | `mrfoundry.solid.solver` | `outer_mold_heat_share` | `test_a_near_side_at_the_mold_temperature_reaches_the_result` |
 | Voxel faces differ in area from the metal surface by more than 10 %, also with the correction for curved and oblique walls | `mrfoundry.mesh.material_domain` | `contact_area_ratio` | `test_a_ball_shown_too_coarsely_reaches_the_result` |
+| Metal lies in parts so thin that no voxel there is metal, so the run leaves it out | `mrfoundry.mesh.material_domain` | `metal_without_cell_volume_m3` | in the grid: `test_metal_without_a_cell_is_named_with_its_volume` in `packages/mrf-mesh/tests/test_metal_contents.py` |
+| Metal was added in parts much thinner than a voxel | `mrfoundry.mesh.material_domain` | `metal_added_volume_m3` | in the grid, in the same file: `test_metal_added_to_a_thin_sheet_is_named_with_its_volume` |
+| Overlapping bodies leave the metal of some voxels open by more than 1 % | `mrfoundry.mesh.material_domain` | `metal_undecided_volume_m3` | `test_metal_that_the_contents_leave_open_reaches_the_result` |
+| The metal in the voxels at the surface is not known, so every metal voxel counts as full | `mrfoundry.mesh.material_domain` | `metal_contents` | `test_unknown_metal_contents_reach_the_result` |
 | Liquidus or solidus of the alloy contradicts its solid fraction table | `mrfoundry.solid.run_setup` | `<alloy>.liquidus_temperature_k`, `<alloy>.solidus_temperature_k` | in the solver: `test_a_freezing_range_that_contradicts_the_table_warns` in `packages/mrf-solid/tests/test_solidification_solver.py`. An alloy with an enthalpy table is not checked: it has no solid fraction, and the two values alone set the solidification times |
 | Heat of an exothermic sleeve is left out | `mrfoundry.solid.run_setup` | `sleeve_reaction_heat` | `test_moisture_and_sleeves_reach_the_result` |
 | Heat to evaporate the moisture of the sand is left out | `mrfoundry.solid.run_setup` | `sand_moisture_evaporation_heat` | `test_moisture_and_sleeves_reach_the_result` |
@@ -199,7 +211,7 @@ for body in run.bodies:
 ```
 
 - The casting comes first, then the other metal bodies in the order of the inputs. Chills, sleeves and cores are not in the list.
-- The volume is that of the voxels the body keeps. A voxel where two bodies overlap belongs to one of them only, so the volume can be smaller than that of the drawn body.
+- The volume is that of the metal in the voxels the body keeps. A voxel where two bodies overlap belongs to one of them only, so the volume can be smaller than that of the drawn body.
 - The time is `None` when part of the body was not solid at the end of the run, or when it has no voxel (`volume_m3` is 0; the run warns about it).
 - Two risers in one file, or a gating system, are one body and have one time. Give each riser as a body of its own; the run warns when the model of the casting or of one riser holds several bodies. Bodies that touch, or that a runner in the same model joins, count as one.
 
@@ -220,7 +232,7 @@ It is not a verdict:
 
 - It compares with the whole casting, not with the part that the riser is meant to feed. A small riser on a thin part can be solid before a thick part that belongs to another riser, and still do its work.
 - When the casting model holds several castings, it compares with the last of them. A riser can then be `before` the casting although its own casting was solid first. The run warns about such a model.
-- A small difference can come from the voxel grid alone, and so can its sign, because a riser and the casting get a little more or less volume in voxels than they are drawn with. Repeat the run with a smaller voxel.
+- A small difference can come from the voxel grid alone, and so can its sign, because a riser and the casting get a little more or fewer voxels than they are drawn with. Repeat the run with a smaller voxel.
 - It does not cover the riser necks, the feeding distance or centerline porosity. A riser that is solid after the casting can still fail to feed it, for example because its neck froze early.
 
 The comparison is not in the results file, because it follows from the times there: `compare_risers_with_casting([BodyTimes(**body) for body in result.workflow_provenance["bodies"]], result.end_time_s)`. Check first that both are there: `bodies` is `None` when the result comes from a file of format version 3, and `workflow_provenance` is `None` for a file of version 2 or one written by `save_solidification_result`.

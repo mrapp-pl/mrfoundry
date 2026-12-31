@@ -23,7 +23,7 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
-from mrfoundry.solid.cell_box import BoxHeat, CellBox, SplitStep, problem_of_part
+from mrfoundry.solid.cell_box import BoxHeat, CellBox, Slices, SplitStep, problem_of_part
 from mrfoundry.solid.conduction import AXES, ConductionProblem, lower_cells, upper_cells
 
 __all__ = ["NumpyUpdateStep", "ThermalState", "UpdateStep", "UpdateStepFactory", "split_step"]
@@ -111,7 +111,8 @@ class NumpyUpdateStep:
         see_faces: Callable[[int, FloatArray], None] | None = None,
         counted: Sequence[NDArray[np.bool_]] | None = None,
     ) -> tuple[FloatArray, float]:
-        """The heat rate into each cell, and that through all outer faces together.
+        """The heat rate into each cell, for one with a content of its own over that content, and
+        that through all outer faces together.
 
         ``see_faces`` gets for each axis the heat rate through every face between two cells, from
         the upper cell into the lower one, before it counts, and can change it. ``counted`` says for
@@ -144,6 +145,9 @@ class NumpyUpdateStep:
             if counted is not None:
                 through_face = through_face[counted[number]]
             outer_rates_w.append(float(np.sum(through_face)))
+        contents = problem.metal_contents
+        if contents is not None:  # per full cell: a cell with half the metal changes twice as fast
+            flat_rate[contents.cells] /= contents.contents
         return heat_rate_w, math.fsum(outer_rates_w)
 
 
@@ -220,9 +224,22 @@ class _NumpySplitStep:
         for side in sides:
             through_side = heat[side.number]
             assert through_side is not None
-            enthalpy[side.beyond] += (
-                np.expand_dims(through_side, side.axis) / problem.cell_volume_m3
-            )
+            gained = np.expand_dims(through_side, side.axis) / problem.cell_volume_m3
+            if problem.metal_contents is not None:
+                beyond = self._flat_indices(side.beyond)
+                gained /= problem.metal_contents.at(beyond.reshape(-1)).reshape(beyond.shape)
+            enthalpy[side.beyond] += gained
         for cells in blocks:
             new.temperature_k[cells] = problem.temperature_of_block_k(cells, enthalpy[cells])
         return time_step_s * outer_w
+
+    def _flat_indices(self, cells: Slices) -> NDArray[np.int64]:
+        """The flat index of every cell of a block."""
+        _, height, depth = self._problem.shape
+        x, y, z = (
+            np.arange(count, dtype=np.int64)[part]
+            for count, part in zip(self._problem.shape, cells, strict=True)
+        )
+        rows = x[:, None] * height + y[None, :]
+        flat: NDArray[np.int64] = rows[:, :, None] * depth + z
+        return flat
