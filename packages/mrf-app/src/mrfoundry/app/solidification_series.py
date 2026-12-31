@@ -16,8 +16,8 @@ state, and once more for the solidification time. The result can be dropped once
 made, which frees the fields of the mold. A cell of the box outside the metal is NaN.
 
 The module has no Qt and no texts for the user. It calculates nothing: every value is one of the
-result. :func:`older_solver_can_differ` decides whether the solver of today can give other times
-than the one that wrote the file.
+result. :func:`last_places` gives where each body froze last. :func:`older_solver_can_differ`
+decides whether the solver of today can give other times than the one that wrote the file.
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from typing import Any, Final
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.app.last_places import BodyLastPlace, find_last_places
 from mrfoundry.mesh import MaterialCategory, VoxelGrid
 from mrfoundry.mesh.material_domain import INTERFACE_AREA_RTOL
 from mrfoundry.solid import OutputState, SolidificationResult, load_solidification_result
@@ -43,6 +44,7 @@ __all__ = [
     "FieldSeries",
     "SolidificationPlayback",
     "ThermocoupleCurve",
+    "last_places",
     "load_playback",
     "older_solver_can_differ",
     "playback_of",
@@ -124,6 +126,8 @@ class SolidificationPlayback:
         temperature: the temperature of the metal, in K.
         solid_fraction: its solid fraction; ``None`` for an alloy that has none.
         solidification_time: when each metal cell became solid, in s; one frame.
+        last_places: where each metal body froze last, in the order of the file, as voxels of the
+            grid of the series; one entry for all metal when the file has no times of the bodies.
         thermocouples: the curves of the thermocouples, in the order of the file.
         end_time_s: simulated time at the end of the run.
         stopped: whether the user stopped the run before its end time.
@@ -140,6 +144,7 @@ class SolidificationPlayback:
     temperature: FieldSeries
     solid_fraction: FieldSeries | None
     solidification_time: FieldSeries
+    last_places: tuple[BodyLastPlace, ...]
     thermocouples: tuple[ThermocoupleCurve, ...]
     end_time_s: float
     stopped: bool
@@ -184,6 +189,21 @@ def solidification_time_series(result: SolidificationResult) -> FieldSeries:
     )
 
 
+def last_places(result: SolidificationResult) -> tuple[BodyLastPlace, ...]:
+    """Where each metal body froze last, as voxels of the grid of the series."""
+    _grid, box = _metal(result)
+    record = result.workflow_provenance
+    return find_last_places(
+        result.solidification_time_s[box],
+        {
+            category: result.domain.mask_of(category)[box]
+            for category in MaterialCategory
+            if category.is_metal
+        },
+        None if record is None else record["bodies"],
+    )
+
+
 def thermocouple_curves(result: SolidificationResult) -> tuple[ThermocoupleCurve, ...]:
     """The curves of the thermocouples of ``result``, as copies."""
     records = result.thermocouples
@@ -213,6 +233,7 @@ def playback_of(result: SolidificationResult) -> SolidificationPlayback:
         temperature=temperature_series(result),
         solid_fraction=solid_fraction_series(result),
         solidification_time=solidification_time_series(result),
+        last_places=last_places(result),
         thermocouples=thermocouple_curves(result),
         end_time_s=result.end_time_s,
         stopped=result.stopped_by_caller,
