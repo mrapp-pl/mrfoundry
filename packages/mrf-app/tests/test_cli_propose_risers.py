@@ -448,6 +448,11 @@ def test_no_file_without_a_placed_riser(
     assert "the project has no mold top" in capsys.readouterr().err
     assert not path.exists()
 
+    path.write_text("old", encoding="utf-8")
+    assert _main([*on_necks, "--force"]) == cli.EXIT_ERROR
+    assert "was not written; the file that is there was not changed\n" in capsys.readouterr().err
+    assert path.read_text(encoding="utf-8") == "old"
+
 
 @pytest.mark.parametrize("options", [{"-o": "risers.json"}, {"--kind": "open"}])
 def test_the_file_and_the_kind_go_together(
@@ -476,6 +481,21 @@ def test_the_file_goes_into_mrf_risers(tmp_path: Path, capsys: pytest.CaptureFix
     size = spec.dimensions
     volume_cm3 = 1e6 * (0.1**3 + math.pi * size.body_d_m**2 / 4.0 * size.body_h_m)
     assert f"volume: {format_significant(volume_cm3, 4)} cm3" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kind", ["open", "blind"])
+def test_an_open_riser_that_ends_too_low_has_a_warning(
+    dumbbell: Path,
+    tmp_path: Path,
+    kind: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(workflow, "risers_below_the_top", lambda *_: (2,))
+    options = {"-o": str(tmp_path / "risers.json"), "--kind": kind}
+    assert _main(_argv(dumbbell, VALUES, SOURCES, options)) == cli.EXIT_OK
+    text = "warning: the riser on zone 2 ends below the highest point of the casting, "
+    assert (text in capsys.readouterr().err) == (kind == "open")
 
 
 def test_an_overlap_has_a_warning(

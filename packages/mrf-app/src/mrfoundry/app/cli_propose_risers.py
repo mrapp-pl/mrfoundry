@@ -60,7 +60,7 @@ from mrfoundry.app.cli_size_riser import (
     source_keys_text,
 )
 from mrfoundry.app.cli_sources import warning_texts_with_one_source_line
-from mrfoundry.app.path_checks import path_is_file
+from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.app.riser_file import write_riser_file
 from mrfoundry.core.units import format_significant, m_to_mm, mm_to_m
 from mrfoundry.project import LoadedProject, load_project
@@ -166,6 +166,7 @@ def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> in
         place_risers,
         propose_risers,
         riser_specs,
+        risers_below_the_top,
     )
 
     path = Path(args.project)
@@ -259,8 +260,17 @@ def run_propose_risers(args: argparse.Namespace, out: TextIO, err: TextIO) -> in
     if output is None:
         return EXIT_OK
     if not specs:
-        print(f"error: no riser has a place, so {output} was not written", file=err)
+        kept = "; the file that is there was not changed" if path_exists(output) else ""
+        print(f"error: no riser has a place, so {output} was not written{kept}", file=err)
         return EXIT_ERROR
+    if args.kind == "open":
+        for zone in risers_below_the_top(proposals, places, imported.mesh):
+            print(
+                f"warning: the riser on zone {zone} ends below the highest point of the casting, "
+                "but an open riser reaches the top of the mold; make it higher in the file or use "
+                "a blind one",
+                file=err,
+            )
     missing = [zone for zone, place in places.items() if isinstance(place, NoRiserPlace)]
     if missing:
         print(

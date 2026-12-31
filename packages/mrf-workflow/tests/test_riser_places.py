@@ -29,6 +29,7 @@ from mrfoundry.workflow import (
     propose_risers,
     riser_spec,
     riser_specs,
+    risers_below_the_top,
 )
 
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
@@ -418,3 +419,20 @@ def test_risers_that_share_a_volume(beside_m: float, rise_m: float, overlap: boo
     places = {1: place(base), 2: place(base + beside_m * across + rise_m * axis)}
     assert overlapping_risers(proposals, places) == (((1, 2),) if overlap else ())
     assert overlapping_risers(proposals, {1: places[1], 2: NoRiserPlace("no flat face")}) == ()
+
+
+@pytest.mark.parametrize(("wall_m", "below"), [(0.169, False), (0.171, True)])
+def test_a_riser_that_ends_below_the_casting(wall_m: float, below: bool) -> None:
+    mesh = _casting([PLATE, ((0.2, 0.0, 0.0), (0.21, 0.2, wall_m))])
+    zones = _zones(mesh)
+    proposals = _with(propose_risers(zones, INPUTS, riser_zones=[1]), {1: 0.06}, (0.1, 0.1, 0.04))
+    (riser,) = proposals.risers
+    assert riser.riser is not None
+    # On the plate, 80 mm high, a riser of 90 mm ends at 170 mm.
+    size = riser.riser.model_copy(update={"height_m": 0.09})
+    proposals = dataclasses.replace(proposals, risers=(dataclasses.replace(riser, riser=size),))
+    places = place_risers(zones, mesh, proposals, UP)
+    place = places[1]
+    assert isinstance(place, RiserPlace)
+    assert place.placement.base_m[2] == pytest.approx(0.08)
+    assert risers_below_the_top(proposals, places, mesh) == ((1,) if below else ())

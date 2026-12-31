@@ -2146,15 +2146,19 @@ options:
   place can also be lower than the hot spot; the line gives the difference in height. The base can stick out by
   about 1 % of its radius, on a large face by up to 0.1 % of the size of the face, and two risers can overlap
   by as much. A gap in a face that is thinner than that can be missed. The border to another zone is known to
-  about half a voxel, and the largest diameter to about 1 % of the diameter that has no room.
+  about half a voxel, and the largest diameter to about 1 % of the diameter that has no room, on a large face
+  to 0.1 % of the size of the face. **A riser can touch a wall of the casting beside it.** The size counts
+  the whole side of the riser as cooling, so look at such a place.
 - **`no place:`** No such face has room for the base, and the line gives the largest diameter that fits, or the
   zone has no such face. The size above it is then only a result of the calculation. A curved or inclined
   face gives no place, although a riser can be fitted to it by hand. With `--cooling-faces bottom` or
   `both` the riser stands on a neck, whose size the command does not know, so it gives no place.
 - **`-o PATH`** writes the risers that have a place to a `.json` file, as the list of records that
   [`mrf risers`](#mrf-risers) and the panel **Risers** of the window read. Each riser has the id
-  `zone_N`. `--kind` says whether the risers are open or blind; it does not change the size. The file has
-  no source keys. A riser without a place is not in the file, and a `warning:` names it; when none has a
+  `zone_N`. `--kind` says whether the risers are open or blind; it does not change the size. An open
+  riser reaches the top of the mold, so a `warning:` names each one that ends below the highest point of the casting.
+  The file has no source keys and no warnings: a riser that is too small according to a `warning:` or to the
+  feed volume check is written too. A riser without a place is not in the file, and a `warning:` names it; when none has a
   place, no file is written and the exit code is 1.
 - **Overlap.** A `warning:` names two risers that overlap at their places. `mrf risers` does not build
   them together: move one of them in the file.
@@ -2238,7 +2242,7 @@ note: the feeding distance is not checked, because the program has no data with 
 
 Builds cylindrical risers from a JSON file of `RiserSpec` records (version 1, the riser
 contract of `mrfoundry.core.risers`) and writes them as STEP. **The riser dimensions come from
-the user:** the command builds the solids the file describes and does not size, place or
+the file:** the command builds the solids the file describes and does not size, place or
 check the risers against any feeding rule. Every length in the file is in meters, as the spec
 stores it; only the printed volume is in cm3.
 

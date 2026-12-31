@@ -93,6 +93,7 @@ from mrfoundry.workflow.riser_places import (
     place_risers,
     riser_spec,
     riser_specs,
+    risers_below_the_top,
 )
 from mrfoundry.workflow.risers import (
     FEEDING_DISTANCE_NOTE,
@@ -289,6 +290,7 @@ __all__ = [
     "require_casting_model_file",
     "riser_spec",
     "riser_specs",
+    "risers_below_the_top",
     "run_distance_analysis",
     "run_solidification",
     "save_solidification_run",

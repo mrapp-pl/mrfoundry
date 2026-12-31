@@ -14,7 +14,8 @@ face. :func:`overlapping_risers` names such pairs.
 Of all such places the one whose base center is closest to the hot spot is taken. This is a choice
 of the program, not a rule from the literature. Neither the feeding distance is checked nor the
 thickness of the metal between the base and the hot spot: a base can stand on a thin arm of the zone
-when no closer face has room for it. When there is no place, the result gives the
+when no closer face has room for it. A riser can touch a wall of the casting beside it, although its
+size counts its whole side as cooling. When there is no place, the result gives the
 largest base that would fit (:attr:`NoRiserPlace.largest_diameter_m`).
 
 **How the place is found.** All flat faces of one height are drawn on a raster of square cells with
@@ -56,6 +57,7 @@ __all__ = [
     "place_risers",
     "riser_spec",
     "riser_specs",
+    "risers_below_the_top",
 ]
 
 NoPlaceReason = Literal["no size", "on a neck", "no flat face", "too wide"]
@@ -239,6 +241,28 @@ def overlapping_risers(
         ):
             pairs.append((zone, other_zone))
     return tuple(pairs)
+
+
+def risers_below_the_top(
+    proposals: RiserProposals,
+    places: Mapping[int, RiserPlace | NoRiserPlace],
+    mesh: SurfaceMesh,
+) -> tuple[int, ...]:
+    """The zones whose risers end below the highest point of the casting at their places.
+
+    The top of the mold is not below that point, so such a riser is no open one
+    (:data:`mrfoundry.core.risers.RiserKind`) as it is.
+    """
+    zones = []
+    for riser in proposals.risers:
+        place = places.get(riser.zone)
+        if riser.riser is None or not isinstance(place, RiserPlace):
+            continue
+        axis = np.asarray(place.placement.axis)
+        end_m = float(axis @ np.asarray(place.placement.base_m)) + riser.riser.height_m
+        if end_m < float(np.max(mesh.vertices_m @ axis)) - contact_tolerance_m(mesh.vertices_m):
+            zones.append(riser.zone)
+    return tuple(zones)
 
 
 def _closest(
