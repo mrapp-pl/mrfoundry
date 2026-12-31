@@ -22,6 +22,7 @@ from mrfoundry.mesh import (
     attribute_volume,
     cut_cell_fractions,
     generate_voxel_grid,
+    nearest_voxel,
     volume_attribution,
     volume_fractions,
 )
@@ -198,15 +199,15 @@ def test_the_nearest_voxel_is_found_in_every_part_of_the_mask(
 ) -> None:
     # Voxels of different edges, and a mask searched in slabs and in several trees. Every voxel
     # has a label of its own, so the label tells the voxel; the last one is far from the points.
-    monkeypatch.setattr(volume_attribution, "_SLAB_CELLS", slab_cells)
-    monkeypatch.setattr(volume_attribution, "_TREE_VOXELS", tree_voxels)
+    monkeypatch.setattr(nearest_voxel, "_SLAB_CELLS", slab_cells)
+    monkeypatch.setattr(nearest_voxel, "_TREE_VOXELS", tree_voxels)
     spacing_m = (0.001, 0.0025, 0.004)
     mask = np.random.default_rng(1).random((24, 10, 6)) < 0.02
     mask[-1, -1, -1] = True
     grid = VoxelGrid(mask=mask, origin_m=(0.0, 0.0, 0.0), spacing_m=spacing_m)
     labels = np.where(mask, np.arange(1, mask.size + 1).reshape(mask.shape), 0)
     points = np.argwhere(~mask)[::7]
-    found = volume_attribution._nearest_labels(grid, labels, points)
+    found = nearest_voxel.nearest_labels(grid, labels, points)
     voxels = np.stack(np.unravel_index(found - 1, mask.shape), axis=1)
     assert mask[tuple(voxels.T)].all()
     distances = np.linalg.norm((voxels - points) * spacing_m, axis=1)
@@ -270,7 +271,7 @@ def test_labels_too_large_for_one_bin_each() -> None:
 def test_two_label_arrays_give_the_volumes_of_two_calls(
     opened: bool, far_voxels: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("mrfoundry.mesh.volume_attribution._FAR_VOXELS", far_voxels)
+    monkeypatch.setattr("mrfoundry.mesh.volume_attribution.FAR_VOXELS", far_voxels)
     wedge = _wedge(100.0, 10.0, 30.0)  # its tip is far from every voxel inside
     grid = generate_voxel_grid(wedge, 0.005).grid
     arrays = (_bands(grid, 5), _bands(grid, 2))
@@ -295,7 +296,12 @@ def _one_triangle_flipped(mesh: SurfaceMesh) -> SurfaceMesh:
 FALLBACKS = {
     VolumeFallback.OPEN_SURFACE: _open(BLOCK),
     VolumeFallback.UNKNOWN_ORIENTATION: _one_triangle_flipped(BLOCK),
-    VolumeFallback.UNDETERMINED_CELLS: _joined(BLOCK, _box((11, 11, 21), (29, 29, 80))),
+    # Two voids that overlap.
+    VolumeFallback.UNDETERMINED_CELLS: _joined(
+        BLOCK,
+        _flipped(_box((11, 11, 9), (29, 29, 23))),
+        _flipped(_box((21, 13, 7), (43, 31, 21))),
+    ),
     VolumeFallback.OTHER_SOLID: _box((0, 0, 0), (60, 50, 20)),
 }
 
@@ -342,6 +348,7 @@ def test_a_tilted_contact_face_rounded_by_the_file_keeps_the_exact_volume() -> N
         grid = generate_voxel_grid(stored, 0.0037).grid
         volume = attribute_volume(grid, grid.mask, stored)
         assert volume.fallback is None
+        assert not volume.uncertain_by_label
         assert volume.attributed_volume_m3 == pytest.approx(stored.volume_m3, rel=1e-6)
 
 
@@ -403,34 +410,26 @@ def _bodies_of_the_cubes(cut_mm: float) -> SurfaceMesh:
     )
 
 
-@pytest.mark.parametrize("weight", [0.0, 0.5, 1.0])
 @pytest.mark.parametrize("seed", [None, 1, 2])
-def test_undetermined_cells_can_be_taken_between_their_bounds(
-    monkeypatch: pytest.MonkeyPatch, seed: int | None, weight: float
-) -> None:
-    # Prepared and not used: the value of these cells is not decided (issue #1070), so the
-    # volume is a voxel count. With a weight it lies between the volumes of the two bounds.
+def test_overlapping_bodies_are_sampled_between_the_bounds(seed: int | None) -> None:
     mesh = _bodies_of_the_cubes(3.0)
     if seed is not None:
         mesh = _turned(mesh, seed)
     volume_m3 = (60**3 + 61**3 + 24 * 24 * 80) * 1e-9
     grid = generate_voxel_grid(mesh, 0.004).grid
-    counted = attribute_volume(grid, _bands(grid, 3), mesh)
-    assert volume_attribution._UNDETERMINED_WEIGHT is None
-    assert counted.fallback is VolumeFallback.UNDETERMINED_CELLS
-
     layout = GridLayout(
         grid.origin_m, grid.spacing_m, grid.shape, grid.alignment, grid.padding_voxels
     )
     bounds = cut_cell_fractions(mesh, layout)
-    monkeypatch.setattr(volume_attribution, "_UNDETERMINED_WEIGHT", weight)
+    assert len(bounds.undetermined_cells)
     volumes = attribute_volume(grid, _bands(grid, 3), mesh)
     assert volumes.method is VolumeMethod.CUT_CELL_FRACTIONS
-    low_m3, high_m3 = bounds.volume_m3, bounds.upper_volume_m3
-    assert low_m3 * (1.0 - RTOL) <= volume_m3 <= high_m3 * (1.0 + RTOL)
     taken_m3 = volumes.attributed_volume_m3
-    assert taken_m3 == pytest.approx(low_m3 + weight * (high_m3 - low_m3), rel=RTOL)
-    # The overlap is taken the same way: the reference volume stays that of the casting.
+    assert bounds.volume_m3 <= taken_m3 <= bounds.upper_volume_m3
+    assert taken_m3 == pytest.approx(volume_m3, rel=2e-4)
+    error_m3 = sum(volumes.uncertain_by_label.values()) * volumes.cell_volume_m3
+    assert abs(taken_m3 - volume_m3) <= error_m3
+    # What is metal once is not counted as overlap: the reference volume stays that of the casting.
     assert volumes.overlap_volume_m3 is not None
     assert taken_m3 + volumes.overlap_volume_m3 == pytest.approx(
         sum(shell.volume_m3 for shell in find_shells(mesh).shells), rel=RTOL
@@ -468,7 +467,7 @@ def test_the_size_of_the_tiles_does_not_change_the_volume(
     labels = _bands(grid, 3)
     whole = attribute_volume(grid, labels, mesh)
     monkeypatch.setattr(volume_fractions, "_TILE_CELLS", cells)
-    monkeypatch.setattr(volume_attribution, "_SLAB_CELLS", cells)
+    monkeypatch.setattr(nearest_voxel, "_SLAB_CELLS", cells)
     tiled = attribute_volume(grid, labels, mesh)
     assert tiled.fallback is whole.fallback is None
     assert tiled.cells_by_label == pytest.approx(whole.cells_by_label, rel=RTOL)
@@ -503,18 +502,18 @@ def test_metal_far_from_the_mask_is_not_collected_for_the_whole_grid(
     labels = _bands(grid, 4)
     monkeypatch.setattr(volume_fractions, "_TILE_CELLS", 1 << 15)
     looked_up: list[int] = []
-    nearest_labels = volume_attribution._nearest_labels
+    nearest_labels = nearest_voxel.nearest_labels
 
     def counted(*args: Any) -> NDArray[np.integer[Any]]:
         looked_up.append(len(args[2]))
         return nearest_labels(*args)
 
-    monkeypatch.setattr(volume_attribution, "_nearest_labels", counted)
+    monkeypatch.setattr(volume_attribution, "nearest_labels", counted)
     at_once = attribute_volume(grid, labels, mesh)
     (far,) = looked_up
     assert far > 50_000
     looked_up.clear()
-    monkeypatch.setattr(volume_attribution, "_FAR_VOXELS", 1 << 13)
+    monkeypatch.setattr(volume_attribution, "FAR_VOXELS", 1 << 13)
     in_parts = attribute_volume(grid, labels, mesh)
     assert sum(looked_up) == far
     assert max(looked_up) < (1 << 13) + (1 << 15)

@@ -44,6 +44,12 @@ struct OwnContacts {
     std::vector<double> resistance;
 };
 
+// Cells that hold more or less than one cell volume of their material.
+struct CellContents {
+    std::vector<std::int64_t> cells;  // flat indices, ascending
+    std::vector<double> contents;     // in cell volumes, above 0
+};
+
 // Temperature and enthalpy of all cells, in C order. Cells outside the domain may hold anything.
 struct OldState {
     const double* enthalpy = nullptr;
@@ -78,7 +84,8 @@ public:
                    const std::vector<MaterialCurves>& materials,
                    std::vector<double> contact_resistance, std::size_t contact_size,
                    const std::vector<OuterFaceGroup>& outer_faces,
-                   const std::array<OwnContacts, 3>& own_contacts);
+                   const std::array<OwnContacts, 3>& own_contacts,
+                   const CellContents& contents = {});
 
     [[nodiscard]] const std::array<std::size_t, 3>& shape() const noexcept { return shape_; }
 
@@ -151,6 +158,11 @@ private:
         std::size_t z;
         double resistance;
     };
+    // A cell with a content of its own, at z of its row.
+    struct OwnContent {
+        std::size_t z;
+        double content;
+    };
     // Neighboring cells of one material in a row, up to the cell before `end`.
     struct Run {
         std::size_t end;
@@ -186,6 +198,8 @@ private:
     void add_rows(const std::uint8_t* material_ids);
     void add_outer_faces(const std::vector<OuterFaceGroup>& groups);
     void add_own_contacts(std::size_t axis, const OwnContacts& contacts);
+    void add_contents(const CellContents& contents);
+    double content_at(std::size_t row, std::size_t z) const;
     void heat_through_own_contacts(std::size_t row, std::size_t axis, const CellRow& lower,
                                    const CellRow& upper, const Span& faces, double* heat) const;
     [[nodiscard]] Workspace make_workspace() const;
@@ -232,6 +246,8 @@ private:
     // is empty for an axis without such faces.
     std::array<std::vector<OwnContact>, 3> own_contacts_;
     std::array<std::vector<std::size_t>, 3> row_first_contact_;
+    std::vector<OwnContent> own_contents_;  // by row and then by z
+    std::vector<std::size_t> row_first_content_;  // of each row, and the end; empty without any
 };
 
 }  // namespace mrfoundry::native

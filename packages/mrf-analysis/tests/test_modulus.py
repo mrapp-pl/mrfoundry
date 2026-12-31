@@ -31,16 +31,20 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
     MODULUS_VOLUME_QUANTITY,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
+    MODULUS_VOLUME_SAMPLED_TOLERANCE,
     SHAPE_FACTORS,
     RegionModulus,
     SurfaceAttribution,
     attribute_surface,
     attribute_volume,
     casting_modulus,
+    is_volume_sampled,
     reference_volume_warning,
     region_modulus,
     shape_factor_modulus_m,
@@ -517,27 +521,106 @@ def _plate_with_thin_flange(wall_m: float) -> SurfaceMesh:
     return SurfaceMesh.from_arrays(mesh.vertices, mesh.faces, merge_vertices=False)
 
 
-def test_a_lost_wall_gives_the_interval_of_the_modulus() -> None:
-    # The metal of a flange thinner than half a voxel is in V, and its surface is not in A.
+def test_a_wall_without_a_voxel_is_in_the_modulus_with_its_surface() -> None:
+    # Issue #2528: the metal of a flange thinner than half a voxel was in V, and its surface was
+    # not in A, so the modulus of the casting was more than 1.5 times too large.
     mesh = _plate_with_thin_flange(0.004)
     grid = generate_voxel_grid(mesh, 0.01).grid
     result = casting_modulus(grid, mesh, reference_volume_m3=mesh.volume_m3)
     exact = mesh.volume_m3 / mesh.area_m2
-    missing_m2 = result.unattributed_area_m2
     assert result.volume_fallback is None
-    assert result.modulus_m is not None
-    assert result.modulus_m > 1.5 * exact
-    # The lower end of the interval is the modulus of the model.
-    low_m = result.volume_m3 / (result.cooling_area_m2 + missing_m2)
-    assert low_m == pytest.approx(exact, rel=AREA_RTOL)
+    assert result.modulus_m == pytest.approx(exact, rel=AREA_RTOL)
+    assert result.unattributed_area_m2 == pytest.approx(0.0, abs=AREA_RTOL * mesh.area_m2)
+    # The warning of the casting names no modulus for a riser: this one is an average.
     (warning,) = result.warnings
-    assert warning.quantity == MODULUS_UNATTRIBUTED_SURFACE_QUANTITY
-    assert warning.value == pytest.approx(1.0 - low_m / result.modulus_m)
-    assert warning.value == pytest.approx(missing_m2 / mesh.area_m2)
-    assert (
-        f"the modulus lies between V/(A+U) = {format_significant(1e3 * exact, 4)} mm and "
-        f"V/A = {format_significant(1e3 * result.modulus_m, 4)} mm"
-    ) in warning.message
+    assert warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY
+    assert warning.value is None
+    assert warning.message.startswith("size no riser from the modulus of the casting: ")
+    # That of a zone names the modulus without the surface of the flange, before V/A.
+    region = region_modulus(grid, grid.mask.astype(np.int32), 1, mesh, name="zone 1")
+    assert region.modulus_m == result.modulus_m
+    (warning,) = region.warnings
+    far_m2 = attribute_surface(grid, grid.mask, mesh).far_area_by_label_m2[1]
+    without_m = mesh.volume_m3 / (mesh.area_m2 - far_m2)
+    assert without_m > 1.5 * exact
+    assert warning.value == pytest.approx(without_m)
+    assert warning.valid_range is not None
+    assert warning.valid_range.max == region.modulus_m
+    assert warning.message.startswith(
+        f"size a riser for zone 1 from {format_significant(1e3 * without_m, 4)} mm or more, "
+        f"not from its modulus V/A = {format_significant(1e3 * exact, 4)} mm: "
+    )
+
+
+def test_a_region_with_far_surface_alone_names_no_modulus_for_a_riser() -> None:
+    grid = generate_voxel_grid(t0.cube(0.04).mesh, 0.01).grid
+    volumes = attribute_volume(grid, grid.mask, t0.cube(0.04).mesh)
+    attribution = SurfaceAttribution(
+        area_by_label_m2={},
+        unattributed_area_m2=0.01,
+        total_area_m2=0.01,
+        far_area_by_label_m2={1: 0.01},
+    )
+    result = modulus._region_result(1, 64, 0.0, attribution, volumes, None)
+    assert result.modulus_m == pytest.approx(0.04**3 / 0.01)
+    (warning,) = result.warnings
+    assert warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY
+    assert warning.value is None
+    assert warning.message.startswith("size no riser for region 1 from its modulus V/A = 6.4 mm")
+
+
+@pytest.mark.parametrize(("far_m2", "warns"), [(0.0099, False), (0.0101, True)])
+def test_a_little_far_surface_gives_no_warning(far_m2: float, warns: bool) -> None:
+    grid = generate_voxel_grid(t0.cube(0.04).mesh, 0.01).grid
+    volumes = attribute_volume(grid, grid.mask, t0.cube(0.04).mesh)
+    attribution = SurfaceAttribution(
+        area_by_label_m2={1: 1.0 - far_m2},
+        unattributed_area_m2=far_m2,
+        total_area_m2=1.0,
+        far_area_by_label_m2={1: far_m2},
+    )
+    result = modulus._region_result(1, 64, 0.0, attribution, volumes, None)
+    assert result.cooling_area_m2 == pytest.approx(1.0)
+    assert bool(result.warnings) is warns
+
+
+def test_the_modulus_of_walls_thinner_than_a_voxel_is_that_of_the_model() -> None:
+    # The T junction and the open housing with a boss of issue #2528: most of the surface is far
+    # from every voxel.
+    junction = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.2, 0.15, 0.02)), ((0.098, 0.0, 0.02), (0.102, 0.15, 0.1))]
+    )
+    housing = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.2, 0.15, 0.006)),
+            ((0.0, 0.0, 0.0), (0.006, 0.15, 0.1)),
+            ((0.194, 0.0, 0.0), (0.2, 0.15, 0.1)),
+            ((0.0, 0.0, 0.0), (0.2, 0.006, 0.1)),
+            ((0.0, 0.144, 0.0), (0.2, 0.15, 0.1)),
+            ((0.075, 0.05, 0.006), (0.125, 0.1, 0.056)),
+        ]
+    )
+    for solid, spacing_m, lost in ((junction, 0.01, 0.2), (housing, 0.015, 0.8)):
+        mesh = SurfaceMesh.from_arrays(solid.vertices, solid.faces, merge_vertices=False)
+        grid = generate_voxel_grid(mesh, spacing_m).grid
+        surface = attribute_surface(grid, grid.mask, mesh)
+        assert surface.unattributed_area_m2 > lost * mesh.area_m2
+        result = casting_modulus(grid, mesh)
+        assert result.modulus_m == pytest.approx(mesh.volume_m3 / mesh.area_m2, rel=AREA_RTOL)
+
+
+@pytest.mark.parametrize("shift_m", [0.02, -0.03])
+def test_the_far_surface_of_a_shifted_model_stays_unattributed(shift_m: float) -> None:
+    # The mesh inside the grid but not in its place: the volume is counted, and the far surface
+    # must not make the modulus look right (#241, finding 7).
+    mesh = _plate_with_thin_flange(0.004)
+    grid = generate_voxel_grid(mesh, 0.01, padding_voxels=5).grid
+    result = casting_modulus(grid, mesh.triangles_m + np.array([shift_m, 0.0, 0.0]))
+    assert result.volume_fallback is VolumeFallback.OTHER_SOLID
+    assert result.unattributed_area_m2 > 0.0
+    quantities = {warning.quantity for warning in result.warnings}
+    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY in quantities
+    assert MODULUS_UNRESOLVED_WALLS_QUANTITY not in quantities
 
 
 def test_a_counted_volume_gives_no_interval_and_says_why() -> None:
@@ -558,7 +641,43 @@ def test_a_counted_volume_gives_no_interval_and_says_why() -> None:
         assert "may be too large" in surface.message
     undetermined = count_volume(grid, grid.mask, VolumeFallback.UNDETERMINED_CELLS)
     warnings = casting_modulus(grid, mesh, volumes=undetermined).warnings
-    assert "join the bodies into one in the CAD program" in warnings[0].message
+    assert "join them into one in the CAD program" in warnings[0].message
+
+
+def _bars_of_three_bodies() -> tuple[SurfaceMesh, float]:
+    """A bar of 130 x 40 x 30 mm drawn as three bodies that overlap by 1 to 6 mm, and its volume."""
+    parts = [
+        t0.boxes_union_mesh([((low, 0.0, 0.0), (high, 0.04, 0.03))])
+        for low, high in ((0.0, 0.06), (0.058, 0.064), (0.059, 0.13))
+    ]
+    first = np.cumsum([0, *(len(part.vertices) for part in parts[:-1])])
+    vertices = np.vstack([part.vertices for part in parts])
+    # Turned, so that no face lies along the grid.
+    a, b = 0.5, 0.3
+    about_z = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    about_x = np.array([[1, 0, 0], [0, np.cos(b), -np.sin(b)], [0, np.sin(b), np.cos(b)]])
+    faces = np.vstack([part.faces + start for part, start in zip(parts, first, strict=True)])
+    turned = vertices @ (about_x @ about_z).T
+    return SurfaceMesh.from_arrays(turned, faces, merge_vertices=False), 0.13 * 0.04 * 0.03
+
+
+def test_the_volume_of_overlapping_bodies_is_sampled_and_says_how_accurate_it_is() -> None:
+    mesh, volume_m3 = _bars_of_three_bodies()
+    coarse = casting_modulus(generate_voxel_grid(mesh, 0.013).grid, mesh)
+    fine = casting_modulus(generate_voxel_grid(mesh, 0.002).grid, mesh)
+    for result in (coarse, fine):
+        assert result.volume_method is VolumeMethod.CUT_CELL_FRACTIONS
+        error = abs(result.volume_m3 / volume_m3 - 1.0)
+        assert error <= result.volume_uncertain_share + 1e-6
+        assert result.to_provenance()["volume_uncertain_share"] == result.volume_uncertain_share
+    assert fine.volume_uncertain_share < MODULUS_VOLUME_SAMPLED_TOLERANCE
+    assert not is_volume_sampled(fine)
+    assert coarse.volume_uncertain_share > MODULUS_VOLUME_SAMPLED_TOLERANCE
+    assert is_volume_sampled(coarse)
+    (warning,) = (w for w in coarse.warnings if w.quantity == MODULUS_VOLUME_SAMPLED_QUANTITY)
+    assert warning.value == coarse.volume_uncertain_share
+    assert "typically right within" in warning.message
+    assert "join the bodies into one in the CAD program" in warning.message
 
 
 def test_an_unknown_orientation_asks_for_a_repair_and_not_for_a_finer_spacing() -> None:

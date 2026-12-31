@@ -67,6 +67,7 @@ mold_temperature_k = { value = 300 }
 sand_thickness_m = [[0, 0.02], [0.03, 0.04], [0.05, 0.06]]
 spacing_m = 0.005
 thinnest_wall_m = 0.01
+metal_contents = false
 open_casting_top = true
 up = [0, 0.6, 0.8]
 mold_above_open_top_m = 0
@@ -397,6 +398,7 @@ def test_every_input_can_be_entered(
     form.bodies.add_button.click()
     form.thermocouples.add_button.click()
     form.stop_when_solid.box.setChecked(False)
+    form.metal_contents.box.setChecked(False)
     form.sand_by_side.box.setChecked(True)
     form.open_casting_top.box.setChecked(True)
     form.up.set_choice("other")
@@ -470,7 +472,7 @@ def test_every_field_starts_empty_without_an_example(shown: _Window, language: s
     assert all(edit.text() == edit.placeholderText() == "" for edit in edits)
     assert all(box.currentIndex() == 0 for box in panel.findChildren(QComboBox))
     checked = [box for box in panel.findChildren(QCheckBox) if box.isChecked()]
-    assert checked == [panel.form.stop_when_solid.box]
+    assert checked == [panel.form.stop_when_solid.box, panel.form.metal_contents.box]
 
 
 def test_empty_fields_stay_out_of_the_file(panel: SolidificationInputPanel, tmp_path: Path) -> None:
