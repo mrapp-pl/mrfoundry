@@ -151,6 +151,9 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | wlew główny | sprue | `sprue` | |
 | belka wlewowa | runner | `runner` | |
 | wlew doprowadzający | ingate | `ingate` | |
+| TODO(term) | gating part | `GatingPartGeometry` | One sprue, runner, ingate or filter as a solid (`mrfoundry.cad.gating_parts`). |
+| TODO(term) | overlap | `runner_overlap_m`, `casting_overlap_m` | How far an ingate goes into the runner and into the casting, so that they share a volume. |
+| TODO(term) | contact | `gating_contacts` | Two gating parts, or a part and the casting, have a face or a volume in common. An edge, a point or a gap is not contact. |
 | zwężka | choke | `choke` | |
 | przełożenie układu | gating ratio | `gating_ratio` | |
 | układ ciśnieniowy / bezciśnieniowy | pressurized / unpressurized system | `SystemType` | Values `pressurized`, `unpressurized`, `naturally_pressurized` (`mrfoundry.rules.gating`). |

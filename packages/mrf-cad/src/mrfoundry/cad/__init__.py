@@ -6,8 +6,18 @@ are in millimeters and are converted in :mod:`mrfoundry.cad.step_io`.
 composition root in ``mrf-app`` registers it in the reader registry (ADR 0008).
 :mod:`mrfoundry.cad.project_solids` stores STEP solids in the ``cad/`` folder of a
 ``.mrcast`` project and reads them back.
+:mod:`mrfoundry.cad.gating_parts` builds the parts of a gating system as solids.
 """
 
+from mrfoundry.cad.gating_parts import (
+    FilterGeometry,
+    GatingPartGeometry,
+    IngateGeometry,
+    RunnerGeometry,
+    SprueGeometry,
+    gating_contacts,
+    gating_solids,
+)
 from mrfoundry.cad.project_solids import (
     STEP_SUFFIXES,
     NotClosedSolidError,
@@ -60,9 +70,14 @@ __all__ = [
     "STEP_SUFFIXES",
     "STEP_VERIFY_RTOL",
     "T0_SOLID_NAMES",
+    "FilterGeometry",
+    "GatingPartGeometry",
+    "IngateGeometry",
     "InvalidShapeError",
     "NotClosedSolidError",
+    "RunnerGeometry",
     "ShapeSignature",
+    "SprueGeometry",
     "StepError",
     "StepLengthUnit",
     "StepReadCrashError",
@@ -80,6 +95,8 @@ __all__ = [
     "close_idle_step_readers",
     "fuse_solids",
     "fuse_with_casting",
+    "gating_contacts",
+    "gating_solids",
     "is_closed_solid",
     "is_valid",
     "make_box_with_cylinder",
