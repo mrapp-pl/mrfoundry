@@ -96,6 +96,16 @@ __all__ = [
 
 _BULLET = "• "
 
+_UNIT_TEXTS = {
+    "kg/m3": "kg/m³",
+    "J/(kg*K)": "J/(kg·K)",
+    "W/(m*K)": "W/(m·K)",
+    "W/(m2*K)": "W/(m²·K)",
+    "Pa*s": "Pa·s",
+}
+"""The unit names of the material files that the window writes as its form does. ``mrf solidify``
+keeps the names of the files, because a terminal or a log may not show these characters."""
+
 _KNOWN_VALUE_ERRORS = (ModelImportError, OpenSurfaceError, NegativeMaterialError)
 """Kinds of ``ValueError`` about the casting model, for which ``describe_error`` has a text."""
 
@@ -344,6 +354,10 @@ def _input_lines(preview: SolidificationPreview, decimal_point: str) -> list[str
         lines.append(
             _labeled(QCoreApplication.translate("SolidificationDialog", "End of the run"), end)
         )
+    if not given.metal_contents:
+        lines.append(
+            QCoreApplication.translate("SolidificationDialog", "Every metal voxel counts as full.")
+        )
     if given.open_casting_top:
         lines.append(
             QCoreApplication.translate("SolidificationDialog", "The top of the casting is open.")
@@ -435,7 +449,21 @@ def _size(size_m: Sequence[float], decimal_point: str) -> str:
 
 
 def _casting_volume(prepared: PreparedValues, decimal_point: str) -> str:
-    """The volume of the voxels of the casting beside that of its model, as the command has it."""
+    """What the command has on its line about the volume of the casting on the grid."""
+    text = _grid_volume(prepared, decimal_point)
+    on_grid, counted = (
+        format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS)
+        for volume_m3 in (prepared.casting_volume_m3, prepared.counted_volume_m3)
+    )
+    if counted == on_grid:
+        return text
+    return QCoreApplication.translate(
+        "SolidificationDialog", "{text}; the run counts {volume} cm³ of metal"
+    ).format(text=text, volume=localize_number(counted, decimal_point))
+
+
+def _grid_volume(prepared: PreparedValues, decimal_point: str) -> str:
+    """The volume of the voxels of the casting beside that of its model."""
     volume_m3, model_m3 = prepared.casting_volume_m3, prepared.model_volume_m3
     volume = localize_number(
         format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS), decimal_point
@@ -477,7 +505,7 @@ def _condition(condition: OuterCondition, decimal_point: str) -> str:
     if isinstance(condition, Convection):
         source = _sources(() if is_placeholder_key(condition.source) else (condition.source,))
         return QCoreApplication.translate(
-            "SolidificationDialog", "{coefficient} W/(m2*K), environment {temperature}, {source}"
+            "SolidificationDialog", "{coefficient} W/(m²·K), environment {temperature}, {source}"
         ).format(
             coefficient=_shown(condition.heat_transfer_coefficient_w_per_m2_k, decimal_point),
             temperature=_temperature(condition.environment_temperature_k, decimal_point),
@@ -544,11 +572,12 @@ def _material_text(material: MaterialValues, decimal_point: str) -> str:
 
 
 def _property_text(value: PropertyValues, decimal_point: str) -> str:
+    unit = _UNIT_TEXTS.get(value.unit, value.unit)
     if value.from_k is None or value.to_k is None:
         text = (
             _temperature(value.first, decimal_point)
             if value.unit == "K"
-            else f"{_shown(value.first, decimal_point)} {value.unit}"
+            else f"{_shown(value.first, decimal_point)} {unit}"
         )
     else:
         text = _shown(value.first, decimal_point)
@@ -557,7 +586,7 @@ def _property_text(value: PropertyValues, decimal_point: str) -> str:
                 low=text, high=_shown(value.last, decimal_point)
             )
         if value.basis is None:
-            text = f"{text} {value.unit}"
+            text = f"{text} {unit}"
         elif value.basis == "volume":
             text = QCoreApplication.translate("SolidificationDialog", "{range} by volume").format(
                 range=text

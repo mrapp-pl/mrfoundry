@@ -7,6 +7,8 @@ invented.
 """
 
 import math
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -33,6 +35,8 @@ from mrfoundry.workflow import analyze_hot_spots, load_distance_field
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
+
+    from mrfoundry.app.main_window import MainWindow
 
 OLD = str(int(FIRST_CONTACT_GAP_MODULUS_VERSION) - 1)
 OLD_MESSAGE = "94.2 cm2 of the cooling area lies in gaps; if the gaps are real, the modulus holds"
@@ -88,10 +92,13 @@ def plates(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return _analyzed(tmp_path_factory.mktemp("plates"), _plates_apart())
 
 
-def _stored_by(project: Path, version: str, folder: Path) -> Path:
-    """A copy whose modulus has this version and the old warning, instead of those of today."""
+def _stored_by(project: Path, version: str, folder: Path, *, with_current: bool = False) -> Path:
+    """A copy whose modulus has this version and the old warning, instead of those of today.
+
+    ``with_current`` keeps the analysis of today as a second one.
+    """
     loaded = load_project(project)
-    record = loaded.project.analyses[-1]
+    today = record = loaded.project.analyses[-1]
     assert record.modulus is not None
     kept = [w for w in record.warnings if not (w.quantity or "").startswith("modulus_with")]
     record = record.model_copy(
@@ -100,7 +107,8 @@ def _stored_by(project: Path, version: str, folder: Path) -> Path:
             "warnings": [*kept, OLD_WARNING],
         }
     )
-    changed = loaded.project.model_copy(update={"analyses": [record]})
+    analyses = [record, today] if with_current else [record]
+    changed = loaded.project.model_copy(update={"analyses": analyses})
     target = folder / f"stored_{version}.mrcast"
     save_project(changed, target, loaded.files)
     return target
@@ -177,6 +185,83 @@ def test_the_panel_does_not_contradict_the_contact(
     panel.set_analysis(zones, record.warnings, record)
     assert (OLD_MESSAGE in panel.warnings_text()) is kept
     assert ("an older modulus method warned" in panel.warnings_text()) is not kept
+
+
+def _closed_gaps_line(text: str) -> str:
+    (line,) = (line for line in text.splitlines() if "an older modulus method" in line.lower())
+    return line
+
+
+def test_the_command_names_the_current_analysis(
+    neck: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def line(*, with_current: bool) -> str:
+        project = _stored_by(neck, OLD, tmp_path, with_current=with_current)
+        capsys.readouterr()
+        assert cli.main(["hot-spots", str(project), "--analysis", "1"]) == cli.EXIT_OK
+        return _closed_gaps_line(capsys.readouterr().err)
+
+    named = line(with_current=True)
+    assert "the current analysis tells whether wider ones are left" in named
+    assert named.endswith("; analysis 2 is current; use --analysis 2")
+    assert "new analysis" not in named
+
+    alone = line(with_current=False)
+    assert "a new analysis tells whether wider ones are left" in alone
+    assert "is current" not in alone
+
+
+@pytest.mark.gui
+@pytest.mark.usefixtures("child_jobs_in_thread")
+def test_the_window_names_the_current_analysis(
+    qapp: "QApplication",
+    neck: Path,
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> None:
+    from PySide6.QtCore import QSettings
+
+    from mrfoundry.app.main import create_main_window
+
+    def finish() -> None:
+        deadline = time.monotonic() + 120.0
+        while window.is_busy:
+            assert time.monotonic() < deadline, "the background job did not finish"
+            qapp.processEvents()
+            time.sleep(0.001)
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    window = create_main_window(qapp, settings, language="en", view_3d=False)
+    try:
+        assert window.open_project(_stored_by(neck, OLD, tmp_path))
+        finish()
+        assert window.show_stored_analysis(0)
+        assert window.find_hot_spots()
+        finish()
+        zones = window.feeding_zone_panel
+        alone = _closed_gaps_line(zones.warnings_label.text())
+        assert "Run the analysis again to see whether wider ones are left" in alone
+        assert "is current" not in alone
+
+        # The current analysis arrives while the zones of the old one are shown.
+        window._refresh_project(load_project(_stored_by(neck, OLD, tmp_path, with_current=True)))
+        date = window.project_panel.row_texts(1)[0]
+        named = _closed_gaps_line(zones.warnings_label.text())
+        assert "The current analysis tells whether wider ones are left" in named
+        assert named.endswith(
+            f"The analysis in row 2 of the Project panel ({date}) is current: show that one "
+            "instead."
+        )
+        assert "Run the analysis again" not in named
+
+        window.set_language("pl")
+        text = zones.warnings_label.text()
+        assert "Aktualna analiza pokazuje, czy zostały szersze" in text
+        assert f"Analiza w wierszu 2 panelu Projekt ({date}) jest aktualna" in text
+        assert "ruchom analizę ponownie" not in text
+    finally:
+        window.set_language("en")
+        dispose_window(qapp, window)
 
 
 def test_the_version_of_the_contact_is_known() -> None:

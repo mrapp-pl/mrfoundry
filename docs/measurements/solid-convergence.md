@@ -12,6 +12,8 @@ works and where these errors come from: [How the solidification solver works](..
 > changes is on [a page of its own](contact-area.md). For walls along the grid it changes nothing.
 > It also measures without the longer steps in the mold, which came with version 6: they shorten the times by less than
 > 0.06 % in most cases and by up to 0.34 % ([measured here](long-mold-steps.md)).
+> And every metal voxel counts as full here. Since version 7 a run counts the true metal in the voxels at the surface,
+> which removes most of the error of walls that are not a whole number of voxels ([measured here](metal-contents.md)).
 
 **In short**, for the last solidification time:
 
@@ -21,7 +23,7 @@ works and where these errors come from: [How the solidification solver works](..
   too long on a cube** (against the solver itself on finer grids). A sphere, with an independent reference, reaches
   +41 % at four voxels and +61 % at five. With half the sand conductivity the cube reaches +92 %. The 3 to 11 % of
   issue #2409 hold for plates only.
-- **A wall that is not a whole number of voxels can be much worse.** It gets up to one layer too many or too few. At 3.5,
+- **A wall that is not a whole number of voxels can be much worse when every voxel counts as full.** It gets up to one layer too many or too few. At 3.5,
   3.9, 4.1 and 4.5 voxels per wall the time was from 29 % too short to 62 % too long on a plate, and up to 129 % too long
   on a cube. These are not the limits: the closer the wall is to a whole number of voxels, the larger the error can be.
 - **Curved and oblique walls with a contact resistance do not converge to the right time.** With h = 300 W/(m2 K) a

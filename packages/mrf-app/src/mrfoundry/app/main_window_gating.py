@@ -983,7 +983,7 @@ def on_ingate_placed(window: MainWindow, number: int, point_m: object) -> None:
 
 
 def on_placing_changed(window: MainWindow) -> None:
-    """Follow the pick mode, which Esc or a new model can end."""
+    """Follow the pick mode, which Esc, a new model or the placing of a thermocouple can end."""
     if window._closed:
         return
     _show_placing(window)
@@ -991,7 +991,7 @@ def on_placing_changed(window: MainWindow) -> None:
     picker = state.picker
     if picker is None or picker.is_active or picker.is_removed or state.window_ends_placing:
         return
-    _return_to_place_button(window)  # Esc is the only end that is left
+    _return_to_place_button(window)  # after Esc; a thermocouple takes the focus back
 
 
 def _return_to_place_button(window: MainWindow) -> None:

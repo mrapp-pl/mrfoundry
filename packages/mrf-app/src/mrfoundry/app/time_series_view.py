@@ -19,6 +19,17 @@ shown, and when the texts change, never for a frame.
 The casting can lie behind these texts, so they have a light background of their own. It keeps
 them readable on every color and in every view, and the camera is left to the user.
 
+A field that belongs to the whole run and not to a time is a series of one frame with a
+:class:`StillPicture`: the controls are off and say why, and voxels of the solid without a value get
+a color and a line that says what it means, instead of being transparent.
+
+**Section.** The user can cut the solid open across an axis (:class:`Section`). The whole voxels in
+front of the section are hidden, on the side where the camera is, also after it has moved to the
+other side; :mod:`mrfoundry.app.voxel_section` finds the faces to draw. The faces on the section are
+drawn without shading, so their colors are exactly those of the color bar. A voxel without a value
+is left out, and what is behind it shows; in a still picture it keeps its color. The color range and
+the lowest and highest value stay those of the whole solid.
+
 Values stay in SI units (rule 1): the time is shown in seconds and the values in the unit
 the source gives. Numbers are formatted with
 :func:`~mrfoundry.core.units.format_significant` and the decimal separator of the UI
@@ -29,6 +40,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import weakref
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -37,8 +49,10 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, cast, runtime_checkable
 import numpy as np
 import pyvista as pv
 from numpy.typing import NDArray
-from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QHBoxLayout,
     QLabel,
@@ -48,6 +62,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.field_analysis import AXIS_NAMES
 from mrfoundry.app.legend_labels import (
     LEGEND_LABEL_COUNT,
     LEGEND_LABEL_GAP_PX,
@@ -60,7 +75,16 @@ from mrfoundry.app.legend_labels import (
     legend_title_fitted,
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
+from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.app.side_panel import SelectableLabel
+from mrfoundry.app.voxel_section import (
+    FaceQuads,
+    SolidEdges,
+    SolidFaces,
+    metal_layers,
+    section_keeps_low,
+    visible_directions,
+)
 from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VoxelGrid
 
@@ -72,6 +96,8 @@ __all__ = [
     "FRAMES_PER_SECOND_CHOICES",
     "SERIES_ARRAY",
     "InMemoryTimeSeries",
+    "Section",
+    "StillPicture",
     "TimeSeriesSource",
     "TimeSeriesView",
     "distinguishing_digits",
@@ -99,6 +125,8 @@ frames never show the same time."""
 _MAX_DIGITS: Final = 17
 """Most significant digits ever shown: enough to tell any two different doubles apart."""
 _COLORMAP: Final = "viridis"
+_GAP_SAMPLE_PX: Final = 12
+"""Width and height of the sample of the color of voxels without a value."""
 _LABEL_MARGIN_PX: Final = 2
 """Least space between the tick labels of the color bar and the bottom of the 3D view."""
 _HIGHEST_LEGEND_TOP: Final = 0.5
@@ -113,6 +141,28 @@ The black texts are easy to read on it even over black, and the casting stays vi
 _UNLIMITED_HEIGHT_PX: Final = 10_000
 """Height to measure a wrapped text in: more than any text of the player needs."""
 _EN_DASH: Final = "\N{EN DASH}"
+_FIRST_LAYER_NUMBER: Final = 1
+"""Number of the first layer of the solid on the slider of the section (counted from 1)."""
+_OUTLINE_COLOR: Final = "#404040"
+
+
+@dataclass(frozen=True)
+class Section:
+    """What the user has chosen for the section of :class:`TimeSeriesView`.
+
+    Attributes:
+        axis: the axis that the section is perpendicular to (0 = x, 1 = y, 2 = z); ``None`` for no
+            section.
+        layer: the voxel layer on the section, counted from 0 in the grid.
+        outline: whether the outline of the whole solid is drawn as well.
+        keeps_low: whether the lower layers are the shown ones. It counts only while the camera is
+            within the layer and sees neither side of the section, so it is not compared.
+    """
+
+    axis: int | None = None
+    layer: int = 0
+    outline: bool = False
+    keeps_low: bool = field(default=True, compare=False)
 
 
 @runtime_checkable
@@ -203,6 +253,26 @@ class InMemoryTimeSeries:
         return self.frames[index]
 
 
+@dataclass(frozen=True)
+class StillPicture:
+    """How the player shows a series of one frame that belongs to the whole run, not to a time.
+
+    The texts are asked for again after a change of the language.
+
+    Attributes:
+        reason: why there is nothing to play.
+        gap_color: color of the voxels of the solid without a value; not one of the color bar.
+        gap_meaning: what this color means.
+        gap_count: the text about the number of these voxels, from it and the number of all voxels
+            of the solid; asked for only when there are any.
+    """
+
+    reason: Callable[[], str]
+    gap_color: str
+    gap_meaning: Callable[[], str]
+    gap_count: Callable[[int, int], str]
+
+
 def series_value_range(source: TimeSeriesSource) -> tuple[float, float] | None:
     """Return the smallest and largest finite value inside the solid over all frames.
 
@@ -213,18 +283,18 @@ def series_value_range(source: TimeSeriesSource) -> tuple[float, float] | None:
 
 def _frame_ranges_and_gaps(
     source: TimeSeriesSource,
-) -> tuple[tuple[tuple[float, float] | None, ...], bool]:
+) -> tuple[tuple[tuple[float, float] | None, ...], int]:
     """The smallest and largest finite value inside the solid of every frame, and the gaps.
 
-    A frame without such a value has ``None``. The second part tells whether a voxel of the solid
-    is ever NaN.
+    A frame without such a value has ``None``. The second part is the number of NaN values in
+    the solid, summed over the frames.
     """
     mask = source.grid.mask
     ranges: list[tuple[float, float] | None] = []
-    gaps = False
+    gaps = 0
     for index in range(source.frame_count):
         values = np.asarray(source.frame_values(index), dtype=np.float64)[mask]
-        gaps = gaps or bool(np.isnan(values).any())
+        gaps += int(np.count_nonzero(np.isnan(values)))
         finite = values[np.isfinite(values)]
         ranges.append((float(finite.min()), float(finite.max())) if finite.size else None)
     return tuple(ranges), gaps
@@ -282,6 +352,22 @@ def shown_cells(grid: VoxelGrid) -> tuple[pv.UnstructuredGrid, NDArray[np.intp]]
     return cells, indices
 
 
+def _face_mesh(quads: FaceQuads, values: NDArray[np.float64]) -> pv.PolyData:
+    """The faces as a mesh with the value of its voxel on each."""
+    corners = np.arange(len(quads.points_m), dtype=np.int64).reshape(-1, 4)
+    # pyvista's stubs name the builtin ``int`` as the dtype, which numpy arrays never have.
+    mesh: pv.PolyData = pv.PolyData.from_regular_faces(quads.points_m, cast("Any", corners))
+    mesh.cell_data[SERIES_ARRAY] = values.ravel()[quads.cells]
+    return mesh
+
+
+def _line_mesh(ends_m: NDArray[np.float64]) -> pv.PolyData:
+    """Lines between each two points of ``ends_m``."""
+    pairs = np.arange(len(ends_m), dtype=np.int64).reshape(-1, 2)
+    cells = np.insert(pairs, 0, 2, axis=1).ravel()
+    return pv.PolyData(ends_m, lines=cells) if len(ends_m) else pv.PolyData()
+
+
 class _SteadyLabel(SelectableLabel):
     """A wrapped line that always has the height of :attr:`longest_text`.
 
@@ -305,7 +391,8 @@ class TimeSeriesView(QWidget):
     """Controls that play a :class:`TimeSeriesSource` in a plotter.
 
     ``plotter`` is the window's 3D view; without one (no usable OpenGL) only the controls
-    work. Every user-visible string is set in :meth:`retranslate_ui`.
+    work. ``still`` is for a series of one frame that is a picture of the whole run.
+    Every user-visible string is set in :meth:`retranslate_ui`.
 
     For screen readers, the value of the slider is the frame number that the window shows, and
     its description is the line below it, which holds the time. While the frames are played, the
@@ -325,9 +412,13 @@ class TimeSeriesView(QWidget):
         source: TimeSeriesSource,
         plotter: QtInteractor | None = None,
         parent: QWidget | None = None,
+        still: StillPicture | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("timeSeriesView")
+        if still is not None and source.frame_count != 1:
+            raise ValueError(f"a still picture has one frame, got {source.frame_count}")
+        self._still = still
         self._source = source
         self._plotter = plotter
         self._actor: Any = None
@@ -338,8 +429,28 @@ class TimeSeriesView(QWidget):
         self._cleared = False
         self._cells: pv.UnstructuredGrid | None = None
         self._cell_indices: NDArray[np.intp] | None = None
+        self._solid_layers = tuple(
+            metal_layers(source.grid.mask, axis) or (0, 0) for axis in range(3)
+        )
+        self._solid_bounds_m = [
+            (start + first * edge, start + (last + 1) * edge)
+            for (first, last), start, edge in zip(
+                self._solid_layers, source.grid.origin_m, source.grid.spacing_m, strict=True
+            )
+        ]
+        self._faces: SolidFaces | None = None
+        self._faces_frame = 0
+        self._edges: SolidEdges | None = None
+        self._section_quads: tuple[FaceQuads, ...] = ()
+        self._section_meshes: list[pv.PolyData] = []
+        self._section_actors: list[Any] = []
+        self._outline_mesh = pv.PolyData()
+        self._outline_actor: Any = None
+        self._keeps_low = True
+        self._outline_directions = 0
+        self._camera_observer: int | None = None
         # Found once, here, so that playing does not search the values of every frame.
-        self._frame_ranges, self._has_gaps = _frame_ranges_and_gaps(source)
+        self._frame_ranges, self._gap_count = _frame_ranges_and_gaps(source)
         self._value_range = _whole_range(self._frame_ranges)
         self._time_digits = distinguishing_digits(
             [source.frame_time_s(index) for index in range(source.frame_count)], _TIME_DIGITS
@@ -378,9 +489,45 @@ class TimeSeriesView(QWidget):
         buttons.addStretch(1)
         layout.addLayout(buttons)
 
+        section = QHBoxLayout()
+        self.section_label = QLabel(self)
+        section.addWidget(self.section_label)
+        self.section_combo = QComboBox(self)
+        self.section_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.section_combo.addItem("", None)
+        for axis, name in enumerate(AXIS_NAMES):
+            self.section_combo.addItem(name, axis)
+        self.section_label.setBuddy(self.section_combo)
+        section.addWidget(self.section_combo)
+        # It counts the layers of the solid from 1; :attr:`section` counts those of the grid.
+        self.section_slider = QSlider(Qt.Orientation.Horizontal, self)
+        self.section_slider.setRange(_FIRST_LAYER_NUMBER, _FIRST_LAYER_NUMBER)
+        section.addWidget(self.section_slider, 1)
+        self.section_position_label = QLabel(self)
+        section.addWidget(self.section_position_label)
+        self.outline_check = QCheckBox(self)
+        section.addWidget(self.outline_check)
+        layout.addLayout(section)
+        if plotter is None:
+            for widget in self._section_widgets():
+                widget.hide()
+
         self.range_label = SelectableLabel(self)
         self.range_label.setWordWrap(True)
         layout.addWidget(self.range_label)
+        gap_row = QHBoxLayout()
+        self.gap_sample = QLabel(self)
+        gap_row.addWidget(self.gap_sample)
+        self.gap_label = SelectableLabel(self)
+        self.gap_label.setWordWrap(True)
+        gap_row.addWidget(self.gap_label, 1)
+        layout.addLayout(gap_row)
+        if still is not None:
+            sample = QPixmap(_GAP_SAMPLE_PX, _GAP_SAMPLE_PX)
+            sample.fill(QColor(still.gap_color))
+            self.gap_sample.setPixmap(sample)
+        for part in (self.gap_sample, self.gap_label):
+            part.setVisible(still is not None and self._gap_count > 0)
 
         self.timer = QTimer(self)
         self.timer.setInterval(frame_interval_ms(DEFAULT_FRAMES_PER_SECOND))
@@ -395,13 +542,17 @@ class TimeSeriesView(QWidget):
         if plotter is not None:
             plotter.installEventFilter(self)
 
-        has_frames = source.frame_count > 0
+        can_play = source.frame_count > 0 and still is None
         for widget in (self.slider, self.play_button, self.speed_combo):
-            widget.setEnabled(has_frames)
+            widget.setEnabled(can_play)
+        self._enable_section_controls()
 
         self.slider.valueChanged.connect(self._on_slider_changed)
         self.play_button.clicked.connect(self._on_play_clicked)
         self.speed_combo.currentIndexChanged.connect(self._on_speed_changed)
+        self.section_combo.currentIndexChanged.connect(self._on_section_axis_changed)
+        self.section_slider.valueChanged.connect(self._on_section_changed)
+        self.outline_check.toggled.connect(self._on_section_changed)
         self.retranslate_ui()
         self._draw()
 
@@ -432,9 +583,44 @@ class TimeSeriesView(QWidget):
         """The color range: the value range over all frames, or ``None`` without values."""
         return self._value_range
 
+    @property
+    def is_still(self) -> bool:
+        """Whether this is one picture of the whole run, with nothing to play."""
+        return self._still is not None
+
+    @property
+    def _colors_gaps(self) -> bool:
+        """Whether voxels of the solid without a value are drawn in a color of their own."""
+        return self._still is not None and self._gap_count > 0
+
     def set_frame(self, index: int) -> None:
         """Show frame ``index`` (clamped to the frames there are)."""
         self.slider.setValue(index + _FIRST_FRAME_NUMBER)
+
+    @property
+    def section(self) -> Section:
+        """The chosen section."""
+        axis = self.section_combo.currentData()
+        first = 0 if axis is None else self._solid_layers[axis][0]
+        layer = self.section_slider.value() - _FIRST_LAYER_NUMBER + first
+        return Section(axis, layer, self.outline_check.isChecked(), self._keeps_low)
+
+    def set_section(self, section: Section) -> None:
+        """Choose a section; a layer outside the solid becomes its first or last one."""
+        with (
+            QSignalBlocker(self.section_combo),
+            QSignalBlocker(self.section_slider),
+            QSignalBlocker(self.outline_check),
+        ):
+            self.section_combo.setCurrentIndex(self.section_combo.findData(section.axis))
+            self._set_section_range()
+            if section.axis is not None:
+                first, _last = self._solid_layers[section.axis]
+                self.section_slider.setValue(section.layer - first + _FIRST_LAYER_NUMBER)
+            self.outline_check.setChecked(section.outline)
+        self._keeps_low = section.keeps_low
+        self._fit_section_texts()
+        self._on_section_changed()
 
     def play(self) -> None:
         """Start playing from the shown frame; from the first one when at the last frame."""
@@ -479,7 +665,173 @@ class TimeSeriesView(QWidget):
         self._draw()
         self.frame_changed.emit(self.frame_index)
 
+    # -- section -----------------------------------------------------------------------
+
+    def _section_widgets(self) -> tuple[QWidget, ...]:
+        return (
+            self.section_label,
+            self.section_combo,
+            self.section_slider,
+            self.section_position_label,
+            self.outline_check,
+        )
+
+    def _enable_section_controls(self) -> None:
+        has_colors = self._value_range is not None or self._colors_gaps
+        drawn = self._plotter is not None and not self._cleared and has_colors
+        self.section_combo.setEnabled(drawn)
+        for widget in (self.section_slider, self.outline_check):
+            widget.setEnabled(drawn and self.section_combo.currentData() is not None)
+
+    def _set_section_range(self) -> None:
+        """Give the slider the layers of the solid along the chosen axis, and the middle one."""
+        axis = self.section_combo.currentData()
+        first, last = (0, 0) if axis is None else self._solid_layers[axis]
+        count = last - first + 1
+        self.section_slider.setRange(_FIRST_LAYER_NUMBER, count - 1 + _FIRST_LAYER_NUMBER)
+        self.section_slider.setValue(count // 2 + _FIRST_LAYER_NUMBER)
+
+    def _on_section_axis_changed(self, _index: int) -> None:
+        with QSignalBlocker(self.section_slider):
+            self._set_section_range()
+        self._fit_section_texts()
+        self._on_section_changed()
+
+    def _on_section_changed(self, _value: object = None) -> None:
+        self._enable_section_controls()
+        self._update_section_position()
+        self._section_quads = ()
+        self._draw()
+
+    def _draw_section(self, values: NDArray[np.float64], section: Section) -> None:
+        """Draw ``section`` of the frame with ``values`` in place of the whole outside."""
+        leaves_out = self._gap_count > 0 and not self._colors_gaps
+        if self._faces is None or (leaves_out and self._faces_frame != self.frame_index):
+            grid = self._source.grid
+            # A transparent face would show the inside of faces that are far behind the section.
+            solid = grid.mask & ~np.isnan(values) if leaves_out else grid.mask
+            self._faces = SolidFaces(solid, grid.origin_m, grid.spacing_m)
+            self._faces_frame = self.frame_index
+            self._section_quads = ()
+        if not self._section_actors:
+            self._add_section_actors()
+        self._cut(values, section)
+        self._actor.SetVisibility(False)
+        for actor in self._section_actors:
+            actor.SetVisibility(True)
+        self._outline_actor.SetVisibility(section.outline)
+
+    def _add_section_actors(self) -> None:
+        """Add the empty meshes of the section and the outline, and watch the camera."""
+        assert self._plotter is not None
+        low_m, high_m = zip(*self._solid_bounds_m, strict=True)
+        corners = np.array([low_m, high_m])
+        for shaded in (False, True):
+            # pyvista adds no empty mesh. This one is replaced before it is drawn.
+            mesh = pv.PolyData(corners)
+            mesh.cell_data[SERIES_ARRAY] = np.zeros(mesh.n_cells)
+            actor = self._plotter.add_mesh(
+                mesh,
+                scalars=SERIES_ARRAY,
+                cmap=_COLORMAP,
+                clim=self._value_range or (0.0, 1.0),
+                nan_color=None if self._still is None else self._still.gap_color,
+                lighting=shaded,
+                show_scalar_bar=False,
+                render=False,
+                reset_camera=False,
+            )
+            self._section_meshes.append(mesh)
+            self._section_actors.append(actor)
+        self._outline_mesh = pv.PolyData(corners, lines=[2, 0, 1])
+        self._outline_actor = self._plotter.add_mesh(
+            self._outline_mesh,
+            color=_OUTLINE_COLOR,
+            lighting=False,
+            pickable=False,
+            render=False,
+            reset_camera=False,
+        )
+        # Not to be seen. It makes "show the whole model" fit the whole solid, whatever is hidden.
+        extent = self._plotter.add_mesh(
+            pv.PolyData(corners, lines=[2, 0, 1]),
+            opacity=0.0,
+            pickable=False,
+            render=False,
+            reset_camera=False,
+        )
+        self._section_actors += [self._outline_actor, extent]
+        reference = weakref.ref(self)
+
+        def before_render(_caller: object, _event: str) -> None:
+            view = reference()
+            if view is not None:
+                view._follow_camera()
+
+        self._camera_observer = self._plotter.renderer.AddObserver("StartEvent", before_render)
+
+    def _follow_camera(self) -> None:
+        """Hide the other side when the camera has passed the section, before the view is drawn."""
+        section = self.section
+        if section.axis is None or not self._section_quads:
+            return
+        keeps_low, directions = self._seen_by_camera(section)
+        turned = section.outline and directions != self._outline_directions
+        if keeps_low != self._keeps_low or turned:
+            self._cut(self._shown_frame_values(), section)
+
+    def _seen_by_camera(self, section: Section) -> tuple[bool, int]:
+        """Whether the lower layers are kept, and the face directions that look to the camera."""
+        assert self._plotter is not None
+        assert section.axis is not None
+        camera = self._plotter.renderer.GetActiveCamera()
+        position_m = camera.GetPosition()
+        parallel = bool(camera.GetParallelProjection())
+        toward = [-component for component in camera.GetDirectionOfProjection()]
+        grid = self._source.grid
+        low_m = grid.origin_m[section.axis] + section.layer * grid.spacing_m[section.axis]
+        keeps_low = section_keeps_low(
+            position_m[section.axis],
+            toward[section.axis] if parallel else 0.0,
+            (low_m, low_m + grid.spacing_m[section.axis]),
+            before=self._keeps_low,
+        )
+        return keeps_low, visible_directions(
+            position_m, toward, self._solid_bounds_m, parallel=parallel
+        )
+
+    def _cut(self, values: NDArray[np.float64], section: Section) -> None:
+        """Give the meshes of the section their faces, when these are others, and their values."""
+        assert self._faces is not None
+        assert section.axis is not None
+        keeps_low, directions = self._seen_by_camera(section)
+        if keeps_low != self._keeps_low or not self._section_quads:
+            self._keeps_low = keeps_low
+            self._section_quads = self._faces.section(
+                section.axis, section.layer, keep_low=keeps_low
+            )
+            for mesh, quads in zip(self._section_meshes, self._section_quads, strict=True):
+                mesh.shallow_copy(_face_mesh(quads, values))
+        else:
+            for mesh, quads in zip(self._section_meshes, self._section_quads, strict=True):
+                np.copyto(mesh.cell_data[SERIES_ARRAY], values.ravel()[quads.cells])
+                mesh.Modified()
+        if section.outline:
+            self._draw_outline(directions)
+
+    def _draw_outline(self, directions: int) -> None:
+        if self._edges is None:
+            grid = self._source.grid
+            self._edges = SolidEdges(SolidFaces(grid.mask, grid.origin_m, grid.spacing_m))
+        elif directions == self._outline_directions:
+            return
+        self._outline_directions = directions
+        self._outline_mesh.shallow_copy(_line_mesh(self._edges.outline_m(directions)))
+
     # -- 3D view -----------------------------------------------------------------------
+
+    def _shown_frame_values(self) -> NDArray[np.float64]:
+        return np.asarray(self._source.frame_values(self.frame_index), dtype=np.float64)
 
     def _draw(self) -> None:
         """Show the current frame in the plotter (the first call adds the actor)."""
@@ -487,32 +839,46 @@ class TimeSeriesView(QWidget):
             self._plotter is None
             or self._cleared
             or self._source.frame_count == 0
-            or self._value_range is None
+            or (self._value_range is None and not self._colors_gaps)
         ):
             return
-        values = np.asarray(self._source.frame_values(self.frame_index), dtype=np.float64)
+        values = self._shown_frame_values()
+        section = self.section
+        if section.axis is not None and self._actor is not None:
+            self._draw_section(values, section)
+            self._plotter.render()
+            return
+        for actor in self._section_actors:
+            actor.SetVisibility(False)
+        if self._section_actors:
+            self._actor.SetVisibility(True)
         if self._cells is None or self._cell_indices is None:
             self._cells, self._cell_indices = shown_cells(self._source.grid)
             if self._cells.n_cells == 0:
                 return
             self._cells.cell_data[SERIES_ARRAY] = values.ravel(order="F")[self._cell_indices]
-            self._bar_title = self.legend_title()
+            # Without any value there is only the color of the gaps, and no color bar to show.
+            low, high = self._value_range or (0.0, 1.0)
+            if self._value_range is not None:
+                self._bar_title = self.legend_title()
             self._actor = self._plotter.add_mesh(
                 self._cells,
                 scalars=SERIES_ARRAY,
                 cmap=_COLORMAP,
                 # Fixed over all frames, so a color means the same value in every frame.
-                clim=self._value_range,
+                clim=(low, high),
+                show_scalar_bar=self._value_range is not None,
                 # Only where it is needed: VTK draws a mesh with a transparent NaN color in its
                 # pass for translucent meshes, where the far side shines through the near one.
-                nan_opacity=0.0 if self._has_gaps else 1.0,
+                nan_opacity=0.0 if self._gap_count and not self._colors_gaps else 1.0,
+                nan_color=None if self._still is None else self._still.gap_color,
                 lighting=True,
                 render=False,
                 reset_camera=False,
                 scalar_bar_args={
-                    "title": self._bar_title,
+                    "title": self.legend_title(),
                     "n_labels": LEGEND_LABEL_COUNT,
-                    "fmt": legend_label_format(*self._value_range),
+                    "fmt": legend_label_format(low, high),
                     "vertical": False,
                     "position_x": LEGEND_POSITION[0],
                     "position_y": LEGEND_POSITION[1],
@@ -520,7 +886,8 @@ class TimeSeriesView(QWidget):
                     "height": LEGEND_SIZE[1],
                 },
             )
-            self._add_legend_background()
+            if self._bar_title is not None:
+                self._add_legend_background()
             self._fit_legend()
         elif self._cells.n_cells:
             np.copyto(
@@ -656,7 +1023,12 @@ class TimeSeriesView(QWidget):
         return [str(label.GetInput()) for label in self._legend_label_actors]
 
     def shown_values(self) -> NDArray[np.float64] | None:
-        """The values drawn for the voxels inside the solid, or ``None`` when none are drawn."""
+        """The values drawn for the voxels inside the solid, or ``None`` when none are drawn.
+
+        With a section they are those of the voxels on it.
+        """
+        if self._section_meshes and self.section.axis is not None:
+            return np.array(self._section_meshes[0].cell_data[SERIES_ARRAY], dtype=np.float64)
         if self._cells is None or self._cells.n_cells == 0:
             return None
         return np.array(self._cells.cell_data[SERIES_ARRAY], dtype=np.float64)
@@ -670,13 +1042,19 @@ class TimeSeriesView(QWidget):
         self._cleared = True
         for widget in (self.slider, self.play_button, self.speed_combo):
             widget.setEnabled(False)
+        self._enable_section_controls()
         self._refit_timer.stop()
         if self._plotter is not None:
             # PySide6 raises RuntimeError when the window has deleted the 3D view already.
             with contextlib.suppress(RuntimeError):
                 self._plotter.removeEventFilter(self)
         self._remove_legend_labels()
+        if self._plotter is not None and self._camera_observer is not None:
+            self._plotter.renderer.RemoveObserver(self._camera_observer)
+            self._camera_observer = None
         if self._plotter is not None and self._actor is not None:
+            for section_actor in self._section_actors:
+                self._plotter.remove_actor(section_actor, render=False)
             self._plotter.remove_actor(self._actor, render=False)
             if self._bar_title is not None and self._bar_title in self._plotter.scalar_bars:
                 self._plotter.scalar_bars.remove_scalar_bar(self._bar_title, render=False)
@@ -685,6 +1063,11 @@ class TimeSeriesView(QWidget):
         self._bar_title = None
         self._cells = None
         self._cell_indices = None
+        self._faces = None
+        self._edges = None
+        self._section_quads = ()
+        self._section_meshes = []
+        self._section_actors = []
 
     # -- texts -------------------------------------------------------------------------
 
@@ -714,13 +1097,23 @@ class TimeSeriesView(QWidget):
                 item, self.tr("{count} frames/s").format(count=frames_per_second)
             )
         self._update_play_text()
-        self.frame_values_label.longest_text = max(
-            (self._frame_values_text(index) for index in range(self._source.frame_count)),
-            key=len,
-            default="",
+        self.section_label.setText(self.tr("S&ection:"))
+        self.section_combo.setItemText(0, self.tr("Off"))
+        self.section_combo.setToolTip(
+            self.tr("Cut the casting open across this axis and hide the part in front of the cut")
         )
+        self.section_slider.setToolTip(self.tr("Move the section through the casting"))
+        self.section_slider.setAccessibleName(self.tr("Section layer"))
+        self.outline_check.setText(self.tr("Out&line"))
+        self.outline_check.setToolTip(self.tr("Draw the outline of the whole casting as well"))
         self._update_time()
+        self._fit_section_texts()
+        self._update_section_position()
         self.range_label.setText(self.range_text())
+        if self._still is not None:
+            self.gap_label.setText(self._still.gap_meaning())
+            for widget in (self.slider, self.play_button, self.speed_combo):
+                widget.setToolTip(self._still.reason())
         if self._actor is not None and self._plotter is not None:
             self._fit_legend()
             self._plotter.render()
@@ -738,6 +1131,47 @@ class TimeSeriesView(QWidget):
         self.frame_values_label.setText(self.frame_values_text())
         self._update_slider_description()
 
+    def _update_section_position(self) -> None:
+        section = self.section
+        text = "" if section.axis is None else self._position_text(section.axis, section.layer)
+        self.section_position_label.setText(text)
+        self.section_slider.setAccessibleDescription(text)
+
+    def _fit_section_texts(self) -> None:
+        """Set the texts that depend on the axis, and make room for every position along it.
+
+        The slider stays in place then while it is moved.
+        """
+        axis = self.section.axis
+        width = 0
+        if axis is not None:
+            first, last = self._solid_layers[axis]
+            metrics = self.section_position_label.fontMetrics()
+            width = max(
+                metrics.horizontalAdvance(self._position_text(axis, layer))
+                for layer in range(first, last + 1)
+            )
+        self.section_position_label.setMinimumWidth(width)
+        self.frame_values_label.longest_text = max(
+            (self._frame_values_text(index) for index in range(self._source.frame_count)),
+            key=len,
+            default="",
+        )
+        self.frame_values_label.setText(self.frame_values_text())
+        self.frame_values_label.updateGeometry()
+
+    def _position_text(self, axis: int, layer: int) -> str:
+        """The position of a layer: the center of its voxels, in model coordinates."""
+        grid = self._source.grid
+        return self.tr("{axis} = {position} mm").format(
+            axis=AXIS_NAMES[axis],
+            position=format_position_mm(
+                float(grid.centers_m(axis)[layer]),
+                grid.spacing_m[axis],
+                decimal_point=self.decimal_point(),
+            ),
+        )
+
     def _update_slider_description(self) -> None:
         # Without a description, Qt gives screen readers the tool tip.
         self.slider.setAccessibleDescription("" if self.is_playing else self.time_text())
@@ -747,6 +1181,8 @@ class TimeSeriesView(QWidget):
         count = self._source.frame_count
         if count == 0:
             return self.tr("No frames to play.")
+        if self._still is not None:
+            return self._still.reason()
         return self.tr("Frame {index} of {count}, t = {time} s").format(
             index=self.frame_index + _FIRST_FRAME_NUMBER,
             count=count,
@@ -756,7 +1192,8 @@ class TimeSeriesView(QWidget):
     def frame_values_text(self) -> str:
         """Return the text that gives the lowest and highest value of the shown frame.
 
-        They are those of the drawn voxels, the ones inside the solid. Voxels without a value do
+        They are those of all voxels inside the solid, also with a section, and the text says so
+        then. Voxels without a value do
         not count. The digits are those of :meth:`range_text`, so two close values can read the
         same: more digits would show the rounding errors of metal that has one temperature. Empty
         without frames.
@@ -765,12 +1202,36 @@ class TimeSeriesView(QWidget):
 
     def _frame_values_text(self, index: int) -> str:
         ends = self._frame_ranges[index]
+        if self._still is not None:
+            return self._still_values_text(self._still, ends)
         if ends is None:
             return self.tr("Metal voxels in this frame: no values.")
         low, high = (self.number(value, self._range_digits) for value in ends)
-        return self.tr(
-            "Metal voxels in this frame: lowest {low} {unit}, highest {high} {unit}"
-        ).format(low=low, high=high, unit=self._source.unit)
+        if self.section_combo.currentData() is None:
+            text = self.tr("Metal voxels in this frame: lowest {low} {unit}, highest {high} {unit}")
+        else:
+            text = self.tr(
+                "Whole metal in this frame, not only the section: lowest {low} {unit}, highest "
+                "{high} {unit}"
+            )
+        return text.format(low=low, high=high, unit=self._source.unit)
+
+    def _still_values_text(self, still: StillPicture, ends: tuple[float, float] | None) -> str:
+        if ends is None:
+            text = self.tr("Metal voxels: no values.")
+        else:
+            low, high = (self.number(value, self._range_digits) for value in ends)
+            if self.section_combo.currentData() is None:
+                text = self.tr("Metal voxels: lowest {low} {unit}, highest {high} {unit}.")
+            else:
+                text = self.tr(
+                    "Whole metal, not only the section: lowest {low} {unit}, highest {high} {unit}."
+                )
+            text = text.format(low=low, high=high, unit=self._source.unit)
+        if self._gap_count:
+            total = int(np.count_nonzero(self._source.grid.mask))
+            text = f"{text} {still.gap_count(self._gap_count, total)}"
+        return text
 
     def range_text(self) -> str:
         """Return the text that gives the color range over all frames.
@@ -780,7 +1241,12 @@ class TimeSeriesView(QWidget):
         if self._value_range is None:
             return self.tr("No values to show.")
         low, high = self._value_range
-        return self.tr("Color range over all frames: {low}{dash}{high} {unit}").format(
+        text = (
+            self.tr("Color range over all frames: {low}{dash}{high} {unit}")
+            if self._still is None
+            else self.tr("Color range: {low}{dash}{high} {unit}")
+        )
+        return text.format(
             low=self.number(low, self._range_digits),
             dash=_EN_DASH,
             high=self.number(high, self._range_digits),

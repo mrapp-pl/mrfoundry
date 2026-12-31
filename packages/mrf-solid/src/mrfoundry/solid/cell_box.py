@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.mesh.metal_contents import MetalContents
 from mrfoundry.solid.conduction import AXES, ConductionProblem
 
 if TYPE_CHECKING:
@@ -187,9 +188,18 @@ def problem_of_part(
             faces.append(
                 replace(group, cells=np.ravel_multi_index(moved(kept), part.shape).astype(np.intp))
             )
+    contents = problem.metal_contents
+    if contents is not None:
+        inside = part.holds(contents.cells, shape)
+        contents = MetalContents(
+            part.shape,
+            np.ravel_multi_index(moved(contents.cells[inside]), part.shape).astype(np.int64),
+            contents.contents[inside],
+        )
     return replace(
         problem,
         material_ids=np.ascontiguousarray(problem.material_ids[part.slices]),
         outer_faces=tuple(faces),
         contact_area=None,
+        metal_contents=contents,
     )
