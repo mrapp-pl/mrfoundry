@@ -670,7 +670,8 @@ program cannot see that in the file, so the note appears there, too.
 An old warning in the list below, that the voxel faces have a larger area than the surface, was true for
 that run. It stays there. The sheet of a run names the version of the solver method.
 
-The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
+The window has four tabs above the player: "3D view", "Temperature curves", "Curve values" and "Last to
+freeze". The second
 plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
 table. The player moves the marker in both. They work on a computer that cannot show the 3D view, too. A
 file without thermocouples says there: "The file has no thermocouples. To record temperature curves, add
@@ -684,6 +685,16 @@ camera is hidden, also after the camera has moved to the other side. "Outline" d
 metal as well. The section stays while the frames are played and when the quantity changes, and is off when
 another file opens. The color range and the lowest and highest value stay those of the whole metal, and the
 text says so. A voxel without a value is left out; in the picture of the solidification time it is red. Without a 3D view the window does not offer the section.
+
+The tab "Last to freeze" has a row for each body, such as the casting and every riser: when it was solid and
+where the voxel is that froze last, in mm in model coordinates. The 3D view marks each of these voxels with a
+dot and the number of the row, with and without a section and for every quantity. "Show the markers in the 3D
+view" on the tab turns them off. A click on a row, or Enter, moves the section to that voxel, along the axis
+that is chosen or X without one, and shows the 3D view. A body that was not solid at the end of the run has
+no last place, and its row says so. The tab says when several places froze last at the same time, when it is
+not certain which body a place belongs to, and when the file does not have the times of the bodies.
+[The last place in each body](user/solidification.md#the-last-place-in-each-body) explains the rows. Without a
+3D view the table is still there.
 
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no

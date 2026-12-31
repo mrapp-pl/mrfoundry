@@ -499,6 +499,35 @@ The picture shows a run with fictitious materials that ended early, so its times
   there. The line below the player counts all metal without a time, also with a section.
 - The times are those of the simulation, so all its warnings hold for them too.
 
+### The last place in each body
+
+The tab "Last to freeze" of the results window shows where the casting, each riser and each part of the gating
+system froze last. **It is the voxel that froze last in the simulation, and not a prediction of porosity.**
+
+![The results window with a section through the last place to freeze of a riser, and a numbered marker for each body; the casting and the materials are invented](../images/solidification-last-places.png)
+
+1. Open the tab "Last to freeze". Each body has a row with its time and the position of the voxel in mm, in
+   the coordinates of the model.
+2. Click a row. The window shows the 3D view, cut open at that voxel. The section goes across the axis that is
+   chosen beside "Section", or across X if none is chosen. With the keyboard, choose the row with the arrow
+   keys and press Enter.
+3. The dots in the 3D view are these voxels, with the numbers of the rows. They are drawn over the metal, so you
+   see them without a section too. "Show the markers in the 3D view" on the tab turns them off.
+
+The column "Note" says what you have to know about a row:
+
+- **"Not solid at the end of the run"**: the body has no last place. Run the simulation again with a larger
+  `end_time_s`, or without stopping it.
+- **"2 places froze last at the same time..."**: a symmetric body can have several last places. One is marked, and
+  the others have the same time. Voxels that touch each other count as one place.
+- **"Not certain"**: several places have the time of this body, and the results file does not say which voxel
+  belongs to which riser. This happens with equal risers. Each of them gets another one of the places if there
+  are enough, but the numbers of the two can be the wrong way round. If each riser has several last places, both
+  numbers can even be in one riser. Two equal risers that touch can share one place.
+
+A file that an older version of mrFOUNDRY wrote can lack the times of the bodies. It has one row, "All metal", and
+the tab says why. Run the simulation again to see the bodies.
+
 ## Compare two runs
 
 **Analysis > Compare solidification results** shows two results files side by side, for example a casting with
