@@ -366,6 +366,10 @@ _RENDERED_BY_CALLER = {
     "delete_point; _move_point; the callers of remove",
     "ingate_picking.IngatePicker.remove": "MainWindow.show_surface, which removed the model; "
     "nothing in close_gating, because the window closes",
+    "last_places_page.LastPlaceMarkers.show": "SolidificationResultsWindow._show_last_places",
+    "last_places_page.LastPlaceMarkers.set_visible": "SolidificationResultsWindow._show_markers",
+    "last_places_page._disc": "the caller of LastPlaceMarkers.show",
+    "last_places_page._label": "the caller of LastPlaceMarkers.show",
     "main_window.MainWindow.__init__": "show_surface",
     "riser_picking.RiserPicker._draw": "show_risers at its end",
     "riser_picking.RiserPicker._new_solid": "show_risers, after _draw",
