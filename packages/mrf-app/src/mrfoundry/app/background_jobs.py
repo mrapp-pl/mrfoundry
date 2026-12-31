@@ -36,6 +36,7 @@ from PySide6.QtCore import QThread, Signal
 from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.report_export import (
+    GatingSource,
     ProjectReplacedError,
     check_report_arguments,
     read_project_once,
@@ -376,7 +377,7 @@ class RenderedReport:
 
 
 def _render_report_of_open_project(
-    project: Path, held: LoadedProject, output: Path, fmt: str
+    project: Path, held: LoadedProject, output: Path, fmt: str, gating: GatingSource | None
 ) -> RenderedReport:
     """Return the report of ``project``, which must hold the model of ``held``.
 
@@ -386,7 +387,8 @@ def _render_report_of_open_project(
     :class:`ProjectReplacedError` when the file holds another model than ``held``; analyses
     another program added to the same model are not a mismatch, the report shows them, as
     the project file is the source of the report. Settings changed there are no mismatch either:
-    the window compares :attr:`RenderedReport.loaded` with what it shows.
+    the window compares :attr:`RenderedReport.loaded` with what it shows. ``gating`` gives the
+    gating calculation to show for the project just read; it can refuse with an error.
     """
     check_report_arguments(project, output, overwrite=True, fmt=fmt)
     loaded, project_sha256 = read_project_once(project)
@@ -394,35 +396,47 @@ def _render_report_of_open_project(
         check_same_model(loaded, held)
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
-    html = render_loaded_report_html(loaded, project_sha256, fmt)
+    reported = None if gating is None else gating(loaded)
+    html = render_loaded_report_html(loaded, project_sha256, fmt, gating=reported)
     return RenderedReport(output=output, loaded=loaded, html=html)
 
 
 def export_report(
-    project: Path, held: LoadedProject, output: Path, report_stage: StageReporter
+    project: Path,
+    held: LoadedProject,
+    output: Path,
+    report_stage: StageReporter,
+    *,
+    gating: GatingSource | None = None,
 ) -> RenderedReport:
     """Write the HTML report of the project file ``project`` to ``output`` (replacing it).
 
     ``held`` is the project the window shows; the file must hold the same casting model
-    (:class:`ProjectReplacedError` otherwise, nothing is written).
+    (:class:`ProjectReplacedError` otherwise, nothing is written). Nothing is written either when
+    ``gating``, which gives a gating calculation to show, raises an error.
     """
     report_stage(STAGE_PROJECT_FILE)
-    report = _render_report_of_open_project(project, held, output, "html")
+    report = _render_report_of_open_project(project, held, output, "html", gating)
     write_report_bytes(output, report.html.encode("utf-8"))
     return report
 
 
 def render_report_pdf_source(
-    project: Path, held: LoadedProject, output: Path, report_stage: StageReporter
+    project: Path,
+    held: LoadedProject,
+    output: Path,
+    report_stage: StageReporter,
+    *,
+    gating: GatingSource | None = None,
 ) -> RenderedReport:
     """Render the print HTML of the report for a PDF at ``output`` (no Qt, no file written).
 
     The checks are those of ``write_project_report``. The window converts the returned HTML
     to PDF on the GUI thread, because ``QPdfWriter`` is not documented as usable outside it
-    (see ``main_window_report._write_report_pdf``).
+    (see ``main_window_report._write_report_pdf``). ``gating`` is that of :func:`export_report`.
     """
     report_stage(STAGE_PROJECT_FILE)
-    return _render_report_of_open_project(project, held, output, "pdf")
+    return _render_report_of_open_project(project, held, output, "pdf", gating)
 
 
 def export_step(

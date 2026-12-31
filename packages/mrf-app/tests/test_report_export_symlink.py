@@ -183,7 +183,9 @@ def test_write_project_report_through_a_link_updates_the_target(
 ) -> None:
     real, links = dirs
     monkeypatch.setattr(report_export, "read_project_once", lambda _p: (None, ""))
-    monkeypatch.setattr(report_export, "render_loaded_report_html", lambda *_a: "<html>new</html>")
+    monkeypatch.setattr(
+        report_export, "render_loaded_report_html", lambda *_a, **_k: "<html>new</html>"
+    )
     project = real / "p.mrcast"
     project.write_bytes(b"project")
     target = real / "report.html"
