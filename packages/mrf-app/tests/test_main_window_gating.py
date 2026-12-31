@@ -193,6 +193,7 @@ def session(
     yield started
     try:
         started.window.gating_input_panel.clear()
+        started.window.riser_panel.clear()
         dialogs.answers = [QMessageBox.StandardButton.Discard]
         for window in reversed(started.windows):  # only the last one can have unsaved changes
             dispose_window(qapp, window)
@@ -2105,6 +2106,163 @@ def test_the_distance_to_the_casting_is_shown(
     session.load(ingates=tuple(IngateInput(point) for point in points))
     session.calculate()
     assert distances in window.gating_result_panel.note_label.text()
+
+
+# -- volumes of the risers -------------------------------------------------------------
+
+_BODY_M3 = math.pi * 128e-6
+"""The body of the test risers by hand: pi/4 * 8 cm * 8 cm * 8 cm = 128 pi cm3."""
+_NECK_M3 = math.pi * 8e-6
+"""Their neck: pi/4 * 4 cm * 4 cm * 2 cm = 8 pi cm3."""
+_FILL_TEXTS = {
+    "en": {
+        "button": "Fill in from the panel Risers",
+        "empty": "There is no riser in the panel Risers.",
+        "incomplete": "The list in the panel Risers is not complete. Risers: 3. Risers with a "
+        "missing or wrong value: 3.",
+        "unchanged": "No volume was filled in, and the inputs here did not change.",
+        "question": "The section Risers has volumes already. Do you want to replace them with "
+        "those of the panel Risers?",
+        "note": "The volumes were taken from an earlier list: the panel Risers has changed since. "
+        "They stay as they are until you fill them in again.",
+    },
+    "pl": {
+        "button": "Wypełnij z panelu Nadlewy",
+        "empty": "W panelu Nadlewy nie ma żadnego nadlewu.",
+        "incomplete": "Lista w panelu Nadlewy nie jest kompletna. Liczba nadlewów: 3. Nadlewy z "
+        "brakującą lub błędną wartością: 3.",
+        "unchanged": "Nie wypełniono żadnej objętości, a dane w tym panelu się nie zmieniły.",
+        "question": "Sekcja Nadlewy zawiera już objętości. Czy zastąpić je objętościami z panelu "
+        "Nadlewy?",
+        "note": "Objętości pochodzą z wcześniejszej listy: panel Nadlewy zmienił się od tego "
+        "czasu. Pozostaną bez zmian, dopóki nie wypełnisz ich ponownie.",
+    },
+}
+
+
+def _add_riser(window: MainWindow, *, neck: bool) -> None:
+    panel = window.riser_panel
+    panel.add_button.click()
+    form = panel.forms[-1]
+    form.kind.set_choice("open")
+    texts = {form.body_d: "80", form.body_h: "80"}
+    texts |= dict(zip(form.base, ("100", "50", "100"), strict=True))
+    if neck:
+        texts |= {form.neck_d: "40", form.neck_h: "20"}
+    for entry, text in texts.items():
+        entry.edit.setText(text)
+    assert panel.is_complete
+
+
+def _riser_volumes(window: MainWindow) -> list[float | None]:
+    return [row.volume.value for row in window.gating_input_panel.risers.rows]
+
+
+def test_the_risers_of_the_list_change_the_yield_as_typed_volumes_do(session: _Session) -> None:
+    window = session.start()
+    session.new_project()
+    session.load()
+    panel = window.gating_input_panel
+    session.calculate()
+    without = window.gating_result_panel.result
+    assert without is not None
+
+    _add_riser(window, neck=False)
+    _add_riser(window, neck=True)
+    session.settle()
+    assert _riser_volumes(window) == []  # nothing without the click
+    assert window.gating_result_panel.result is without
+    panel.fill_risers_button.click()
+    volumes_m3 = _riser_volumes(window)
+    assert volumes_m3 == pytest.approx([_BODY_M3, _BODY_M3 + _NECK_M3], rel=1e-12)
+    assert window.gating_result_panel.result is None  # it was for other inputs
+    session.calculate()
+    filled = window.gating_result_panel.result
+    assert filled is not None
+    # Solid masses by hand: the casting is 0.002 m3 * 8000 kg/m3, the gating system 5 kg.
+    poured_kg = 16.0 + 5.0 + 8000.0 * (2 * _BODY_M3 + _NECK_M3)
+    assert filled.value.masses.yield_fraction == pytest.approx(16.0 / poured_kg, rel=1e-9)
+    assert without.value.masses.yield_fraction == pytest.approx(16.0 / 21.0, rel=1e-9)
+
+    texts = [row.volume.edit.text() for row in panel.risers.rows]
+    panel.clear()  # no question about the volumes that are in no file
+    session.load()
+    for row_text in texts:
+        panel.risers.add_button.click()
+        QTest.keyClicks(panel.risers.rows[-1].volume.edit, row_text)
+    session.calculate()
+    typed = window.gating_result_panel.result
+    assert typed is not None
+    assert typed.value.masses.yield_fraction == pytest.approx(
+        filled.value.masses.yield_fraction, rel=1e-12
+    )
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_the_volumes_are_filled_in_only_from_a_complete_list_and_after_a_question(
+    session: _Session, dialogs: _Dialogs, language: str
+) -> None:
+    window = session.start(language=language)
+    session.new_project()
+    texts = _FILL_TEXTS[language]
+    panel, risers = window.gating_input_panel, window.riser_panel
+    button = panel.fill_risers_button
+    assert button.text() == texts["button"]
+    panel.risers.add_button.click()
+    panel.risers.rows[0].volume.edit.setText("300")
+
+    button.click()
+    assert dialogs.errors.pop() == f"{texts['empty']}\n\n{texts['unchanged']}"
+    _add_riser(window, neck=False)
+    _add_riser(window, neck=True)
+    risers.add_button.click()
+    button.click()
+    assert dialogs.errors.pop() == f"{texts['incomplete']}\n\n{texts['unchanged']}"
+    risers.delete_riser(2)
+    assert dialogs.questions == []
+    dialogs.answers = [QMessageBox.StandardButton.No]
+    button.click()
+    assert dialogs.questions == [texts["question"]]
+    assert _riser_volumes(window) == pytest.approx([0.0003])
+
+    dialogs.answers = [QMessageBox.StandardButton.Yes]
+    button.click()
+    volumes_m3 = _riser_volumes(window)
+    assert volumes_m3 == pytest.approx([_BODY_M3, _BODY_M3 + _NECK_M3], rel=1e-12)
+    assert panel.riser_list_label.isHidden()
+    risers.forms[0].body_h.edit.setText("160")
+    assert panel.riser_list_label.text() == texts["note"]
+    assert not panel.riser_list_label.isHidden()
+    assert _riser_volumes(window) == volumes_m3
+
+    dialogs.answers = [QMessageBox.StandardButton.Yes]
+    button.click()
+    assert _riser_volumes(window) == pytest.approx([2 * _BODY_M3, _BODY_M3 + _NECK_M3], rel=1e-12)
+    assert panel.riser_list_label.isHidden()
+    button.click()  # the same volumes: nothing to ask
+    assert len(dialogs.questions) == 3
+    assert not dialogs.errors
+
+
+def test_a_list_that_goes_while_the_question_is_open_fills_nothing(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = session.start()
+    session.new_project()
+    panel = window.gating_input_panel
+    panel.risers.add_button.click()
+    panel.risers.rows[0].volume.edit.setText("300")
+    _add_riser(window, neck=False)
+
+    def another_casting(*_args: Any) -> QMessageBox.StandardButton:
+        window.riser_panel.clear()
+        panel.clear()
+        return QMessageBox.StandardButton.Yes
+
+    with monkeypatch.context() as patched:
+        patched.setattr(QMessageBox, "question", another_casting)
+        panel.fill_risers_button.click()
+    assert _riser_volumes(window) == []
 
 
 # -- unsaved inputs --------------------------------------------------------------------
