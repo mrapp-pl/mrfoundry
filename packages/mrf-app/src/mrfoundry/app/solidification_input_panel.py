@@ -220,6 +220,11 @@ class SolidificationInputPanel(QWidget):
         """Whether something was entered that is in no file."""
         return self.form.state() != self._saved_state or self._changed_outside
 
+    @property
+    def saved_content(self) -> SolidificationInputFile:
+        """The inputs as the file has them, as far as the panel knows."""
+        return self._saved_content
+
     def set_blocked(self, blocked: bool) -> None:
         """Forbid every change of the inputs and of their file, or allow it again."""
         if blocked == self._is_blocked:

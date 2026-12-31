@@ -12,6 +12,10 @@ OCCT's ``BRepCheck_Analyzer`` (:func:`mrfoundry.cad.is_valid`) and written with
 The solid is not changed: it is read in meters and written in millimeters, as every
 STEP file of mrFOUNDRY.
 
+:func:`build_checked_risers` builds the risers of a list, fused with such a solid or alone. It is
+the one way to do so for ``mrf risers`` and for the export of the window
+(:func:`export_loaded_risers`).
+
 Besides :mod:`mrfoundry.app.model_readers`, the bundle smoke test and
 :mod:`mrfoundry.app.cli_risers` (``mrf risers``), this is the only module of ``mrf-app`` that
 imports ``mrfoundry.cad`` (an allowed edge of the contract "Only mrfoundry.cad imports OCP"
@@ -23,9 +27,11 @@ from __future__ import annotations
 
 import math
 import os
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Final
 
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.path_checks import path_exists, path_is_file
@@ -39,25 +45,34 @@ from mrfoundry.cad import (
     StepError,
     StepSchema,
     StepVerificationError,
+    build_risers,
     casting_model_to_cad,
     is_valid,
     read_cad_solid,
+    riser_solids_from_specs,
     shape_from_step_bytes,
     shape_signature,
     volume_m3,
     write_step,
 )
+from mrfoundry.core.risers import RiserSpec
 from mrfoundry.core.units import LENGTH_UNITS, format_significant, m2_to_cm2, m3_to_cm3
 from mrfoundry.project import CAD_DIR, LoadedProject, load_project, save_project
 
 __all__ = [
+    "CastingNotOneSolidError",
     "ExportedSolid",
     "InvalidShapeError",
     "NotClosedSolidError",
+    "RiserApartError",
+    "RiserBuildError",
+    "RisersOverlapError",
     "StepError",
     "StepVerificationError",
     "StoredSolidSizeError",
+    "build_checked_risers",
     "check_step_arguments",
+    "export_loaded_risers",
     "export_loaded_solid",
     "export_project_solid",
     "read_checked_solid",
@@ -68,6 +83,41 @@ __all__ = [
 
 class StoredSolidSizeError(StepError):
     """The solid in ``cad/`` does not have the size of the STEP model it was made from."""
+
+
+class RiserBuildError(ValueError):
+    """The risers of a list cannot be built, or not be fused with the casting.
+
+    :attr:`riser` is the id of the riser concerned, or ``None`` when it is not a single one.
+    """
+
+    def __init__(self, message: str, riser: str | None = None) -> None:
+        super().__init__(message)
+        self.riser = riser
+
+
+class CastingNotOneSolidError(RiserBuildError):
+    """The casting has several solids, so it cannot be fused with risers into one."""
+
+
+class RiserApartError(RiserBuildError):
+    """The riser with the id :attr:`riser` does not touch the casting."""
+
+
+class RisersOverlapError(RiserBuildError):
+    """The risers with the ids :attr:`first` and :attr:`second` overlap."""
+
+    def __init__(self, message: str, first: str, second: str) -> None:
+        super().__init__(message)
+        self.first = first
+        self.second = second
+
+
+_APART: Final = re.compile(r"riser '(\w+)' does not touch the casting: ")
+_ONE_RISER: Final = re.compile(r"(?:fusing )?riser '(\w+)'")
+_CASTING: Final = "the casting must be one valid solid"
+_OVERLAP: Final = re.compile(r"riser '(\w+)' and riser '(\w+)' overlap$")
+"""Messages of :mod:`mrfoundry.cad.risers`, which raises a plain ``ValueError`` for each reason."""
 
 
 @dataclass(frozen=True)
@@ -259,6 +309,66 @@ def export_loaded_solid(
     shape = read_checked_solid(loaded, name)
     write_step(shape, output, schema, verify=True)
     return ExportedSolid(solid=name, schema=schema, volume_m3=volume_m3(shape))
+
+
+def _riser_build_error(error: ValueError | RuntimeError) -> RiserBuildError:
+    """``error`` of the riser builder with the same message, as the class of its reason."""
+    message = str(error)
+    if found := _APART.match(message):
+        return RiserApartError(message, found[1])
+    if found := _OVERLAP.match(message):
+        return RisersOverlapError(message, found[1], found[2])
+    if message == _CASTING:  # it is valid, see read_checked_solid
+        return CastingNotOneSolidError(message)
+    found = _ONE_RISER.match(message)
+    return RiserBuildError(message, found[1] if found else None)
+
+
+def build_checked_risers(
+    loaded: LoadedProject, specs: Sequence[RiserSpec], casting: str | None
+) -> Any:
+    """Build the risers ``specs`` (a ``TopoDS_Shape``), shared by ``mrf risers`` and the window.
+
+    ``casting`` names the solid of ``cad/`` (from :func:`select_project_solid`) that they are fused
+    with into one solid, after the checks of :func:`read_checked_solid`. With ``None`` the casting
+    is not read, and the result is a compound of the riser solids.
+
+    Raises:
+        RiserApartError, RisersOverlapError, RiserBuildError: a riser does not touch the casting,
+            two risers overlap, or they cannot be built for another reason, which includes a failed
+            operation of OCCT; the message is that of :func:`mrfoundry.cad.build_risers`.
+        InvalidShapeError, StoredSolidSizeError, StepError, OSError: as in
+            :func:`export_project_solid`.
+    """
+    solid = None if casting is None else read_checked_solid(loaded, casting)
+    try:
+        return riser_solids_from_specs(specs) if solid is None else build_risers(solid, specs)
+    except (ValueError, RuntimeError) as exc:
+        raise _riser_build_error(exc) from exc
+
+
+def export_loaded_risers(
+    loaded: LoadedProject,
+    output: Path,
+    specs: Sequence[RiserSpec],
+    schema: StepSchema = "AP214",
+    *,
+    casting: str | None,
+) -> None:
+    """Write the risers ``specs`` to the STEP file ``output``, fused with the casting or alone.
+
+    ``casting`` names the solid of the casting in ``cad/``; with ``None`` the file has the risers
+    alone. What ``mrf risers -o`` writes with ``--solid`` or ``--risers-only``. The paths are not
+    checked here, see :func:`check_step_arguments`.
+
+    Raises:
+        ValueError: the project has no solid ``casting``, or one of the errors of
+            :func:`build_checked_risers`. Nothing is written.
+        InvalidShapeError, StoredSolidSizeError, StepError, OSError: as in
+            :func:`export_project_solid`.
+    """
+    name = None if casting is None else select_project_solid(loaded, casting)
+    write_step(build_checked_risers(loaded, specs, name), output, schema, verify=True)
 
 
 def export_project_solid(

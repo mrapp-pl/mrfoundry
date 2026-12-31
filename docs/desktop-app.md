@@ -130,7 +130,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Save as...** | Writes the open project to a new file, or creates a project from a model opened with Open model. Enabled with a project or a model open. See [Save as](#save-as). |
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
 | **Export report with gating calculation...** | Writes the same report with the gating calculation that the panel "Gating calculation" shows. Disabled without a result; the tool tip and the status bar then say why. See [Report](#report). |
-| **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
+| **Export STEP...** | Writes the solid stored in the open project to a STEP file, with the risers of the panel [Risers](#risers) if you want. Enabled when the project holds a solid or the panel a complete riser. See [STEP solid](#step-solid). |
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Foundry profile** | **Choose directory...** chooses the foundry profile directory, **Forget directory** stops using it. See [Foundry profile](#foundry-profile). |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
@@ -628,6 +628,12 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   same questions before the form shows other inputs.
 - **Replacing a file** with comments, or one that another program changed, needs your consent first, see
   [Replacing files](#replacing-files).
+- **Risers of the list:** "Take the risers of the list" makes a STEP model of each riser of the panel
+  [Risers](#risers) in the folder of the input file and puts the risers into the bodies. The app first checks
+  that they touch the casting and do not overlap, and asks before it replaces a file. The next click replaces
+  these bodies and leaves the others. When the list has changed, the form and the window of the simulation
+  say that the bodies are not those of the present list, and an estimate made before is dropped.
+  [Taking the risers of the list](user/solidification.md#taking-the-risers-of-the-list) explains it.
 - **Thermocouples** can be placed on the casting with the mouse: "Place in the 3D view" in the row of the
   thermocouple, then a click in the main window, and a depth below the surface.
   [Placing a thermocouple in the 3D view](user/solidification.md#placing-a-thermocouple-in-the-3d-view)
@@ -1098,19 +1104,28 @@ and the axis. It needs an opened model, and makes room for the 3D view like the 
 
 - **No size has a default.** What is missing or wrong is named below the fields. The axis of a new
   riser is the mold top of the project, if one is set, and the panel says so.
+- The [form of the simulation inputs](#the-form-of-the-input-file) takes these risers as bodies when you
+  ask for it, and checks then that they touch the casting and do not overlap.
 - **The list is not stored in the project.** "Save..." and "Open..." write and read a JSON file of its
   own, a list of `RiserSpec` records with lengths in meters. A list with a missing or wrong value is not
   saved; the message names the riser.
+- The 3D view draws the valid risers with their body and neck, and a mark at the base point of the
+  others. "Place in the 3D view" sets the base point of a riser with a click on the casting; a drag
+  moves a riser over it. Esc ends the placing.
 - The app asks about unsaved risers before another list, model or project replaces them, and before
   the window closes. Another model or project empties the list.
+- **File > Export STEP...** can write these risers to a STEP file, fused with the casting (see
+  [STEP solid](#step-solid)).
 - "Fill in from the panel Risers" in the panel "Gating inputs" takes the volumes of these risers, body and
   neck as full cylinders, for the poured mass and the yield. It asks before it replaces volumes, fills in
   nothing while a riser is not complete, and a note says when the list gives other volumes since.
-- The app does not size or check these risers, and does not use the list anywhere else yet.
+- The app does not size these risers.
 
-The fields and the file are described in [user/risers.md](user/risers.md).
+The fields, the placing and the file are described in [user/risers.md](user/risers.md).
 
 ![Panel Risers with one complete riser and a new one](images/risers-panel.png)
+
+![Two risers and the mark of a third in the 3D view, the selected one in red, and the panel Risers](images/risers-placing.png)
 
 ![Panel Gating inputs with volumes from the list of risers and the note that the list has changed](images/gating-riser-volumes.png)
 
@@ -1378,8 +1393,20 @@ window lists analyses, the message says to save the project under another name f
 [report](#report).
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
 without a project, for a project without a solid (an STL import, a solid that could not be
-stored, or a project made by an app version that did not store one) and while the app is
-working.
+stored, or a project made by an app version that did not store one) unless the panel
+[Risers](#risers) holds a complete riser, and while the app is working.
+
+When the panel Risers holds risers, the app first asks whether to export the casting "With risers" or
+"Without risers". With risers, the file holds one solid, the casting fused with every riser of the list;
+the suggested name ends in `-with-risers.step`. For a project without a solid of the casting the file holds
+the risers alone, each as a solid of its own (`-risers.step`), and the question says why. Solids that
+`mrf risers` stored in the project are not the casting; "Export the stored solid" writes such a one. The list is taken as it is
+when you choose the menu entry, saved or not, and nothing is stored in the project. The status bar then
+says "STEP file written: \<file> (risers: 2, fused with the casting)" or "(risers: 2, without the
+casting)". A riser with a missing or wrong value, one that does not touch the casting and two that
+overlap are refused with a message that names the riser, and nothing is written. A casting of several
+separate solids is refused too. The casting passes the
+checks above first. It is the same function as `mrf risers -o` (see [cli.md](cli.md#mrf-risers)).
 
 ## Replacing files
 
