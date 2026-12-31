@@ -27,6 +27,7 @@ from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
 from mrfoundry.app.riser_file import read_riser_file
 from mrfoundry.app.riser_picking import RiserPicker
+from mrfoundry.app.thermocouple_picking import ThermocouplePicker
 
 pytestmark = pytest.mark.gui
 
@@ -621,6 +622,24 @@ def test_only_one_picker_is_in_the_mode(session: _Session) -> None:
     assert not ingates.place_button.isChecked()
     assert _is_placing(window)
     assert window.focusWidget() is window.plotter
+    _escape(window)
+    assert not _is_placing(window), "one shortcut answers Esc"
+
+
+@needs_3d
+def test_a_thermocouple_and_a_riser_are_not_placed_at_the_same_time(session: _Session) -> None:
+    window = _two_risers(session)
+    assert window._model_actor is not None
+    assert window.surface_mesh is not None
+    thermocouples = ThermocouplePicker(_view(window), window._model_actor, window.surface_mesh)
+    _place(window, 0)
+    thermocouples.start()
+    assert not _is_placing(window)
+    assert not window.riser_panel.forms[0].place_button.isChecked()
+    _click(window, _pixel(window, _MIDDLE))
+    assert window.riser_panel.base_points_m == (_LEFT, _RIGHT)
+    _place(window, 0)
+    assert not thermocouples.is_active
     _escape(window)
     assert not _is_placing(window), "one shortcut answers Esc"
 

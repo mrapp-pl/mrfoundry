@@ -67,6 +67,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.mesh.contact_area import ContactAreaFactors
+from mrfoundry.mesh.metal_contents import MetalContents
 from mrfoundry.solid.enthalpy import EnthalpyTable
 
 __all__ = [
@@ -148,6 +149,10 @@ class ConductionProblem:
         temperature_range_k: lowest and highest initial and outer temperature.
         contact_area: the factors of the contact conductance (module docstring); ``None`` stands
             for 1 on every face.
+        metal_contents: how much metal the metal cells hold, in cell volumes
+            (:mod:`mrfoundry.mesh.metal_contents`); ``None`` stands for full cells. The enthalpy
+            stays that of a unit volume of metal, so a cell with the content ``c`` needs ``c`` times
+            the heat of a full one, and its step limit is ``c`` times as long.
     """
 
     material_ids: NDArray[np.uint8]
@@ -158,8 +163,14 @@ class ConductionProblem:
     outer_faces: tuple[OuterFaces, ...]
     temperature_range_k: tuple[float, float]
     contact_area: ContactAreaFactors | None = None
+    metal_contents: MetalContents | None = None
 
     def __post_init__(self) -> None:
+        if self.metal_contents is not None and self.metal_contents.shape != self.shape:
+            raise ValueError(
+                f"the metal contents are for a grid of {self.metal_contents.shape} cells, but the "
+                f"material IDs have {self.shape}"
+            )
         if self.contact_area is not None and self.contact_area.shape != self.shape:
             raise ValueError(
                 f"the contact area factors are for a grid of {self.contact_area.shape} cells, but "
@@ -177,6 +188,18 @@ class ConductionProblem:
         """Volume of one cell."""
         dx, dy, dz = self.spacing_m
         return dx * dy * dz
+
+    def volume_of_m3(self, cells: NDArray[np.integer]) -> float:
+        """Volume of the material in the cells with these flat indices.
+
+        A volume of metal counts the contents of its cells; a number of cells counts voxels.
+        """
+        count: float = cells.size
+        if self.metal_contents is not None:
+            above_one = self.metal_contents.at(cells)
+            above_one -= 1.0  # in place: a run calls this at the peak of its memory
+            count += float(np.sum(above_one))
+        return count * self.cell_volume_m3
 
     def face_area_m2(self, axis: int) -> float:
         """Area of a cell face normal to ``axis``."""
@@ -333,12 +356,13 @@ def _planes_of(problem: ConductionProblem, begin: int, end: int) -> ConductionPr
     for group in problem.outer_faces:
         cells = group.cells[(group.cells >= low) & (group.cells < high)]
         faces.append(replace(group, cells=cells - low))
-    contact_area = problem.contact_area
+    contact_area, contents = problem.contact_area, problem.metal_contents
     return replace(
         problem,
         material_ids=problem.material_ids[begin:end],
         outer_faces=tuple(faces),
         contact_area=None if contact_area is None else contact_area.of_planes(begin, end),
+        metal_contents=None if contents is None else contents.of_planes(begin, end),
     )
 
 
@@ -365,6 +389,8 @@ def _cell_step_limits_s(problem: ConductionProblem) -> FloatArray:
         problem.outer_faces, problem.outer_conductances_w_per_k(conductivity), strict=True
     ):
         flat[faces.cells] += conductance
+    if problem.metal_contents is not None:
+        capacity.reshape(-1)[problem.metal_contents.cells] *= problem.metal_contents.contents
     limits_s = np.full(problem.shape, np.inf)
     np.divide(problem.cell_volume_m3 * capacity, total, out=limits_s, where=total > 0.0)
     return limits_s

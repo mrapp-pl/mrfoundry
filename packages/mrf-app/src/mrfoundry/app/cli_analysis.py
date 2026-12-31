@@ -51,7 +51,7 @@ __all__ = [
 
 # By the value of the VolumeFallback, whose module this one does not import at the top.
 _COUNT_REASONS: Final = {
-    "undetermined_cells": "surfaces of two bodies pass through the same voxel",
+    "undetermined_cells": "overlapping bodies or voids have surfaces in the same voxel",
     "count_out_of_range": "a body encloses part of the space twice or inside out",
     "open_surface": "the surface is not closed, or bodies cannot be told apart",
     "unknown_orientation": "the triangles are not consistently oriented",
@@ -613,20 +613,30 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
 
 
 def _modulus_text(record: AnalysisRecord) -> str:
-    """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus."""
+    """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus. With a note
+    when V/A counts surface on walls that the grid does not resolve."""
     from mrfoundry.app.modulus_text import modulus_texts
 
     if record.modulus is None:
         return "not computed (analysis stored before the modulus was added)"
-    texts = modulus_texts(record.modulus)
+    texts = modulus_texts(record.modulus, warnings=record.warnings)
     parts = f"(V = {texts.volume_cm3} cm3, A = {texts.area_cm2} cm2)"
     if texts.modulus_mm is None:
         return f"undefined {parts}"
+    if texts.not_for_riser:
+        parts += "; not for a riser, see the warning"
     return f"{texts.modulus_mm} mm {parts}"
 
 
-def volume_method_text(counted: bool, reason: VolumeFallback | None) -> str:
+def volume_method_text(
+    counted: bool, reason: VolumeFallback | None, *, sampled: bool = False
+) -> str:
     """How the volume of a modulus was taken, as the ``modulus volume:`` line says it."""
+    if not counted and sampled:
+        return (
+            "from the part of every voxel that is metal, estimated where bodies overlap (see the "
+            "warnings)"
+        )
     if not counted:
         return "exact, from the part of every voxel that is metal"
     if reason is None:
@@ -644,12 +654,17 @@ def _print_modulus_volume(record: AnalysisRecord, out: TextIO, indent: str) -> N
         modulus_texts,
         volume_count_reason,
         volume_is_counted,
+        volume_is_sampled,
     )
 
     if record.modulus is None or not has_volume(record.modulus):
         return
     counted = volume_is_counted(record.modulus, record.warnings)
-    text = volume_method_text(counted, volume_count_reason(record.warnings))
+    text = volume_method_text(
+        counted,
+        volume_count_reason(record.warnings),
+        sampled=volume_is_sampled(record.warnings),
+    )
     print(f"{indent}modulus volume: {text}", file=out)
     texts = modulus_texts(record.modulus, counted=counted, warnings=record.warnings)
     interval = texts.interval

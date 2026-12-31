@@ -44,10 +44,16 @@ estimated, because the run would refuse it. The result stays, as it can be hours
 window says when the project would not give the same one any more. Both are compared with what the
 job read and not with what the main window held then: another program can have changed the file.
 
+**A change of the input file by another program** is looked for when the user presses "Edit
+file...", "Estimate" or "Start simulation", before any question, and not in between: the file can be
+on a slow network drive. As after a save in the form, the estimate goes when the content is another
+one, and the result stays with a note. A new comment counts as a change, too.
+
 **The sheet of a run** can only be made right after it, because a results file does not hold all
 that the sheet shows. So the outcome has it, and it can be saved as long as the window shows the
 result; the message says that it cannot be made later. The window asks about an unsaved sheet only
-when the results file of its run was not written: the sheet is then all that is left of the run. It
+when the results file of its run was not written, or is gone or changed since: the sheet is then all
+that is left of the run. The file is looked at only when something would drop the sheet. The window
 asks before the result goes for something that the user does here, but not when only this window
 closes, which keeps the result. :meth:`SolidificationDialog.set_state` cannot ask: the other project
 or profile is there by then. So the owner calls :meth:`SolidificationDialog.may_drop_result`
@@ -98,7 +104,7 @@ from mrfoundry.app.error_texts import log_error, plain_box_text, show_error_dial
 from mrfoundry.app.file_suffix import file_stem, file_suffix
 from mrfoundry.app.input_file_replacement import is_same_file
 from mrfoundry.app.number_text import C_DECIMAL_POINT
-from mrfoundry.app.path_checks import path_is_dir, path_is_file
+from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.report_export import ProjectReplacedError
 from mrfoundry.app.side_panel import SelectableLabel
 from mrfoundry.app.solidification_dialog_texts import (
@@ -188,6 +194,9 @@ class SolidificationDialog(QWidget):
     profile_used = Signal(object, object)
     """A job with a foundry profile ended, and was not canceled: the folder of the profile and the
     hash of the content that was read, or ``None`` for the hash when the job failed."""
+    form_opened = Signal(object)
+    """The :class:`~mrfoundry.app.solidification_input_panel.SolidificationInputPanel` has inputs
+    to work on, for the project that is open now."""
     _progress_reported = Signal(object)
     """The progress of the run, sent from the thread of the worker."""
 
@@ -226,6 +235,9 @@ class SolidificationDialog(QWidget):
         self._estimate_is_old = False
         self._threads_changed = False
         self._inputs_changed = False
+        """The form has saved the input file since the estimate."""
+        self._inputs_changed_outside = False
+        """Another program has changed the input file since the estimate."""
         self._public_is_empty = False
         self._outcome: SolidificationOutcome | None = None
         self._calculated: SimulatedCasting | None = None
@@ -485,6 +497,7 @@ class SolidificationDialog(QWidget):
         self._estimate_is_old = False
         self._threads_changed = False
         self._inputs_changed = False
+        self._inputs_changed_outside = False
 
     def _clear_result(self) -> None:
         self._outcome = None
@@ -537,9 +550,11 @@ class SolidificationDialog(QWidget):
         path = self._inputs
         if path is None or self.is_busy:
             return
+        self._look_for_changed_inputs()
         form = self._form()
         if self._form_has_newer_inputs():
             self._form_project = self._files_project
+            self.form_opened.emit(form)
             _bring_to_front(form)  # the inputs that are being edited
             return
         # Before the form asks about its changes or is shown: it has nothing to show then.
@@ -549,7 +564,10 @@ class SolidificationDialog(QWidget):
             log_error(_log, "cannot open the input file in the form", error)
             self._show_unreadable(path, error)
             return
-        if self._open_in_form(lambda: form.open_file(path)):
+        is_open = self._open_in_form(lambda: form.open_file(path))
+        # Again: the form has read the file after its question.
+        self._look_for_changed_inputs()
+        if is_open:
             self._show_form(form)
 
     def _open_in_form(self, open_inputs: Callable[[], bool]) -> bool:
@@ -561,6 +579,7 @@ class SolidificationDialog(QWidget):
             self._is_opening_inputs = False
         if is_open:
             self._form_project = self._files_project
+            self.form_opened.emit(self._form())
         return is_open
 
     def _show_unreadable(self, path: Path, error: SolidificationInputFileError) -> None:
@@ -621,15 +640,37 @@ class SolidificationDialog(QWidget):
             self._clear_result()  # an error can be about what was changed
         self._update()
 
+    def _look_for_changed_inputs(self, *, for_run: bool = False) -> None:
+        """Find out whether another program has changed the input file, and show it.
+
+        A file that cannot be read now tells nothing about its inputs, so the note about the result
+        stays as it is. The estimate goes then only with ``for_run``, when a run would start and
+        refuse the file; else the file can come back. An open form shows the inputs of the file.
+        """
+        if self._inputs is None or self.is_busy:
+            return
+        now = _file_hash(self._inputs)
+        if now is not None and self._has_result:
+            self._result_has_old_inputs = now != self._calculated_inputs
+        if (
+            self._preview is not None
+            and now != self._estimated_inputs_hash(self._preview)
+            and (now is not None or for_run)
+        ):
+            self._preview = None
+            self._inputs_changed_outside = True
+            if not self._has_result:
+                self._clear_result()  # an error can say to start this estimate again
+            self._update_open_form()
+        self._update()  # a question can come next
+
     def close_input_form(self) -> bool:
         """Get ready for the end of the owner; return whether nothing is left to be saved.
 
         Closes the form, after a question about unsaved inputs. Before that comes the one about the
         sheet: a user who goes back to save it must not have discarded the inputs already.
         """
-        if self._sheet_is_all_that_is_left():
-            _bring_to_front(self)  # so that the user sees what the question is about
-        return self._may_drop_sheet() and self._close_form()
+        return self._may_drop_sheet(in_front=True) and self._close_form()
 
     def _close_form(self) -> bool:
         """Close the form, after a question about unsaved inputs; return whether it is closed."""
@@ -717,6 +758,13 @@ class SolidificationDialog(QWidget):
 
     def estimate(self) -> bool:
         """Start the estimate; :attr:`job_ended` tells when it is shown."""
+        if self._start_estimate():
+            return True
+        self._update()  # what refuses can be new, such as a file that has come back
+        return False
+
+    def _start_estimate(self) -> bool:
+        self._look_for_changed_inputs()  # the result stays when a question is answered with No
         if not self.can_estimate or not self._may_drop_sheet():
             return False
         if not self.can_estimate:  # the main window went on while the question was open
@@ -737,10 +785,17 @@ class SolidificationDialog(QWidget):
 
     def start(self) -> bool:
         """Start the run of the shown estimate, after the questions about the results file."""
+        if self._start_run():
+            return True
+        self._update()  # as in estimate()
+        return False
+
+    def _start_run(self) -> bool:
+        # First: an estimate that is too old costs neither an answer nor the result.
+        self._look_for_changed_inputs(for_run=self.can_start)
         # Another copy of the program can have stored a number without a call of set_state().
         self._drop_estimate_of_other_threads(self._threads().threads)
         if not self.can_start:
-            self._update()
             return False
         if not self._may_drop_sheet():
             return False
@@ -756,10 +811,10 @@ class SolidificationDialog(QWidget):
                 return False
         if not self.can_start:  # the main window went on while a question was open
             return False
-        # Again: the number can have changed while a question was open.
+        # Again: the file and the number can have changed while a question was open.
+        self._look_for_changed_inputs(for_run=True)
         self._drop_estimate_of_other_threads(self._threads_of_job())
         if not self.can_start:
-            self._update()
             return False
         assert self._preview is not None  # can_start
         self._clear_result()
@@ -779,8 +834,9 @@ class SolidificationDialog(QWidget):
 
     def _estimated_inputs_hash(self, preview: SolidificationPreview) -> str | None:
         """The hash of the input file that ``preview`` was made from."""
-        hashes = preview.estimate.hashes
-        return next((content for path, content in hashes if path == self._inputs), None)
+        estimate = preview.estimate
+        inputs = estimate.request.inputs
+        return next((content for path, content in estimate.hashes if path == inputs), None)
 
     def _update_open_form(self) -> None:
         """Let an open form of the input file show the inputs of the estimate, else of the file.
@@ -791,10 +847,7 @@ class SolidificationDialog(QWidget):
         form, inputs = self._input_form, self._inputs
         if form is None or form.isHidden() or form.path is None or inputs is None:
             return
-        # The second check also finds a file that is gone.
-        if not is_same_file(form.path, inputs) and (
-            os.path.realpath(form.path) != os.path.realpath(inputs)
-        ):
+        if not _is_same_place(form.path, inputs):
             return
         used = None if self._preview is None else self._estimated_inputs_hash(self._preview)
         if self._preview is None or used is None:
@@ -1074,26 +1127,44 @@ class SolidificationDialog(QWidget):
         return ""
 
     def _sheet_is_all_that_is_left(self) -> bool:
-        """Whether the last run has an unsaved sheet and no results file."""
+        """Whether the last run has an unsaved sheet and no results file, or not its own any more.
+
+        Looks at the results file, so it is only for a moment when the sheet would go.
+        """
         outcome = self._outcome
         return (
             outcome is not None
-            and outcome.results is None
             and self._has_sheet()
             and self._sheet_file is None
+            and (outcome.results is None or _is_lost(outcome.results, outcome.mark))
         )
 
-    def _may_drop_sheet(self) -> bool:
-        """Whether the result can go; asks only when the run would then leave nothing behind."""
+    def _may_drop_sheet(self, *, in_front: bool = False) -> bool:
+        """Whether the result can go; asks only when the run would then leave nothing behind.
+
+        ``in_front`` brings this window to the front before the question, so that the user sees
+        what it is about.
+        """
         if not self._sheet_is_all_that_is_left():
             return True
+        assert self._outcome is not None  # it has the sheet
+        results = self._outcome.results
+        if in_front:
+            _bring_to_front(self)
+        if results is None:
+            text = self.tr(
+                "The results file of the last simulation was not written, and its sheet is not "
+                "saved. The sheet cannot be made later. Go on without it?"
+            )
+        else:
+            text = self.tr(
+                "The results file {name} was changed, moved or deleted after the last simulation, "
+                "and its sheet is not saved. The sheet cannot be made later. Go on without it?"
+            ).format(name=results.name)
         answer = QMessageBox.question(
             self,
             self.tr("Sheet not saved"),
-            self.tr(
-                "The results file of the last simulation was not written, and its sheet is not "
-                "saved. The sheet cannot be made later. Go on without it?"
-            ),
+            plain_box_text(text),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1106,11 +1177,8 @@ class SolidificationDialog(QWidget):
         user sees what the question is about and can save the sheet after No. After Yes a window
         that was closed or minimized is so again. The result itself stays until :meth:`set_state`.
         """
-        if not self._sheet_is_all_that_is_left():
-            return True
         was_closed, was_minimized = self.isHidden(), self.isMinimized()
-        _bring_to_front(self)
-        if not self._may_drop_sheet():
+        if not self._may_drop_sheet(in_front=True):
             return False
         if was_closed:
             self.hide()
@@ -1176,7 +1244,7 @@ class SolidificationDialog(QWidget):
             and form.is_modified
             and form.path is not None
             and self._inputs is not None
-            and is_same_file(form.path, self._inputs)
+            and _is_same_place(form.path, self._inputs)
         )
 
     def message_text(self) -> str:
@@ -1241,6 +1309,13 @@ class SolidificationDialog(QWidget):
                         "start."
                     )
                 )
+            elif self._inputs_changed_outside:
+                assert self._inputs is not None  # checked above
+                texts.append(
+                    self.tr(
+                        "{file} was changed after the estimate. Estimate again before you start."
+                    ).format(file=self._inputs.name)
+                )
             elif self._threads_changed:
                 texts.append(
                     self.tr(
@@ -1274,8 +1349,12 @@ class SolidificationDialog(QWidget):
         texts = [text]
         if self._was_refused:
             texts.append(self.tr("Too late to cancel: the result is being saved or is ready."))
-        elif self._close_refused:
-            texts.append(self.tr("Stop or cancel the calculation before you close this window."))
+        elif self._close_refused and not self._is_canceling:  # else that is done already
+            texts.append(
+                self.tr("Stop or cancel the calculation before you close this window.")
+                if self.is_running
+                else self.tr("Cancel the estimate before you close this window.")
+            )
         return "\n".join(texts)
 
     def _has_sheet(self) -> bool:
@@ -1297,16 +1376,17 @@ class SolidificationDialog(QWidget):
         )
 
     def _saved_text(self) -> str:
-        written = self._written
+        assert self._outcome is not None  # called for the result of a run
+        written, requested = self._written, self._outcome.requested_results
         assert written is not None  # an outcome without a file comes with an error
         text = self.tr("The results file {file} was written.").format(file=written.name)
-        if self._results is not None and written.name != self._results.name:
+        if written.name != requested.name:
             text = " ".join(
                 (
                     text,
                     self.tr(
                         "Another program made {file} during the run, and that file was kept."
-                    ).format(file=self._results.name),
+                    ).format(file=requested.name),
                 )
             )
         return text
@@ -1340,7 +1420,7 @@ class SolidificationDialog(QWidget):
         self.notes_label.setText(
             self.tr(
                 "Simulation of the heat flow, not compared with measured castings. Nothing is "
-                "stored in the project: the result is only in the results file."
+                "stored in the project: save the results file or the sheet to keep the result."
             )
         )
         for label, edit, text in (
@@ -1447,10 +1527,31 @@ class SolidificationDialog(QWidget):
         self.progress_bar.setValue(progress.step_count)
 
 
+def _is_same_place(first: Path, second: Path) -> bool:
+    """Whether two paths lead to the same file, also through a symbolic link to one that is gone."""
+    return is_same_file(first, second) or os.path.realpath(first) == os.path.realpath(second)
+
+
 def _was_changed(path: Path, mark: FileMark | None) -> bool:
     """Whether ``path`` has another mark than ``mark``; ``False`` when one cannot be read."""
     now = file_mark(path)
     return mark is not None and now is not None and now != mark
+
+
+def _is_lost(results: Path, mark: FileMark | None) -> bool:
+    """Whether the file that a run wrote is gone or has another mark than ``mark``.
+
+    ``False`` when that is not known, as without access to the file. Windows also says "not found"
+    for a network share that does not answer; then the root of the path is not found either. A
+    volume that was mounted in a folder and is no longer there cannot be told from a deleted file.
+    """
+    try:
+        if path_exists(results):
+            return _was_changed(results, mark)
+        root = Path(os.path.realpath(results)).anchor  # of the target, when ``results`` is a link
+        return path_exists(Path(root))
+    except OSError:
+        return False
 
 
 def _bring_to_front(window: QWidget) -> None:

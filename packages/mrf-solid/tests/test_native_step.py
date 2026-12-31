@@ -13,6 +13,7 @@ import pytest
 from numpy.typing import NDArray
 
 from mrfoundry.mesh.contact_area import ContactAreaFactors
+from mrfoundry.mesh.metal_contents import MetalContents
 from mrfoundry.solid import (
     ConductionProblem,
     EnthalpyTable,
@@ -97,6 +98,8 @@ def random_problem(
         lower.append(np.sort(inside[rng.random(inside.size) < share]))
     x, y, z = lower
     fx, fy, fz = (rng.uniform(1e-3, 1.0, cells.size) for cells in lower)
+    inside = np.flatnonzero(ids)
+    own = inside[rng.random(inside.size) < (0.3 if ids.flat[-1] != 2 else 0.0)]
     return ConductionProblem(
         material_ids=ids,
         spacing_m=(dx, dy, dz),
@@ -113,6 +116,7 @@ def random_problem(
         outer_faces=tuple(faces),
         temperature_range_k=(LOW_K, HIGH_K),
         contact_area=ContactAreaFactors(shape, (x, y, z), (fx, fy, fz)),
+        metal_contents=MetalContents(shape, own, rng.uniform(0.2, 2.0, own.size)),
     )
 
 
@@ -145,6 +149,14 @@ def random_state(rng: np.random.Generator, problem: ConductionProblem) -> Therma
     for field in (enthalpy, temperature):
         field.reshape(-1)[outside] = rng.choice([math.nan, math.inf, -math.inf, 1e9], outside.size)
     return ThermalState(enthalpy, temperature)
+
+
+def stored_j(problem: ConductionProblem, change_j_per_m3: Array) -> float:
+    """The heat behind a change of the enthalpy of every cell in the domain, in their order."""
+    contents = problem.metal_contents
+    assert contents is not None
+    held = contents.at(np.flatnonzero(problem.material_ids))
+    return math.fsum(change_j_per_m3 * held) * problem.cell_volume_m3
 
 
 def outer_heat_rates_w(problem: ConductionProblem, old: ThermalState) -> Array:
@@ -261,7 +273,7 @@ def test_the_heat_balance_of_one_step_closes() -> None:
     per_cell = EPS * (largest + 7.0 * 5e6 * (HIGH_K - LOW_K))
     tolerance_j = per_cell * change.size * problem.cell_volume_m3
     assert abs(heat_j) > 1e3 * tolerance_j
-    assert abs(math.fsum(change) * problem.cell_volume_m3 - heat_j) <= tolerance_j
+    assert abs(stored_j(problem, change) - heat_j) <= 2.0 * tolerance_j  # a content is at most 2
 
 
 def test_an_enthalpy_that_leaves_its_table_is_an_error() -> None:
@@ -377,7 +389,7 @@ def test_a_box_and_the_cells_around_it_give_the_bits_of_the_numpy_step(
     before = start.enthalpy_j_per_m3[in_domain]
     largest = max(float(np.max(np.abs(before))), float(np.max(np.abs(last))))
     tolerance_j = 16 * EPS * (largest + 5e9) * last.size * problem.cell_volume_m3
-    assert abs(math.fsum(last - before) * problem.cell_volume_m3 - outer_j) <= tolerance_j
+    assert abs(stored_j(problem, last - before) - outer_j) <= 2.0 * tolerance_j
 
 
 @pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")

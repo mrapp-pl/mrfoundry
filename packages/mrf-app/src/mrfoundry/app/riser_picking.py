@@ -236,10 +236,7 @@ class RiserPicker(IngatePicker):
                 for index, actor in enumerate(self._spheres)
                 if self._shapes[index] is not None
             }
-            scale = self._plotter.devicePixelRatioF()
-            x_px = position.x() * scale
-            y_px = (self._plotter.height() - position.y() - 1) * scale
-            picker = self._picked(x_px, y_px, self._model_actor, *solids)
+            picker = self._picked(*self._pixel(position), self._model_actor, *solids)
             solid = None if picker is None else solids.get(cast(pv.Actor, picker.GetActor()))
             if solid is not None:
                 return solid, None
