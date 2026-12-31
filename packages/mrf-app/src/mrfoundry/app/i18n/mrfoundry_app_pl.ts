@@ -289,6 +289,10 @@
         <translation>Nie znaleziono pliku.</translation>
     </message>
     <message>
+        <source>The folder {folder} was not found. Create the folder or choose another file.</source>
+        <translation>Nie znaleziono folderu {folder}. Utwórz ten folder albo wybierz inny plik.</translation>
+    </message>
+    <message>
         <source>Access to the file was denied.</source>
         <translation>Odmowa dostępu do pliku.</translation>
     </message>
@@ -394,6 +398,10 @@
     <message>
         <source>The volumes of the zones are exact.</source>
         <translation>Objętości stref są dokładne.</translation>
+    </message>
+    <message>
+        <source>The volumes of the zones are estimated where bodies of the model overlap (see the warnings).</source>
+        <translation>Objętości stref są szacowane tam, gdzie bryły modelu nachodzą na siebie (patrz ostrzeżenia).</translation>
     </message>
     <message>
         <source>The volumes of the zones are counted in whole voxels (see the warnings).</source>
@@ -514,6 +522,10 @@
     <message>
         <source>But zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies. If it is meant to feed this casting, do not pad a neck: merge them in CAD and repeat the analysis.</source>
         <translation>Jednak strefa {zone}, na której stoi nadlew, leży za szczeliną o szerokości {gap} mm (położenie {position} mm) między dwiema oddzielnymi bryłami. Jeśli ma zasilać ten odlew, nie pogrubiaj przewężenia: połącz bryły w programie CAD i powtórz analizę.</translation>
+    </message>
+    <message>
+        <source>Where a gap is at most {width} mm wide, the error of the facets of this model, the modulus takes it for contact: its surface does not count as cooling surface, but no metal flows across it.</source>
+        <translation>Tam, gdzie szczelina ma najwyżej {width} mm, czyli nie więcej niż błąd siatki trójkątów tego modelu, moduł krzepnięcia liczy ją jako styk: jej powierzchnia nie wchodzi do powierzchni oddawania ciepła, ale metal przez nią nie przepływa.</translation>
     </message>
     <message>
         <source>This feeding zone is in a part of the casting without a riser, so it is not fed. Zone {zone}, which carries a riser, lies behind a gap of {gap} mm at {position} mm between two separate bodies, which the voxel grid keeps apart. If they form one casting, merge them in CAD and repeat the analysis. If the gap is meant, add a riser to this zone.</source>
@@ -760,8 +772,8 @@
         <translation>V (cm³)</translation>
     </message>
     <message>
-        <source>Volume of the zone, exact or counted in whole voxels; the summary above the table says which</source>
-        <translation>Objętość strefy, dokładna albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
+        <source>Volume of the zone, exact, estimated in part or counted in whole voxels; the summary above the table says which</source>
+        <translation>Objętość strefy: dokładna, częściowo szacowana albo liczona w całych wokselach; mówi o tym podsumowanie nad tabelą</translation>
     </message>
     <message>
         <source>M (mm)</source>
@@ -1227,6 +1239,10 @@
         <translation>Objętość V: dokładna, z części każdego woksela wypełnionej metalem</translation>
     </message>
     <message>
+        <source>Volume V: from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)</source>
+        <translation>Objętość V: z części każdego woksela wypełnionej metalem, szacowana tam, gdzie bryły nachodzą na siebie (patrz ostrzeżenia)</translation>
+    </message>
+    <message>
         <source>The modulus lies between {low} mm and {high} mm: {share} % of the casting surface has no voxel near it and is missing from A</source>
         <translation>Moduł leży między {low} mm a {high} mm: {share} % powierzchni odlewu nie ma w pobliżu woksela i brakuje go w A</translation>
     </message>
@@ -1259,8 +1275,8 @@
         <translation>Objętość do modułu krzepnięcia jest liczona w całych wokselach, więc moduł strefy zasilania może być o kilka procent za duży albo za mały.</translation>
     </message>
     <message>
-        <source>The surfaces of two bodies of the model pass through the same voxel, and how much metal it holds is not known. Join the bodies into one in the CAD program.</source>
-        <translation>Powierzchnie dwóch brył modelu przechodzą przez ten sam woksel i nie wiadomo, ile jest w nim metalu. Połącz bryły w jedną w programie CAD.</translation>
+        <source>Overlapping bodies or voids of the model have surfaces in the same voxel, and how much metal it holds is not known. Join them into one in the CAD program.</source>
+        <translation>Powierzchnie nachodzących na siebie brył lub pustek modelu przechodzą przez ten sam woksel i nie wiadomo, ile jest w nim metalu. Połącz je w jedną w programie CAD.</translation>
     </message>
     <message>
         <source>A body of the model encloses part of the space twice or inside out. Join the bodies into one in the CAD program, or repair a body that crosses itself.</source>
@@ -1355,6 +1371,10 @@
         <translation>{share} % powierzchni oddawania ciepła leży w szczelinach węższych niż woksel między bryłami, które siatka wokselowa łączy. Jeśli szczeliny są prawdziwe, moduł krzepnięcia {modulus} mm jest poprawny. Jeśli bryły stykają się w tym miejscu, jest on za mały: bez tej powierzchni wynosi {joined} mm, przy czym szersze części szczelin nadal się liczą. Połącz bryły w jedną w programie CAD albo narysuj jedną z nich tak, żeby wchodziła w drugą, bez otworu na nią. Mniejszy rozmiar woksela tego nie poprawi.</translation>
     </message>
     <message>
+        <source>An older modulus method warned of cooling area in closed gaps between bodies of this model. Gaps no wider than the error of its facets count as contact now. The current analysis tells whether wider ones are left: if the bodies touch there, the solidification modulus is too small.</source>
+        <translation>Starsza metoda modułu ostrzegała o powierzchni oddawania ciepła w zamkniętych szczelinach między bryłami tego modelu. Szczeliny nie szersze niż błąd jego siatki trójkątów liczą się teraz jako styk. Aktualna analiza pokazuje, czy zostały szersze: jeśli bryły się w nich stykają, moduł krzepnięcia jest za mały.</translation>
+    </message>
+    <message>
         <source>An older modulus method warned of cooling area in closed gaps between bodies of this model. Gaps no wider than the error of its facets count as contact now. Run the analysis again to see whether wider ones are left: if the bodies touch there, the solidification modulus is too small.</source>
         <translation>Starsza metoda modułu ostrzegała o powierzchni oddawania ciepła w zamkniętych szczelinach między bryłami tego modelu. Szczeliny nie szersze niż błąd jego siatki trójkątów liczą się teraz jako styk. Uruchom analizę ponownie, aby sprawdzić, czy zostały szersze: jeśli bryły się w nich stykają, moduł krzepnięcia jest za mały.</translation>
     </message>
@@ -1409,6 +1429,10 @@
     <message>
         <source>Bodies kept apart do not feed each other.</source>
         <translation>Bryły rozdzielone nie zasilają się nawzajem.</translation>
+    </message>
+    <message>
+        <source>Where a gap is at most {width} mm wide, the error of the facets of this model, the modulus takes it for contact: its surface does not count as cooling surface, but no metal flows across it.</source>
+        <translation>Tam, gdzie szczelina ma najwyżej {width} mm, czyli nie więcej niż błąd siatki trójkątów tego modelu, moduł krzepnięcia liczy ją jako styk: jej powierzchnia nie wchodzi do powierzchni oddawania ciepła, ale metal przez nią nie przepływa.</translation>
     </message>
     <message>
         <source>Where two bodies face each other across less than one voxel diagonal ({diagonal} mm), the distances in the whole casting can be too large by up to about that, and by more next to the gap.</source>
@@ -1627,6 +1651,14 @@
         <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
+        <source>The modulus of a feeding zone, {modulus} mm, is larger than the radius of its largest sphere, at most {radius} mm. Where the zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, and that of its thick part if one is given, with those of the zones around it before you size a riser from it.</source>
+        <translation>Moduł strefy zasilania, {modulus} mm, jest większy niż promień jej największej kuli wpisanej, najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj ten moduł, a także moduł grubej części, jeśli jest podany, z modułami sąsiednich stref.</translation>
+    </message>
+    <message>
+        <source>The moduli of many feeding zones are larger than the radius of their largest sphere. The largest of these moduli is {modulus} mm, with a radius of at most {radius} mm. Where a zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, and that of its thick part if one is given, with those of the zones around it before you size a riser from it. The last column of the zone table shows the text for each zone when you point at it.</source>
+        <translation>Moduły wielu stref zasilania są większe niż promienie ich największych kul wpisanych. Największy z tych modułów to {modulus} mm, przy promieniu najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj taki moduł, a także moduł grubej części, jeśli jest podany, z modułami sąsiednich stref. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
+    </message>
+    <message>
         <source>Surface of many feeding zones lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so this surface is not in the cooling area. If the gaps are real, the moduli of these zones are too large: with that surface each is lower by its share, by up to {share} %. A zone without other surface has no modulus. Join bodies that touch into one in the CAD program. The last column of the zone table shows the text for each zone when you point at it.</source>
         <translation>Powierzchnia wielu stref zasilania leży w szczelinach między bryłami, nie szerszych niż błąd siatki trójkątów tego modelu. Liczą się one jako styk, więc ta powierzchnia nie wchodzi do powierzchni oddawania ciepła. Jeśli szczeliny są prawdziwe, moduły tych stref są za duże: z tą powierzchnią każdy jest mniejszy o jej udział, nawet o {share} %. Strefa bez innej powierzchni nie ma modułu. Bryły, które się stykają, połącz w jedną w programie CAD. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
@@ -1821,6 +1853,10 @@
     <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
         <translation>Moduł krzepnięcia może być za duży: do {share} % jego powierzchni oddawania ciepła nie ma w pobliżu woksela odlewu i nie jest liczone, więc moduł może być nawet o {share} % mniejszy. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The solidification modulus is typically right within {share} %, not exact: bodies of the model overlap, and the volume where their surfaces meet is estimated. Join the bodies into one in the CAD program for the exact volume.</source>
+        <translation>Moduł krzepnięcia ma zwykle dokładność do {share} %: bryły modelu nachodzą na siebie, a objętość tam, gdzie ich powierzchnie się spotykają, jest szacowana. Połącz bryły w jedną w programie CAD, żeby objętość była dokładna.</translation>
     </message>
     <message>
         <source>Up to {share} % of the cooling surface of the solidification modulus has no voxel of the casting nearby and is not counted, because it has no metal on either side, whatever the voxel spacing: a part of the model is turned inside out, voids overlap, or a void reaches the outside of its body. The modulus is wrong where a part is turned inside out. Repair such a part in CAD.</source>
@@ -3886,6 +3922,14 @@ Wynik przepadł.</translation>
     <message>
         <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
 {reason}
+File &gt; Save would be refused now, so save the project under another name (File &gt; Save as). The new file holds all that this window lists, but not the new analysis: run the analysis again there.</source>
+        <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
+{reason}
+Polecenie Plik &gt; Zapisz zostałoby teraz odrzucone, więc zapisz projekt pod inną nazwą (Plik &gt; Zapisz jako). Nowy plik zawiera wszystko, co jest wymienione w tym oknie, ale bez nowej analizy: uruchom tam analizę jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>The analysis finished and was stored in the project {name}, but the project could not be read back:
+{reason}
 Save the project first, then open it again to see the result. Saving also keeps the earlier analyses listed in this window, should the file no longer hold them.</source>
         <translation>Analiza zakończyła się i została zapisana w projekcie {name}, ale nie udało się ponownie odczytać projektu:
 {reason}
@@ -4299,11 +4343,15 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     </message>
     <message>
         <source>The solidification simulation is calculating in its own window.</source>
-        <translation>Symulacja krzepnięcia trwa w osobnym oknie.</translation>
+        <translation>Trwają obliczenia w oknie symulacji krzepnięcia.</translation>
     </message>
     <message>
         <source>A solidification simulation is running. Stop or cancel it in its window, then close.</source>
         <translation>Trwa symulacja krzepnięcia. Zatrzymaj ją lub anuluj w jej oknie, a potem zamknij program.</translation>
+    </message>
+    <message>
+        <source>An estimate of the solidification simulation is running. Cancel it in its window, then close.</source>
+        <translation>Trwa szacowanie symulacji krzepnięcia. Anuluj je w oknie symulacji, a potem zamknij program.</translation>
     </message>
     <message>
         <source>&amp;Open solidification results...</source>
@@ -4981,6 +5029,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Pliku wyników ostatniej symulacji nie zapisano, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
     </message>
     <message>
+        <source>The results file {name} was changed, moved or deleted after the last simulation, and its sheet is not saved. The sheet cannot be made later. Go on without it?</source>
+        <translation>Plik wyników {name} został zmieniony, przeniesiony lub usunięty po ostatniej symulacji, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować bez niej?</translation>
+    </message>
+    <message>
         <source>Results file changed</source>
         <translation>Plik wyników zmieniony</translation>
     </message>
@@ -5045,6 +5097,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Zatrzymaj lub anuluj obliczenia, zanim zamkniesz to okno.</translation>
     </message>
     <message>
+        <source>Cancel the estimate before you close this window.</source>
+        <translation>Anuluj szacowanie, zanim zamkniesz to okno.</translation>
+    </message>
+    <message>
         <source>No sheet of this simulation could be made. The reason is below.</source>
         <translation>Nie udało się utworzyć karty tej symulacji. Powód jest poniżej.</translation>
     </message>
@@ -5073,8 +5129,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Symulacja krzepnięcia</translation>
     </message>
     <message>
-        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: the result is only in the results file.</source>
-        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: wynik jest tylko w pliku wyników.</translation>
+        <source>Simulation of the heat flow, not compared with measured castings. Nothing is stored in the project: save the results file or the sheet to keep the result.</source>
+        <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach. W projekcie nic nie jest zapisywane: aby zachować wynik, zapisz plik wyników lub kartę.</translation>
     </message>
     <message>
         <source>Project:</source>
@@ -5177,8 +5233,12 @@ Powód, po angielsku: {reason}</translation>
         <translation>Oszacowanie:</translation>
     </message>
     <message>
-        <source>The memory is that of the simulation only. The program needs several hundred MB more.</source>
-        <translation>To pamięć samej symulacji. Program potrzebuje kilkuset MB więcej.</translation>
+        <source>Before the simulation, the model is prepared again. That comes on top of the duration: about {duration}, as for this estimate.</source>
+        <translation>Przed symulacją model jest przygotowywany ponownie. Ten czas trzeba dodać do czasu obliczeń: około {duration}, jak przy tym oszacowaniu.</translation>
+    </message>
+    <message>
+        <source>The memory is that of the simulation only. The program needs several hundred MB more, and much more for a model with many triangles: more than 3 GB for 1.3 million triangles in a measurement.</source>
+        <translation>To pamięć samej symulacji. Program potrzebuje kilkuset MB więcej, a dla modelu z wieloma trójkątami znacznie więcej: w pomiarze ponad 3 GB dla 1,3 miliona trójkątów.</translation>
     </message>
     <message>
         <source>Material values:</source>
@@ -5353,8 +5413,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>{value}, z profilu odlewni</translation>
     </message>
     <message>
-        <source>{coefficient} W/(m2*K), environment {temperature}, {source}</source>
-        <translation>{coefficient} W/(m2*K), otoczenie {temperature}, {source}</translation>
+        <source>{coefficient} W/(m²·K), environment {temperature}, {source}</source>
+        <translation>{coefficient} W/(m²·K), otoczenie {temperature}, {source}</translation>
     </message>
     <message>
         <source>plane of symmetry</source>
@@ -6222,6 +6282,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Widok 3D pokazuje tylko metal, bez formy.</translation>
     </message>
     <message>
+        <source>An older version of the solver calculated this run. Its times and temperatures can differ from those of today. Run the simulation again.</source>
+        <translation>Tę symulację obliczyła starsza wersja solvera. Jej czasy i temperatury mogą się różnić od tych, które daje obecna wersja. Uruchom symulację ponownie.</translation>
+    </message>
+    <message>
         <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>
         <translation>Symulację zatrzymano przed końcem, w chwili {time}. Ostatnia klatka pokazuje tę chwilę, a nie zadany czas końcowy.</translation>
     </message>
@@ -6369,8 +6433,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Czas obliczeń na tym komputerze: około {duration}</translation>
     </message>
     <message>
-        <source>Simulated: {time}. Solid metal: {percent} %. Time left: at most {remaining}.</source>
-        <translation>Czas symulowany: {time}. Zakrzepły metal: {percent} %. Pozostały czas: najwyżej {remaining}.</translation>
+        <source>Simulated: {time}. Solid metal: {percent} %. Time left: at most about {remaining}.</source>
+        <translation>Czas symulowany: {time}. Zakrzepły metal: {percent} %. Pozostały czas: najwyżej około {remaining}.</translation>
     </message>
     <message>
         <source>Stopped by the user at {time}.</source>

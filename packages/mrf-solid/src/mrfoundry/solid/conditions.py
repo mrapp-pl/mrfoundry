@@ -236,6 +236,8 @@ class RunSettings:
             is an error of the run.
         stop_when_solid: end the run after the step in which the last metal cell becomes fully
             solid. Output times after that are left out.
+        long_mold_steps: take longer steps in the mold away from the metal, where that saves time
+            (:mod:`mrfoundry.solid.long_steps`). ``False`` gives all cells the same steps.
     """
 
     end_time_s: float
@@ -243,6 +245,7 @@ class RunSettings:
     safety_factor: float | None = None
     time_step_s: float | None = None
     stop_when_solid: bool = False
+    long_mold_steps: bool = True
 
     def __post_init__(self) -> None:
         end = checked_positive(self.end_time_s, "end_time_s")
@@ -260,6 +263,8 @@ class RunSettings:
             object.__setattr__(self, "safety_factor", factor)
         if not isinstance(self.stop_when_solid, bool):
             raise TypeError(f"stop_when_solid must be a bool, not {self.stop_when_solid!r}")
+        if not isinstance(self.long_mold_steps, bool):
+            raise TypeError(f"long_mold_steps must be a bool, not {self.long_mold_steps!r}")
         if self.time_step_s is not None:
             step = checked_positive(self.time_step_s, "time_step_s")
             object.__setattr__(self, "time_step_s", step)

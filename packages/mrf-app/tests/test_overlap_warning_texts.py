@@ -12,6 +12,7 @@ import trimesh
 from mrfoundry.analysis.fill_profile import FILL_VOLUME_QUANTITY, fill_volume_profile
 from mrfoundry.analysis.modulus import MODULUS_REFERENCE_VOLUME_QUANTITY
 from mrfoundry.geometry import ImportWarningCode, SurfaceMesh, check_surface_mesh
+from mrfoundry.mesh import VolumeFallback
 from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import analyze_casting_model
 
@@ -73,9 +74,12 @@ def test_a_turned_triangle_is_named_and_no_overlap(qapp: "QApplication", spacing
     assert "spacing" not in text
 
 
-def test_more_overlap_than_volume_is_named_and_no_orientation(qapp: "QApplication") -> None:
-    # The same bar twice, between two small cubes that set the bounding box: at 50 mm the grid
-    # makes the 60 mm wide bar 100 mm wide.
+def test_more_overlap_than_volume_is_named_and_no_orientation(
+    qapp: "QApplication", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Counted in voxels, as a model without usable volume fractions. The same bar twice, between
+    # two small cubes that set the bounding box: at 50 mm the grid makes the 60 mm wide bar
+    # 100 mm wide.
     bar: Box = ((0.02, 0.02, 0.0), (0.08, 0.08, 0.1))
     corners: tuple[Box, Box] = (
         ((0.0, 0.0, 0.0), (0.001, 0.001, 0.001)),
@@ -84,6 +88,10 @@ def test_more_overlap_than_volume_is_named_and_no_orientation(qapp: "QApplicatio
     boxes = [trimesh.creation.box(bounds=box) for box in (bar, bar, *corners)]
     vertices = np.vstack([box.vertices for box in boxes])
     faces = np.vstack([box.faces + 8 * number for number, box in enumerate(boxes)])
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_source",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
     text = _reference_warning(vertices, faces, 0.05)
     assert text == _OVERLAP
     assert "oriented" not in text

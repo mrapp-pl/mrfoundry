@@ -25,6 +25,7 @@ from mrfoundry.analysis import inscribed_radius as analysis_inscribed_radius
 from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis import stored_analysis as analysis_stored_analysis
 from mrfoundry.analysis import zone_block as analysis_zone_block
+from mrfoundry.analysis import zone_radius as analysis_zone_radius
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ZERO_ERROR_RTOL
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, OLDEST_CURRENT_FIELD_VERSION
 from mrfoundry.analysis.feeding import (
@@ -221,6 +222,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         analysis_modulus,
         analysis_stored_analysis,
         analysis_zone_block,
+        analysis_zone_radius,
         mesh_fill_check,
         mesh_generate,
         mesh_narrow_places,

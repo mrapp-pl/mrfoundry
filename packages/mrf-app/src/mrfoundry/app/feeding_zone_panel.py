@@ -103,12 +103,17 @@ from mrfoundry.analysis.modulus import (
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    is_volume_sampled,
 )
 from mrfoundry.analysis.stored_analysis import (
     with_casting_named,
     with_closed_gaps_of_today,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
+from mrfoundry.analysis.zone_radius import (
+    ZONE_ABOVE_RADIUS_QUANTITY,
+    ZONES_ABOVE_RADIUS_QUANTITY,
+)
 from mrfoundry.app.analysis_version_text import (
     OTHER_SIZE_QUANTITY,
     advises_padding,
@@ -146,7 +151,7 @@ from mrfoundry.app.side_panel import (
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning
-from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS
+from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS, counts_as_contact
 from mrfoundry.mesh.surface_attribution import (
     SURFACE_BODIES_QUANTITY,
     SURFACE_BORDER_WIDTH_QUANTITY,
@@ -194,6 +199,7 @@ of the check joins separate bodies."""
 _ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
     HOT_SPOT_UNDECIDED_ZONES_QUANTITY: HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     ZONE_BLOCK_ZONES_QUANTITY: ZONE_BLOCK_MODULUS_QUANTITY,
+    ZONES_ABOVE_RADIUS_QUANTITY: ZONE_ABOVE_RADIUS_QUANTITY,
     MODULUS_CONTACT_GAPS_ZONES_QUANTITY: MODULUS_CONTACT_GAPS_QUANTITY,
 }
 """The one warning for many zones, and the warning that each of these zones keeps."""
@@ -757,7 +763,12 @@ class FeedingZonePanel(QDockWidget):
             return self.tr("No hot spots yet. Use Analysis > Find hot spots.")
         threshold = self.number(length_mm_text(analysis.min_prominence_m))
         seconds = self.number(f"{analysis.total_time_s:.2f}")
-        if analysis.volumes.fallback is None:
+        if any(map(is_volume_sampled, analysis.moduli)):
+            volumes = self.tr(
+                "The volumes of the zones are estimated where bodies of the model overlap (see the "
+                "warnings)."
+            )
+        elif analysis.volumes.fallback is None:
             volumes = self.tr("The volumes of the zones are exact.")
         else:
             volumes = self.tr(
@@ -1182,8 +1193,10 @@ class FeedingZonePanel(QDockWidget):
                         )
                     ),
                 )
+                + self._contact_text(result, route)
                 if route.fed or route.kept_apart is None
                 else self._kept_apart_line(route.zone, route.kept_apart, spacing_m)
+                + self._contact_text(result, route)
                 for route in result.routes
                 for warning in route.warnings
             ]
@@ -1191,6 +1204,7 @@ class FeedingZonePanel(QDockWidget):
                 self._warning_line(
                     analysis_warning(warning), self._riser_gap_subject(gap, spacing_m), ""
                 )
+                + self._contact_text(result, gap)
                 for gap, warning in zip(result.riser_gaps, at_risers, strict=True)
             ]
         )
@@ -1389,6 +1403,25 @@ class FeedingZonePanel(QDockWidget):
             more = str(len(route.gaps) - MAX_LISTED_PAIRS)
             sentences.append(self.tr("More gaps on this route: {count}.").format(count=more))
         return " ".join(sentences)
+
+    def _contact_text(self, result: FeedingAnalysis, where: FeedingRoute | RiserGap) -> str:
+        """That a gap of a warning counts as contact in the modulus, with a leading space; empty
+        when none does. The same cases as in the message of :mod:`mrfoundry.analysis.feeding`."""
+        if isinstance(where, RiserGap):
+            gaps_m = [where.gap_m]
+        elif where.gaps or where.kept_apart is None:
+            gaps_m = [gap.gap_m for gap in where.gaps]
+        else:
+            gaps_m = [where.kept_apart.gap_m]
+        width_m = result.contact_gap_m
+        if not any(counts_as_contact(gap_m, width_m) for gap_m in gaps_m):
+            return ""
+        text = self.tr(
+            "Where a gap is at most {width} mm wide, the error of the facets of this model, the "
+            "modulus takes it for contact: its surface does not count as cooling surface, but no "
+            "metal flows across it."
+        ).format(width=self.number(format_significant(m_to_mm(width_m), GAP_DIGITS)))
+        return f" {text}"
 
     def _riser_apart_text(self, route: FeedingRoute, spacing_m: tuple[float, float, float]) -> str:
         """The riser that does not touch the casting of a fed zone; empty without one."""
@@ -1627,8 +1660,8 @@ class FeedingZonePanel(QDockWidget):
             (
                 self.tr("V (cm³)"),
                 self.tr(
-                    "Volume of the zone, exact or counted in whole voxels; the summary above the "
-                    "table says which"
+                    "Volume of the zone, exact, estimated in part or counted in whole voxels; the "
+                    "summary above the table says which"
                 ),
             ),
             (

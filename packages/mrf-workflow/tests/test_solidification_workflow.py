@@ -96,13 +96,16 @@ from mrfoundry.solid import (
     SymmetryPlane,
     ThermalState,
     Thermocouple,
+    UpdateStep,
     UpdateStepFactory,
     load_solidification_result,
     save_solidification_result,
     save_xdmf_description,
     simulate_solidification,
 )
+from mrfoundry.solid.cell_box import BoxHeat, CellBox, SplitStep
 from mrfoundry.solid.liquid_regions import OPEN_REGIONS_QUANTITY
+from mrfoundry.solid.long_steps import LongStepPlan, plan_long_steps
 from mrfoundry.solid.niyama import NIYAMA_TEMPERATURE_QUANTITY
 from mrfoundry.workflow import (
     RISER_COMPARISON_LIMITS,
@@ -1930,6 +1933,100 @@ def test_the_estimate_gives_the_steps_the_run_takes() -> None:
     assert estimate.limiting_material == run.result.time_step.limiting_material
 
 
+def in_much_sand(**settings: Any) -> SolidificationInputs:
+    """Enough slow sand around the cube for longer steps in it, which begin after 300 steps."""
+    return inputs(
+        materials=by_id(alloy(), mold(c_p=1000.0), contact(1000.0)),
+        sand_thickness_m=8.0 * SPACING_M,
+        settings=RunSettings(end_time_s=700.0 / 12.0, **settings),
+    )
+
+
+def test_the_run_takes_the_longer_steps_in_the_mold_that_the_estimate_counts() -> None:
+    prepared = prepare_solidification(CUBE.mesh, in_much_sand())
+    steps = prepared.estimate.time_steps
+    result = prepared.run().result
+    assert result.time_step.step_count == steps
+    record = result.provenance["time_step"]["long_mold_steps"]
+    assert record is not None
+    plan = LongStepPlan(
+        CellBox(tuple(record["box_lower"]), tuple(record["box_upper"])), record["ratio"]
+    )
+    assert steps is not None
+    assert record["step_count"] == plan.count(steps).around > 0
+    equal = prepare_solidification(CUBE.mesh, in_much_sand(long_mold_steps=False)).run().result
+    assert equal.provenance["time_step"]["long_mold_steps"] is None
+
+
+def test_the_duration_counts_the_time_of_both_kinds_of_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Clock:
+        now_s = 0.0
+
+        def perf_counter(self) -> float:
+            return self.now_s
+
+    clock = Clock()
+    plans: list[CellBox] = []
+
+    class Slow(NumpyUpdateStep):
+        def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+            clock.now_s += 5.0
+            return super().advance(old, new, time_step_s)
+
+        def split(self, box: CellBox) -> SplitStep:
+            plans.append(box)
+            return SlowSplit()
+
+    class SlowSplit:
+        def advance_box(
+            self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+        ) -> float:
+            clock.now_s += 2.0
+            return 0.0
+
+        def advance_around(
+            self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+        ) -> float:
+            clock.now_s += 3.0
+            return 0.0
+
+    monkeypatch.setattr(time, "perf_counter", clock.perf_counter)
+    kept: list[ConductionProblem] = []
+
+    def factory(problem: ConductionProblem) -> UpdateStep:
+        kept.append(problem)
+        return Slow(problem)
+
+    estimate = prepare_solidification(CUBE.mesh, in_much_sand(), update_step=factory).estimate
+    plan = plan_long_steps(kept[0], (1,))
+    assert plan is not None
+    assert plans == [plan.box]
+    assert estimate.time_steps is not None
+    count = plan.count(estimate.time_steps)
+    assert count.around > 0
+    assert estimate.duration_s == pytest.approx(
+        5.0 * count.whole + 2.0 * count.box + 3.0 * count.around
+    )
+
+
+def test_a_run_can_be_cancelled_within_a_long_step() -> None:
+    class Cancelled(Exception):
+        pass
+
+    calls = iter(range(10_000))
+
+    def check() -> None:
+        if next(calls) == 600:
+            raise Cancelled
+
+    prepared = prepare_solidification(CUBE.mesh, in_much_sand(), check_cancelled=check)
+    with pytest.raises(Cancelled):
+        prepared.run(check_cancelled=check)
+    assert next(calls) == 601
+
+
 def test_the_duration_is_the_median_step_times_the_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     class Clock:
         now_s = 0.0
@@ -2112,6 +2209,33 @@ def test_the_memory_of_the_estimate_is_that_of_the_run(
     # fraction, which an enthalpy table does not need, is counted all the same.
     unused = 8 * prepared.estimate.cells if step is NativeUpdateStep and model == "enthalpy" else 0
     assert 0.96 * peak <= prepared.estimate.memory_bytes <= 1.04 * peak + unused
+
+
+@pytest.mark.parametrize("step", [NumpyUpdateStep, NativeUpdateStep])
+def test_the_memory_with_longer_steps_in_the_mold_is_that_of_the_estimate(
+    step: UpdateStepFactory,
+) -> None:
+    """In the estimate itself too: it must not need more than the run that it speaks about."""
+    given = inputs(
+        materials=by_id(alloy(), mold(c_p=1000.0), contact(1000.0)),
+        sand_thickness_m=0.15,
+        settings=RunSettings(end_time_s=310.0 / 12.0, output_times_s=(25.7,)),
+    )
+    tracemalloc.start()
+    try:
+        prepared = prepare_solidification(t0.cube(0.3).mesh, given, update_step=step)
+        prepare_peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.reset_peak()
+        result = prepared.run().result
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    record = result.provenance["time_step"]["long_mold_steps"]
+    assert record is not None
+    assert record["step_count"] > 0
+    cells = prepared.estimate.cells
+    assert peak / prepared.estimate.memory_bytes == pytest.approx(1.0, abs=0.08), peak / cells
+    assert prepare_peak <= 1.02 * prepared.estimate.memory_bytes, prepare_peak / cells
 
 
 def test_the_memory_of_the_estimate_counts_the_bodies_of_the_cells() -> None:

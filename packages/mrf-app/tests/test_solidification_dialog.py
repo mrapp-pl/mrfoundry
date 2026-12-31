@@ -27,7 +27,7 @@ from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.project import MoldOrientation, MoldUpAxis, load_project, save_project
 from mrfoundry.solid import load_solidification_result
-from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE
+from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, STAGE_RESULTS_FILE, TemporaryFolderError
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication, QLineEdit, QWidget
@@ -231,7 +231,11 @@ def test_nothing_starts_before_the_files_are_chosen(
     assert not dialog.end_button.isVisible()
     assert dialog.message_text() == "Choose the input file, then estimate the run."
     assert "not compared with measured castings" in dialog.notes_label.text()
-    assert "Nothing is stored in the project" in dialog.notes_label.text()
+    # True also after a run whose results file could not be written: the sheet is left then.
+    assert (
+        "Nothing is stored in the project: save the results file or the sheet to keep the result."
+        in dialog.notes_label.text()
+    )
 
     dialog.set_inputs(bench.inputs)
 
@@ -290,8 +294,10 @@ def test_the_estimate_shows_the_memory_the_warnings_the_inputs_and_the_materials
     assert preview is not None
     assert preview.estimate.estimate is not None
     assert f"Voxels: {preview.estimate.estimate.cells}," in text
-    assert "The program needs several hundred MB more." in text
+    assert "The program needs several hundred MB more, and much more for a model with" in text
+    assert "more than 3 GB for 1.3 million triangles" in text
     assert "Duration on this computer: at most about" in text
+    assert "Before the simulation, the model is prepared again." in text
     assert len(preview.estimate.warnings) > 1
     for warning in preview.estimate.warnings:
         assert warning.message.replace(" (TODO(source))", "") in text
@@ -308,8 +314,10 @@ def test_the_estimate_shows_the_memory_the_warnings_the_inputs_and_the_materials
         "latent heat 50000 J/kg",
         "melting temperature 800 K (526.85 °C)",
         "fictitious_sand (sand): ",
-        "thermal conductivity 50 W/(m*K) from 200 K (-73.15 °C) to 2500 K (2226.85 °C)",
-        "Contact of the alloy with fictitious_chill: heat transfer coefficient 1000 W/(m2*K)",
+        "thermal conductivity 50 W/(m·K) from 200 K (-73.15 °C) to 2500 K (2226.85 °C)",
+        "Contact of the alloy with fictitious_chill: heat transfer coefficient 1000 W/(m²·K)",
+        "solid density 1000 kg/m³",
+        "specific heat 1000 J/(kg·K) from 200 K",
     ):
         assert line in text
     assert dialog.start_button.isEnabled()
@@ -654,7 +662,10 @@ def test_the_window_does_not_close_during_a_job(
 
     assert not dialog.close()
     assert dialog.isVisible()
-    assert "before you close this window" in dialog.message_label.text()
+    assert (
+        "Stop or cancel the calculation before you close this window."
+        in dialog.message_label.text()
+    )
     _set_state(dialog, bench, project=None)  # ignored during a job
     assert dialog.project_edit.text() == str(bench.project)
     dialog.cancel()
@@ -708,11 +719,35 @@ def test_a_file_made_during_the_run_is_kept_and_the_window_says_so(
     assert "The results file out-2.h5 was written." in text
     assert "Another program made out.h5" in text
     assert dialog._written == bench.folder / "out-2.h5"
+    for next_results in (bench.folder / "second.h5", bench.folder / "out-2.h5", None):
+        dialog._results = next_results  # chosen for the next run, or cleared by File > Save as
+        assert dialog.message_text().startswith(
+            "The results file out-2.h5 was written. Another program made out.h5 during the run, "
+            "and that file was kept."
+        )
     asked, opened = _view_results(monkeypatch, dialog, "No")
     assert (asked, opened) == ([], [bench.folder / "out-2.h5"])
     (bench.folder / "out-2.h5").write_bytes(OLD)
     asked, opened = _view_results(monkeypatch, dialog, "No")
     assert (len(asked), opened) == (1, [])
+
+
+def test_another_results_file_for_the_next_run_was_not_made_by_another_program(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    _run(qapp, dialog, bench)
+    second = str(bench.folder / "second.h5")
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_args, **_options: (second, ""))
+
+    assert dialog.choose_results()
+
+    assert dialog.results_edit.text() == second
+    text = dialog.message_label.text()
+    assert "The results file out.h5 was written." in text
+    assert "Another program" not in text
+    assert "second.h5" not in text
 
 
 def _view_results(
@@ -1198,6 +1233,37 @@ def test_a_missing_project_is_named(
 
 
 @pytest.mark.real_child_process
+def test_the_window_says_only_to_cancel_an_estimate_before_it_closes(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hold_estimate(monkeypatch, bench)
+    dialog.set_inputs(bench.inputs)
+    dialog.estimate()
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
+
+    assert not dialog.close()
+    assert not dialog.end_button.isVisible()  # an estimate has nothing to keep
+    message = dialog.message_label.text()
+    assert "Cancel the estimate before you close this window." in message
+    assert "Stop or cancel" not in message
+    dialog.cancel()
+    _end(qapp, dialog)
+
+    assert dialog.close()
+
+
+def test_the_window_writes_every_unit_of_the_materials_as_its_form_does() -> None:
+    from mrfoundry.app.solidification_dialog_texts import _UNIT_TEXTS
+    from mrfoundry.core.materials import PROPERTY_CATALOG
+
+    in_files = {spec.unit for spec in PROPERTY_CATALOG.values()} - {"1"}
+    shown = {_UNIT_TEXTS.get(unit, unit) for unit in in_files}
+
+    assert "W/(m²·K)" in shown
+    assert [unit for unit in shown if re.search(r"[*0-9]", unit)] == []
+
+
+@pytest.mark.real_child_process
 def test_a_canceled_estimate_says_nothing_about_a_results_file(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1615,6 +1681,46 @@ def test_the_texts_of_errors_that_no_run_gives_here(qapp: QApplication) -> None:
     assert 'condition of kind "symmetry_plane"' in error_detail(hot)[1]
 
 
+@pytest.mark.parametrize("name", ["ENOSPC", "EDQUOT"])
+@pytest.mark.parametrize(
+    ("place", "text"),
+    [
+        ("results", "There is not enough free disk space for the results file."),
+        (
+            "temporary",
+            "There is not enough free disk space in the folder for temporary files, folder. Free "
+            "some space on its disk, then try again.",
+        ),
+        ("sheet", "There is not enough free disk space for the sheet."),
+    ],
+)
+def test_a_full_disk_and_a_used_up_quota_have_the_same_text(
+    qapp: QApplication, name: str, place: str, text: str
+) -> None:
+    from mrfoundry.app.solidification_dialog_texts import error_message, sheet_error_reason
+
+    code = getattr(errno, name)
+
+    if place == "results":
+        shown = error_message(OSError(code, "x"), ".")
+    elif place == "temporary":
+        shown = error_message(TemporaryFolderError(code, "x", "folder"), ".")
+    else:
+        shown = sheet_error_reason(OSError(code, "x"))
+
+    assert shown == text
+
+
+def test_another_error_of_a_file_does_not_name_the_disk_space(qapp: QApplication) -> None:
+    from mrfoundry.app.solidification_dialog_texts import error_message, sheet_error_reason
+
+    general = "A file operation failed (disk, permissions, or the file is in use)."
+
+    assert error_message(OSError(errno.EIO, "x"), ".") == general
+    assert error_message(TemporaryFolderError(errno.EIO, "x", "folder"), ".") == general
+    assert sheet_error_reason(OSError(errno.EIO, "x")) == general
+
+
 def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
     qapp: QApplication, dialog: SolidificationDialog, bench: Any
 ) -> None:
@@ -1637,7 +1743,7 @@ def test_the_values_of_a_file_with_open_top_sides_and_thermocouple(
     _estimate(qapp, dialog, bench)
 
     shown = dialog.details_text.toPlainText()
-    environment = "20 W/(m2*K), environment 300 K (26.85 °C)"
+    environment = "20 W/(m²·K), environment 300 K (26.85 °C)"
     for line in (
         "Sand thickness: x 20 / 30, y 20 / 20, z 20 / 20 mm (minimum / maximum side); not used on "
         "z_max, where the mold height above the open top replaces it",
@@ -1812,7 +1918,8 @@ def test_the_window_follows_the_language(
     assert "Temperatura zalewania: 1000 K (726,85 °C), źródła: FakePour2000" in text
     assert "Strona x_min: brak przepływu ciepła" in text
     assert "ciepło utajone 50000 J/kg" in text
-    assert "Program potrzebuje kilkuset MB więcej." in text
+    assert "Program potrzebuje kilkuset MB więcej, a dla modelu z wieloma" in text
+    assert "Przed symulacją model jest przygotowywany ponownie." in text
     assert "zachowaj" in dialog.end_button.text()
     assert "bez wyniku" in dialog.cancel_button.text()
 
