@@ -7,6 +7,7 @@ names so callers never import the private module.
 from mrfoundry.native._native import (
     ColumnPieces,
     ConductionStep,
+    FillingFlow,
     TriangleBvh,
     add,
     basin_passes,
@@ -21,6 +22,7 @@ from mrfoundry.native._native import (
 __all__ = [
     "ColumnPieces",
     "ConductionStep",
+    "FillingFlow",
     "TriangleBvh",
     "add",
     "basin_passes",

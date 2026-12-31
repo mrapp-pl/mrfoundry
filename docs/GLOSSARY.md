@@ -142,6 +142,15 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | TODO(term) | radius limit | `NeckComparison.limit_m` | The largest change of the widest way between two zones from h to h/2 with which both grids allow the same true radius. A change within it does not show that a radius is accurate. |
 | TODO(term) | deficit limit | `RouteComparison.limit_m` | The largest change of the largest deficit of a zone from h to h/2 that is no difference. On the same route: the change with which both grids allow the same true deficit. On another route: how much more than the smaller deficit its own grid allows at most. |
 
+## Mold filling simulation
+
+| Polish | English | Identifier | Notes |
+|---|---|---|---|
+| wypełnianie formy | mold filling | `mrfoundry.flow` | Calculated flow of the liquid metal into the mold. Not the fill volume profile of the gating calculation, which has no flow. |
+| TODO(term) | fill (of a cell) | `FillingState.fill` | Share of a cell that holds metal, 0 to 1. |
+| powierzchnia swobodna | free surface | `mrfoundry.flow.surface_planes` | Surface of the metal toward empty space. |
+| TODO(term) | reference solver | `ReferenceFillingSolver` | Slow solver for small grids that a faster one has to agree with. Not a validated one. |
+
 ## Gating
 
 | Polish | English | Identifier | Notes |

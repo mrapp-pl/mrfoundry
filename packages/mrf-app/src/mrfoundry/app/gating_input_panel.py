@@ -662,6 +662,10 @@ class GatingInputPanel(QDockWidget):
             unused |= {self.filter_count, *self.filter_capacity, *self.filter_ratio}
         return unused
 
+    def entered(self) -> object:
+        """Everything entered, equal for equal inputs: tells whether something was typed since."""
+        return self._state()
+
     def _state(self, *, in_file: bool = False) -> object:
         """Everything entered, to tell whether it was saved.
 

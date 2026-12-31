@@ -289,11 +289,14 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    The estimate and the run read the saved file. While the form has unsaved changes of the chosen file,
    neither can start: save the changes, or close the form and discard them. After a save that fails, or
    after Cancel in the question before a file is replaced, the form shows "Unsaved changes" even if you changed
-   nothing, if the file that it shows is gone, was changed by another program or cannot be read. If the file is
+   nothing, if the file that it shows is gone, was changed by another program or cannot be read. It also shows
+   this when the app finds that the file is gone or cannot be read at **Edit file...**, **Estimate** or
+   **Start simulation**, or when the estimate or the run has ended. If the file is
    gone, save the inputs again, if needed to another file. To take over the changes of another program, close
    the form, answer Discard and open the file again. When you
    save a file that you wrote by hand, the app asks before its comments are lost.
    The foundry profile is the one of the app; you can choose another one for this window.
+   Thermocouples can be placed with the mouse, see [below](#placing-a-thermocouple-in-the-3d-view).
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
    [step 3](#step-3-look-at-the-estimate). The line "Casting volume in voxels" is the line
@@ -325,12 +328,35 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    hold all that the page shows. A new estimate or run, another input file, profile or project, and the end
    of the app drop it; **File > Save as** keeps it. You can also save it after a run that you ended early, and
    after one whose results file could not be written. When the results file
-   could not be written, the app asks before it drops the sheet. If the project or the input file was changed after the run, the sheet is still that
+   could not be written, or was changed, moved or deleted after the run, the app asks before it drops a sheet
+   that you have not saved. If the project or the input file was changed after the run, the sheet is still that
    of the run.
 
+**To look inside the casting**, choose X, Y or Z beside "Section" below the player. The part of the
+casting in front of the section is then hidden, and you see the metal inside, which the
+outside does not show. It works for every quantity, also while the frames are played.
+
+![The solidification results window with a section across Y through an invented disc with a riser, and its outline; the materials are invented too](../images/solidification-section.png)
+
+- Move the section with the slider beside it. The position is in mm in the coordinates of the model. It is
+  that of the centers of the voxels on the section, because the section goes through whole voxels: the color
+  of each is its stored value, and nothing is interpolated.
+- Turn the casting as usual. The part on your side of the section is always the hidden one, so from the other
+  side you see the other half.
+- "Outline" also draws the outline of the whole casting, so that you see where the section is.
+- A color means the same with and without a section: the color range stays that of the whole metal in all
+  frames. Compare the colors on the section itself with the color bar: only there are they exact, because
+  the outside behind it is shaded and looks darker on some sides. A voxel without a value is left out,
+  except in the picture of the solidification time, where it is red.
+  The lowest and the highest value stay those of the whole metal as well, and the line says so:
+  "Whole metal in this frame, not only the section". The hottest place can therefore be outside the section
+  that you see.
+- "Off" shows the whole casting again. Another quantity keeps the section; another file starts without one.
+
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
-solidification results**. It needs no project, and each file gets a window of its own, so you can compare
-two runs. It is not available while the app works.
+solidification results**. It needs no project, and each file gets a window of its own. It is not available
+while the app works. To see the times of two runs side by side, use
+[Compare two runs](#compare-two-runs).
 
 **Compare only runs of the same solver version.** The solver is the part of the program that calculates the
 temperatures. A newer one can give other times for the same inputs. If the window says "An older version of
@@ -359,6 +385,47 @@ take the folder that you give to the commands with `--public-materials`; an empt
 profile has every material of the run. **Material > Alloy** has no alloys to offer there, so set the alloy with
 `mrf set-alloy` as in [step 1](#step-1-make-the-project). [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
 
+### Placing a thermocouple in the 3D view
+
+A thermocouple needs a name and a point. Type the coordinates into "X (mm)", "Y (mm)" and "Z (mm)", in the
+coordinates of the casting, or click the place on the casting:
+
+1. In the form of the input file, press "Add a thermocouple" and give it a name.
+2. Press "Place in the 3D view" in its row. The main window comes to the front. If the form or the window of
+   the simulation covers the casting, move it aside.
+3. Click the place on the casting. The coordinates in the form show it, and a marker shows it with the name of
+   the thermocouple, or with its number while it has no name. Another click moves the point. A click beside the
+   casting changes nothing. You can still turn the view: drag with the mouse.
+4. Press Esc in the 3D view, or the button again, to end the placing. The point and its marker stay. Esc brings the
+   form back, with the cursor in the field for the depth.
+5. Type how far the thermocouple is below the clicked place into "Depth below the surface (mm, optional)". The point
+   moves straight into the metal, at a right angle to the clicked triangle of the surface, and the coordinates follow.
+   An empty field counts as 0, on the surface. You can also type the depth before you click.
+
+![The main window with two thermocouples on a cube, and the form with their depths](../images/thermocouple-placing.png)
+
+The picture shows an invented cube with an edge of 40 mm.
+
+- **A depth that leaves the metal again is refused.** The message names the thermocouple and says how thick the metal
+  is there: "Thermocouple 1: this depth leaves the metal again. Straight below the clicked place the metal is 40 mm
+  thick. Enter a smaller depth; until then the point is on the surface." The inputs cannot be saved until you correct
+  it. Only the casting counts, not the other bodies of the input file. On a casting whose surface has holes the
+  thickness can be wrong.
+- **The file holds only the point**, not the depth. After you open a file, the depth is empty, and it counts from the
+  next place that you click. It is also emptied when you type a coordinate, because the point then no longer belongs
+  to the clicked place.
+- **Markers** are drawn in front of the casting, also for a point deep in the metal, so turn the view to judge where
+  the point is. The points of a file that you open have markers too. A point far away from the casting, for example
+  after a typing error, has none. The markers go when you close the form or show another casting. Removing a
+  thermocouple removes its marker, and ends the placing if it was the one being placed.
+- **When the button is off**, a line below the heading "Thermocouples" gives the reason. The main window has to show
+  the casting for which you opened the inputs, and the project file must still hold that casting. During a
+  simulation, or while a model or a project opens, wait until that has finished.
+
+Only one thing is placed at a time: placing an ingate ends the placing of a thermocouple, and the other way round.
+A point on the surface, or close to it, often gets the temperature of a voxel instead of one between voxels; see
+[In the app](#in-the-app).
+
 ### When each place froze
 
 Choose "Solidification time" as the quantity in the results window. The 3D view then shows in one picture
@@ -378,10 +445,80 @@ The picture shows a run with fictitious materials that ended early, so its times
   missing times, run the simulation again with a larger `end_time_s`, or without stopping it.
 - **Metal that melted again** has the time at which it became solid for the last time. If it was not solid
   again at the end, it is red.
-- The 3D view shows the outside of the metal. Inside a thick part the times are usually the latest, and red
-  metal can be there although the outside has none. Neither can be seen in the picture, but the line "Metal
-  voxels" counts them.
+- Without a section the 3D view shows the outside of the metal. Inside a thick part the times are usually the
+  latest, and red metal can be there although the outside has none. Choose X, Y or Z beside "Section" to look
+  there. The line below the player counts all metal without a time, also with a section.
 - The times are those of the simulation, so all its warnings hold for them too.
+
+### The last place in each body
+
+The tab "Last to freeze" of the results window shows where the casting, each riser and each part of the gating
+system froze last. **It is the voxel that froze last in the simulation, and not a prediction of porosity.**
+
+![The results window with a section through the last place to freeze of a riser, and a numbered marker for each body; the casting and the materials are invented](../images/solidification-last-places.png)
+
+1. Open the tab "Last to freeze". Each body has a row with its time and the position of the voxel in mm, in
+   the coordinates of the model.
+2. Click a row. The window shows the 3D view, cut open at that voxel. The section goes across the axis that is
+   chosen beside "Section", or across X if none is chosen. With the keyboard, choose the row with the arrow
+   keys and press Enter.
+3. The dots in the 3D view are these voxels, with the numbers of the rows. They are drawn over the metal, so you
+   see them without a section too. "Show the markers in the 3D view" on the tab turns them off.
+
+The column "Note" says what you have to know about a row:
+
+- **"Not solid at the end of the run"**: the body has no last place. Run the simulation again with a larger
+  `end_time_s`, or without stopping it.
+- **"2 places froze last at the same time..."**: a symmetric body can have several last places. One is marked, and
+  the others have the same time. Voxels that touch each other count as one place.
+- **"Not certain"**: several places have the time of this body, and the results file does not say which voxel
+  belongs to which riser. This happens with equal risers. Each of them gets another one of the places if there
+  are enough, but the numbers of the two can be the wrong way round. If each riser has several last places, both
+  numbers can even be in one riser. Two equal risers that touch can share one place.
+
+A file that an older version of mrFOUNDRY wrote can lack the times of the bodies. It has one row, "All metal", and
+the tab says why. Run the simulation again to see the bodies.
+
+## Compare two runs
+
+**Analysis > Compare solidification results** shows two results files side by side, for example a casting with
+and without a riser. It needs no project. Open the first file with **Open file A...** and the second with
+**Open file B...**.
+
+![Two invented runs side by side: B has no riser and a higher pouring temperature](../images/solidification-comparison.png)
+
+The upper table has the time after which all metal and each body was solid, the metal that was not solid at the
+end, the end of the run, the voxel size and the version of the solver. The last two columns give the time of B
+minus that of A, in seconds and in percent of A: `+` means that B took longer. The app does not say which
+run is better, because that depends on what you want: a casting that freezes sooner is good, a riser that does
+is not.
+
+The lower table lists the inputs that differ, with both values: materials, temperatures, sand, bodies, the
+heat transfer between the metal and the mold, and the settings of the run. Inputs that are equal are not listed.
+When none differs, the window says "No input that the files hold differs."
+
+- **Read the lines above the tables first.** They say what can change the times besides your
+  change: another casting, another voxel size, another version of the solver, or a run that ended before all
+  metal was solid. To see what one change does, give both runs the same `spacing_m` and change only
+  that. Without `spacing_m` the program can take other voxels for each variant.
+- **"unknown" does not mean equal.** A results file does not hold everything. It has a hash of the surface of the
+  casting, but not the shape of a riser, a chill or another body. The window takes such a body as the same only when
+  both runs have the same voxels and the volumes and areas are equal. A shift that is so small
+  that no voxel changes is not noticed. In all other cases it says "unknown", although the volume is equal:
+  with another voxel size, for the risers that stay when you remove one of several, and for two risers that
+  are just alike, because they could have changed places.
+- The casting counts as another one when its surface has other triangles, also when the shape is the same.
+  Export and import the model once and use that project for both runs.
+- Bodies are matched by name. A riser that has another `name` in the second input file is
+  listed twice, each time with "not in this run" for the other file. Use the same names in both input files.
+- A file from an older version may lack the times of the single bodies, or which casting it is for. The
+  time of all metal is in every file.
+- Where the values come from is not compared: sources, notes and the layer of the profile.
+- The tab "Warnings" has all warnings of both files. They count here too: when both runs have voxels that are
+  too coarse, their difference can be wrong as well.
+
+The window keeps the runs that it has read, also after you close it, until you close the app. If a file was
+replaced since then, the window says so when you open the other one.
 
 ## Half of a symmetric casting
 

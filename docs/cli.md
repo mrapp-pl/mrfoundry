@@ -45,6 +45,8 @@ positional arguments:
                  (nothing is stored)
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
+    risers       build risers from a RiserSpec JSON file and write them as
+                 STEP
     profile      show or check a foundry profile directory
     hardware     show the processor, memory and OpenCL devices this computer
                  reports
@@ -1825,8 +1827,8 @@ The field data holds `result` (says that it is an approximate preview), `method`
 ### `mrf report`
 
 Writes a report of the project and its stored analyses: a self-contained HTML file, or a draft PDF. It only shows
-values stored in the project; nothing is recomputed. Every section of the report is explained in
-[report.md](report.md).
+values stored in the project; nothing is recomputed. The one exception is the gating calculation of `--gating`.
+Every section of the report is explained in [report.md](report.md).
 
 The format follows the suffix of `-o`: `.pdf` writes a **draft PDF** (see
 [report.md](report.md#pdf-draft)), anything else HTML, which stays the default. `--format html`
@@ -1836,12 +1838,15 @@ refused, also with `--force` and `--format`, so that a report cannot replace ano
 
 ```text
 $ mrf report --help
-usage: mrf report [-h] -o OUTPUT [--format {html,pdf}] [--force] project
+usage: mrf report [-h] -o OUTPUT [--format {html,pdf}] [--gating FILE]
+                  [--force]
+                  project
 
 Write a report of the project and its stored analyses, as an HTML file (the
 default) or a draft PDF. The report only shows values stored in the project;
-nothing is recomputed. The format follows the suffix of the output file (.pdf
-writes a draft PDF, anything else HTML) unless --format is given.
+nothing is recomputed. With --gating it also shows a gating calculation, made
+now and not stored in the project. The format follows the suffix of the output
+file (.pdf writes a draft PDF, anything else HTML) unless --format is given.
 
 positional arguments:
   project              the .mrcast project file
@@ -1851,6 +1856,9 @@ options:
   -o, --output OUTPUT  the report file to create
   --format {html,pdf}  html (the default) or pdf (draft); by default taken
                        from the suffix of the output
+  --gating FILE        also show the gating calculation with its yield,
+                       calculated as mrf gating does with the inputs of this
+                       TOML file
   --force              overwrite the report file if it exists
 ```
 
@@ -1860,6 +1868,18 @@ wrote block.html
 $ mrf report block.mrcast -o block.pdf
 wrote block.pdf
 ```
+
+`--gating FILE` also shows the [gating calculation](report.md#gating-calculation) with its yield. The
+file is the input file of [`mrf gating`](#mrf-gating), and the command calculates in the same way, with
+the casting model, the mold top and, when the file has no `gate_level_m`, the parting plane of the
+project:
+
+- What `mrf gating` refuses is refused here with the same `error:` line (exit code 1), for example a
+  wrong input file, a project without a mold top, or a `mold_top` in the file that is not that of the
+  project. No report is written then, and a report from before stays as it is.
+- The warnings go to stderr once the report is written. They are those that `mrf gating` prints.
+- Nothing is stored in the project. A report without `--gating` does not have the section.
+- The report cannot replace the input file, also with `--force`.
 
 ### `mrf export-step`
 
@@ -1974,6 +1994,130 @@ one (see above); a project imported from an STL file, a STEP import whose solid 
 stored (`mrf import` printed a warning, for example because the model is not a closed solid),
 or a STEP project made by an app version that did not store a solid yet has none and is an
 error. The error says which case applies.
+
+### `mrf risers`
+
+Builds cylindrical risers from a JSON file of `RiserSpec` records (version 1, the riser
+contract of `mrfoundry.core.risers`) and writes them as STEP. **The riser dimensions come from
+the user:** the command builds the solids the file describes and does not size, place or
+check the risers against any feeding rule. Every length in the file is in meters, as the spec
+stores it; only the printed volume is in cm3.
+
+```text
+$ mrf risers --help
+usage: mrf risers [-h] [-o OUTPUT] [--risers-only] [--solid NAME]
+                  [--schema {AP214,AP242}] [--force]
+                  project risers
+
+Build cylindrical risers from a JSON file holding a list of RiserSpec records
+(lengths in meters), fuse them with the B-rep casting in the cad/ folder of
+the project and store cad/<id>.step for each riser and
+cad/casting_with_risers.step in the project, or write one STEP file with -o.
+The riser dimensions come from the file: the program does not size risers.
+
+positional arguments:
+  project               the .mrcast project file
+  risers                the JSON file with a list of RiserSpec records
+
+options:
+  -h, --help            show this help message and exit
+  -o, --output OUTPUT   write one STEP file here instead of storing the solids
+                        in the project
+  --risers-only         build only the riser solids, without the casting (for
+                        a project without one); not with --solid
+  --solid NAME          the casting solid in cad/, e.g. casting.step (default:
+                        the only solid)
+  --schema {AP214,AP242}
+                        STEP application protocol (default: AP214)
+  --force               replace the output file, or riser files of the same
+                        name in the project
+```
+
+The file holds a JSON list with at least one record. Each record is checked with
+`RiserSpec.model_validate`: `id` (lowercase `snake_case`, unique in the file), `kind` (`open`
+or `blind`), `dimensions` (`body_d_m`, `body_h_m` and a `neck` with `d_m` and `h_m`, or
+`null`), `placement` (`base_m`, the center of the neck base on the casting surface, and
+`axis`, the direction from the casting into the riser, of any length but zero), and the optional
+`sleeve_id` (lowercase `snake_case`) and `sources`. `kind` and `sleeve_id` do not change the solid. The numbers in this example are
+illustrative, not a sized riser:
+
+```json
+[
+  {
+    "id": "top",
+    "kind": "open",
+    "dimensions": {"body_d_m": 0.04, "body_h_m": 0.06, "neck": {"d_m": 0.03, "h_m": 0.01}},
+    "placement": {"base_m": [0, 0, 0.05], "axis": [0, 0, 1]}
+  }
+]
+```
+
+The risers are fused with the B-rep casting stored in the `cad/` folder of the project,
+chosen as `mrf export-step` chooses it: the only STEP solid, or the one named with `--solid`.
+The casting must also pass the checks of [`mrf export-step`](#mrf-export-step) before the risers
+are built: its STEP model can still be read, it has the size of that model, and it is valid.
+Otherwise the command stops (exit code 1) and nothing is written.
+Every riser must touch the casting itself (along a face or a volume), and no two risers may
+overlap. A project imported from an STL file has no B-rep casting; `--risers-only` then builds
+only the riser solids, without reading the casting (so it cannot be given with `--solid`).
+
+Without `-o`, the project gets `cad/<id>.step` for every riser and, unless `--risers-only`,
+`cad/casting_with_risers.step` for the casting fused with its risers. Every solid is read back
+before it is stored, with the check of `mrf export-step`. A file of the same name is replaced
+only with `--force`, and the casting solid is never replaced: a riser whose `id` gives the file
+name of the STEP model of the project is an error, also with `--risers-only`. Riser files of an earlier run
+whose ids are not in the file are kept: `--force` does not remove them, although they are not
+part of the new `cad/casting_with_risers.step`. The project is saved with its
+other files and its provenance, and its modification time is updated. The riser specs are not
+stored in the project. Right before saving, the command reads the project file again and adds only
+its STEP files, as [`mrf set-mold`](#mrf-set-mold) does with its own change; if the file then holds
+another casting model or casting solid, the command stops (exit code 1) and stores nothing. After this, the project holds several solids, so `mrf export-step` and
+a later `mrf risers` need `--solid`. The examples below use a 100 mm cube imported from a
+STEP file, with the riser of the example file on its top face.
+
+```text
+$ mrf risers casting.mrcast risers.json
+casting: cad/casting.step
+risers: top
+schema: AP214
+stored cad/top.step
+stored cad/casting_with_risers.step
+updated casting.mrcast
+read-back check: passed
+volume: 1082 cm3
+```
+
+With `-o OUT.step`, one STEP file is written instead: the casting fused with its risers, or,
+with `--risers-only`, the riser solids as one compound. It is written and read back as
+`mrf export-step` writes its file, and the project is not changed.
+
+```text
+$ mrf risers casting.mrcast risers.json -o out.step --solid casting.step
+casting: cad/casting.step
+risers: top
+schema: AP214
+wrote out.step
+read-back check: passed
+volume: 1082 cm3
+```
+
+A riser file that is not JSON, or a record that is not a valid `RiserSpec`, is an invalid
+command line (exit code 2); the error names the record index (from 0) and the field. A riser
+that does not touch the casting, two risers that overlap, or two records with the same `id`
+are an error (exit code 1) on one line that names the riser:
+
+```text
+$ mrf risers casting.mrcast bad.json
+usage: mrf risers [-h] [-o OUTPUT] [--risers-only] [--solid NAME]
+                  [--schema {AP214,AP242}] [--force]
+                  project risers
+mrf risers: error: riser file bad.json: record 0: dimensions.body_d_m: Input should be greater than 0; record 0: placement.axis: Value error, the riser axis must not be the zero vector
+(exit 2)
+
+$ mrf risers casting.mrcast far.json -o out.step --solid casting.step
+error: riser 'top' does not touch the casting: casting with riser has 2 solids, expected exactly 1
+(exit 1)
+```
 
 ### `mrf profile`
 
@@ -2247,8 +2391,8 @@ error: the analysis finished, but its result is too large to store in the projec
 
 (The sizes in this example are illustrative, not measured.)
 
-`mrf import`, `mrf report`, `mrf export-step`, `mrf mesh --surface-out`, `mrf solidify -o` and
-`mrf gating` with `--json`, `--html` or `--pdf` refuse to overwrite an existing output
+`mrf import`, `mrf report`, `mrf export-step`, `mrf risers`, `mrf mesh --surface-out`,
+`mrf solidify -o` and `mrf gating` with `--json`, `--html` or `--pdf` refuse to overwrite an existing output
 file unless `--force` is given. For an unexpected error, the line reads `error: unexpected <ExceptionType>: ...`; the
 traceback is logged and shown on stderr only with the global `--verbose`, which goes before
 the command: `mrf --verbose analyze block.mrcast`.
