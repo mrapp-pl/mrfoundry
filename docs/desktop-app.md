@@ -681,6 +681,19 @@ Reading a results file counts as a job, because it can take much memory: while t
 simulation is calculated, no results file can be opened, and while one is read, no other job and no
 simulation can start, and the main window does not close.
 
+**Analysis > Compare solidification results** shows two results files side by side in one window. "Open file A..."
+and "Open file B..." read them one after the other; only their times, inputs and warnings stay in
+memory, not the fields. The tab "Comparison" has a table of the results with the difference B minus A in
+seconds and in percent of A, and below it the inputs that differ. The tab "Warnings" has the warnings of
+both files. Above the tabs the window says when the casting, the voxel size or the version of the solver is
+not the same, when a run ended before all metal was solid, and when a file does not say one of these. What a file
+does not hold is "unknown", never equal. The window gives no verdict. A file that cannot be read, or that is
+replaced while it is read, gives a message there, and the runs that are shown stay.
+The window does not
+follow its files. When it reads one file and finds that the other was changed or removed since, it says so. Closing the window only hides it: the entry brings it back with
+its runs. The entry is there also while the app works, but the two buttons wait until the job has ended.
+[Compare two runs](user/solidification.md#compare-two-runs) explains how to read the tables.
+
 ## Mold top and parting plane
 
 With a project open, the casting model of the project can carry a mold top and a flat parting

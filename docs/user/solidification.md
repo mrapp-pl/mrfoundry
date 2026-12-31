@@ -354,8 +354,9 @@ outside does not show. It works for every quantity, also while the frames are pl
 - "Off" shows the whole casting again. Another quantity keeps the section; another file starts without one.
 
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
-solidification results**. It needs no project, and each file gets a window of its own, so you can compare
-two runs. It is not available while the app works.
+solidification results**. It needs no project, and each file gets a window of its own. It is not available
+while the app works. To see the times of two runs side by side, use
+[Compare two runs](#compare-two-runs).
 
 **Compare only runs of the same solver version.** The solver is the part of the program that calculates the
 temperatures. A newer one can give other times for the same inputs. If the window says "An older version of
@@ -448,6 +449,47 @@ The picture shows a run with fictitious materials that ended early, so its times
   latest, and red metal can be there although the outside has none. Choose X, Y or Z beside "Section" to look
   there. The line below the player counts all metal without a time, also with a section.
 - The times are those of the simulation, so all its warnings hold for them too.
+
+## Compare two runs
+
+**Analysis > Compare solidification results** shows two results files side by side, for example a casting with
+and without a riser. It needs no project. Open the first file with **Open file A...** and the second with
+**Open file B...**.
+
+![Two invented runs side by side: B has no riser and a higher pouring temperature](../images/solidification-comparison.png)
+
+The upper table has the time after which all metal and each body was solid, the metal that was not solid at the
+end, the end of the run, the voxel size and the version of the solver. The last two columns give the time of B
+minus that of A, in seconds and in percent of A: `+` means that B took longer. The app does not say which
+run is better, because that depends on what you want: a casting that freezes sooner is good, a riser that does
+is not.
+
+The lower table lists the inputs that differ, with both values: materials, temperatures, sand, bodies, the
+heat transfer between the metal and the mold, and the settings of the run. Inputs that are equal are not listed.
+When none differs, the window says "No input that the files hold differs."
+
+- **Read the lines above the tables first.** They say what can change the times besides your
+  change: another casting, another voxel size, another version of the solver, or a run that ended before all
+  metal was solid. To see what one change does, give both runs the same `spacing_m` and change only
+  that. Without `spacing_m` the program can take other voxels for each variant.
+- **"unknown" does not mean equal.** A results file does not hold everything. It has a hash of the surface of the
+  casting, but not the shape of a riser, a chill or another body. The window takes such a body as the same only when
+  both runs have the same voxels and the volumes and areas are equal. A shift that is so small
+  that no voxel changes is not noticed. In all other cases it says "unknown", although the volume is equal:
+  with another voxel size, for the risers that stay when you remove one of several, and for two risers that
+  are just alike, because they could have changed places.
+- The casting counts as another one when its surface has other triangles, also when the shape is the same.
+  Export and import the model once and use that project for both runs.
+- Bodies are matched by name. A riser that has another `name` in the second input file is
+  listed twice, each time with "not in this run" for the other file. Use the same names in both input files.
+- A file from an older version may lack the times of the single bodies, or which casting it is for. The
+  time of all metal is in every file.
+- Where the values come from is not compared: sources, notes and the layer of the profile.
+- The tab "Warnings" has all warnings of both files. They count here too: when both runs have voxels that are
+  too coarse, their difference can be wrong as well.
+
+The window keeps the runs that it has read, also after you close it, until you close the app. If a file was
+replaced since then, the window says so when you open the other one.
 
 ## Half of a symmetric casting
 
