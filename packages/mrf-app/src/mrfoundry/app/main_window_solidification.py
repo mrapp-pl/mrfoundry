@@ -35,6 +35,9 @@ need both sides:
   for which the inputs were opened, and it has to be that of the project file, which the simulation
   reads (:func:`_other_model_text`).
 
+- **The risers of the list can be bodies** of the input file:
+  :mod:`mrfoundry.app.main_window_riser_bodies`.
+
 The dialog calculates with the number of threads of Analysis > Computation settings
 (:func:`threads_of_run`), which it asks for when a job starts.
 
@@ -55,6 +58,14 @@ from PySide6.QtWidgets import QFileDialog
 from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.compute_settings import ThreadChoice, load_compute_settings, threads_to_use
+from mrfoundry.app.main_window_riser_bodies import (
+    TakenRisers,
+    inputs_opened,
+    inputs_saved,
+    list_of_inputs,
+    take_risers,
+    update_riser_bodies,
+)
 from mrfoundry.app.main_window_unsaved import note_file_error, note_file_read
 from mrfoundry.app.profile_setting import load_profile_dir
 
@@ -87,6 +98,7 @@ __all__ = [
     "project_saved_as",
     "retranslate_actions",
     "show_dialog",
+    "shown_model",
     "threads_of_run",
     "update_state",
 ]
@@ -102,12 +114,16 @@ class SolidificationWindows:
     """The form of the input file, once it was opened."""
     form_is_open: bool = False
     form_model: tuple[str, float] | None = None
-    """The :func:`_shown_model` for which the inputs in the form were opened."""
+    """The :func:`shown_model` for which the inputs in the form were opened."""
     picker: ThermocouplePicker | None = None
     placed_row: ThermocoupleRow | None = None
     """The thermocouple that the next click in the 3D view places."""
     row_to_return_to: ThermocoupleRow | None = None
     """The thermocouple whose placing ended last."""
+    form_risers: TakenRisers | None = None
+    """The list of risers that bodies in the form were made from, if that is known."""
+    riser_lists: dict[str, TakenRisers] = field(default_factory=dict)
+    """The same for the saved input files, by their resolved paths."""
 
 
 def add_actions(window: MainWindow) -> None:
@@ -140,6 +156,7 @@ def retranslate_actions(window: MainWindow) -> None:
     )
     _update_open_buttons(window)
     _update_placing(window)
+    update_riser_bodies(window)
 
 
 def is_calculating(window: MainWindow) -> bool:
@@ -197,6 +214,7 @@ def update_state(window: MainWindow) -> None:
         if window.is_busy:  # when that ends, set_state enables the button again
             dialog.show_results_button.setEnabled(False)
     _update_placing(window)
+    update_riser_bodies(window)
 
 
 def _update_open_buttons(window: MainWindow) -> None:
@@ -231,6 +249,9 @@ def show_dialog(window: MainWindow) -> None:
             lambda folder, content: check_profile_used(window, folder, content)
         )
         dialog.form_opened.connect(lambda form: _on_form_opened(window, form))
+        dialog.riser_list_of = lambda inputs: list_of_inputs(window, inputs)
+        dialog.present_riser_list = window.riser_panel.riser_specs
+        window.riser_panel.risers_changed.connect(lambda: _on_risers_changed(window))
         windows.dialog = dialog
     window.parting_plane_panel.commit_pending_input()  # it can change the project
     update_state(window)
@@ -249,6 +270,17 @@ def _has_public_materials() -> bool:
         return public_layer() is not None
     except OSError:  # cannot be read; MainWindow.check_profile has logged the reason
         return False
+
+
+def _on_risers_changed(window: MainWindow) -> None:
+    update_riser_bodies(window)
+    if window._solidification.dialog is not None:
+        window._solidification.dialog.follow_riser_list()
+
+
+def _on_inputs_saved(window: MainWindow, form: SolidificationInputPanel, path: Path) -> None:
+    inputs_saved(window, form, path)
+    _on_risers_changed(window)
 
 
 def _on_busy_changed(window: MainWindow) -> None:
@@ -366,7 +398,7 @@ def close_windows(window: MainWindow) -> None:
 # -- thermocouples in the 3D view --------------------------------------------------------
 
 
-def _shown_model(window: MainWindow) -> tuple[str, float] | None:
+def shown_model(window: MainWindow) -> tuple[str, float] | None:
     """What tells the casting model of the main window from others: its file and its scale."""
     result = window._import_result
     return None if result is None else (result.sha256, result.scale_to_m)
@@ -381,12 +413,17 @@ def _on_form_opened(window: MainWindow, form: SolidificationInputPanel) -> None:
         form.form.thermocouples_changed.connect(lambda: _update_placing(window))
         form.opened.connect(lambda: _on_form_opened(window, form))
         form.closed.connect(lambda: _on_form_closed(window))
+        form.form.risers_requested.connect(lambda: take_risers(window))
+        form.form.changed.connect(lambda: update_riser_bodies(window))
+        form.saved.connect(lambda path: _on_inputs_saved(window, form, path))
     windows.form_is_open = True
-    model = _shown_model(window)
+    model = shown_model(window)
     if model != windows.form_model:  # inputs with unsaved changes stay in the form
         form.form.forget_places()
     windows.form_model = model
+    inputs_opened(window, form)
     _update_placing(window)
+    update_riser_bodies(window)
 
 
 def _on_form_closed(window: MainWindow) -> None:
@@ -425,7 +462,7 @@ def _other_model_text(window: MainWindow) -> str:
             "The main window shows another casting model than the project file that the simulation "
             "reads, so no thermocouple can be placed in the 3D view.",
         )
-    if _shown_model(window) != window._solidification.form_model:
+    if shown_model(window) != window._solidification.form_model:
         return QCoreApplication.translate(
             "MainWindow",
             "The main window shows another casting model than the one for which these inputs were "

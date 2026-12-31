@@ -625,6 +625,12 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   same questions before the form shows other inputs.
 - **Replacing a file** with comments, or one that another program changed, needs your consent first, see
   [Replacing files](#replacing-files).
+- **Risers of the list:** "Take the risers of the list" makes a STEP model of each riser of the panel
+  [Risers](#risers) in the folder of the input file and puts the risers into the bodies. The app first checks
+  that they touch the casting and do not overlap, and asks before it replaces a file. The next click replaces
+  these bodies and leaves the others. When the list has changed, the form and the window of the simulation
+  say that the bodies are those of an earlier list, and an estimate made before is dropped.
+  [Taking the risers of the list](user/solidification.md#taking-the-risers-of-the-list) explains it.
 - **Thermocouples** can be placed on the casting with the mouse: "Place in the 3D view" in the row of the
   thermocouple, then a click in the main window, and a depth below the surface.
   [Placing a thermocouple in the 3D view](user/solidification.md#placing-a-thermocouple-in-the-3d-view)
@@ -1073,7 +1079,8 @@ and the axis. It needs an opened model, and makes room for the 3D view like the 
   saved; the message names the riser.
 - The app asks about unsaved risers before another list, model or project replaces them, and before
   the window closes. Another model or project empties the list.
-- The app does not size or check these risers, and does not use the list anywhere else yet.
+- The app does not size these risers. The [form of the simulation inputs](#the-form-of-the-input-file)
+  takes them as bodies when you ask for it, and checks then that they touch the casting and do not overlap.
 
 The fields and the file are described in [user/risers.md](user/risers.md).
 

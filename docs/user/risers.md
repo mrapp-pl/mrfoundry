@@ -5,11 +5,13 @@ save it to a file.
 
 Read this first:
 
-- **The program does not size or check the risers of this list.** Every size is yours to enter. It
-  does not check whether a riser feeds the casting, touches it or overlaps another riser.
+- **The program does not size the risers of this list.** Every size is yours to enter, and it does not
+  check whether a riser feeds the casting. Whether a riser touches the casting or overlaps another one is
+  checked only when you take the list into a simulation.
 - **The list is not stored in the project.** Save it to a file of its own.
-- **The list is not used anywhere else in the window yet.** The risers are not drawn in the 3D view and
-  not part of a simulation. The volumes in the section "Risers" of the panel "Gating inputs" are
+- **A simulation gets the risers only when you say so,** with a button in its input form: see
+  [Taking the risers of the list](solidification.md#taking-the-risers-of-the-list).
+- **The risers are not drawn in the 3D view.** The volumes in the section "Risers" of the panel "Gating inputs" are
   separate values: the two panels do not exchange anything.
 
 Terms follow the [glossary](../GLOSSARY.md).

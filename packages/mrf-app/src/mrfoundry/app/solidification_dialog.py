@@ -49,6 +49,14 @@ file...", "Estimate" or "Start simulation", before any question, and not in betw
 on a slow network drive. As after a save in the form, the estimate goes when the content is another
 one, and the result stays with a note. A new comment counts as a change, too.
 
+**The risers of the list** in the panel "Risers" can be bodies of the input file. The owner knows
+the list that they were made from (:attr:`SolidificationDialog.riser_list_of`) and the present one
+(:attr:`SolidificationDialog.present_riser_list`), and calls
+:meth:`SolidificationDialog.follow_riser_list` when it has changed and
+:meth:`SolidificationDialog.follow_models` when model files were written anew. The window says as
+long as it is so that the bodies are those of an earlier list. A change of the list since the
+estimate drops the estimate, and a result stays with a note.
+
 **The sheet of a run** can only be made right after it, because a results file does not hold all
 that the sheet shows. So the outcome has it, and it can be saved as long as the window shows the
 result; the message says that it cannot be made later. The window asks about an unsaved sheet only
@@ -265,6 +273,20 @@ class SolidificationDialog(QWidget):
         self._was_refused = False
         self._close_refused = False
         self._message_time_s = 0.0
+
+        self.riser_list_of: Callable[[Path], object] = lambda _inputs: None
+        """Gives the list of risers that bodies of an input file were made from, or ``None``."""
+        self.present_riser_list: Callable[[], object] = lambda: None
+        """Gives the present list of risers, to be compared with that of the bodies."""
+        self._estimated_with: tuple[object, object] = (None, None)
+        """The list of the bodies and the present list, when the last estimate started."""
+        self._calculated_risers: object = None
+        """The list that the bodies of the last run were made from, or ``None``."""
+        self._risers_changed = False
+        """The list of risers has changed since the estimate."""
+        self._models_changed = False
+        """The program has written models of bodies anew since the estimate."""
+        self._result_has_old_models = False
 
         self._build()
         self._progress_reported.connect(self._on_progress)
@@ -498,6 +520,8 @@ class SolidificationDialog(QWidget):
         self._threads_changed = False
         self._inputs_changed = False
         self._inputs_changed_outside = False
+        self._risers_changed = False
+        self._models_changed = False
 
     def _clear_result(self) -> None:
         self._outcome = None
@@ -507,6 +531,8 @@ class SolidificationDialog(QWidget):
         self._sheet_file = None
         self._result_is_old = False
         self._result_has_old_inputs = False
+        self._calculated_risers = None
+        self._result_has_old_models = False
         self._written = None
         self._error = None
         self._unsure_file = None
@@ -664,6 +690,43 @@ class SolidificationDialog(QWidget):
             self._update_open_form()
         self._update()  # a question can come next
 
+    def follow_riser_list(self) -> None:
+        """Take note of a change of the list of risers, or of the list that bodies are from."""
+        if self.is_busy:
+            return  # _on_finished looks at it
+        self._drop_estimate_of_other_risers()
+        self._update()
+
+    def _drop_estimate_of_other_risers(self) -> None:
+        taken, present = self._estimated_with
+        if self._preview is not None and taken is not None and present != self.present_riser_list():
+            self._preview = None
+            self._risers_changed = True
+
+    def follow_models(self) -> None:
+        """Take note that the program has written models of bodies; reads those of the last jobs."""
+        if self.is_busy:
+            return
+        if self._preview is not None and _has_other_models(self._preview.estimate):
+            self._preview = None
+            self._models_changed = True
+        if self._has_result and self._run_estimate is not None:
+            self._result_has_old_models = _has_other_models(self._run_estimate)
+        self._update()
+
+    def _riser_list_of_inputs(self) -> object:
+        return None if self._inputs is None else self.riser_list_of(self._inputs)
+
+    def _has_old_risers(self) -> bool:
+        """Whether bodies of the input file are those of an earlier list of risers."""
+        taken = self._riser_list_of_inputs()
+        return taken is not None and taken != self.present_riser_list()
+
+    def _result_has_old_risers(self) -> bool:
+        """Whether the last run had other risers than the present list."""
+        taken = self._calculated_risers
+        return taken is not None and taken != self.present_riser_list()
+
     def close_input_form(self) -> bool:
         """Get ready for the end of the owner; return whether nothing is left to be saved.
 
@@ -772,6 +835,7 @@ class SolidificationDialog(QWidget):
         assert self._project is not None  # else there is an obstacle
         assert self._inputs is not None  # can_estimate
         self._forget_results()
+        self._estimated_with = (self._riser_list_of_inputs(), self.present_riser_list())
         request = SolidificationRequest(
             self._project,
             self._inputs,
@@ -821,6 +885,7 @@ class SolidificationDialog(QWidget):
         self._run_estimate = self._preview.estimate
         self._calculated = self._preview.casting  # the run refuses a file with another one
         self._calculated_inputs = self._estimated_inputs_hash(self._preview)
+        self._calculated_risers = self._riser_list_of_inputs()
         self._begin(
             solidification_run_job(
                 self._preview.estimate,
@@ -982,6 +1047,7 @@ class SolidificationDialog(QWidget):
         else:
             self._was_canceled = True
             self._run_was_canceled = isinstance(job, SolidificationRunJob)
+        self._drop_estimate_of_other_risers()
         if not self.isActiveWindow():
             QApplication.alert(self, 0)
         self._update()
@@ -1287,8 +1353,37 @@ class SolidificationDialog(QWidget):
                     "inputs as they were before."
                 )
             )
-        if (self._result_is_old or self._result_has_old_inputs) and self._has_sheet():
+        has_old_risers = self._result_has_old_risers()
+        if self._outcome is not None or self._written is not None:
+            if has_old_risers:
+                texts.append(
+                    self.tr(
+                        "The list of risers is not the one of this simulation any more. The result "
+                        "is for the risers as they were before."
+                    )
+                )
+            elif self._result_has_old_models:
+                texts.append(
+                    self.tr(
+                        "The model file of a body was changed after this simulation. The result is "
+                        "for the body as it was before."
+                    )
+                )
+        if (
+            self._result_is_old
+            or self._result_has_old_inputs
+            or has_old_risers
+            or self._result_has_old_models
+        ) and self._has_sheet():
             texts.append(self.tr("The sheet of this simulation does not show the change either."))
+        if self._has_old_risers():
+            texts.append(
+                self.tr(
+                    "The riser bodies of the input file are those of an earlier list of risers. To "
+                    "simulate the present list, take its risers again in the form of the input "
+                    "file."
+                )
+            )
         obstacle = self._obstacle_text()
         if obstacle:
             texts.append(obstacle)
@@ -1320,6 +1415,20 @@ class SolidificationDialog(QWidget):
                 texts.append(
                     self.tr(
                         "The number of threads was changed after the estimate. Estimate again "
+                        "before you start."
+                    )
+                )
+            elif self._risers_changed:
+                texts.append(
+                    self.tr(
+                        "The list of risers was changed after the estimate. Estimate again before "
+                        "you start."
+                    )
+                )
+            elif self._models_changed:
+                texts.append(
+                    self.tr(
+                        "The model file of a body was changed after the estimate. Estimate again "
                         "before you start."
                     )
                 )
@@ -1530,6 +1639,22 @@ class SolidificationDialog(QWidget):
 def _is_same_place(first: Path, second: Path) -> bool:
     """Whether two paths lead to the same file, also through a symbolic link to one that is gone."""
     return is_same_file(first, second) or os.path.realpath(first) == os.path.realpath(second)
+
+
+def _has_other_models(estimate: SolidificationEstimate) -> bool:
+    """Whether the model file of a body has another content than ``estimate`` has read.
+
+    A file that cannot be read now tells nothing: a run refuses it.
+    """
+    # The files that were read: the project, the input file, the bodies and the profile.
+    request = estimate.request
+    others = (request.project, request.inputs, request.profile)
+    models = [(path, content) for path, content in estimate.hashes if path not in others]
+    now = [_file_hash(path) for path, _ in models]
+    return any(
+        content is not None and content != before
+        for content, (_, before) in zip(now, models, strict=True)
+    )
 
 
 def _was_changed(path: Path, mark: FileMark | None) -> bool:

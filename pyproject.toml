@@ -277,4 +277,7 @@ ignore_imports = [
     "mrfoundry.app.smoke_test -> mrfoundry.cad",
     # STEP export of a project solid (mrf export-step); the CLI imports only this module.
     "mrfoundry.app.step_export -> mrfoundry.cad",
+    # Model files of the risers of the list for a simulation, built in a job of the window.
+    "mrfoundry.app.riser_bodies -> mrfoundry.cad",
+    "mrfoundry.app.riser_bodies -> mrfoundry.cad.risers",
 ]

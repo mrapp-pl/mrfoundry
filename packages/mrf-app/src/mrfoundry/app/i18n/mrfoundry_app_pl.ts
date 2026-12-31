@@ -3354,6 +3354,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Eksportowanie pliku STEP...</translation>
     </message>
     <message>
+        <source>Building the models of the risers...</source>
+        <translation>Tworzenie modeli nadlewów...</translation>
+    </message>
+    <message>
         <source>Working...</source>
         <translation>Przetwarzanie...</translation>
     </message>
@@ -4358,6 +4362,114 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Poczekaj, aż zakończy się bieżąca operacja.</translation>
     </message>
     <message>
+        <source>The riser bodies are those of an earlier list of risers. Press the button again to take the present list.</source>
+        <translation>Bryły nadlewów pochodzą z wcześniejszej listy nadlewów. Naciśnij przycisk ponownie, aby wziąć obecną listę.</translation>
+    </message>
+    <message>
+        <source>The casting model is not a single closed STEP solid, so the risers were checked against the triangles of its surface only. Not checked: whether a riser meets the casting along a face, or only along a line or at a point.</source>
+        <translation>Model odlewu nie jest jedną zamkniętą bryłą STEP, więc nadlewy sprawdzono tylko względem trójkątów jego powierzchni. Nie sprawdzono, czy nadlew styka się z odlewem wzdłuż ściany, czy tylko wzdłuż linii lub w punkcie.</translation>
+    </message>
+    <message>
+        <source>Not taken: the sleeves of the risers {names}. Without a body of its own for the sleeve, the riser is simulated without one.</source>
+        <translation>Nie wzięto otulin nadlewów {names}. Bez osobnej bryły otuliny nadlew jest symulowany bez niej.</translation>
+    </message>
+    <message>
+        <source>Open the project of the simulation in the main window first.</source>
+        <translation>Najpierw otwórz w głównym oknie projekt tej symulacji.</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the one for which these inputs were opened. The risers of the list belong to that other model.</source>
+        <translation>Główne okno pokazuje inny model odlewu niż ten, dla którego otwarto te dane. Nadlewy z listy należą do tego innego modelu.</translation>
+    </message>
+    <message>
+        <source>The risers are taken from the panel &quot;Risers&quot; (Analysis &gt; Risers) only when the list has at least one riser and every riser is complete.</source>
+        <translation>Nadlewy są brane z panelu „Nadlewy” (Analiza &gt; Nadlewy) tylko wtedy, gdy lista ma co najmniej jeden nadlew i każdy nadlew jest kompletny.</translation>
+    </message>
+    <message>
+        <source>The risers {first} and {second} overlap. Correct them in the panel &quot;Risers&quot;.</source>
+        <translation>Nadlewy {first} i {second} nachodzą na siebie. Popraw je w panelu „Nadlewy”.</translation>
+    </message>
+    <message>
+        <source>The riser {name} does not touch the casting, or only along a line or at a point. Correct its base point or its axis in the panel &quot;Risers&quot;.</source>
+        <translation>Nadlew {name} nie styka się z odlewem albo styka się tylko wzdłuż linii lub w punkcie. Popraw jego punkt podstawy lub oś w panelu „Nadlewy”.</translation>
+    </message>
+    <message>
+        <source>The model of the riser could not be made: {names}. See the details.</source>
+        <translation>Nie udało się utworzyć modelu nadlewu: {names}. Zobacz szczegóły.</translation>
+    </message>
+    <message>
+        <source>The form does not show the inputs {name} any more.</source>
+        <translation>Formularz nie pokazuje już danych {name}.</translation>
+    </message>
+    <message>
+        <source>Risers taken as bodies of the simulation: {count}</source>
+        <translation>Nadlewy wzięte jako bryły symulacji: {count}</translation>
+    </message>
+    <message>
+        <source>Risers of the list</source>
+        <translation>Nadlewy z listy</translation>
+    </message>
+    <message>
+        <source>No file was written, and the bodies of the inputs did not change.</source>
+        <translation>Nie zapisano żadnego pliku, a bryły w danych się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>The models of the risers are written into the folder of the input file, and these inputs have no file yet. Save the inputs first?</source>
+        <translation>Modele nadlewów są zapisywane w folderze pliku danych, a te dane nie mają jeszcze pliku. Zapisać najpierw dane?</translation>
+    </message>
+    <message>
+        <source>Save the inputs...</source>
+        <translation>Zapisz dane...</translation>
+    </message>
+    <message>
+        <source>These bodies look like risers of an earlier list, but they were changed or read from a file, so it is not certain: {names}.
+
+Replace them with the risers of the present list, or keep them as well?</source>
+        <translation>Te bryły wyglądają na nadlewy z wcześniejszej listy, ale zmieniono je albo wczytano z pliku, więc nie jest to pewne: {names}.
+
+Zastąpić je nadlewami z obecnej listy, czy zachować je obok?</translation>
+    </message>
+    <message>
+        <source>Replace them</source>
+        <translation>Zastąp je</translation>
+    </message>
+    <message>
+        <source>Keep them</source>
+        <translation>Zachowaj je</translation>
+    </message>
+    <message>
+        <source>These files already exist in the folder {folder}: {names}.
+
+Replace them with the models of the risers? Cancel writes nothing and keeps the bodies of the inputs.</source>
+        <translation>Te pliki już istnieją w folderze {folder}: {names}.
+
+Zastąpić je modelami nadlewów? Anuluj nic nie zapisuje i zachowuje bryły w danych.</translation>
+    </message>
+    <message>
+        <source>Replace the files</source>
+        <translation>Zastąp pliki</translation>
+    </message>
+    <message>
+        <source>{name} is a link to a project, which would be lost.</source>
+        <translation>{name} jest dowiązaniem do projektu, który zostałby utracony.</translation>
+    </message>
+    <message>
+        <source>{name} is the model of the body {body}, which stays in the inputs. Remove that body, or choose another file for it.</source>
+        <translation>{name} to model bryły {body}, która zostaje w danych. Usuń tę bryłę albo wybierz dla niej inny plik.</translation>
+    </message>
+    <message>
+        <source>{name} could not be written. The reason, in English: {reason}</source>
+        <translation>Nie udało się zapisać pliku {name}. Przyczyna, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>The files and the bodies of the inputs are as they were before.</source>
+        <translation>Pliki i bryły w danych są takie jak przedtem.</translation>
+    </message>
+    <message>
+        <source>The bodies of the inputs are as they were before, but these files have a new content that could not be undone: {names}.</source>
+        <translation>Bryły w danych są takie jak przedtem, ale te pliki mają nową zawartość, której nie udało się cofnąć: {names}.</translation>
+    </message>
+    <message>
         <source>Open solidification results</source>
         <translation>Otwórz wyniki symulacji krzepnięcia</translation>
     </message>
@@ -5344,8 +5456,20 @@ Powód, po angielsku: {reason}</translation>
         <translation>Plik danych został zmieniony po tej symulacji. Wynik dotyczy danych sprzed zmiany.</translation>
     </message>
     <message>
+        <source>The list of risers is not the one of this simulation any more. The result is for the risers as they were before.</source>
+        <translation>Lista nadlewów nie jest już tą z tej symulacji. Wynik dotyczy nadlewów sprzed zmiany.</translation>
+    </message>
+    <message>
+        <source>The model file of a body was changed after this simulation. The result is for the body as it was before.</source>
+        <translation>Plik modelu bryły zmieniono po tej symulacji. Wynik dotyczy bryły sprzed zmiany.</translation>
+    </message>
+    <message>
         <source>The sheet of this simulation does not show the change either.</source>
         <translation>Karta tej symulacji również nie pokazuje tej zmiany.</translation>
+    </message>
+    <message>
+        <source>The riser bodies of the input file are those of an earlier list of risers. To simulate the present list, take its risers again in the form of the input file.</source>
+        <translation>Bryły nadlewów w pliku danych pochodzą z wcześniejszej listy nadlewów. Aby symulować obecną listę, weź jej nadlewy ponownie w formularzu pliku danych.</translation>
     </message>
     <message>
         <source>The project was changed after the estimate. Estimate again before you start.</source>
@@ -5358,6 +5482,14 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>The number of threads was changed after the estimate. Estimate again before you start.</source>
         <translation>Liczba wątków została zmieniona po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The list of risers was changed after the estimate. Estimate again before you start.</source>
+        <translation>Lista nadlewów została zmieniona po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The model file of a body was changed after the estimate. Estimate again before you start.</source>
+        <translation>Plik modelu bryły został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>Estimate the run first. Nothing is simulated yet.</source>
@@ -6181,6 +6313,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Time step instead of the share (s, optional)</source>
         <translation>Krok czasowy zamiast ułamka (s, opcjonalnie)</translation>
+    </message>
+    <message>
+        <source>Take the risers of the list</source>
+        <translation>Weź nadlewy z listy</translation>
     </message>
     <message>
         <source>Materials and temperatures</source>
