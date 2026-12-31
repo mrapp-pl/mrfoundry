@@ -1769,8 +1769,8 @@ wrote cube.h5
 ### `mrf report`
 
 Writes a report of the project and its stored analyses: a self-contained HTML file, or a draft PDF. It only shows
-values stored in the project; nothing is recomputed. Every section of the report is explained in
-[report.md](report.md).
+values stored in the project; nothing is recomputed. The one exception is the gating calculation of `--gating`.
+Every section of the report is explained in [report.md](report.md).
 
 The format follows the suffix of `-o`: `.pdf` writes a **draft PDF** (see
 [report.md](report.md#pdf-draft)), anything else HTML, which stays the default. `--format html`
@@ -1780,12 +1780,15 @@ refused, also with `--force` and `--format`, so that a report cannot replace ano
 
 ```text
 $ mrf report --help
-usage: mrf report [-h] -o OUTPUT [--format {html,pdf}] [--force] project
+usage: mrf report [-h] -o OUTPUT [--format {html,pdf}] [--gating FILE]
+                  [--force]
+                  project
 
 Write a report of the project and its stored analyses, as an HTML file (the
 default) or a draft PDF. The report only shows values stored in the project;
-nothing is recomputed. The format follows the suffix of the output file (.pdf
-writes a draft PDF, anything else HTML) unless --format is given.
+nothing is recomputed. With --gating it also shows a gating calculation, made
+now and not stored in the project. The format follows the suffix of the output
+file (.pdf writes a draft PDF, anything else HTML) unless --format is given.
 
 positional arguments:
   project              the .mrcast project file
@@ -1795,6 +1798,9 @@ options:
   -o, --output OUTPUT  the report file to create
   --format {html,pdf}  html (the default) or pdf (draft); by default taken
                        from the suffix of the output
+  --gating FILE        also show the gating calculation with its yield,
+                       calculated as mrf gating does with the inputs of this
+                       TOML file
   --force              overwrite the report file if it exists
 ```
 
@@ -1804,6 +1810,18 @@ wrote block.html
 $ mrf report block.mrcast -o block.pdf
 wrote block.pdf
 ```
+
+`--gating FILE` also shows the [gating calculation](report.md#gating-calculation) with its yield. The
+file is the input file of [`mrf gating`](#mrf-gating), and the command calculates in the same way, with
+the casting model, the mold top and, when the file has no `gate_level_m`, the parting plane of the
+project:
+
+- What `mrf gating` refuses is refused here with the same `error:` line (exit code 1), for example a
+  wrong input file, a project without a mold top, or a `mold_top` in the file that is not that of the
+  project. No report is written then, and a report from before stays as it is.
+- The warnings go to stderr once the report is written. They are those that `mrf gating` prints.
+- Nothing is stored in the project. A report without `--gating` does not have the section.
+- The report cannot replace the input file, also with `--force`.
 
 ### `mrf export-step`
 
