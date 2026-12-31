@@ -41,6 +41,7 @@ from mrfoundry.core.materials import (
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import MaterialCategory, MaterialDomain
 from mrfoundry.mesh.contact_area import ContactAreaFactors
+from mrfoundry.mesh.metal_contents import MetalContents
 from mrfoundry.solid.conditions import (
     Adiabatic,
     Convection,
@@ -138,6 +139,7 @@ def set_up_run(
     outer: OuterConditions,
     mold_end: Side | None = None,
     contact_area: ContactAreaFactors | None = None,
+    metal_contents: MetalContents | None = None,
 ) -> RunSetup:
     """Check the inputs of a run and build its conduction problem.
 
@@ -213,6 +215,7 @@ def set_up_run(
             outer_faces=faces,
             temperature_range_k=range_k,
             contact_area=contact_area,
+            metal_contents=metal_contents,
         ),
         metal_table=tables[alloy.id],
         initial_enthalpy_j_per_m3={

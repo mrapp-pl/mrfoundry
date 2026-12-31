@@ -133,6 +133,7 @@ from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
     format_significant,
+    m3_to_cm3,
     m_to_mm,
     mm_to_m,
 )
@@ -161,6 +162,10 @@ from mrfoundry.mesh.material_domain import (
     INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
     LOST_CELLS_QUANTITY,
     METAL_ABOVE_TOP_QUANTITY,
+    METAL_ADDED_QUANTITY,
+    METAL_CONTENTS_UNKNOWN_QUANTITY,
+    METAL_UNDECIDED_QUANTITY,
+    METAL_WITHOUT_CELL_QUANTITY,
     OPEN_TOP_AREA_RATIO_QUANTITY,
     SECOND_TOP_QUANTITY,
     THIN_CUT_END_QUANTITY,
@@ -257,6 +262,9 @@ _FINER_SPACING_QUANTITIES = frozenset(
         MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
         HOT_SPOT_VOXELS_ACROSS_QUANTITY,
         HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+        METAL_ADDED_QUANTITY,
+        METAL_UNDECIDED_QUANTITY,
+        METAL_WITHOUT_CELL_QUANTITY,
     }
 )
 """Quantities of the warnings whose text ends, in every language, in one sentence with the advice to
@@ -2138,6 +2146,34 @@ class FieldPanel(QDockWidget):
                 "solidification simulation takes the heat transfer coefficient there wrong by "
                 "this factor. Give a finer voxel spacing."
             ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
+        if warning.quantity == METAL_WITHOUT_CELL_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Some metal lies in parts so thin that no voxel there is metal: {volume} cm³. "
+                "A solidification simulation leaves this metal and its heat out. Give a finer "
+                "voxel spacing."
+            ).format(volume=self.number(_fixed_significant(m3_to_cm3(warning.value), 3)))
+        if warning.quantity == METAL_ADDED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Parts much thinner than a voxel hold more metal in the grid than in the "
+                "model: {volume} cm³ more. A nearly empty voxel would make a solidification "
+                "simulation too slow. These parts freeze too late in it. Give a finer voxel "
+                "spacing."
+            ).format(volume=self.number(_fixed_significant(m3_to_cm3(warning.value), 3)))
+        if warning.quantity == METAL_UNDECIDED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The surfaces of overlapping bodies pass through the same voxels. Each of "
+                "these voxels counts as all metal or no metal, so the amount of metal can be "
+                "wrong by up to {volume} cm³. Give a finer voxel spacing."
+            ).format(volume=self.number(_fixed_significant(m3_to_cm3(warning.value), 3)))
+        if warning.quantity == METAL_CONTENTS_UNKNOWN_QUANTITY:
+            return self.tr(
+                "How much metal the voxels at the surface hold is not known: the triangles of "
+                "a body are not consistently oriented, a body encloses a part of space twice "
+                "or is partly inside out, or a part without a metal voxel lies too far away. "
+                "That part is left out. Every metal voxel counts as full, so in a "
+                "solidification simulation a wall that does not fit the voxel grid freezes "
+                "too early or too late. Repair the model."
+            )
         # Results of older versions still have this one and the one on its uncertainty below.
         if warning.quantity == INTERFACE_AREA_RATIO_QUANTITY and warning.value is not None:
             return self.tr(

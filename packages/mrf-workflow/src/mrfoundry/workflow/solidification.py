@@ -178,7 +178,7 @@ from mrfoundry.mesh import (
 )
 from mrfoundry.mesh.alignment import COUNT_RTOL
 from mrfoundry.mesh.errors import CellLimitError
-from mrfoundry.mesh.fill_check import FINER_INPUT_ADVICE
+from mrfoundry.mesh.fill_check import FINER_INPUT_ADVICE, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.mesh.generate import (
     CELL_LIMIT_QUANTITY,
     FILL_BYTES_PER_CELL,
@@ -187,6 +187,7 @@ from mrfoundry.mesh.generate import (
     finer_spacing_possible,
 )
 from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID, fitting_spacing_m
+from mrfoundry.mesh.metal_contents import MetalContents
 from mrfoundry.mesh.narrow_places import (
     NARROW_PLACE_QUANTITY,
     PLACE_WALL_ADVICE,
@@ -289,8 +290,9 @@ __all__ = [
 ]
 
 WORKFLOW_NAME: Final = "mrfoundry.workflow.run_solidification"
-WORKFLOW_VERSION: Final = "2"
-"""Version of this step. Bump it whenever the same input would give other results."""
+WORKFLOW_VERSION: Final = "3"
+"""Version of this step. Bump it whenever the same input would give other results. Since version 3 a
+voxel at the surface of the metal holds the metal that the model has there."""
 
 STAGE_MATERIAL_DOMAIN: Final = "material_domain"
 """Timing key of building the domain of casting and mold."""
@@ -510,6 +512,9 @@ class SolidificationInputs:
             level. It replaces the sand thickness on that side. Left out, the sand thickness sets
             the height of the mold, and the run warns.
         thermocouples: points where the temperature of every step is recorded.
+        metal_contents: whether a voxel at the surface of the metal holds the metal that the model
+            has there (:mod:`mrfoundry.mesh.metal_contents`). Without it every metal voxel counts
+            as full, as up to solver version 6.
     """
 
     settings: RunSettings
@@ -528,9 +533,11 @@ class SolidificationInputs:
     open_casting_top: bool = False
     up: ArrayLike | None = None
     mold_above_open_top_m: float | None = None
+    metal_contents: bool = True
 
     def __post_init__(self) -> None:
         _require_bool("open_casting_top", self.open_casting_top)
+        _require_bool("metal_contents", self.metal_contents)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -720,11 +727,12 @@ class RegionTimes:
 
     Attributes:
         category: casting, riser or gating.
-        volume_m3: volume of its cells.
+        volume_m3: volume of the metal in its cells, as the run counts it: with
+            :attr:`SolidificationInputs.metal_contents` a cell at the surface is not always full.
         last_solidification_time_s: when its last cell became fully solid; ``None`` when part of
             it was not solid at the end of the run. If the run ended before all metal was solid, a
             region that was solid by then can still have melted again later.
-        unfinished_volume_m3: volume of the cells that were not fully solid at the end.
+        unfinished_volume_m3: that of the cells that were not fully solid at the end.
     """
 
     category: MaterialCategory
@@ -738,19 +746,20 @@ class BodyTimes:
     """When one metal body froze, such as one of several risers.
 
     The body has the cells it keeps in the domain: a cell where bodies overlap counts only for the
-    body that got it. The volume is that of these cells. It is not the volume of the drawn body,
-    and two overlapping bodies do not count their common part twice. Bodies that come in one file,
-    such as two risers in one mesh, are one body with one time.
+    body that got it. The volume is that of the metal in these cells, with all metal of a cell where
+    two bodies meet. It is not the volume of the drawn body, and two overlapping bodies do not count
+    their common part twice. Bodies that come in one file, such as two risers in one mesh, are one
+    body with one time.
 
     Attributes:
         name: name of the body; :data:`CASTING_BODY_NAME` for the casting.
         category: casting, riser or gating.
-        volume_m3: volume of its cells; 0 for a body without a cell, which a warning of the domain
-            names.
+        volume_m3: volume of the metal in its cells, as in :class:`RegionTimes`; 0 for a body
+            without a cell, which a warning of the domain names.
         last_solidification_time_s: when its last cell became fully solid, as in
             :class:`RegionTimes`; ``None`` when part of it was not solid at the end of the run, or
             when it has no cell.
-        unfinished_volume_m3: volume of the cells that were not fully solid at the end.
+        unfinished_volume_m3: that of the cells that were not fully solid at the end.
     """
 
     name: str
@@ -1036,6 +1045,28 @@ class PreparedSolidification:
     _timings_s: Mapping[str, float] = field(default_factory=dict)
 
     @property
+    def casting_voxel_volume_m3(self) -> float:
+        """Volume of the voxels of the casting, each counted whole."""
+        # The grid ends outside all metal, and no other body takes a cell from the casting.
+        (casting,) = (body for body in self.domain.bodies if body.name == CASTING_BODY_NAME)
+        return casting.cell_count * self.domain.domain.cell_volume_m3
+
+    @property
+    def casting_volume_m3(self) -> float:
+        """Volume of the casting that the run counts, as in :attr:`BodyTimes.volume_m3`.
+
+        With :attr:`SolidificationInputs.metal_contents` a voxel at the joint of two metal bodies
+        holds metal of both and counts for the body it belongs to."""
+        volume_m3 = self.casting_voxel_volume_m3
+        contents = self.domain.metal_contents
+        if contents is None:
+            return volume_m3
+        names = self.domain.metal_bodies
+        extra = contents.sums(_bodies_of_contents(self.domain, contents), len(names) + 1)
+        number = names.index(CASTING_BODY_NAME) + 1
+        return volume_m3 + float(extra[number]) * self.domain.domain.cell_volume_m3
+
+    @property
     def warnings(self) -> tuple[AnalysisWarning, ...]:
         """What is known before the run: about the import, the inputs, the materials, the grid,
         the bodies in it and the places of the thermocouples. The result has these
@@ -1097,7 +1128,7 @@ class PreparedSolidification:
         keys = (*self._pour.source_keys, *self._mold.source_keys, *result.source_keys)
         run = SolidificationRun(
             result=result,
-            regions=_region_times(result),
+            regions=_region_times(result, self.domain.metal_contents),
             bodies=_body_times(result, self.domain),
             domain=self.domain,
             estimate=self.estimate,
@@ -1311,6 +1342,7 @@ def prepare_solidification(
             finer_possible=source != "cell_limit",
             check_cell_count=check_memory,
             check_body_cells=check_body,
+            with_metal_contents=inputs.metal_contents,
         )
 
     too_large: CellLimitError | None = None
@@ -1349,6 +1381,8 @@ def prepare_solidification(
         grid = replace(grid, warnings=tuple(map(_finer_spacing_advised, grid.warnings)))
         domain = replace(domain, warnings=tuple(map(_finer_spacing_advised, domain.warnings)))
     domain, on_grid = _casting_checked_once(domain, grid.warnings)
+    if domain.metal_contents is not None:
+        domain, on_grid = _true_metal_told(domain, on_grid)
     warnings = [
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
         *(_rule_warning(w) for w in (*given.warnings, *on_grid)),
@@ -1487,6 +1521,30 @@ def _casting_checked_once(
             warning = warning.model_copy(update={"message": named})
         warnings.append(warning)
     return replace(domain, warnings=tuple(warnings)), left
+
+
+_TRUE_METAL_NOTE: Final = (
+    ". This compares whole voxels; the run counts the metal that the model has in the voxels at "
+    "the surface"
+)
+
+
+def _true_metal_told(
+    domain: GeneratedMaterialDomain, on_grid: Sequence[RuleWarning]
+) -> tuple[GeneratedMaterialDomain, list[RuleWarning]]:
+    """The warnings that the voxels of a metal body differ in volume from its model, with a note
+    that the run does not use that volume. The record of the grid in the provenance keeps the
+    plain text: it is about the grid alone."""
+    metal = tuple(f"body {name!r}: " for name in domain.metal_bodies)
+
+    def told(warning: RuleWarning, *, is_metal: bool) -> RuleWarning:
+        if warning.quantity != VOLUME_DEVIATION_QUANTITY or not is_metal:
+            return warning
+        return warning.model_copy(update={"message": warning.message + _TRUE_METAL_NOTE})
+
+    warnings = tuple(told(w, is_metal=w.message.startswith(metal)) for w in domain.warnings)
+    # Those of the grid are about the casting.
+    return replace(domain, warnings=warnings), [told(w, is_metal=True) for w in on_grid]
 
 
 _FINER_SPACING_ADVICE: Final = "give a finer voxel spacing"
@@ -2357,6 +2415,7 @@ def _estimate(
         cells * _run_bytes_per_cell(inputs, given, update_step)
         + metal_cells * METAL_BYTES_PER_CELL
         + (0 if domain.body_ids is None else domain.body_ids.nbytes)
+        + _contents_bytes(domain.metal_contents)
         + sum(_observer_memory_bytes(observer, domain.domain) for observer in observers)
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
@@ -2394,6 +2453,11 @@ def _estimate(
     )
     _refuse_above(estimate, limits, inputs.settings)
     return estimate, trial.input_warnings
+
+
+def _contents_bytes(contents: MetalContents | None) -> int:
+    """Memory of the metal contents: those of the domain and those of the box in the metal."""
+    return 0 if contents is None else 2 * (contents.cells.nbytes + contents.contents.nbytes)
 
 
 def _refuse_large_fill(
@@ -2498,25 +2562,48 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSetting
 # --- the result -----------------------------------------------------------------------------
 
 
-def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
+def _region_times(
+    result: SolidificationResult, contents: MetalContents | None
+) -> tuple[RegionTimes, ...]:
     domain = result.domain
     regions = []
     for category in MaterialCategory:
         if not category.is_metal:
             continue
-        times = result.solidification_time_s[domain.mask_of(category)]
+        mask = domain.mask_of(category)
+        times = result.solidification_time_s[mask]
         if not times.size:
             continue
-        unfinished = int(np.count_nonzero(np.isnan(times)))
+        still_open = np.isnan(times)
+        unfinished = int(np.count_nonzero(still_open))
+        volume_m3 = times.size * domain.cell_volume_m3
+        unfinished_m3 = unfinished * domain.cell_volume_m3
+        if contents is not None:
+            own = mask.reshape(-1)[contents.cells]
+            more = (contents.contents - 1.0)[own]
+            left = np.isnan(result.solidification_time_s.reshape(-1)[contents.cells[own]])
+            volume_m3 += float(np.sum(more)) * domain.cell_volume_m3
+            unfinished_m3 += float(np.sum(more[left])) * domain.cell_volume_m3
         regions.append(
             RegionTimes(
                 category=category,
-                volume_m3=times.size * domain.cell_volume_m3,
+                volume_m3=volume_m3,
                 last_solidification_time_s=None if unfinished else float(np.max(times)),
-                unfinished_volume_m3=unfinished * domain.cell_volume_m3,
+                unfinished_volume_m3=unfinished_m3,
             )
         )
     return tuple(regions)
+
+
+def _bodies_of_contents(
+    generated: GeneratedMaterialDomain, contents: MetalContents
+) -> NDArray[np.int64]:
+    """The number of the metal body of each cell of ``contents``, counted from 1."""
+    if generated.body_ids is None:  # one metal body
+        return np.ones(len(contents.cells), dtype=np.int64)
+    at = np.unravel_index(contents.cells, generated.domain.shape)
+    x, y, z = generated.body_ids_low
+    return generated.body_ids[at[0] - x, at[1] - y, at[2] - z].astype(np.int64)
 
 
 def _body_times(
@@ -2542,16 +2629,23 @@ def _body_times(
         cells += np.bincount(numbers, minlength=cells.size)
         unfinished += np.bincount(numbers[still_open], minlength=cells.size)
         np.maximum.at(last_s, numbers[~still_open], given_s[~still_open])
+    volumes, open_volumes = cells.astype(np.float64), unfinished.astype(np.float64)
+    contents = generated.metal_contents
+    if contents is not None:
+        numbers = _bodies_of_contents(generated, contents)
+        volumes += contents.sums(numbers, cells.size)
+        still_open = np.isnan(result.solidification_time_s.reshape(-1)[contents.cells])
+        open_volumes += contents.sums(np.where(still_open, numbers, 0), cells.size)
     material_ids = {body.name: body.material_id for body in generated.bodies}
     return tuple(
         BodyTimes(
             name=name,
             category=domain.table[material_ids[name]].category,
-            volume_m3=int(cells[number]) * domain.cell_volume_m3,
+            volume_m3=float(volumes[number]) * domain.cell_volume_m3,
             last_solidification_time_s=(
                 float(last_s[number]) if cells[number] and not unfinished[number] else None
             ),
-            unfinished_volume_m3=int(unfinished[number]) * domain.cell_volume_m3,
+            unfinished_volume_m3=float(open_volumes[number]) * domain.cell_volume_m3,
         )
         for number, name in enumerate(names, start=1)
     )
@@ -2839,6 +2933,7 @@ def _provenance(
             "open_tops": list(open_tops),
             "up": None if up is None else list(up),
             "mold_above_open_top_m": _plain(inputs.mold_above_open_top_m),
+            "metal_contents": inputs.metal_contents,
             "thermocouples": [
                 {"name": point.name, "position_m": [float(x) for x in point.position_m]}
                 for point in inputs.thermocouples
