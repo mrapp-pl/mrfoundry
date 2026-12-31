@@ -126,6 +126,75 @@ def test_the_results_file_holds_the_same_result(project: Path, tmp_path: Path) -
     assert output.read_bytes() == before
 
 
+FLOW = (
+    "--flow-cm3-per-s", "20", *INGATE, "--spacing-mm", "4", "--method", "flow",
+    "--ingate-area-cm2", "0.96", "--gravity-m-per-s2", "9.81", "--flow-direction", "+x",
+)  # fmt: skip
+
+
+def test_the_calculated_flow(project: Path, tmp_path: Path) -> None:
+    from mrfoundry.workflow import load_fill_results
+
+    before = project.read_bytes()
+    output, vti = tmp_path / "fill.h5", tmp_path / "fill.vti"
+    code, out, err = _run("fill", project, *FLOW, "--results", output, "-o", vti)
+    assert code == 0, err
+    lines = out.splitlines()
+    assert lines[0] == "result: calculated filling (approximate)"
+    assert lines[1].startswith("model: free_surface_flow v1, not compared with measured castings")
+    assert "a time to fill through a sprue or a thin channel cannot be trusted" in lines[1]
+    assert lines[3:5] == ["grid: 29 x 5 x 26 voxels", "spacing: 4 x 4 x 4 mm"]
+    # The size of the grid is said first.
+    assert err.splitlines()[0] == (
+        "calculating the flow on 29 x 5 x 26 voxels of 4 mm, 1809 of them metal; this can take "
+        "minutes to hours (Ctrl+C stops it)"
+    )
+    assert "warning: Walls have no friction" in err
+    results = load_fill_results(output)
+    assert results.summary.method == "free_surface_flow"
+    assert results.summary.end_time_s == pytest.approx(115.776 / 20, rel=1e-6)
+    image = pyvista.read(vti)
+    np.testing.assert_array_equal(
+        results.fill_time_s.ravel(order="F"), np.asarray(image.cell_data["fill_time_s"])
+    )
+    assert image.field_data["result"][0] == "calculated filling (approximate)"
+    assert image.field_data["method"][0] == "free_surface_flow v1"
+    assert project.read_bytes() == before
+
+
+def test_the_flow_shows_its_progress_on_a_terminal() -> None:
+    from mrfoundry.app.cli_fill import _progress_printer
+
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    err = Terminal()
+    report = _progress_printer(err)
+    for step in range(1, 201):
+        report(step / 200)
+    lines = err.getvalue().splitlines()
+    assert lines[0] == "5 % of the metal poured"
+    assert lines[-1] == "100 % of the metal poured"
+    assert len(lines) == 20
+
+
+def test_ctrl_c_stops_the_flow(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.app import cli_fill
+
+    def interrupt(_share: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli_fill, "_progress_printer", lambda _err: interrupt)
+    output = tmp_path / "fill.h5"
+    code, out, _ = _run("fill", project, *FLOW, "--results", output)
+    assert code not in (0, cli.EXIT_ERROR)
+    assert out == ""
+    assert not output.exists()
+
+
 def test_a_missing_h5py_is_said_before_the_calculation(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -174,6 +243,12 @@ def test_more_places_than_are_printed_are_counted(project: Path) -> None:
         (("--flow-cm3-per-s", "72"), cli.EXIT_USAGE, "--ingate-mm"),
         (INGATE, cli.EXIT_USAGE, "--flow-cm3-per-s"),
         ((*GIVEN, *INGATE, "--ingate-area-cm2", "1"), cli.EXIT_USAGE, "every ingate or none"),
+        (
+            (*GIVEN, "--method", "flow"),
+            cli.EXIT_USAGE,
+            "needs --flow-direction, --ingate-area-cm2, --gravity-m-per-s2",
+        ),
+        ((*GIVEN, "--flow-direction", "+x"), cli.EXIT_USAGE, "needs --method flow"),
         ((*GIVEN, "-o", "x.stl"), cli.EXIT_ERROR, "must end in .vti"),
         ((*GIVEN, "--results", "x.vti"), cli.EXIT_ERROR, "must end in .h5 or .hdf5"),
         (

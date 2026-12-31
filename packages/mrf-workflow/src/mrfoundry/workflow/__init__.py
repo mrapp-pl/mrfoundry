@@ -94,6 +94,7 @@ if TYPE_CHECKING:
         fill_results_bytes,
         load_fill_results,
     )
+    from mrfoundry.workflow.filling_simulation import simulate_filling
     from mrfoundry.workflow.hot_spot_check import (
         Circumstance,
         HotSpotCheck,
@@ -260,6 +261,7 @@ __all__ = [
     "run_distance_analysis",
     "run_solidification",
     "save_solidification_run",
+    "simulate_filling",
 ]
 
 # The names imported on first use, by module. The imports above are for type checkers, and
@@ -314,6 +316,7 @@ _LAZY_NAMES = {
     ),
     "filling": ("FillPreview", "preview_filling"),
     "filling_file": ("FillResults", "fill_results_bytes", "load_fill_results"),
+    "filling_simulation": ("simulate_filling",),
     "solidification_file": ("save_solidification_run",),
 }
 _LAZY_MODULE_OF_NAME = {name: module for module, names in _LAZY_NAMES.items() for name in names}

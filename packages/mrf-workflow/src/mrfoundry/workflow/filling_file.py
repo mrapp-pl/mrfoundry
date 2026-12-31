@@ -28,7 +28,6 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, FailFast, Field, ValidationError, model_validator
 
-from mrfoundry.analysis.fill_order import FILL_ORDER_METHOD, FILL_ORDER_VERSION
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.solid import (
     CorruptedResultsFileError,
@@ -144,7 +143,7 @@ class FillSummary(_Model):
     ]
     end_time_s: Annotated[float, Field(gt=0, le=_LARGEST_TIME_S)]
     poured_volume_m3: _Positive
-    largest_fall_m: Annotated[float, Field(ge=0)]
+    largest_fall_m: Annotated[float, Field(ge=0)] | None
     last_places_share: _Share
     last_place_count: Annotated[int, Field(ge=1)]
     last_places: Annotated[tuple[StoredPlace, ...], Field(max_length=MAX_STORED_PLACES), FailFast()]
@@ -202,8 +201,8 @@ def fill_results_bytes(preview: FillPreview, *, model_sha256: str | None = None)
     if order.end_time_s > _LARGEST_TIME_S:
         raise ValueError(f"the flow is too small to store the fill times: {order.flow_m3_per_s}")
     summary = FillSummary(
-        method=FILL_ORDER_METHOD,
-        method_version=FILL_ORDER_VERSION,
+        method=order.method,
+        method_version=order.method_version,
         approximate=True,
         model_sha256=model_sha256,
         up=order.up,

@@ -15,6 +15,7 @@ dependencies = [
     "mrf-mesh",
     "mrf-analysis",
     "mrf-solid",
+    "mrf-flow",
     "mrf-rules",
 ]
 
