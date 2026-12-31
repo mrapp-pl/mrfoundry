@@ -34,7 +34,7 @@ from mrfoundry.core.materials import ResolvedMaterial, ScalarProperty, TableProp
 from mrfoundry.mesh import MaterialDomain, OpenTop
 from mrfoundry.project import LoadedProject, MoldOrientation
 from mrfoundry.workflow import MissingInputsError, PreparedSolidification
-from mrfoundry.workflow.solidification import CASTING_BODY_NAME, SpacingSource
+from mrfoundry.workflow.solidification import SpacingSource
 
 __all__ = [
     "ALLOY",
@@ -135,6 +135,8 @@ class PreparedValues:
         mold: the temperature of the mold.
         casting_size_m: size of the casting in voxels along x, y and z.
         casting_volume_m3: volume of the voxels of the casting.
+        counted_volume_m3: volume of the casting that the run counts; the same when it counts whole
+            voxels.
         model_volume_m3: volume of the casting model; ``None`` when it is not known.
         spacing_m: size of a voxel along x, y and z.
         spacing_source: what set that size.
@@ -146,6 +148,7 @@ class PreparedValues:
     mold: StartTemperature
     casting_size_m: tuple[float, float, float]
     casting_volume_m3: float
+    counted_volume_m3: float
     model_volume_m3: float | None
     spacing_m: tuple[float, float, float]
     spacing_source: SpacingSource
@@ -256,7 +259,6 @@ def _preview_job(
         assert read.resolver is not None  # without one, the materials are missing
         assert read.resolver.materials is not None  # the same
         domain = prepared.domain.domain
-        (casting,) = (body for body in prepared.domain.bodies if body.name == CASTING_BODY_NAME)
         pour, mold = (
             StartTemperature(used.value_k, tuple(used.source_keys), used.origin == "profile")
             for used in (prepared._pour, prepared._mold)
@@ -265,7 +267,8 @@ def _preview_job(
             pour=pour,
             mold=mold,
             casting_size_m=casting_size_m(domain),
-            casting_volume_m3=casting.cell_count * domain.cell_volume_m3,
+            casting_volume_m3=prepared.casting_voxel_volume_m3,
+            counted_volume_m3=prepared.casting_volume_m3,
             model_volume_m3=prepared.model_volume_m3,
             spacing_m=domain.spacing_m,
             spacing_source=prepared.spacing_source,

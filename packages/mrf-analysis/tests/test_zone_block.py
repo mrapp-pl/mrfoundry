@@ -12,6 +12,11 @@ from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
 from mrfoundry.analysis.hot_spots import HotSpotAnalysis, find_hot_spots, zone_moduli
+from mrfoundry.analysis.modulus import (
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+    RegionModulus,
+)
 from mrfoundry.analysis.zone_block import (
     MAX_BLOCK_MODULUS_RATIO,
     ZONE_BLOCK_MODULUS_QUANTITY,
@@ -20,8 +25,10 @@ from mrfoundry.analysis.zone_block import (
     block_moduli,
     block_modulus_warning,
     blocks_modulus_warning,
+    unresolved_walls_zones_warning,
     zone_blocks,
 )
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VoxelGrid, generate_voxel_grid
@@ -134,6 +141,49 @@ def test_one_warning_for_many_zones_names_the_worst() -> None:
     assert "more than 10 % higher, up to 32 % in zone 10" in warning.message
 
 
+def _walls_modulus(zone: int, riser_m: float | None) -> RegionModulus:
+    """A zone with ``V/A`` = 5 mm that warns about unresolved walls."""
+    warning = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        value=riser_m,
+        message="walls",
+    )
+    return RegionModulus(
+        region=zone,
+        volume_m3=5e-6,
+        voxel_count=1,
+        cooling_area_m2=1e-3,
+        contact_area_m2=0.0,
+        modulus_m=5e-3,
+        reference_volume_m3=None,
+        unattributed_area_m2=0.0,
+        surface_area_m2=1e-3,
+        warnings=(warning,),
+    )
+
+
+@pytest.mark.parametrize("finer", [True, False])
+def test_one_warning_for_the_unresolved_walls_of_many_zones(finer: bool) -> None:
+    moduli = [_walls_modulus(zone, (5.0 + zone / 10) * 1e-3) for zone in range(1, 11)]
+    warning = unresolved_walls_zones_warning(moduli, finer_possible=finer)
+    assert warning.quantity == MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY
+    assert warning.value == pytest.approx(0.2)
+    assert "10 zones (1, 2, 3, 4, 5, 6, 7, 8 and 2 more)" in warning.message
+    assert "or more; that modulus is up to 20% above V/A (zone 10); beside" in warning.message
+    assert ("give a finer voxel spacing" in warning.message) is finer
+
+
+def test_zones_without_a_modulus_for_a_riser_are_named_apart() -> None:
+    moduli = [_walls_modulus(zone, None if zone == 3 else 6e-3) for zone in range(1, 6)]
+    warning = unresolved_walls_zones_warning(moduli, finer_possible=True)
+    assert "5 zones (1, 2, 3, 4, 5)" in warning.message
+    assert "(zones without one: 3)" in warning.message
+    none = unresolved_walls_zones_warning([moduli[2]], finer_possible=True)
+    assert none.value is None
+    assert none.message.startswith("size no riser from the moduli V/A of 1 zones (3): ")
+
+
 def _by_definition(analysis: HotSpotAnalysis) -> tuple[np.ndarray, np.ndarray]:
     """The blocks from the three steps of the module docstring, one voxel at a time, and the voxels
     that rounding decides (as far from a sphere as its radius)."""
@@ -243,20 +293,33 @@ def test_the_block_lies_in_its_zone_and_holds_the_peak() -> None:
     assert 0 < np.count_nonzero(blocks) < np.count_nonzero(analysis.zones)
 
 
-@pytest.mark.parametrize("method", list(VolumeMethod))
-def test_zones_and_blocks_take_surface_and_volume_the_same_way(method: VolumeMethod) -> None:
+@pytest.mark.parametrize("model", ["one_body", "bodies_that_overlap", "voids_that_overlap"])
+def test_zones_and_blocks_take_surface_and_volume_the_same_way(model: str) -> None:
     mesh = _union(_boss(8), POSES[1])
     grid = generate_voxel_grid(mesh, 0.002).grid
-    if method is VolumeMethod.VOXEL_COUNT:
-        # A second body that crosses the plate in a corner: its cut voxels are undetermined.
-        other = _union([((-49, -41), (-49, -41), (-2, 6))], (17.5, 31.0, 23.0))
-        faces = np.vstack([mesh.faces, other.faces + len(mesh.vertices_m)])
+    others: dict[str, list[tuple[Box, int]]] = {
+        "one_body": [],
+        # A second body that crosses the plate in a corner.
+        "bodies_that_overlap": [(((-49, -41), (-49, -41), (-2, 6)), 1)],
+        "voids_that_overlap": [
+            (((-9, 3), (-8, 5), (9, 21)), -1),
+            (((-3, 8), (-6, 7), (12, 26)), -1),
+        ],
+    }
+    method = VolumeMethod.CUT_CELL_FRACTIONS
+    if model == "voids_that_overlap":
+        method = VolumeMethod.VOXEL_COUNT
+    for box, side in others[model]:
+        other = _union([box], (17.5, 31.0, 23.0))
+        faces = np.vstack([mesh.faces, other.faces[:, ::side] + len(mesh.vertices_m)])
         vertices = np.vstack([mesh.vertices_m, other.vertices_m])
         mesh = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+    if others[model]:
         grid = generate_voxel_grid(mesh, 0.002).grid
     analysis = find_hot_spots(distance_field_m(grid))
     parts = attribute_zones_and_blocks(analysis, mesh)
     assert parts.zone_volumes.method is parts.block_volumes.method is method
+    assert bool(parts.zone_volumes.uncertain_by_label) == (model == "bodies_that_overlap")
     # Each equals its own pass.
     assert parts.zone_volumes == attribute_volume(grid, analysis.zones, mesh)
     assert parts.block_volumes == attribute_volume(grid, parts.block_labels, mesh)

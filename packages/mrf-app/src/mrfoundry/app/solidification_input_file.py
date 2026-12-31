@@ -31,6 +31,7 @@ that none is copied into a calculation. ::
     sand_thickness_m = ...              # or [[x_min, x_max], [y_min, y_max], [z_min, z_max]]
     spacing_m = ...                     # optional: voxel edge; without it: chosen automatically
     thinnest_wall_m = ...               # optional: a known wall, instead of the estimate
+    metal_contents = true               # optional: false counts every metal voxel as full
 
     open_casting_top = false            # optional: whether the top of the casting is open
     up = [..., ..., ...]                # optional: for open tops; the mold top of the project
@@ -81,10 +82,11 @@ reader refuses or reads as another value. Every number is written with all the d
 A file is written as a whole: **the comments, the order of the keys and the layout of a file it
 replaces are lost.** A caller that replaces a file of the user has to say so first.
 
-A value that is not given is left out, never filled in. ``stop_when_solid``, ``open_casting_top``
-and the ``open_top`` of a body are left out as well when they have the value that the reader takes
-without them. A convection whose source is ``TODO(source)`` is written without ``source``, and a
-sourced value without keys with empty ``source_keys``, so both give the same warning as before.
+A value that is not given is left out, never filled in. ``stop_when_solid``, ``metal_contents``,
+``open_casting_top`` and the ``open_top`` of a body are left out as well when they have the value
+that the reader takes without them. A convection whose source is ``TODO(source)`` is written
+without ``source``, and a sourced value without keys with empty ``source_keys``, so both give the
+same warning as before.
 
 A body file in the folder of the input file, or below it, is written relative to that folder, with
 forward slashes, so the folder can be moved as a whole. Any other body file, also one on another
@@ -170,6 +172,7 @@ _ROOT_KEYS: Final = (
     "sand_thickness_m",
     "spacing_m",
     "thinnest_wall_m",
+    "metal_contents",
     "open_casting_top",
     "up",
     "mold_above_open_top_m",
@@ -228,6 +231,7 @@ class SolidificationInputFile:
     sand_thickness_m: SandThickness | None
     spacing_m: float | None
     thinnest_wall_m: float | None
+    metal_contents: bool
     open_casting_top: bool
     up: tuple[float, float, float] | None
     mold_above_open_top_m: float | None
@@ -309,6 +313,7 @@ class SolidificationInputFile:
             mold_type=self.mold_type,
             spacing_m=self.spacing_m,
             thinnest_wall_m=self.thinnest_wall_m,
+            metal_contents=self.metal_contents,
             outer=self.outer,
             thermocouples=self.thermocouples,
             open_casting_top=self.open_casting_top,
@@ -393,6 +398,7 @@ def _content(path: Path, values: Mapping[str, object]) -> SolidificationInputFil
         sand_thickness_m=_sand_thickness(root) if root.has("sand_thickness_m") else None,
         spacing_m=_number(root, "spacing_m"),
         thinnest_wall_m=_number(root, "thinnest_wall_m"),
+        metal_contents=root.boolean("metal_contents") if root.has("metal_contents") else True,
         open_casting_top=(
             root.boolean("open_casting_top") if root.has("open_casting_top") else False
         ),
@@ -540,6 +546,7 @@ def _file_text(content: SolidificationInputFile) -> str:
     add("sand_thickness_m", content.sand_thickness_m)
     add("spacing_m", content.spacing_m)
     add("thinnest_wall_m", content.thinnest_wall_m)
+    add("metal_contents", None if content.metal_contents is True else content.metal_contents)
     add("open_casting_top", content.open_casting_top or None)
     add("up", content.up)
     add("mold_above_open_top_m", content.mold_above_open_top_m)

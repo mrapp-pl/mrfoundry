@@ -51,6 +51,7 @@ std::int64_t add(std::int32_t a, std::int32_t b) {
 
 using mrfoundry::native::BoxHeat;
 using mrfoundry::native::CellBox;
+using mrfoundry::native::CellContents;
 using mrfoundry::native::ColumnPieces;
 using mrfoundry::native::ConductionStep;
 using mrfoundry::native::FillingFlow;
@@ -265,7 +266,8 @@ nb::tuple tuple_argument(nb::handle value, std::size_t size, const char* name) {
 
 ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& spacing_m,
                                      const nb::list& materials, nb::handle contact_resistance,
-                                     const nb::list& outer_faces, const nb::list& own_contacts) {
+                                     const nb::list& outer_faces, const nb::list& own_contacts,
+                                     nb::handle contents) {
     const InputArray ids = array_argument(material_ids, "material_ids");
     if (ids.dtype() != nb::dtype<std::uint8_t>()) {
         throw nb::type_error("material_ids must have the dtype uint8");
@@ -333,9 +335,18 @@ ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& s
             copy_values<std::int64_t>(entry[1], "the cells of own_contacts", "int64"),
             copy_doubles(entry[2], "the resistances of own_contacts")};
     }
+    CellContents own_contents;
+    if (!contents.is_none()) {
+        if (!is_tuple_of(contents, 2)) {
+            throw nb::type_error("contents must be a tuple of the cells and their contents");
+        }
+        const auto entry = nb::borrow<nb::tuple>(contents);
+        own_contents = {copy_values<std::int64_t>(entry[0], "the cells of contents", "int64"),
+                        copy_doubles(entry[1], "the values of contents")};
+    }
     return ConductionStep({ids.shape(0), ids.shape(1), ids.shape(2)},
                           static_cast<const std::uint8_t*>(ids.data()), spacing, curves,
-                          std::move(resistances), contact.shape(0), groups, own);
+                          std::move(resistances), contact.shape(0), groups, own, own_contents);
 }
 
 // Reading the arguments can run Python code, so another thread can get past nanobind's check
@@ -343,9 +354,10 @@ ConductionStep build_conduction_step(nb::handle material_ids, const nb::tuple& s
 void init_conduction_step(nb::pointer_and_handle<ConductionStep> self, nb::handle material_ids,
                           const nb::tuple& spacing_m, const nb::list& materials,
                           nb::handle contact_resistance, const nb::list& outer_faces,
-                          const nb::list& own_contacts) {
+                          const nb::list& own_contacts, nb::handle contents) {
     ConductionStep step = build_conduction_step(material_ids, spacing_m, materials,
-                                                contact_resistance, outer_faces, own_contacts);
+                                                contact_resistance, outer_faces, own_contacts,
+                                                contents);
     if (nb::inst_ready(self.h)) {
         throw nb::type_error("this ConductionStep was initialized by another thread");
     }
@@ -1012,7 +1024,8 @@ NB_MODULE(_native, m) {
                                "One explicit step of heat conduction on a grid of cells.")
         .def("__init__", &init_conduction_step, nb::arg("material_ids"), nb::arg("spacing_m"),
              nb::arg("materials"), nb::arg("contact_resistance_m2_k_per_w"),
-             nb::arg("outer_faces"), nb::arg("own_contacts") = nb::list())
+             nb::arg("outer_faces"), nb::arg("own_contacts") = nb::list(),
+             nb::arg("contents") = nb::none())
         .def("advance", &advance, nb::arg("old_enthalpy_j_per_m3"), nb::arg("old_temperature_k"),
              nb::arg("new_enthalpy_j_per_m3"), nb::arg("new_temperature_k"),
              nb::arg("time_step_s"), nb::kw_only(), nb::arg("threads") = 1,
