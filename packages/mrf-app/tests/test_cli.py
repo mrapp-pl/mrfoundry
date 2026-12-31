@@ -694,8 +694,8 @@ def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) 
 @pytest.mark.parametrize(
     ("gap_mm", "given_mm", "proposal"),
     [
-        # Issue #3197: a grid of 5 mm fits the walls better, but joins the bodies. The given
-        # spacings are those that the wall of 33 mm asks for.
+        # Issue #3197: a grid of 5 mm fits the walls better, but joins the bodies. The
+        # given spacings are coarse enough for that.
         (2.0, "6.408", None),
         # Bodies that nearly touch on the grid, and a proposal of less than half the gap.
         (6.0, "5.714", "; --spacing-mm 2.962 would leave at most "),

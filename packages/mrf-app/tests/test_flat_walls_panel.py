@@ -284,8 +284,8 @@ def _write_two_bodies_mm(path: Path, gap_mm: float) -> None:
 @pytest.mark.parametrize(
     ("gap_mm", "given_mm", "spacing_mm"),
     [
-        # A grid of 5 mm fits the walls better, but joins the bodies. The given spacings are those
-        # that the wall of 33 mm asks for.
+        # A grid of 5 mm fits the walls better, but joins the bodies. The given spacings are
+        # coarse enough for that.
         pytest.param(2.0, 6.408, None, id="could join them"),
         # Bodies that nearly touch on the grid, and a proposal of less than half the gap.
         pytest.param(6.0, 5.714, "2.962", id="keeps them apart"),
