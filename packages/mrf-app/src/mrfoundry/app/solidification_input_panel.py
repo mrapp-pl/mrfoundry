@@ -123,6 +123,10 @@ class SolidificationInputPanel(QWidget):
 
     The last one tells an owner that compares paths: a link leads to no file while that is gone.
     """
+    opened = Signal()
+    """The inputs of a file were opened."""
+    closed = Signal()
+    """The panel closes, after the question about unsaved changes."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -347,6 +351,7 @@ class SolidificationInputPanel(QWidget):
         self._path = path
         self._file_state = file_state
         self._show(content)
+        self.opened.emit()
         return True
 
     def follow_file(self) -> None:
@@ -682,6 +687,7 @@ class SolidificationInputPanel(QWidget):
         if self.is_modified:
             self._show(self._saved_content)
         super().closeEvent(event)
+        self.closed.emit()
 
     def _english_text(self, message: str) -> str:
         """``message`` of the reader or the writer, which is not translated, with a word on that."""

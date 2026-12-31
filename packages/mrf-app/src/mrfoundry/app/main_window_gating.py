@@ -121,6 +121,7 @@ __all__ = [
     "calculate",
     "close_gating",
     "gating_error_text",
+    "is_loading",
     "model_replaced",
     "on_ingate_placed",
     "on_placing_changed",
@@ -468,7 +469,7 @@ def _request(window: MainWindow) -> GatingRequest | None:
     )
 
 
-def _is_loading(window: MainWindow) -> bool:
+def is_loading(window: MainWindow) -> bool:
     """Whether a job runs that ends with another casting."""
     return window.is_busy and window._worker_kind in _LOADING_JOBS
 
@@ -529,7 +530,7 @@ def update_gating(window: MainWindow) -> None:
     missing = _missing_text(window, request)
     can_calculate = request is not None and not window.is_busy
     _set_calculation_state(window, can_calculate, missing)
-    loading = _is_loading(window)
+    loading = is_loading(window)
     panel.set_editable(not loading)
     if loading and state.picker is not None:
         _stop_placing(window, state.picker)
@@ -890,7 +891,7 @@ def _show_placing(window: MainWindow) -> None:
 
 def _can_place(window: MainWindow) -> bool:
     shows_casting = window.has_shown_model and window._import_result is not None
-    return shows_casting and not _is_loading(window)
+    return shows_casting and not is_loading(window)
 
 
 def _current_picker(window: MainWindow, *, create: bool) -> IngatePicker | None:
@@ -916,7 +917,7 @@ def on_ingate_placed(window: MainWindow, number: int, point_m: object) -> None:
 
 
 def on_placing_changed(window: MainWindow) -> None:
-    """Follow the pick mode, which Esc or a new model can end."""
+    """Follow the pick mode, which Esc, a new model or the placing of a thermocouple can end."""
     if window._closed:
         return
     _show_placing(window)
@@ -924,7 +925,7 @@ def on_placing_changed(window: MainWindow) -> None:
     picker = state.picker
     if picker is None or picker.is_active or picker.is_removed or state.window_ends_placing:
         return
-    _return_to_place_button(window)  # Esc is the only end that is left
+    _return_to_place_button(window)  # after Esc; a thermocouple takes the focus back
 
 
 def _return_to_place_button(window: MainWindow) -> None:
