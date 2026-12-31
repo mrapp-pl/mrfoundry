@@ -4,6 +4,7 @@ Every input is fictitious: round numbers, not values of a real alloy, foundry or
 keys that name no real source.
 """
 
+import os
 import re
 import sys
 import time
@@ -236,6 +237,14 @@ def test_the_report_never_replaces_the_input_file(
             f"error: the report file must differ from the input file: {inputs}\n"
         )
     assert inputs.read_text("utf-8") == _INPUTS
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="other systems refuse such a name")
+def test_an_input_file_name_that_is_not_valid_text(project: Path, inputs: Path) -> None:
+    odd = inputs.rename(inputs.with_name(os.fsdecode(b"bad\xff.toml")))
+    report = project.with_name("report.html")
+    assert _mrf("report", project, "-o", report, "--gating", odd) == cli.EXIT_OK
+    assert "<code>bad\N{REPLACEMENT CHARACTER}.toml</code>" in report.read_text("utf-8")
 
 
 # -- the window ----------------------------------------------------------------------------
@@ -476,6 +485,52 @@ def test_the_saved_version_names_another_mold_top(session: _Session, inputs: Pat
     page = session.report.read_text("utf-8")
     assert "<strong>the project stores another mold top</strong>" in page
     assert "<td>the panel Gating inputs</td>" in page
+
+
+@pytest.mark.gui
+def test_the_same_height_along_another_mold_top_is_another_plane(
+    session: _Session, inputs: Path
+) -> None:
+    """The project stores 12.5 mm along +y; the window has 12.5 mm along +z, not saved."""
+    inputs.write_text(_INPUTS.replace(_GATE_LEVEL, ""), encoding="utf-8")
+    options = ("--top", "+y", "--parting-height", "12.5")
+    assert _mrf("set-mold", session.project, *options) == cli.EXIT_OK
+    assert session.window.open_project(session.project)
+    session.finish_job()
+    assert session.window.set_mold_top("+z")
+    session.window.set_parting_plane(0.0125)
+    session.calculate(inputs)
+    session.answer = _BY_SAVED
+    session.export()
+    page = session.report.read_text("utf-8")
+    assert "inputs is empty); the project stores another parting plane</td>" in page
+    assert "<strong>the project stores another mold top</strong>" in page
+
+
+@pytest.mark.gui
+def test_the_saved_version_says_that_the_project_stores_no_plane(
+    session: _Session, inputs: Path
+) -> None:
+    inputs.write_text(_INPUTS.replace(_GATE_LEVEL, ""), encoding="utf-8")
+    assert _mrf("set-mold", session.project, "--no-parting-plane") == cli.EXIT_OK
+    assert session.window.open_project(session.project)
+    session.finish_job()
+    session.window.set_parting_plane(0.0125)
+    session.calculate(inputs)
+    session.answer = _BY_SAVED
+    session.export()
+    page = session.report.read_text("utf-8")
+    assert "inputs is empty); the project stores no parting plane</td>" in page
+
+
+@pytest.mark.gui
+def test_the_entry_is_disabled_while_a_job_runs(session: _Session, inputs: Path) -> None:
+    session.calculate(inputs)
+    action = session.window.export_report_with_gating_action
+    assert session.window.export_report(session.report)
+    assert not action.isEnabled()
+    session.finish_job()
+    assert action.isEnabled()
 
 
 @pytest.mark.gui

@@ -1255,6 +1255,8 @@ of date:
   plane matters only when the gate level was taken from it.
 
 The report cannot replace the file of the gating inputs either.
+An input that you change while the report is being written does not stop it: the report has the
+calculation from the moment the writing started.
 
 If another program replaced the project file with another casting model since the project was
 opened, the export is refused with "The project file was replaced by another program. Reopen it,
