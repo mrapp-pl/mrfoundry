@@ -12,10 +12,11 @@ OCCT's ``BRepCheck_Analyzer`` (:func:`mrfoundry.cad.is_valid`) and written with
 The solid is not changed: it is read in meters and written in millimeters, as every
 STEP file of mrFOUNDRY.
 
-This is the only module of ``mrf-app`` besides :mod:`mrfoundry.app.model_readers` and the
-bundle smoke test that imports ``mrfoundry.cad`` (an allowed edge of the contract "Only
-mrfoundry.cad imports OCP" in ``pyproject.toml``). The CLI imports this module only, so it
-re-exports :class:`~mrfoundry.cad.StepError` for the CLI's error handling.
+Besides :mod:`mrfoundry.app.model_readers`, the bundle smoke test and
+:mod:`mrfoundry.app.cli_risers` (``mrf risers``), this is the only module of ``mrf-app`` that
+imports ``mrfoundry.cad`` (an allowed edge of the contract "Only mrfoundry.cad imports OCP"
+in ``pyproject.toml``). ``mrf export-step`` imports this module only, so it re-exports
+:class:`~mrfoundry.cad.StepError` for the CLI's error handling.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.path_checks import path_exists, path_is_file
@@ -58,6 +60,8 @@ __all__ = [
     "check_step_arguments",
     "export_loaded_solid",
     "export_project_solid",
+    "read_checked_solid",
+    "select_project_solid",
     "store_casting_solid",
 ]
 
@@ -113,6 +117,22 @@ def _select_solid(names: list[str], requested: str | None, model_path: str | Non
             f"the project has no solid {requested!r} in '{CAD_DIR}' (found: {available})"
         )
     return name
+
+
+def select_project_solid(loaded: LoadedProject, solid: str | None = None) -> str:
+    """Return the archive path of the STEP solid in ``cad/`` that ``solid`` names.
+
+    The choice of ``mrf export-step --solid``, shared with ``mrf risers``: ``solid`` with or
+    without the ``cad/`` prefix, or by default the only STEP solid of the project.
+
+    Raises:
+        ValueError: the project has no such solid, or no solid, or several and ``solid`` is
+            ``None``; the message says why.
+    """
+    model = loaded.project.casting_model
+    return _select_solid(
+        _step_solids(loaded.cad_files), solid, model.path if model is not None else None
+    )
 
 
 def _require_readable_model(loaded: LoadedProject, name: str) -> ShapeSignature | None:
@@ -174,6 +194,33 @@ def _require_model_size(name: str, stored: ShapeSignature, today: ShapeSignature
     )
 
 
+def read_checked_solid(loaded: LoadedProject, name: str) -> Any:
+    """Read the solid ``name`` of ``cad/`` (a ``TopoDS_Shape``) after every check of an export.
+
+    Shared by ``mrf export-step`` and ``mrf risers``, so that no STEP file is made from a solid
+    that the other command refuses. ``name`` comes from :func:`select_project_solid`.
+
+    Raises:
+        InvalidShapeError, StoredSolidSizeError, StepError, OSError: as in
+            :func:`export_project_solid`.
+    """
+    model_size = _require_readable_model(loaded, name)
+    try:
+        shape = read_cad_solid(loaded.files, name)
+    except StepError as exc:
+        # The same type with the solid's name in the message: the window picks its text by type.
+        raise type(exc)(f"cannot read the solid {name!r}: {exc}") from exc
+    # Before the validity check: a solid stored too small may fail it for its size alone.
+    if model_size is not None:
+        _require_model_size(name, shape_signature(shape), model_size)
+    if not is_valid(shape):
+        raise InvalidShapeError(
+            f"the solid {name!r} fails the OCCT validity check (BRepCheck_Analyzer); "
+            "nothing was written"
+        )
+    return shape
+
+
 def check_step_arguments(project: Path, output: Path, *, overwrite: bool) -> None:
     """Check the paths of an export (the first errors of :func:`export_project_solid`)."""
     if not path_is_file(project):
@@ -208,24 +255,8 @@ def export_loaded_solid(
         InvalidShapeError, StoredSolidSizeError, StepError, OSError: as in
             :func:`export_project_solid`.
     """
-    model = loaded.project.casting_model
-    name = _select_solid(
-        _step_solids(loaded.cad_files), solid, model.path if model is not None else None
-    )
-    model_size = _require_readable_model(loaded, name)
-    try:
-        shape = read_cad_solid(loaded.files, name)
-    except StepError as exc:
-        # The same type with the solid's name in the message: the window picks its text by type.
-        raise type(exc)(f"cannot read the solid {name!r}: {exc}") from exc
-    # Before the validity check: a solid stored too small may fail it for its size alone.
-    if model_size is not None:
-        _require_model_size(name, shape_signature(shape), model_size)
-    if not is_valid(shape):
-        raise InvalidShapeError(
-            f"the solid {name!r} fails the OCCT validity check (BRepCheck_Analyzer); "
-            "nothing was written"
-        )
+    name = select_project_solid(loaded, solid)
+    shape = read_checked_solid(loaded, name)
     write_step(shape, output, schema, verify=True)
     return ExportedSolid(solid=name, schema=schema, volume_m3=volume_m3(shape))
 
