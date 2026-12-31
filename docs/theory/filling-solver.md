@@ -1,7 +1,8 @@
-# How the reference solver for mold filling works
+# How the solvers for mold filling work
 
-This page derives the method of `mrfoundry.flow.ReferenceFillingSolver` in `packages/mrf-flow`: how it
-calculates the way liquid metal fills a mold on a voxel grid. It is for a reader with a foundry or
+This page derives the method of `mrfoundry.flow` in `packages/mrf-flow`: how it calculates the way liquid
+metal fills a mold on a voxel grid. `ReferenceFillingSolver` is written to be read and checked;
+`FillingSolver` does the same in C++ ([The fast solver](#the-fast-solver)). It is for a reader with a foundry or
 engineering background and for the next developer. The decision for this method is ADR 0023.
 
 Everything here is derived from the balances of mass and momentum in our own words. All numbers belong
@@ -20,7 +21,6 @@ staggered grid, pressure projection). TODO(source): a reference that we have rea
 > - **No heat.** The metal neither cools nor freezes.
 > - **Splashes are not predictable.** Once the metal splashes, a tiny change grows. Large-scale answers can
 >   still be good, single drops cannot.
-> - **Small grids only.** It is written to be read and checked, not to be fast.
 
 ## Equations
 
@@ -172,7 +172,7 @@ Three rules follow:
 
 ## Numbers of the scheme
 
-They belong to the method, not to a material, and stand at the top of `reference.py`. None was fitted to a
+They belong to the method, not to a material, and stand in `scheme.py`, for both solvers. None was fitted to a
 measurement. The study of filling methods varied most of them in a prototype: the effect on filling times was
 as large as that of harmless changes, such as another output interval.
 
@@ -184,12 +184,13 @@ as large as that of harmless changes, such as another output interval.
 | `SOLVED_FILL` | 0.5 | the center of the cell lies in the metal |
 | `CAPPED_FILL` | 0.95 | choice |
 | `ALMOST_FULL`, `ALMOST_EMPTY` | 1 - 1e-5, 1e-6 | choice; a plane would only follow rounding |
-| `MIN_SURFACE_DISTANCE` | 1e-4 | avoids a division by 0; costs a pressure of 1e-4 voxel of metal |
+| `MIN_SURFACE_DISTANCE` | 1e-7 | avoids a division by 0; costs a pressure of 1e-7 voxel of metal |
 | `MAX_SURFACE_DISTANCE` | 1.5 | the farthest surface that lies in the next cell |
 | `DROP_END_FILL` | 1e-2 | choice |
 | `ROUNDING_FILL`, `FULL_REGION_ROOM` | 1e-12, 1e-9 | well above the rounding of one step and of a run |
 | `EXTRAPOLATED_LAYERS` | 3 | the advection reads two |
 | `SETTLE_PASSES` | 8 | choice; the rest waits for the next step |
+| `PRESSURE_TOLERANCE` | 1e-10 | fast solver only; see [below](#the-fast-solver) |
 
 ## Measured errors
 
@@ -204,7 +205,7 @@ numbers. They say that the code does what this page says, not that it describes 
 | falling block | center falls by `g t**2 / 2` | 0.05 % | 0.002 % | 1 %, 0.1 % |
 | swinging column | period from the length of the column | 0.7 % | 0.3 % | 0.85 %, 0.5 % |
 | swinging column | no loss of amplitude | 4 % per period | 5 % per period | not tested |
-| box filled evenly from below | flat surface that rises with the inlet speed | | below 1e-10 voxel | 0.05 voxel |
+| box filled evenly from below | flat surface that rises with the inlet speed | | below 1e-2 voxel | 0.05 voxel |
 | thin drop, 0.4 of a cell | falls by `g t**2 / 2` until it lands | 4 % to 7 % too little | | 12 % |
 | dam break | energy never grows | does not grow | does not grow | 3 % at n = 8 |
 
@@ -215,6 +216,9 @@ numbers. They say that the code does what this page says, not that it describes 
   floor), 10 % (n = 4) and 5 % (n = 8) is lost when the front has gone 6 widths, and 27 % and 14 % at the end, at
   the time `4 sqrt(width / g)`. TODO(source): the front measured in an
   experiment.
+- **Flat rising surface.** When a layer of cells gets full, rounding decides which of its cells count as full
+  first. That can make the surface uneven: by up to 2e-4 of a cell in the reference, and up to 6e-3
+  in a comparison of the two solvers. It does not grow further, and it fades once the box is full.
 - **Traces.** A trace of metal between narrow obstacles can still get faster than its fall allows. In one of 10
   boxes with random solid cells, metal of 1e-4 of a cell reached 4 m/s where a fall gives 0.6 m/s. This was not
   seen in shapes like castings. It shortens the steps and shows in the largest speed.
@@ -227,3 +231,70 @@ numbers. They say that the code does what this page says, not that it describes 
   this on the prototype; it was not measured again here.
 - **Pressure peaks.** When metal hits a wall or closes a void, it stops within one step. The peak grows as the
   step gets shorter. It is not the pressure on a mold.
+
+## The fast solver
+
+`mrfoundry.flow.FillingSolver` follows the same steps in the same order, in C++
+(`packages/mrf-native/src/filling_flow.cpp`). Three things differ.
+
+**It works near the metal only.** Each step lists the cells within a few layers of the metal and the inlets.
+All others hold neither metal nor a velocity.
+
+**The pressure comes from an iteration.** The reference solves the equations of section 4 directly, which
+takes too much time and memory on a large grid. The fast solver uses conjugate gradients, starting from the
+last pressure. Each cycle is improved by a hierarchy of coarser grids: 2 x 2 x 2 cells become one, again
+and again, and on each grid the error that is smooth there is removed. So the number of cycles hardly
+depends on the size of the grid.
+
+It stops when no cell gains or loses more than `PRESSURE_TOLERANCE` = 1e-10 of its volume in a step through
+the error of the pressure. No metal is lost by this: what leaves one cell enters the next all the same.
+
+**It uses several threads.** The lists are cut into blocks of a fixed size and sums are added block by block,
+so the result has the same bits for every number of threads.
+
+### Agreement with the reference
+
+From `packages/mrf-flow/tests/test_filling_solver.py`; the cases with known answers run on both solvers, with
+the same limits.
+
+| Case | Largest difference of the fill of a cell |
+|---|---|
+| swinging column, collapsing column, metal over ledges | below 2e-9 |
+| jet into a box that gets full | 3e-8 |
+| random solid cells and fills, one box | below 1e-9 |
+| random solid cells and fills, another box | 4e-10 up to 0.09 s, then growing to 0.2 |
+| flat surface that rises | 6e-3 (see above) |
+| limit of the tests | 1e-6 |
+
+The last box shows what to expect after a splash: a difference of the size of rounding grows until single cells
+have nothing in common. The volume still agrees within 1e-10.
+
+How far the tolerance moves the result, against a tolerance of 1e-13 (largest difference in a cell over the
+run, and cycles for one solution):
+
+| Tolerance | Swinging column | Collapsing column | Jet | Cycles |
+|---|---|---|---|---|
+| 1e-12 | 3e-12 | 2e-12 | 4e-10 | 10 to 12 |
+| **1e-10** | 4e-10 | 2e-10 | 3e-8 | 8 to 10 |
+| 1e-8 | 3e-8 | 2e-8 | 1e-6 | 6 to 8 |
+| 1e-6 | 4e-6 | 3e-6 | 7e-5 | 4 to 5 |
+| 1e-4 | 0.2 | 0.05 | 0.2 | 2 to 3 |
+
+### Time and memory
+
+From `tools/bench_filling_solver.py` on a virtual machine with 4 cores. The shape is made up: a housing with
+ribs, a runner and a sprue, 300 mm high, half full, with metal entering at 1 m/s.
+
+| Cells of the grid | Open cells | Metal | Voxel | 1 thread | 4 threads | Cycles | Memory |
+|---|---|---|---|---|---|---|---|
+| 0.49 million | 0.10 million | 0.05 million | 4.3 mm | 38 ms per step | 25 ms per step | 9.9 | 50 MB |
+| 2.0 million | 0.39 million | 0.20 million | 2.7 mm | 159 ms | 70 ms | 10.0 | 194 MB |
+| 8.0 million | 1.66 million | 0.83 million | 1.7 mm | 648 ms | 265 ms | 9.3 | 761 MB |
+
+The memory is that of the arrays of the solver.
+
+@WHOLE@
+
+Metal, not solid cells, costs time: a step takes about 0.3 microseconds for each cell with metal on 4 threads.
+The step gets shorter with the voxel, so a whole filling costs about 2.5 times as many steps on 16 times as many
+cells.
