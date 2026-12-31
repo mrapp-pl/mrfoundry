@@ -354,8 +354,21 @@ class GatingPartsPanel(QDockWidget):
         return None if self._selected is None else self.forms.index(self._selected)
 
     def select_part(self, index: int) -> None:
-        """Choose the part that is placed and scroll to it; the focus stays."""
+        """Choose the part that is placed and scroll to it; the focus stays.
+
+        A runner without a level takes the one of its first point, so that a click does not leave
+        the plane of the points that are there.
+        """
         form = self.forms[index]
+        if form.kind is PartKind.RUNNER and form.level.is_blank:
+            first = next(filter(None, map(form.point_m, form.point_fields)), None)
+            if first is not None:
+                self._loading = True
+                try:
+                    form.set_level_of(first, self.decimal_point())
+                finally:
+                    self._loading = False
+                self._refresh()
         if form is not self._selected:
             self._selected = form
             self._refresh()

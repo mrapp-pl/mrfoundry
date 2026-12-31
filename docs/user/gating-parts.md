@@ -143,7 +143,8 @@ direction. With the mold top +z it is the z coordinate of the points. A sprue ha
 - **Without a level** a click sets no point of the runner, and the panel says so.
 - **Another level does not move the points that are set.** Drag them into the new plane, or type them. While they
   lie in different planes, the panel says so.
-- The level is not saved. When you open a file, the runner gets the level of its first point.
+- The level is not saved. When you open a file, or start to place a runner that has points but no level, the
+  runner gets the level of its first point.
 - The plane itself is not drawn. Where the casting hides it, or where you see it nearly from the side (less than
   5 degrees), a click does nothing: turn the view.
 
@@ -154,7 +155,8 @@ number of the ingate, or of the point of the runner. So you can place a part bef
 of the part that is being placed are red, also when it is complete.
 
 You can still turn the view while you place a part: drag anywhere but on a red mark. A mark that the casting hides
-cannot be dragged.
+cannot be dragged. A click on a red mark sets nothing, also where you see the mark through the runner: click beside
+it, or turn the view.
 
 What else ends the placing:
 

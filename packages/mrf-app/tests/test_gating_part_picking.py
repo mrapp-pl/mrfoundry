@@ -439,11 +439,18 @@ def test_a_filter_gets_its_center_in_the_middle_of_the_runner(session: _Session,
 
 
 @needs_3d
-def test_a_drag_that_starts_does_not_let_the_filter_jump(session: _Session) -> None:
+@pytest.mark.parametrize("from_below", [False, True])
+def test_a_drag_that_starts_does_not_let_the_filter_jump(
+    session: _Session, from_below: bool
+) -> None:
     window = session.start(PartKind.FILTER, runner=True)
     form = _form(window, PartKind.FILTER)
     center = _line_point(_UP, 0.05, up_m=_HEIGHT_M / 2)
     _type_point(form, "center_m", center)
+    if from_below:
+        view = _view(window)
+        view.camera_position = [(0.5, 0.7, -0.4), (0.1, 0.1, 0.05), (0.0, 0.0, 1.0)]
+        view.renderer.ResetCameraClippingRange()
     _place(window, PartKind.FILTER)
     at = _pixel(window, center)
     _press(window, at)
@@ -476,6 +483,34 @@ def test_a_click_on_the_casting_gives_the_level(session: _Session, up: Point) ->
     [mark] = _marks(window)
     assert _along(mark.point_m, up) == pytest.approx(form.level.value, abs=_EXACT_M)
     assert not any("Level" in text for text in panel.status_label.text().split("."))
+
+
+@needs_3d
+def test_a_typed_runner_gives_the_level_when_its_placing_starts(session: _Session) -> None:
+    window = session.start(runner=True)
+    form = _form(window, PartKind.RUNNER)
+    assert form.level.is_blank
+    _place(window, PartKind.RUNNER)
+    assert form.level.value == pytest.approx(_START[2])
+    _click(window, _pixel(window, _line_point(_UP, 0.1, side_m=0.05)))
+    assert len(form.point_fields) == 3
+    assert window.gating_parts_panel.is_complete, "the new point is in the plane of the others"
+
+
+@needs_3d
+def test_a_place_too_far_from_the_casting_takes_no_click(session: _Session) -> None:
+    window = session.start(PartKind.RUNNER)
+    form = _place(window, PartKind.RUNNER)
+    form.level.edit.setText("50")
+    view = _view(window)
+    view.camera_position = [(0.1, 1.5, 0.5), (0.1, -5.0, -0.2), (0.0, 0.0, 1.0)]
+    view.renderer.ResetCameraClippingRange()
+    form.level.edit.setText("-2000")  # seen about 20 m away, beyond 20 diagonals of 0.245 m
+    _click(window, QPoint(view.width() // 2, view.height() // 2))
+    assert form.point_m("points_m[0]") is None
+    form.level.edit.setText("300")
+    _click(window, QPoint(view.width() // 2, view.height() // 2))
+    assert form.point_m("points_m[0]") is not None
 
 
 @needs_3d
@@ -578,6 +613,7 @@ def test_any_other_drag_turns_the_camera(session: _Session) -> None:
     form = _form(window, PartKind.RUNNER)
     _type_point(form, "points_m[0]", _START)
     _place(window, PartKind.RUNNER)
+    form.level.edit.setText("")
     entered = window.gating_parts_panel.entered()
     for start in (_MIDDLE, _START):  # the second: a mark, but there is no level
         before = _camera(window)
