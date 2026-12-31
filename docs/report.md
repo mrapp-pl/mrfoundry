@@ -12,7 +12,8 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
 
 - **One file, no network, no scripts.** The CSS is inline. You can mail it, archive it or open
   it offline in any browser.
-- **Nothing is recomputed.** Every number is read from the records stored in the project. The
+- **Nothing is recomputed.** Every number is read from the records stored in the project, except
+  those of an optional [gating calculation](#gating-calculation), which are marked as not stored. The
   only arithmetic is the unit conversion for display: lengths from meters to millimeters, areas
   from m2 to cm2 and volumes from m3 to cm3.
 - **Exact values stay available.** Each converted value carries its exact SI value in a
@@ -46,6 +47,10 @@ SI value is. It also says what is missing:
 > The report holds only what the project stores: hot spots, feeding zones, necks, feeding routes,
 > solidification times, riser sizes, gating results and the casting yield are not stored in the
 > project and are therefore not in this report.
+
+With a [gating calculation](#gating-calculation) the note says that the numbers of that section are
+not from the stored records, and it leaves gating results and the casting yield out of the list of
+what is missing.
 
 It also names the three places that show stored values in SI, unconverted: the
 parameters of the workflow steps, the values of the warnings and the grid provenance. So a value
@@ -181,13 +186,14 @@ and when the project has no casting model. The "Project" table counts these anal
 | Thinnest wall | The value in mm, with `± uncertainty` when one is stored (an estimate is then rounded to its uncertainty), then in brackets whether it was `given` or `estimated` and how many voxels across it the grid has. `not determined` when the estimate was left out because the grid does not resolve the whole solid (a missing part or a closed gap, as in the app), `not found` when none was determined otherwise. |
 | Largest distance | The radius of the largest sphere inside the casting, in mm, with the largest value of the stored distance field (which has one value per voxel center) in brackets. An analysis without the search between the voxel centers, for example one of an older version, shows only the largest value of the field. This is **not** the modulus. |
 | Solidification modulus | The modulus of the whole casting (V divided by A, see below), in mm. `undefined` when the region has no voxel or no cooling surface. For an analysis stored before the modulus existed the row reads "not computed (analysis stored before the modulus)" and the modulus rows below are absent. |
+| Modulus for a riser | Only with a warning that more than 1 % of the cooling surface is on walls that the voxel grid does not resolve: "not V/A: see the warnings". A riser sized from V/A can be too small then; the feeding zones give a modulus for each riser. |
 | Modulus method | Method name and version, and the region (today always `whole_casting`). |
 | Modulus note | Shown only when the stored modulus was computed with another modulus method version than the current one. For an older version: "computed with an older modulus method (v3, current v4); run the analysis again", or "...; analysis 1 is current" as in the row "Analysis note". For a newer one: "computed with a newer version of mrFOUNDRY (modulus method v12, the program that made this report has v11); update mrFOUNDRY". Absent for a current modulus and when the analysis has no modulus. The desktop app and `mrf report` pass the current version to the report renderer; without it no note is shown. |
 | Modulus volume V | The volume used for the modulus, in cm3: the metal in the voxels of the casting, or for some models a count of whole voxels (see [How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)). |
 | Modulus volume method | How V was taken: "exact, from the part of every voxel that is metal", "from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)" (a warning gives the accuracy), or "counted in whole voxels", as in every analysis stored with a modulus method version before 8. From version 8 on a warning of the analysis gives the reason for the count. An exact V says nothing about A: see the unattributed area. |
 | Modulus cooling area A | The cooling surface used, in cm2. |
 | Modulus contact area | Surface in contact with neighboring regions, not counted as cooling, in cm2 (0 for a single region). |
-| Modulus unattributed area | Casting surface with no region voxel near it, in cm2. It is missing from A, so the stored modulus is too large when it is not 0. With an exact V, the modulus of the casting lies between V / (A + this area) and V / A; above 1 % a warning of the analysis gives both values. |
+| Modulus unattributed area | Casting surface that belongs to no region, in cm2. It is missing from A, so the stored modulus is too large when it is not 0. Before modulus method version 21 it also held the surface with no region voxel near it. With an exact V, the modulus of the casting lies between V / (A + this area) and V / A; above 1 % a warning of the analysis gives both values. |
 | Model volume (reference) | The volume enclosed by the surface mesh, in cm3, or `not stored`. Where separate bodies overlap, the overlap counts once, as in V. Compare it with V: the two are equal up to rounding unless V is counted in whole voxels (some models, among them those with overlapping bodies before modulus method version 20, and analyses stored before version 8), and the difference is an error the modulus carries. Where V is estimated in part, this volume contains the same estimate, so it does not check it. With overlapping bodies and a V counted in whole voxels, the overlap is counted on the voxel grid too, so this volume is only as good as the grid and can change with the voxel spacing, and the difference to V is only approximately the error of the modulus; the row then says "estimated on the voxel grid". Analyses stored with a modulus method version before 5 can count the overlap once per body instead, and have no such note. |
 | Voxels required across the wall | The minimum number of voxels across the thinnest wall that the analysis asked for (4 in the example). Below it the out-of-range warning above is raised. |
 | Timings | Seconds per stage (`model_import`, `grid_generation`, ...), or `none recorded`. |
@@ -210,6 +216,33 @@ grid warnings, whose messages name their own units.
 Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from the suffix of
 its key, or none for a count or a ratio; a number under a key without a known unit is shown
 without one. It is there for checking and reproducing a result, not for reading line by line.
+
+### Gating calculation
+
+Shown only when the program that makes the report passes a gating calculation (see
+[below](#a-gating-calculation-in-the-report)). `mrf report` and the desktop app do not pass one yet.
+**Nothing of this section is stored in the project**: neither the inputs nor the results, the
+warnings or the yield. The section says so, and that it comes from the open window of the app or from
+an input file, with the name of the file.
+
+![The gating calculation in the report of an invented project](images/report-gating-calculation.png)
+
+A table under this text names what the calculation was made with:
+
+| Row | Meaning |
+| --- | --- |
+| Calculation from | The open window of the app, or the input file with its name. |
+| Calculated with model SHA-256 | The hash of the model file. It is always that of "Model import". |
+| Calculated with length unit | The length unit the model was read in and its scale to meters. It is always that of "Model import". |
+| Calculated with mold top | The direction the levels were measured along. The row says so when the project stores another direction or none. |
+| Calculated with gate level from | Where the reference gate level comes from, for example the parting plane of the project when the input file gives no level. |
+
+The rest is that of the page of [`mrf gating`](cli.md#mrf-gating): the warnings in full, the inputs
+with their sources and validity ranges, the method, the heights and the effective head, the masses
+with the **yield**, the ingate positions, the pour time, the choke and the areas, the velocities, the
+filters, the limits of the model and the source keys. Without a pour time the reason replaces the
+results that need one; the masses and the yield are still there. The warnings are those of the
+calculation only: they are not counted under "Warnings in all analyses".
 
 ### Assumptions
 
@@ -263,6 +296,10 @@ documented. A thinnest wall given by the user is an input, so it has no row; nei
 analysis table reads as `not determined`. Source keys are
 looked up by quantity and a stable method identifier (name and version), not by the displayed
 label.
+
+When the report shows a [gating calculation](#gating-calculation), its source keys follow the table,
+marked as not stored in the project. The validity ranges that its section shows are not stored
+either; the next paragraph is about the stored analyses.
 
 A validity range is shown only where one is stored, and the only stored ranges are those
 attached to the warnings. Per-number source keys and validity ranges are planned for records
@@ -328,6 +365,37 @@ Get-FileHash -Algorithm SHA256 .\block-unpacked\input\block.stl
 The result must equal "Model file SHA-256" and "File input/block.stl SHA-256". In the example
 it also equals the hash recorded for the source file in the `import` workflow step.
 
+## A gating calculation in the report
+
+The project report can show one gating calculation beside what the project stores. No command and no
+menu action does it yet; Python code can:
+
+```python
+from mrfoundry.report import ReportedGating, render_project_file
+
+report = render_project_file(
+    "block.mrcast",
+    gating=ReportedGating(
+        inputs=inputs,  # the GatingInputs of the calculation
+        result=result,  # what calculate_gating returned for them
+        input_file="gating.toml",  # None: the open window of the app
+        mold_top=mold_top,  # the MoldOrientation it was calculated with
+        gate_level_source="the input file",  # or the parting plane of the project
+        model_sha256=imported.sha256,  # of the ImportResult it was calculated with
+        model_length_unit=imported.source_unit,
+        model_scale_to_m=imported.scale_to_m,
+    ),
+)
+```
+
+- Nothing of it is stored: the project file is only read, and a report made without `gating` later
+  does not have the section.
+- A calculation for another model is refused with a `ValueError`: when the SHA-256 differs from that
+  of the model in the project, and when the length unit or its scale differs. The hash alone is not
+  enough, because one STL file read in millimeters and in inches has one hash.
+- Nothing is calculated again. `for_print=True` gives the variant for a PDF.
+- Without `gating` the report is the same as before this option.
+
 ## Sheet of one solidification run
 
 `mrfoundry.report.solidification_page.render_solidification_page` makes a separate HTML page of one
@@ -359,7 +427,7 @@ page = render_solidification_page(
 - It shows every warning, the result (whether all metal was solid at the end, whether the run was
   stopped, the time of the last solid of each body, the last place to freeze, each riser that was
   solid before the casting), the size and the volume of the casting on the voxel grid with the
-  volume of the model and the difference in percent, the highest temperature of each thermocouple
+  volume of the model, the difference in percent and the volume that the run counts, the highest temperature of each thermocouple
   and the one at the end of the run, the size of the models of the other bodies, the inputs and the
   values of the materials with their sources, the grid, the time step, the assumptions of the model,
   the model file with its original name, SHA-256 and length unit, and the build.

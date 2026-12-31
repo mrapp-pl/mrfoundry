@@ -20,7 +20,7 @@ from mrfoundry.analysis.distance_analysis import (
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
-    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
 )
@@ -423,7 +423,7 @@ def test_the_modulus_does_not_advise_a_finer_spacing_at_the_cell_limit(
     for spacing_m, possible in ((None, False), (0.004, True)):
         warnings = {w.quantity: w for w in analyze_casting_model(mesh, spacing_m).warnings}
         assert (CELL_LIMIT_QUANTITY in warnings) != possible
-        message = warnings[MODULUS_UNATTRIBUTED_SURFACE_QUANTITY].message
+        message = warnings[MODULUS_UNRESOLVED_WALLS_QUANTITY].message
         assert message.endswith("; give a finer voxel spacing") == possible
         assert message.endswith(f"; {FINER_NOT_POSSIBLE}") != possible
 
@@ -468,7 +468,7 @@ def test_the_zones_of_a_grid_at_the_cell_limit_repeat_no_warning_with_other_advi
     advising = [m for m in messages if "finer" in m.replace(FINER_NOT_POSSIBLE, "")]
     assert [m for m in advising if "a finer one is not possible for this model" not in m] == []
     quantity = {
-        "fin": MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        "fin": MODULUS_UNRESOLVED_WALLS_QUANTITY,
         "overlap": MODULUS_VOLUME_DEVIATION_QUANTITY,
     }[name]
     (stored,) = [w.message for w in record.warnings if w.quantity == quantity]

@@ -203,6 +203,16 @@ TWO_BLOCKS_AND_FIN = [
 ]
 
 
+@pytest.fixture
+def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every volume counted in voxels, as for a model without usable volume fractions: surface with
+    no voxel near it stays missing from the modulus then."""
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_source",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
+
+
 def _surface_of(err: str) -> list[str]:
     """What each warning about missing cooling surface is about."""
     return re.findall(r"cooling surface of (.+?) has no voxel", err)
@@ -221,6 +231,7 @@ def _call_the_casting_region_1(project: Path) -> None:
     save_project(loaded.project.model_copy(update={"analyses": [changed]}), project, loaded.files)
 
 
+@pytest.mark.usefixtures("counted_volume")
 def test_a_warning_about_the_modulus_names_the_casting_or_the_zone(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -234,6 +245,7 @@ def test_a_warning_about_the_modulus_names_the_casting_or_the_zone(
             _call_the_casting_region_1(project)
 
 
+@pytest.mark.usefixtures("counted_volume")
 def test_the_warning_of_a_casting_with_one_zone_is_printed_once(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1205,6 +1217,73 @@ def test_many_zones_with_a_thick_part_print_one_warning_and_a_value_each(
     exact_mm = 24**3 / (6 * 24**2 - 4 * 24 * 6)
     values = [float(line.split("M thick part = ")[1].split(" mm")[0]) for line in zones]
     assert values == pytest.approx([exact_mm] * 5, rel=0.02)
+
+
+def test_a_zone_with_a_lost_wall_has_the_modulus_for_a_riser_beside_its_own(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #2528: a block of 60 mm with a fin of 4 mm that has no voxel. V/A counts the fin, and a
+    # riser sized from it would freeze before the block.
+    block = ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06))
+    # The block is far thicker than V/A says with the long fin, and still there is one advice.
+    quantity = "M for a riser >= "
+    for fin_m in (0.02, 0.15):
+        fin = ((0.06, 0.028, 0.0), (0.06 + fin_m, 0.032, 0.06))
+        project = _project(tmp_path, [block, fin], f"fin{fin_m}", spacing_mm="10")
+        capsys.readouterr()
+        assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+        out, err = capsys.readouterr()
+        [zone] = [line for line in out.splitlines() if line.startswith("zone 1: ")]
+        modulus = float(zone.split(", M = ")[1].split(" mm")[0])
+        assert f" mm, {quantity}" in zone.split(", M = ")[1]
+        riser = float(zone.split(quantity)[1].split(" mm")[0])
+        # By hand: the block without its fin, and both together.
+        volume, area = 60.0**3, 6 * 60.0**2 - 4 * 60
+        fin_mm = 1e3 * fin_m
+        both = (volume + 4 * 60 * fin_mm) / (area + 2 * 64 * fin_mm + 4 * 60)
+        assert modulus == pytest.approx(both, rel=0.01)
+        assert riser > max(modulus, 0.95 * volume / area)
+        assert "warning: size a riser for " in err
+        assert "M thick part" not in zone
+
+
+def test_one_zone_with_a_lost_wall_has_one_number_for_a_riser(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The casting and its only zone warn: the first names no number, so they cannot disagree.
+    boxes = [
+        ((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)),
+        ((0.08, 0.025, 0.025), (0.13, 0.055, 0.055)),
+        ((0.025, 0.0285, 0.08), (0.055, 0.0315, 0.2)),
+        ((0.08, 0.0385, 0.055), (0.13, 0.0415, 0.2)),
+    ]
+    project = _project(tmp_path, boxes, "one", spacing_mm="10")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "zones: 1" in out
+    assert err.count("warning: size no riser from the modulus of the casting: ") == 1
+    assert err.count("warning: size a riser for the casting from ") == 1
+
+
+def test_a_zone_whose_modulus_for_a_riser_the_grid_cannot_tell_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    boxes = [((0.0, 0.0, 0.0), (0.06, 0.06, 0.06))]
+    for y in (0.0085, 0.0185, 0.0285, 0.0385):
+        boxes += [
+            ((0.06, y, 0.0), (0.16, y + 0.003, 0.06)),
+            ((-0.1, y, 0.0), (0.0, y + 0.003, 0.06)),
+        ]
+    project = _project(tmp_path, boxes, "ribs", spacing_mm="10")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    [zone] = [line for line in out.splitlines() if line.startswith("zone 1: ")]
+    assert " mm, M not for a riser (see the warning), A cooling = " in zone
+    assert "M thick part" not in zone
+    assert "warning: size no riser for the casting on this voxel grid, " in err
+    assert "size it from the thick part's modulus" not in err
 
 
 def _trays(count: int) -> _Boxes:

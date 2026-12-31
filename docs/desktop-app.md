@@ -486,7 +486,9 @@ project: save the results file or the sheet to keep the result." [Solidification
   the duration, about how long the model is prepared again before the simulation (this comes on top of the
   duration), the warnings known so far, the inputs with the size of every body and of the voxels, and the
   values of the materials. "Casting volume in voxels" compares the volume of the casting on the grid with that
-  of the model, or says that the volume of the model is not known. "Voxel size" says what set the size when the
+  of the model, or says that the volume of the model is not known. If the run counts another volume of
+  metal, because voxels at the surface are not always full, the line gives it too. "Every metal voxel counts as
+  full." stands there when the input file has `metal_contents = false`. "Voxel size" says what set the size when the
   input file does not give it. More warnings can come with the result. The memory is that of the simulation
   only: the program needs several hundred MB more, and much more for a model with many triangles (more than 3 GB
   for 1.3 million triangles in a measurement).
@@ -638,22 +640,23 @@ that cannot be read gives
 a message in that window. The 3D view of such a window has keys that move the camera, see
 [The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
 
+The box "Quantity" offers "Temperature", "Solid fraction" (not for an alloy without one) and
+"Solidification time". The last one is one picture for the whole run: when each metal voxel became fully
+solid, in seconds, as the results file holds it. The slider, the play button and the speed are off then:
+"One picture for the whole run: there is nothing to play." Metal that was not solid at the end of the run
+is red, with the line "Not solid at the end of the run" below the color range, and the line "Metal voxels"
+says how many voxels that is. [When each place froze](user/solidification.md#when-each-place-froze) explains
+the picture.
+
 **A file of an older solver.** The solver is the part of the program that calculates the temperatures, and
 it has a version number of its own. When it changes, the same inputs can give other times. The window then
 says below the player: "An older version of the solver calculated this run. Its times and temperatures can
 differ from those of today. Run the simulation again." Do not compare runs of different solver versions:
-run the older one again with the same inputs. The note appears for
-
-- every file of solver version 1, 2 or 3, and every file that does not say its version;
-- a file of version 4 with round or inclined walls. Version 5 corrects the contact between metal and mold
-  there. Three castings with such walls were solid 2.1 to 3.4 % later with version 5; one with all walls along
-  the grid was solid at the same time. The program cannot see the shape of the walls in the file. It compares
-  the area of the voxel faces with that of the metal surface, so the note can also appear where the
-  times hardly change: when a step of the casting does not lie on the edge of a voxel, or when the voxels
-  close a narrow gap. A file of version 4 that does not give these areas has the note, too.
-
-It does not appear for a file of version 5: version 6 changed the times by less than 0.4 % in all cases that
-were measured. Runs of these two versions are the exception: they can be compared.
+run the older one again with the same inputs. The note appears for every file of a solver version before 7,
+and for every file that does not say its version. Version 7 counts the true metal in the voxels at the
+surface. For castings that do not fit the voxel grid this changes the times by several percent. For a
+casting whose walls all lie on the edges of voxels the times of versions 5 to 7 hardly differ, but the
+program cannot see that in the file, so the note appears there, too.
 
 An old warning in the list below, that the voxel faces have a larger area than the surface, was true for
 that run. It stays there. The sheet of a run names the version of the solver method.
@@ -933,11 +936,11 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   model is too small](user/hot-spots-and-feeding-zones.md#use-the-whole-casting-not-a-half-model), and
   no warning says so.
 - **Volume V**: how V was taken. For most models it is "exact, from the part of every voxel that is
-  metal". What can then be wrong is A: walls thinner than a voxel can have surface with no voxel
-  near it, which is missing from A. If so, the next line gives the two values between which the
-  modulus lies and the share of the surface that is missing. For a model drawn as several
-  bodies that overlap, V can be "from the part of every voxel that is metal, estimated where bodies
-  overlap (see the warnings)"; a warning then gives the accuracy. For the other models V is "counted
+  metal". For a model drawn as several bodies that overlap, V can be "from the part of every voxel
+  that is metal, estimated where bodies overlap (see the warnings)"; a warning then gives the
+  accuracy. In both cases, if walls are thinner than a voxel, the line of the modulus says that it is
+  not for a riser, and a warning says why. An analysis stored before modulus method version 21 has a
+  line with the two values between which the modulus lies instead. For the other models V is "counted
   in whole voxels", and a warning gives the reason and what to do.
 - **Voxel volume vs model volume**: only when V is counted in whole voxels: how far V is from the
   volume of the model, in percent with its sign, with the tolerance. The modulus carries this error.

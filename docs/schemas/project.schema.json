@@ -451,7 +451,7 @@
         },
         "unattributed_area_m2": {
           "default": 0.0,
-          "description": "Casting surface area with no region voxel near it.",
+          "description": "Casting surface area that belongs to no region.",
           "minimum": 0.0,
           "title": "Unattributed Area M2",
           "type": "number"

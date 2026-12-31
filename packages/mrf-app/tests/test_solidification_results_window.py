@@ -13,6 +13,7 @@ import dataclasses
 import importlib
 import inspect
 import logging
+import math
 import os
 import shutil
 import sys
@@ -56,6 +57,7 @@ from mrfoundry.app.solidification_series import (
     older_solver_can_differ,
     playback_of,
     solid_fraction_series,
+    solidification_time_series,
     temperature_series,
 )
 from mrfoundry.core.profile import ProfileResolver, load_profile
@@ -85,6 +87,7 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication, QWidget
 
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
+    from mrfoundry.app.time_series_view import TimeSeriesView
 
 pytestmark = pytest.mark.gui
 
@@ -335,6 +338,29 @@ def test_the_frames_are_the_values_and_times_of_the_file(
     assert not np.array_equal(field[1][metal], field[2][metal])
 
 
+def _times_in_file(path: Path) -> NDArray[np.float64]:
+    """The solidification times of the file with the axes x, y, z."""
+    with h5py.File(path, "r") as file:
+        times = np.asarray(file["solidification_time_s"][()], dtype=np.float64)
+    return times.transpose(2, 1, 0)
+
+
+@pytest.mark.parametrize("name", ["results", "stopped", "unfinished", "no_fraction"])
+def test_the_solidification_time_is_the_field_of_the_file(
+    name: str, results: Path, request: pytest.FixtureRequest
+) -> None:
+    path: Path = request.getfixturevalue(name)
+    series = solidification_time_series(load_solidification_result(path))
+    metal = _metal_in_file(results)  # the same model in every file
+    inside = tuple(slice(_SAND_CELLS, _SAND_CELLS + n) for n in _METAL_SHAPE)
+    np.testing.assert_array_equal(series.grid.mask, metal[inside])
+    np.testing.assert_array_equal(series.frame_values(0), _times_in_file(path)[inside])
+    assert not series.frame_values(0).flags.writeable
+    with h5py.File(path, "r") as file:
+        assert series.times_s == (file["output_time_s"][-1],)
+    assert (series.quantity, series.unit, series.frame_count) == ("solidification_time", "s", 1)
+
+
 def test_the_grid_lies_where_the_metal_is(results: Path) -> None:
     grid = temperature_series(load_solidification_result(results)).grid
     assert grid.mask.shape == _METAL_SHAPE
@@ -346,7 +372,10 @@ def test_the_playback_keeps_no_array_of_the_result(results: Path) -> None:
     result = load_solidification_result(results)
     playback = playback_of(result)
     assert playback.solid_fraction is not None
-    for series in (playback.temperature, playback.solid_fraction):
+    assert not np.shares_memory(
+        playback.solidification_time.frames[0], result.solidification_time_s
+    )
+    for series in (playback.temperature, playback.solid_fraction, playback.solidification_time):
         for frame in series.frames:
             assert frame.base is None
             assert not any(np.shares_memory(frame, state.temperature_k) for state in result.outputs)
@@ -368,33 +397,10 @@ def test_the_note_about_older_solvers_was_decided_for_the_solver_of_today() -> N
 
 
 @pytest.mark.parametrize(
-    ("version", "ratios", "differs"),
-    [
-        # Rounding of the areas, as in the file of the worked example that version 4 wrote.
-        (4, (0.9999999999999949, 0.9999999999999547), False),
-        (4, (1.0 + 3e-6,), False),
-        (4, (1.0 + 1e-5,), True),
-        (4, (1.0 - 1e-5,), True),
-        (4, (1.197,), True),  # a cylinder
-        (4, (1.0, 1.199), True),  # a round riser on a plate
-        (4, (1.199, 1.0), True),
-        (4, (0.8, 1.2), True),  # each region counts, not their mean
-        (4, (0.84,), True),  # a closed slot
-        (4, (1.0, None), True),
-        (4, (float("nan"),), True),
-        (4, (), True),
-        (3, (1.0,), True),
-        (1, (1.0,), True),
-        (None, (1.0,), True),
-        (5, (1.197,), False),
-        (5, (), False),
-        (6, (1.197,), False),
-    ],
+    ("version", "differs"), [(None, True), (1, True), (4, True), (5, True), (6, True), (7, False)]
 )
-def test_when_an_older_solver_can_give_other_times(
-    version: int | None, ratios: tuple[float | None, ...], differs: bool
-) -> None:
-    assert older_solver_can_differ(version, ratios) is differs
+def test_when_an_older_solver_can_give_other_times(version: int | None, differs: bool) -> None:
+    assert older_solver_can_differ(version) is differs
 
 
 def _with_record(results: Path, name: str, change: Callable[[dict[str, Any]], object]) -> Path:
@@ -404,15 +410,11 @@ def _with_record(results: Path, name: str, change: Callable[[dict[str, Any]], ob
     return _changed(results, name, provenance=record)
 
 
-def _version(version: object, *ratios: object) -> Callable[[dict[str, Any]], None]:
-    """Change the version of the solver, and the ratios of the metal regions if they are given."""
+def _version(version: object) -> Callable[[dict[str, Any]], None]:
+    """Change the version of the solver."""
 
     def change(record: dict[str, Any]) -> None:
         record["solver"]["version"] = version
-        regions = record["domain"]["generation"]["interfaces"]
-        assert len(regions) == 2  # the block and the riser
-        for region, ratio in zip(regions, ratios, strict=False):
-            region["area_ratio"] = ratio
 
     return change
 
@@ -423,30 +425,17 @@ def _drop(record: dict[str, Any], *names: str) -> None:
     del record[names[-1]]
 
 
-def _version_4_without(*names: str) -> Callable[[dict[str, Any]], None]:
-    def change(record: dict[str, Any]) -> None:
-        _version("4")(record)
-        _drop(record, *names)
-
-    return change
-
-
 @pytest.mark.parametrize(
     ("name", "change", "older"),
     [
-        ("along the grid", _version("4"), False),  # the block and riser of _run, as they are
-        ("round", _version("4", 1.0, 1.199), True),
-        ("no ratio", _version("4", 1.0, None), True),
-        ("ratio is a text", _version("4", 1.0, "1.0"), True),
-        ("no generation", _version_4_without("domain", "generation"), True),
-        ("no interfaces", _version_4_without("domain", "generation", "interfaces"), True),
+        ("version of today", _version(SOLVER_VERSION), False),
         ("version 3", _version("3"), True),
-        ("version 5", _version("5", 1.0, 1.199), False),
+        ("version 6", _version("6"), True),
         ("no version", lambda record: _drop(record, "solver", "version"), True),
         ("no solver", lambda record: _drop(record, "solver"), True),
         ("solver is a text", lambda record: record.update(solver="4"), True),
         ("no number", _version("5a"), True),
-        ("version is a number", _version(5), True),
+        ("version is a number", _version(7), True),
         ("too many digits", _version("5" * 5000), True),
     ],
 )
@@ -476,7 +465,7 @@ def _drawn(window: SolidificationResultsWindow) -> NDArray[np.float64]:
     return values
 
 
-def test_both_quantities_are_drawn_in_their_units(
+def test_temperature_and_solid_fraction_are_drawn_in_their_units(
     qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
 ) -> None:
     window = make_window(view_3d=True)
@@ -484,7 +473,7 @@ def test_both_quantities_are_drawn_in_their_units(
     assert window.player is not None
     assert [
         window.quantity_combo.itemText(item) for item in range(window.quantity_combo.count())
-    ] == ["Temperature", "Solid fraction"]
+    ] == ["Temperature", "Solid fraction", "Solidification time"]
 
     metal = _metal_in_file(results)
     # The cells of the 3D view are in the order of VTK, x fastest.
@@ -646,7 +635,7 @@ def test_all_warnings_of_a_run_are_shown(
     assert "warnings of the run can be missing" not in window.notes_label.text()
 
 
-def test_an_alloy_without_a_solid_fraction_offers_only_the_temperature(
+def test_an_alloy_without_a_solid_fraction_does_not_offer_it(
     qapp: QApplication,
     make_window: Callable[..., SolidificationResultsWindow],
     results: Path,
@@ -657,7 +646,8 @@ def test_an_alloy_without_a_solid_fraction_offers_only_the_temperature(
     window.quantity_combo.setCurrentIndex(1)
     # The chosen quantity does not exist in the next file.
     assert _open(qapp, window, no_fraction)
-    assert window.quantity_combo.count() == 1
+    names = [window.quantity_combo.itemText(item) for item in range(window.quantity_combo.count())]
+    assert names == ["Temperature", "Solidification time"]
     assert window.quantity_combo.currentText() == "Temperature"
     assert window.player is not None
     assert window.player.legend_title() == "Temperature [°C]"
@@ -737,7 +727,7 @@ def test_a_file_of_an_older_solver_says_so(
         "An older version of the solver calculated this run. Its times and temperatures can differ "
         "from those of today. Run the simulation again."
     )
-    assert _open(qapp, window, _with_record(results, "old round.h5", _version("4", 1.0, 1.199)))
+    assert _open(qapp, window, _with_record(results, "old.h5", _version("6")))
     assert note in window.notes_label.text().split("\n")
     switcher.set_language("pl")
     qapp.processEvents()
@@ -747,9 +737,8 @@ def test_a_file_of_an_older_solver_says_so(
     ) in window.notes_label.text().split("\n")
     switcher.set_language("en")
     qapp.processEvents()
-    for path in (results, _with_record(results, "old grid.h5", _version("4"))):
-        assert _open(qapp, window, path)
-        assert "older version" not in window.notes_label.text()
+    assert _open(qapp, window, results)
+    assert "older version" not in window.notes_label.text()
 
 
 def test_one_frame_is_shown_and_does_not_play(
@@ -795,6 +784,207 @@ def test_the_texts_follow_the_language(
     window.quantity_combo.setCurrentIndex(1)
     assert window.player.legend_title() == "Udział fazy stałej [%]"
     assert "," in window.player.time_label.text().split("t = ")[1]
+
+
+# -- the solidification time -----------------------------------------------------------------
+
+
+_TIME = "Solidification time"
+
+
+@pytest.fixture(scope="module")
+def partly_solid(results: Path) -> Path:
+    """The file of a run in which part of the metal, and not all of it, was not solid at the end."""
+    times = load_solidification_result(results).solidification_time_s
+    return _changed(
+        results,
+        "partly solid.h5",
+        solidification_time_s=np.where(times > np.nanmedian(times), np.nan, times),
+    )
+
+
+def _choose(window: SolidificationResultsWindow, name: str) -> TimeSeriesView:
+    """Choose a quantity by its name and return the player that shows it."""
+    window.quantity_combo.setCurrentText(name)
+    assert window.quantity_combo.currentText() == name
+    assert window.player is not None
+    return window.player
+
+
+def _drawn_as_in_file(window: SolidificationResultsWindow, results: Path, path: Path) -> None:
+    order = np.flatnonzero(_metal_in_file(results).ravel(order="F"))
+    np.testing.assert_array_equal(_drawn(window), _times_in_file(path).ravel(order="F")[order])
+
+
+def _color_of(player: TimeSeriesView, value: float) -> tuple[int, ...]:
+    table = player._actor.GetMapper().GetLookupTable()
+    color = [0.0] * 3
+    table.GetColor(value, color)
+    return tuple(round(255 * part) for part in color)
+
+
+def test_the_solidification_time_of_a_finished_run_is_a_still_picture(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window(view_3d=True)
+    assert _open(qapp, window, results)
+    player = _choose(window, _TIME)
+    times = _times_in_file(results)
+    assert np.unique(times[~np.isnan(times)]).size > 10
+    _drawn_as_in_file(window, results, results)
+    assert player.legend_title() == "Solidification time [s]"
+    assert player.value_range == (np.nanmin(times), np.nanmax(times))
+    low, high = (f"{value:.4g}" for value in (np.nanmin(times), np.nanmax(times)))
+    assert player.frame_values_label.text() == f"Metal voxels: lowest {low} s, highest {high} s."
+    assert player.range_label.text() == f"Color range: {low}\N{EN DASH}{high} s"
+    # Everything was solid, so there is no line about other metal.
+    assert player.gap_label.isHidden()
+    assert player.gap_sample.isHidden()
+
+    reason = "One picture for the whole run: there is nothing to play."
+    assert player.time_label.text() == reason
+    for control in (player.slider, player.play_button, player.speed_combo):
+        assert not control.isEnabled()
+        assert control.toolTip() == reason
+    player.play()
+    assert not player.is_playing
+
+
+@pytest.mark.parametrize("view_3d", [True, False])
+def test_metal_that_was_not_solid_has_a_color_and_a_line_of_its_own(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    switcher: LanguageSwitcher,
+    results: Path,
+    partly_solid: Path,
+    view_3d: bool,
+) -> None:
+    window = make_window(view_3d=view_3d)
+    assert _open(qapp, window, partly_solid)
+    player = _choose(window, _TIME)
+    times = _times_in_file(partly_solid)
+    metal = _metal_in_file(results)
+    total, count = int(metal.sum()), int(np.isnan(times[metal]).sum())
+    assert 0 < count < total
+    low, high = (f"{value:.4g}" for value in (np.nanmin(times), np.nanmax(times)))
+    assert player.frame_values_label.text() == (
+        f"Metal voxels: lowest {low} s, highest {high} s. "
+        f"Not solid at the end of the run: {count} of {total}."
+    )
+    assert not player.gap_label.isHidden()
+    assert not player.gap_sample.isHidden()
+    assert player.gap_label.text() == "Not solid at the end of the run"
+    if view_3d:
+        _drawn_as_in_file(window, results, partly_solid)
+        red = _color_of(player, float("nan"))
+        assert red == (0xD6, 0x27, 0x28)
+        sample = player.gap_sample.pixmap().toImage().pixelColor(0, 0)
+        assert (sample.red(), sample.green(), sample.blue()) == red
+        # Far from every color of the bar, and opaque.
+        assert player.value_range is not None
+        lowest, highest = player.value_range
+        bar = [_color_of(player, value) for value in np.linspace(lowest, highest, 256)]
+        assert min(math.dist(red, color) for color in bar) > 100
+        assert player._actor.GetMapper().GetLookupTable().IsOpaque()
+
+    switcher.set_language("pl")
+    qapp.processEvents()
+    assert player.legend_title() == "Czas krzepnięcia [s]"
+    assert player.gap_label.text() == "Metal niezakrzepły na końcu symulacji"
+    assert player.time_label.text().startswith("Jeden obraz dla całej symulacji")
+    assert f"{count} z {total}." in player.frame_values_label.text()
+
+
+def test_a_run_in_which_nothing_froze_is_drawn_in_one_color(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+) -> None:
+    """The run was stopped after its first step."""
+    assert np.isnan(_times_in_file(stopped)).all()
+    total = int(_metal_in_file(results).sum())
+    window = make_window(view_3d=True)
+    assert _open(qapp, window, stopped)
+    player = _choose(window, _TIME)
+    assert np.isnan(_drawn(window)).all()
+    assert _drawn(window).size == total
+    assert _color_of(player, float("nan")) == (0xD6, 0x27, 0x28)
+    assert window.plotter is not None
+    assert len(window.plotter.scalar_bars) == 0
+    assert player.frame_values_label.text() == (
+        f"Metal voxels: no values. Not solid at the end of the run: {total} of {total}."
+    )
+    assert player.range_label.text() == "No values to show."
+    assert not player.gap_label.isHidden()
+    _choose(window, "Temperature")
+    assert len(window.plotter.scalar_bars) == 1
+
+
+def test_the_frame_before_the_still_picture_comes_back(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], results: Path
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    player = _choose(window, "Temperature")
+    player.speed_combo.setCurrentIndex(0)
+    player.set_frame(1)
+    player.play()
+    still = _choose(window, _TIME)
+    assert not player.is_playing
+    assert not still.is_playing
+    after = _choose(window, "Solid fraction")
+    assert (after.frame_index, after.speed_combo.currentIndex()) == (1, 0)
+    assert not after.is_playing
+    assert after.play_button.isEnabled()
+
+
+def test_another_file_keeps_the_still_picture_and_starts_at_its_first_frame(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    partly_solid: Path,
+    folder: Path,
+) -> None:
+    window = make_window()
+    assert _open(qapp, window, results)
+    _choose(window, "Temperature").set_frame(2)
+    _choose(window, _TIME)
+    # A file that cannot be read changes nothing.
+    assert not _open(qapp, window, folder / "missing.h5")
+    assert _choose(window, "Temperature").frame_index == 2
+    _choose(window, _TIME)
+    assert _open(qapp, window, partly_solid)
+    assert window.quantity_combo.currentText() == _TIME
+    assert _choose(window, "Temperature").frame_index == 0
+
+
+def test_a_result_that_cannot_be_drawn_leaves_the_still_picture(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.app.time_series_view import TimeSeriesView
+
+    window = make_window()
+    assert _open(qapp, window, results)
+    _choose(window, "Solid fraction").set_frame(2)
+    _choose(window, _TIME)
+    calls: list[tuple[Any, ...]] = []
+
+    def fail_once(*args: Any) -> Any:
+        calls.append(args)
+        if len(calls) == 1:
+            raise MemoryError
+        return TimeSeriesView(*args)
+
+    monkeypatch.setattr("mrfoundry.app.solidification_results_window.TimeSeriesView", fail_once)
+    assert not _open(qapp, window, stopped)
+    assert window.path == results
+    assert window.quantity_combo.currentText() == _TIME
+    assert _choose(window, "Solid fraction").frame_index == 2
 
 
 # -- the size of the window ----------------------------------------------------------------
@@ -1428,8 +1618,12 @@ def test_tab_goes_down_the_window(
             player.play_button,
             player.speed_combo,
         ]
+        if player.is_still:
+            controls = [player.frame_values_label]
         assert player.range_label.text()  # with a text it is a Tab stop
         controls.append(player.range_label)
+        if player.is_still:  # both files have metal that was not solid at the end
+            controls.append(player.gap_label)
         top: list[QWidget] = [window.file_label, window.quantity_combo]
         if window.path == long_name:  # its row is below that of the quantity
             top.reverse()
@@ -1438,8 +1632,9 @@ def test_tab_goes_down_the_window(
     assert _open(qapp, window, stopped)
     assert window.warnings_text.toPlainText()
     assert _tab_stops(window) == expected()
-    window.quantity_combo.setCurrentIndex(1)
-    assert _tab_stops(window) == expected()
+    for name in ("Solid fraction", _TIME, "Solid fraction"):
+        _choose(window, name)
+        assert _tab_stops(window) == expected()
     for path in (unfinished, long_name, unfinished):
         assert _open(qapp, window, path)
         window._keep_texts_whole()  # places the name, as a shown window does
@@ -1486,6 +1681,23 @@ def _shown(qapp: QApplication, window: SolidificationResultsWindow) -> None:
     window.activateWindow()
     assert QTest.qWaitForWindowActive(window), "the window must be active for its shortcuts"
     qapp.processEvents()
+
+
+@_needs_opengl
+def test_a_shown_picture_without_any_time_has_no_color_bar(
+    qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], stopped: Path
+) -> None:
+    """A shown view fits its color bar again when its size changes; here it has none."""
+    window = make_window(view_3d=True)
+    assert _open(qapp, window, stopped)
+    player = _choose(window, _TIME)
+    _shown(qapp, window)
+    _resize(qapp, window, 700, 700)
+    assert window.plotter is not None
+    assert len(window.plotter.scalar_bars) == 0
+    assert player.shown_legend_labels() == []
+    _choose(window, "Temperature")
+    assert len(window.plotter.scalar_bars) == 1
 
 
 def _press(qapp: QApplication, widget: QWidget, keys: str) -> None:

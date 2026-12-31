@@ -1231,6 +1231,10 @@
         <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
     <message>
+        <source>Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²); not for a riser, see the warning</source>
+        <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²); nie do doboru nadlewu, zobacz ostrzeżenie</translation>
+    </message>
+    <message>
         <source>Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)</source>
         <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
@@ -1651,12 +1655,12 @@
         <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
-        <source>The modulus of a feeding zone, {modulus} mm, is larger than the radius of its largest sphere, at most {radius} mm. Where the zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, and that of its thick part if one is given, with those of the zones around it before you size a riser from it.</source>
-        <translation>Moduł strefy zasilania, {modulus} mm, jest większy niż promień jej największej kuli wpisanej, najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj ten moduł, a także moduł grubej części, jeśli jest podany, z modułami sąsiednich stref.</translation>
+        <source>The modulus of a feeding zone, {modulus} mm, is larger than the radius of its largest sphere, at most {radius} mm. Where the zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, or the one for its thick part or its riser if another warning gives one, with those of the zones around it before you size a riser.</source>
+        <translation>Moduł strefy zasilania, {modulus} mm, jest większy niż promień jej największej kuli wpisanej, najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj ten moduł, albo moduł grubej części lub moduł dla nadlewu, jeśli podaje go inne ostrzeżenie, z modułami sąsiednich stref.</translation>
     </message>
     <message>
-        <source>The moduli of many feeding zones are larger than the radius of their largest sphere. The largest of these moduli is {modulus} mm, with a radius of at most {radius} mm. Where a zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, and that of its thick part if one is given, with those of the zones around it before you size a riser from it. The last column of the zone table shows the text for each zone when you point at it.</source>
-        <translation>Moduły wielu stref zasilania są większe niż promienie ich największych kul wpisanych. Największy z tych modułów to {modulus} mm, przy promieniu najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj taki moduł, a także moduł grubej części, jeśli jest podany, z modułami sąsiednich stref. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
+        <source>The moduli of many feeding zones are larger than the radius of their largest sphere. The largest of these moduli is {modulus} mm, with a radius of at most {radius} mm. Where a zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, or the one for its thick part or its riser if another warning gives one, with those of the zones around it before you size a riser. The last column of the zone table shows the text for each zone when you point at it.</source>
+        <translation>Moduły wielu stref zasilania są większe niż promienie ich największych kul wpisanych. Największy z tych modułów to {modulus} mm, przy promieniu najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj taki moduł, albo moduł grubej części lub moduł dla nadlewu, jeśli podaje go inne ostrzeżenie, z modułami sąsiednich stref. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
         <source>Surface of many feeding zones lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so this surface is not in the cooling area. If the gaps are real, the moduli of these zones are too large: with that surface each is lower by its share, by up to {share} %. A zone without other surface has no modulus. Join bodies that touch into one in the CAD program. The last column of the zone table shows the text for each zone when you point at it.</source>
@@ -1771,6 +1775,22 @@
         <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, także po poprawce dla ścian zakrzywionych i ukośnych. Symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Podaj mniejszy rozmiar woksela.</translation>
     </message>
     <message>
+        <source>Some metal lies in parts so thin that no voxel there is metal: {volume} cm³. A solidification simulation leaves this metal and its heat out. Give a finer voxel spacing.</source>
+        <translation>Część metalu leży w miejscach tak cienkich, że żaden woksel nie jest tam metalem: {volume} cm³. Symulacja krzepnięcia pomija ten metal i jego ciepło. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>Parts much thinner than a voxel hold more metal in the grid than in the model: {volume} cm³ more. A nearly empty voxel would make a solidification simulation too slow. These parts freeze too late in it. Give a finer voxel spacing.</source>
+        <translation>Miejsca znacznie cieńsze niż woksel mają w siatce więcej metalu niż w modelu: o {volume} cm³ więcej. Prawie pusty woksel zbytnio spowolniłby symulację krzepnięcia. Te miejsca krzepną w niej za późno. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The surfaces of overlapping bodies pass through the same voxels. Each of these voxels counts as all metal or no metal, so the amount of metal can be wrong by up to {volume} cm³. Give a finer voxel spacing.</source>
+        <translation>Powierzchnie nachodzących na siebie brył przechodzą przez te same woksele. Każdy taki woksel liczy się jako w całości metalowy albo bez metalu, więc ilość metalu może być błędna o najwyżej {volume} cm³. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>How much metal the voxels at the surface hold is not known: the triangles of a body are not consistently oriented, a body encloses a part of space twice or is partly inside out, or a part without a metal voxel lies too far away. That part is left out. Every metal voxel counts as full, so in a solidification simulation a wall that does not fit the voxel grid freezes too early or too late. Repair the model.</source>
+        <translation>Nie wiadomo, ile metalu mają woksele przy powierzchni: trójkąty bryły nie są zgodnie zorientowane, bryła obejmuje część przestrzeni dwukrotnie albo jest częściowo wywrócona na drugą stronę, albo część bez woksela metalu leży za daleko. Ta część jest pomijana. Każdy woksel metalu liczy się jako pełny, więc ściana, która nie pasuje do siatki wokseli, krzepnie w symulacji za wcześnie albo za późno. Napraw model.</translation>
+    </message>
+    <message>
         <source>The voxel faces between the metal and the mold have {ratio} times the area of the metal surface, so a solidification simulation takes the heat transfer coefficient there wrong by this factor. A finer voxel spacing does not change the factor for an oblique or curved surface.</source>
         <translation>Pole ścian wokseli między metalem a formą jest {ratio} razy takie jak pole powierzchni metalu, więc symulacja krzepnięcia przyjmuje tam współczynnik wymiany ciepła z błędem o ten czynnik. Mniejszy rozmiar woksela nie zmienia tego czynnika dla powierzchni ukośnej lub zakrzywionej.</translation>
     </message>
@@ -1849,6 +1869,22 @@
     <message>
         <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
         <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>Size no riser on this voxel grid, also not from the solidification modulus: {share} % of the metal has no voxel (at most {limit} % allowed), so the grid cannot tell the modulus of the thick part. Give a finer voxel spacing, or none: the program then chooses it from the thinnest wall.</source>
+        <translation>Na tej siatce wokselowej nie dobieraj nadlewu, także według modułu krzepnięcia: {share} % metalu nie ma woksela (dopuszczalne najwyżej {limit} %), więc siatka nie pozwala określić modułu grubej części. Podaj mniejszy rozmiar woksela albo żaden: program dobierze go wtedy do najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Size no riser from the solidification modulus: more than {limit} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. The feeding zones give a modulus for each riser where the grid allows it. Give a finer voxel spacing.</source>
+        <translation>Nie dobieraj nadlewu według modułu krzepnięcia: ponad {limit} % powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później, niż wynika z V/A. Moduł dla każdego nadlewu podają strefy zasilania, jeśli siatka na to pozwala. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The moduli V/A of many feeding zones are too small for a riser: more than {limit} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. Size each riser from the modulus that the text for its zone names, or more; it is up to {percent} % higher than V/A. Beside many such walls it can be less than half of the right one. The last column of the zone table shows the text for each zone when you point at it. Give a finer voxel spacing, or none: the program then chooses it from the thinnest wall.</source>
+        <translation>Moduły V/A wielu stref zasilania są za małe do doboru nadlewu: ponad {limit} % powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później, niż wynika z V/A. Dobierz każdy nadlew według modułu, który podaje tekst dla jego strefy, lub większego; jest on większy od V/A nawet o {percent} %. Przy wielu takich ściankach może być mniejszy niż połowa właściwego. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą. Podaj mniejszy rozmiar woksela albo żaden: program dobierze go wtedy do najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Size a riser from {without} mm or more, not from the solidification modulus V/A = {modulus} mm: more than {limit} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. Beside many such walls the first value can be less than half of the right one. Give a finer voxel spacing, or none: the program then chooses it from the thinnest wall.</source>
+        <translation>Dobierz nadlew według {without} mm lub więcej, a nie według modułu krzepnięcia V/A = {modulus} mm: ponad {limit} % powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później, niż wynika z V/A. Przy wielu takich ściankach pierwsza wartość może być mniejsza niż połowa właściwej. Podaj mniejszy rozmiar woksela albo żaden: program dobierze go wtedy do najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
@@ -4850,6 +4886,10 @@ wall [mm]</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
     </message>
     <message>
+        <source>Size no riser from this modulus: it counts walls that the voxel grid does not resolve, and a thick part beside them freezes later. The feeding zones give a modulus for each riser where the grid allows it.</source>
+        <translation>Nie dobieraj nadlewu według tego modułu: uwzględnia on ścianki, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później. Moduł dla każdego nadlewu podają strefy zasilania, jeśli siatka na to pozwala.</translation>
+    </message>
+    <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny.</translation>
     </message>
@@ -5409,8 +5449,16 @@ Powód, po angielsku: {reason}</translation>
         <translation>Dane:</translation>
     </message>
     <message>
+        <source>Every metal voxel counts as full.</source>
+        <translation>Każdy woksel metalu liczy się jako pełny.</translation>
+    </message>
+    <message>
         <source>{value}, from the foundry profile</source>
         <translation>{value}, z profilu odlewni</translation>
+    </message>
+    <message>
+        <source>{text}; the run counts {volume} cm³ of metal</source>
+        <translation>{text}; symulacja liczy {volume} cm³ metalu</translation>
     </message>
     <message>
         <source>{coefficient} W/(m²·K), environment {temperature}, {source}</source>
@@ -5936,6 +5984,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Grubość najcieńszej ścianki (mm, opcjonalnie: szacowana)</translation>
     </message>
     <message>
+        <source>Count the true metal in the voxels at its surface</source>
+        <translation>Licz rzeczywistą ilość metalu w wokselach na jego powierzchni</translation>
+    </message>
+    <message>
         <source>Open tops</source>
         <translation>Otwarte górne powierzchnie</translation>
     </message>
@@ -6238,6 +6290,22 @@ Powód, po angielsku: {reason}</translation>
         <translation>Udział fazy stałej</translation>
     </message>
     <message>
+        <source>Solidification time</source>
+        <translation>Czas krzepnięcia</translation>
+    </message>
+    <message>
+        <source>One picture for the whole run: there is nothing to play.</source>
+        <translation>Jeden obraz dla całej symulacji: nie ma czego odtwarzać.</translation>
+    </message>
+    <message>
+        <source>Not solid at the end of the run</source>
+        <translation>Metal niezakrzepły na końcu symulacji</translation>
+    </message>
+    <message>
+        <source>Not solid at the end of the run: {count} of {total}.</source>
+        <translation>Niezakrzepłe na końcu symulacji: {count} z {total}.</translation>
+    </message>
+    <message>
         <source>{file} is still being read. Close the window when it has been read.</source>
         <translation>Trwa wczytywanie pliku {file}. Zamknij okno, gdy się zakończy.</translation>
     </message>
@@ -6286,8 +6354,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Tę symulację obliczyła starsza wersja solvera. Jej czasy i temperatury mogą się różnić od tych, które daje obecna wersja. Uruchom symulację ponownie.</translation>
     </message>
     <message>
-        <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>
-        <translation>Symulację zatrzymano przed końcem, w chwili {time}. Ostatnia klatka pokazuje tę chwilę, a nie zadany czas końcowy.</translation>
+        <source>The run was stopped early, at {time}. The result ends there, not at the end time that was asked for.</source>
+        <translation>Symulację zatrzymano przed końcem, w chwili {time}. Wynik kończy się w tej chwili, a nie w zadanym czasie końcowym.</translation>
     </message>
     <message>
         <source>The run ended at {time}, before all metal was solid.</source>
@@ -6593,12 +6661,24 @@ Powód, po angielsku: {reason}</translation>
         <translation>Woksele metalu w tej klatce: od {low} {unit} do {high} {unit}</translation>
     </message>
     <message>
+        <source>Metal voxels: no values.</source>
+        <translation>Woksele metalu: brak wartości.</translation>
+    </message>
+    <message>
+        <source>Metal voxels: lowest {low} {unit}, highest {high} {unit}.</source>
+        <translation>Woksele metalu: od {low} {unit} do {high} {unit}.</translation>
+    </message>
+    <message>
         <source>No values to show.</source>
         <translation>Brak wartości do pokazania.</translation>
     </message>
     <message>
         <source>Color range over all frames: {low}{dash}{high} {unit}</source>
         <translation>Zakres kolorów dla wszystkich klatek: {low}{dash}{high} {unit}</translation>
+    </message>
+    <message>
+        <source>Color range: {low}{dash}{high} {unit}</source>
+        <translation>Zakres kolorów: {low}{dash}{high} {unit}</translation>
     </message>
 </context>
 <context>

@@ -107,6 +107,7 @@ from mrfoundry.solid.cell_box import BoxHeat, CellBox, SplitStep
 from mrfoundry.solid.liquid_regions import OPEN_REGIONS_QUANTITY
 from mrfoundry.solid.long_steps import LongStepPlan, plan_long_steps
 from mrfoundry.solid.niyama import NIYAMA_TEMPERATURE_QUANTITY
+from mrfoundry.solid.solver import METAL_CONTENTS_ASSUMPTION
 from mrfoundry.workflow import (
     RISER_COMPARISON_LIMITS,
     STAGE_GRID_GENERATION,
@@ -955,6 +956,7 @@ def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:
         grid.grid,
         sand_thickness_m=0.02,
         sand_material=SAND,
+        with_metal_contents=True,
     )
     direct = simulate_solidification(
         domain,
@@ -1072,8 +1074,8 @@ def test_an_insulated_open_top_is_the_middle_of_a_plate_twice_as_thick() -> None
 
 def test_a_round_riser_freezes_later_with_an_insulated_open_top() -> None:
     # Every surface that cools has h = 3 W/(m2*K) towards 300 K, so the riser cools as one lump
-    # in t = V/(h*A) * (C*ln(700/500) + rho*L_f/500 K), with the volume and the top of its cells
-    # and the round side of the real riser, not that of its cells.
+    # in t = V/(h*A) * (C*ln(700/500) + rho*L_f/500 K), with the top of its cells and the volume and
+    # the round side of the real riser, not those of its cells.
     # The insulated top takes its share out of A, and an open one that cools like the mold does
     # not change the time. The resistance of the metal is left out; it adds 2.5 to 3.4 % here, and
     # 1.0 to 1.5 % at a third of the h.
@@ -1082,7 +1084,7 @@ def test_a_round_riser_freezes_later_with_an_insulated_open_top() -> None:
     mask = generate_voxel_grid(solid.mesh, spacing_m).grid.mask
     side_faces = 2 * math.pi * 0.02 * 0.04 / spacing_m**2
     top_faces = int(np.count_nonzero(mask.any(axis=2)))
-    volume_m3 = np.count_nonzero(mask) * spacing_m**3
+    volume_m3 = solid.mesh.volume_m3
     heat = 1e5 * math.log(700.0 / 500.0) + 5e7 / 500.0
 
     def by_hand_s(faces: float) -> float:
@@ -1877,6 +1879,86 @@ def test_a_ball_shown_too_coarsely_reaches_the_result() -> None:
     assert "contact_area_ratio" in _warned(t0.sphere(0.015).mesh, spacing_m=0.005)
 
 
+def test_a_run_counts_the_metal_of_the_model_unless_it_asks_for_full_voxels() -> None:
+    ball = t0.sphere(0.021)
+    settings = RunSettings(end_time_s=2000.0, stop_when_solid=True)
+    given = inputs(settings=settings, spacing_m=0.005)
+    prepared = prepare_solidification(ball.mesh, given)
+    true = prepared.run()
+    full_prepared = prepare_solidification(ball.mesh, replace(given, metal_contents=False))
+    full = full_prepared.run()
+
+    true_m3 = ball.mesh.volume_m3
+    assert prepared.casting_volume_m3 == pytest.approx(true_m3, rel=1e-12)
+    assert true.bodies[0].volume_m3 == true.regions[0].volume_m3 == prepared.casting_volume_m3
+    assert prepared.casting_voxel_volume_m3 == full_prepared.casting_voxel_volume_m3
+    assert full_prepared.casting_volume_m3 == full_prepared.casting_voxel_volume_m3
+    assert full.bodies[0].volume_m3 == full_prepared.casting_volume_m3
+    assert full.bodies[0].volume_m3 != pytest.approx(true_m3, rel=0.02)
+    assert true.provenance["inputs"]["metal_contents"] is True
+    assert full.provenance["inputs"]["metal_contents"] is False
+    assert "metal_contents" in true.result.provenance["domain"]["generation"]
+    assert "metal_contents" not in full.result.provenance["domain"]["generation"]
+    assert METAL_CONTENTS_ASSUMPTION in true.result.assumptions
+    assert METAL_CONTENTS_ASSUMPTION not in full.result.assumptions
+
+    # More metal than on the grid freezes later.
+    true_s, full_s = (run.regions[0].last_solidification_time_s for run in (true, full))
+    assert true_s is not None
+    assert full_s is not None
+    assert (true_s > full_s) == (true_m3 > full_prepared.casting_volume_m3)
+    with pytest.raises(TypeError, match="metal_contents"):
+        inputs(metal_contents="no")
+
+
+def test_the_volume_of_a_body_before_the_run_is_that_of_the_result() -> None:
+    # A riser that joins the casting inside a voxel: such a voxel holds metal of both.
+    low, high = CUBE.mesh.bounds_m
+    riser = MoldAssemblyBody(
+        "riser", BodyRole.RISER, box((low[0], low[1], high[2]), (high[0], high[1], high[2] + 0.018))
+    )
+    given = inputs(bodies=(riser,), spacing_m=0.0064)
+    prepared = prepare_solidification(CUBE.mesh, given)
+    run = prepared.run()
+    assert [body.name for body in run.bodies] == ["casting", "riser"]
+    assert run.bodies[0].volume_m3 == pytest.approx(prepared.casting_volume_m3, rel=1e-12)
+    total_m3 = CUBE.mesh.volume_m3 + riser.surface_mesh.volume_m3
+    assert sum(body.volume_m3 for body in run.bodies) == pytest.approx(total_m3, rel=1e-9)
+
+
+def test_the_warning_about_the_volume_on_the_grid_says_what_the_run_counts() -> None:
+    ball = t0.sphere(0.006).mesh  # its voxels hold a third more
+    note = "the run counts the metal that the model has"
+
+    def on_volume(**changes: Any) -> list[str]:
+        run = run_solidification(ball, inputs(spacing_m=0.005, **changes))
+        found = [w.message for w in run.warnings if w.quantity == "voxel_volume_deviation"]
+        assert found
+        return found
+
+    assert all(note in message for message in on_volume())
+    assert not any(note in message for message in on_volume(metal_contents=False))
+
+
+def test_metal_that_the_contents_leave_open_reaches_the_result() -> None:
+    # Two balls that overlap: their surfaces cross in the same voxels.
+    ball = t0.sphere(0.03).mesh
+    moved = SurfaceMesh.from_arrays(ball.vertices_m + np.array((0.02, 0.0, 0.0)), ball.faces)
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, moved)
+    given: dict[str, Any] = {"bodies": (riser,), "spacing_m": 0.005}
+    assert "metal_undecided_volume_m3" in _warned(ball, **given)
+    assert "metal_undecided_volume_m3" not in _warned(ball, **given, metal_contents=False)
+
+
+def test_unknown_metal_contents_reach_the_result() -> None:
+    faces = np.array(CUBE.mesh.faces)
+    faces[0] = faces[0][::-1]  # one triangle turned around
+    turned = SurfaceMesh.from_arrays(CUBE.mesh.vertices_m + np.array((0.0, 0.0, 0.05)), faces)
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, turned)
+    assert "metal_contents" in _warned(bodies=(riser,), spacing_m=0.005)
+    assert "metal_contents" not in _warned(bodies=(riser,), spacing_m=0.005, metal_contents=False)
+
+
 def test_moisture_and_sleeves_reach_the_result() -> None:
     sleeve = on_cube("sleeve", BodyRole.SLEEVE, "fictitious_sleeve")
     materials = by_id(
@@ -2236,6 +2318,41 @@ def test_the_memory_with_longer_steps_in_the_mold_is_that_of_the_estimate(
     cells = prepared.estimate.cells
     assert peak / prepared.estimate.memory_bytes == pytest.approx(1.0, abs=0.08), peak / cells
     assert prepare_peak <= 1.02 * prepared.estimate.memory_bytes, prepare_peak / cells
+
+
+def test_the_memory_of_the_estimate_counts_the_metal_contents() -> None:
+    ball = t0.sphere(0.02).mesh
+    counted, full = (
+        prepare_solidification(ball, inputs(spacing_m=0.004, metal_contents=on))
+        for on in (True, False)
+    )
+    contents = counted.domain.metal_contents
+    assert contents is not None
+    # Those of the domain and those of the solver; other steps can need a little more too.
+    assert counted.estimate.memory_bytes - full.estimate.memory_bytes >= 2 * (
+        contents.cells.nbytes + contents.contents.nbytes
+    )
+
+
+@pytest.mark.parametrize("step", [NumpyUpdateStep, NativeUpdateStep])
+def test_the_memory_with_metal_contents_is_that_of_the_estimate(step: UpdateStepFactory) -> None:
+    """The run ends before the metal is solid: the volume that is left is its peak."""
+    prepared = prepare_solidification(
+        t0.cylinder(0.3, 0.6).mesh,
+        inputs(sand_thickness_m=0.01, settings=RunSettings(end_time_s=0.25)),
+        update_step=step,
+    )
+    contents = prepared.domain.metal_contents
+    assert contents is not None
+    assert len(contents.cells) > 0
+    tracemalloc.start()
+    try:
+        prepared.run()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    # Measured: 0.1 % low to 1.6 % high.
+    assert 0.96 * peak <= prepared.estimate.memory_bytes <= 1.04 * peak
 
 
 def test_the_memory_of_the_estimate_counts_the_bodies_of_the_cells() -> None:

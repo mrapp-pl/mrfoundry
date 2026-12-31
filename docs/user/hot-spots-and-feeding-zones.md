@@ -107,9 +107,11 @@ For each zone the step gives:
 the values in by hand: the modulus `M` of the zone as `--zone-modulus-mm` and, for the check of the
 feed volume, its volume as `--fed-volume-cm3`. When the riser also feeds other zones, add their
 volumes. Read the [warnings](#warnings) of the zone first. When it warns about its thick part, enter
-the modulus of the thick part, but the volume of the whole zone. When it warns that its metal could
-belong to another zone, do not rely on its values. The command
-also needs values of your alloy and foundry practice, such as the margin, and suggests none.
+the modulus of the thick part, but the volume of the whole zone. When it warns about walls that the
+grid does not resolve, enter the modulus that the warning names, or more, and also the volume of the
+whole zone. When it warns that its metal could belong to another zone, do not rely on its values.
+The command also needs values of your alloy and foundry practice, such as the margin, and suggests
+none.
 
 **Take both values from the casting without its riser.** A riser drawn into the model is metal like
 any other. When it drains toward the same hot spot as the section below it, `V` and `M` of that zone
@@ -180,10 +182,13 @@ Before modulus method version 14 the surface of one void inside the other counte
 radius drawn twice in a cube of 100 mm, one copy turned by 90°, gave a cooling area that was 16 % too
 large and a modulus that was too small.
 
-The exact volume does not make the cooling area complete. A wall thinner than a voxel can lie
-between the voxel centers. If it is part of a thicker body, its metal is in the volume, but its
-surface has no voxel near it and is missing from the cooling area, so the modulus is too large. The
-warning about surface without a zone (see [Warnings](#warnings)) says by how much at most.
+A wall thinner than a voxel can lie between the voxel centers. If it is part of a thicker body, its
+metal and its surface go to the zone of the nearest voxel, so the modulus counts the wall. Do not size
+a riser from that modulus: the thick part beside the wall freezes later than V/A says. The program
+warns when more than 1 % of the cooling surface lies on such walls, and a zone then gets a larger
+modulus for its riser (see [Warnings](#warnings)). Before modulus method version 21
+the surface of such a wall was missing from the cooling area, and the modulus was too large, in our
+test cases up to about eight times. With a volume counted in whole voxels (below) it is still missing.
 
 **Models drawn as several bodies that overlap have an estimated part.** Where the surfaces of two
 bodies pass through the same voxel, for example at a riser drawn into the casting, the metal in that
@@ -385,16 +390,19 @@ out evenly: equal bosses on a common wall can still get zones that differ by nea
 **The modulus is larger than the radius of the largest sphere.** Where a zone joins other zones or
 bodies it has no cooling surface, so its modulus, and a riser sized from it, can get very large; when
 the modulus is above the radius by more than the error of the grid, the zone warns and asks you to
-compare it with the zones around it.
+compare it with the zones around it. If another warning gives a modulus for its thick part or its
+riser, compare that one.
 
 **Many zones with the same warning.** When more than four zones have one of the last three warnings,
-or the one about surface in gaps between bodies that are no wider than the error of the facets, the list shows it once for all of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6,
-7, 8 and 375 more)") and the largest value in the text. Nothing is lost: every zone still counts its warning
-in the last column of the zone table, and the text for that zone appears when you point at the
-number. [`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence
-check names the hot spots with undecided metal at h/2 in the same way. These numbers belong to the
-finer grid, so they can differ from those in the zone table. The command also prints the share of
-each of them; the panel does not.
+the one about [walls that the grid does not resolve](#warnings), or the one about surface in gaps
+between bodies that are no wider than the error of the facets, the list shows it once for all
+of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6, 7, 8 and 375 more)") and the
+largest value in the text. Nothing is lost: every zone still counts its warning in the last column
+of the zone table, and the text for that zone appears when you point at the number.
+[`mrf hot-spots`](../cli.md#mrf-hot-spots) prints the values at every zone. The convergence check names
+the hot spots with undecided metal at h/2 in the same way. These numbers belong to the finer grid,
+so they can differ from those in the zone table. The command also prints the share of each of them;
+the panel does not.
 
 **The voxel volume does not match the model.** This warning is for models whose volume is counted in
 whole voxels ([How the volume is taken](#how-the-volume-is-taken)); the exact volume matches the
@@ -426,6 +434,29 @@ stored."; the new analysis that the first warning asks for is then enough. A fin
 makes the error smaller but does not remove it. See [How the volume is
 taken](#how-the-volume-is-taken).
 
+**Walls that the grid does not resolve.** "Size a riser from N mm or more, not from the
+solidification modulus V/A = M mm: more than 1 % of the cooling surface is on walls that the voxel
+grid does not resolve, and a thick part beside them freezes later than V/A says. Beside many such
+walls the first value can be less than half of the right one. Give a finer voxel spacing, or none:
+the program then chooses it from the thinnest wall." M counts the metal and the surface of these
+walls. N is the largest of three values: the modulus without that surface, the modulus of the thick
+part of the zone, and a third of the inscribed radius of the hot spot, which is the least that a
+compact thick part can have. A zone with this warning has none about its thick part: one riser gets
+one piece of advice. The volume to feed stays that of the whole zone. When N is the modulus of the
+thick part and walls join that part on several sides, N can also be much larger than needed. N is
+still a value from a coarse grid. For the thick parts of our test castings with a few thin walls it
+was at most 16 % too small. For a cube and two plates full of thin ribs it was nearly always more
+than 10 % too small, often by more than a quarter and at worst by two thirds: do not use it there.
+Beside a thin sheet it was up to 28 % too large. A finer voxel spacing gives a better value. If you
+enter no spacing, the program looks for the thinnest wall and chooses the spacing itself. The
+modulus of the whole casting has the same warning without N, because it is an average of thick and
+thin parts.
+
+"Size no riser on this voxel grid, also not from the solidification modulus: N % of the metal has no
+voxel ..." So much of the zone lies in walls thinner than a voxel that this grid cannot tell the
+modulus of the thick part; a value from it could be several times too large or much too small. Give a
+finer voxel spacing, or none.
+
 **The volume is estimated in part.** "The solidification modulus is typically right within N %, not
 exact: bodies of the model overlap, and the volume where their surfaces meet is estimated. Join the
 bodies into one in the CAD program for the exact volume." N is an estimate and not a proven limit. A
@@ -434,7 +465,9 @@ plane.
 
 **Surface without a zone.** "The solidification modulus may be too large: up to N % of its cooling
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.
-Give a finer voxel spacing." The program cannot tell to which zone such surface belongs, so N is
+Give a finer voxel spacing." It comes with a volume counted in whole voxels, for a separate body so
+thin that no voxel lies in it (its metal is then in no zone either), and from analyses stored
+before modulus method version 21. The program cannot tell to which zone such surface belongs, so N is
 calculated for every zone as if all of it belonged to that zone. A zone far from the thin wall can
 therefore get the warning too, and a small zone gets a larger N than a big one. The warning appears
 above 1 %. If the triangles of the model are not consistently oriented, the message is different:

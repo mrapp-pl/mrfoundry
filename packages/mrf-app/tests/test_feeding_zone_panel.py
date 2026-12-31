@@ -30,7 +30,12 @@ from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
 from mrfoundry.project import ProvenanceStep
-from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
+from mrfoundry.workflow import (
+    STAGE_HOT_SPOTS,
+    STAGE_ZONE_MODULI,
+    analyze_casting_model,
+    analyze_hot_spots,
+)
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
 if TYPE_CHECKING:
@@ -1741,12 +1746,28 @@ _BLOCK_AND_FIN = (
 )
 
 
+@pytest.fixture
+def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every volume counted in voxels, as for a model without usable volume fractions: surface with
+    no voxel near it stays missing from the modulus then."""
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_source",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
+
+
+@pytest.mark.usefixtures("counted_volume")
 def test_the_warning_of_a_casting_with_one_zone_is_listed_once(window: MainWindow) -> None:
     """Also when an earlier version stored it and called the casting "region 1" (issue #2641)."""
-    panel = _zones_of(window, _BLOCK_AND_FIN, 5.0)
-    assert panel.analysis is not None
-    assert len(panel.analysis.zones) == 1
-    stored = panel._stored_warnings
+    # Calculated here and not by the window, whose child process has the exact volume.
+    solid = t0.boxes_union_mesh(_BLOCK_AND_FIN)
+    mesh = SurfaceMesh.from_arrays(solid.vertices, solid.faces, merge_vertices=False)
+    casting = analyze_casting_model(mesh, 0.005)
+    analysis = analyze_hot_spots(casting, mesh)
+    assert len(analysis.zones) == 1
+    stored = casting.warnings
+    panel = _panel(window)
+    panel.set_analysis(analysis, stored)
     old = tuple(
         w.model_copy(update={"message": w.message.replace("of the casting has", "of region 1 has")})
         for w in stored
@@ -1755,8 +1776,35 @@ def test_the_warning_of_a_casting_with_one_zone_is_listed_once(window: MainWindo
     items = _warning_items(panel.warnings_label.text())
     assert len(items) == len(stored)
     assert not any("Zone 1" in item for item in items)
-    panel.set_analysis(panel.analysis, old)
+    panel.set_analysis(analysis, old)
     assert _warning_items(panel.warnings_label.text()) == items
+
+
+def test_a_zone_without_a_modulus_for_a_riser_has_the_warning_sign(window: MainWindow) -> None:
+    # Issue #2528: more than 30 % of the metal is in fins of 3 mm that have no voxel of 10 mm.
+    block = ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06))
+    fins = [((0.06, y, 0.0), (0.16, y + 0.003, 0.06)) for y in (0.0085, 0.0185, 0.0285, 0.0385)]
+    fins += [((-0.1, y, 0.0), (0.0, y + 0.003, 0.06)) for y in (0.0085, 0.0185, 0.0285, 0.0385)]
+    panel = _zones_of(window, (block, *fins), 10.0)
+    item = panel.zone_table.item(0, 6)
+    assert item is not None
+    assert item.text().endswith(" \u26a0")
+    assert "Size no riser on this voxel grid" in item.toolTip()
+
+
+def test_a_modulus_that_is_too_small_for_a_riser_has_the_warning_sign(window: MainWindow) -> None:
+    # Issue #2528: V/A counts the fin, and the block freezes later than that.
+    block = ((0.0, 0.0, 0.0), (0.05, 0.06, 0.06))
+    fin = ((0.05, 0.0, 0.0306), (0.06, 0.06, 0.0316))
+    panel = _zones_of(window, (block, fin), 5.0)
+    item = panel.zone_table.item(0, 6)
+    assert item is not None
+    assert item.text().endswith(" \u26a0")
+    assert "Size a riser from " in item.toolTip()
+    panel = _zones_of(window, (block,), 5.0)
+    item = panel.zone_table.item(0, 6)
+    assert item is not None
+    assert "\u26a0" not in item.text()
 
 
 def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWindow) -> None:
@@ -2469,6 +2517,7 @@ def _own_warning(quantity: str, value: float) -> Any:
     [
         ("hot_spot_undecided_volume", "hot_spot_undecided_zones"),
         ("zone_block_modulus", "zone_block_zones"),
+        ("modulus_unresolved_walls", "modulus_unresolved_walls_zones"),
         ("modulus_with_contact_gaps", "modulus_with_contact_gaps_zones"),
     ],
 )
@@ -2604,27 +2653,32 @@ def test_the_convergence_part_names_the_hot_spots_of_each_grid(window: MainWindo
 
 
 @pytest.mark.parametrize(
-    ("language", "thick", "undecided", "gaps"),
+    ("language", "thick", "undecided", "walls", "gaps"),
     [
         (
             "en",
             "a modulus up to 57 % higher",
             "Up to 24.3 % of the volume of many feeding zones",
+            "it is up to 98 % higher than V/A",
             "each is lower by its share, by up to 45.1 %.",
         ),
         (
             "pl",
             "moduł większy nawet o 57 %",
             "24,3 % objętości wielu stref",
+            "jest on większy od V/A nawet o 98 %",
             "każdy jest mniejszy o jej udział, nawet o 45,1 %.",
         ),
     ],
 )
 def test_the_texts_for_many_zones_have_the_largest_value(
-    window: MainWindow, language: str, thick: str, undecided: str, gaps: str
+    window: MainWindow, language: str, thick: str, undecided: str, walls: str, gaps: str
 ) -> None:
     from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_ZONES_QUANTITY
-    from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_ZONES_QUANTITY
+    from mrfoundry.analysis.modulus import (
+        MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+        MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+    )
     from mrfoundry.analysis.zone_block import ZONE_BLOCK_ZONES_QUANTITY
     from mrfoundry.project import AnalysisWarning
 
@@ -2632,6 +2686,7 @@ def test_the_texts_for_many_zones_have_the_largest_value(
     for quantity, value, expected in (
         (ZONE_BLOCK_ZONES_QUANTITY, 0.57, thick),
         (HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.243, undecided),
+        (MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY, 0.98, walls),
         (MODULUS_CONTACT_GAPS_ZONES_QUANTITY, 0.451, gaps),
     ):
         warning = AnalysisWarning(
