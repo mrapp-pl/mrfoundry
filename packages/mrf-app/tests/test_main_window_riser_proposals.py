@@ -17,6 +17,7 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QDockWidget, QMainWindow, QMessageBox
 
+from mrfoundry.analysis.feeding import feeding_routes
 from mrfoundry.app import cli, main_window_riser_proposals
 from mrfoundry.app.feeding_zone_panel import NO_ZONE
 from mrfoundry.app.main import create_main_window
@@ -196,6 +197,45 @@ def test_the_second_click_adds_nothing(proposed: MainWindow) -> None:
     risers.delete_riser(0)
     assert [_cell(panel, row, 5) for row in range(2)] == ["no", "yes"]
     assert panel.take_button.isEnabled()
+
+
+def test_a_list_opened_from_a_file_is_not_added_again(proposed: MainWindow, tmp_path: Path) -> None:
+    _take_all(proposed)
+    risers, file = proposed.riser_panel, tmp_path / "risers.json"
+    for form in risers.forms:
+        form.kind.set_choice("open")
+        for entry in (*form.base, *form.axis):
+            entry.edit.setText("1")
+    assert risers.save_file(file)
+    assert risers.open_file(file)
+    _propose(proposed)
+    panel = proposed.riser_proposal_panel
+    assert [_cell(panel, row, 5) for row in range(2)] == ["yes", "yes"]
+    _take_all(proposed)
+    assert len(risers.forms) == 2
+
+
+def test_another_size_for_the_same_hot_spot_is_named(proposed: MainWindow) -> None:
+    panel = proposed.riser_proposal_panel
+    panel.table.selectRow(0)
+    panel.take_button.click()
+    panel.margin.edit.setText("1.3")
+    _propose(proposed)
+    assert [_cell(panel, row, 5) for row in range(2)] == ["with another size", "no"]
+    panel.table.selectRow(0)
+    assert panel.take_button.isEnabled()
+
+
+def test_the_route_warnings_are_those_of_the_feeding_zones(proposed: MainWindow) -> None:
+    proposals = proposed.riser_proposal_panel.proposals
+    assert proposals is not None
+    routes = feeding_routes(proposals.routes.analysis, [1])
+    lines = proposed.feeding_zone_panel.route_warning_lines(routes)
+    assert any("Because of the voxel grid the deficit" in line for line in lines)
+    changed = dataclasses.replace(proposals, routes=routes)
+    proposed.riser_proposal_panel.set_proposals(changed)
+    text = proposed.riser_proposal_panel.warnings_label.text()
+    assert all(line in text for line in lines)
 
 
 def test_a_changed_input_removes_the_proposals(proposed: MainWindow) -> None:

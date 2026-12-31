@@ -831,6 +831,40 @@ class FeedingZonePanel(QDockWidget):
             ]
         )
 
+    def route_warning_lines(self, result: FeedingAnalysis) -> list[str]:
+        """One line for each warning of the feeding routes ``result``, with what it is about."""
+        spacing_m = result.analysis.field.grid.spacing_m
+        at_risers = [w for w in result.warnings if w.quantity == FEEDING_RISER_GAP_QUANTITY]
+        return [
+            self._warning_line(
+                analysis_warning(warning),
+                self._route_subject(result, route),
+                self._gaps_text(route, spacing_m)
+                or " ".join(
+                    filter(
+                        None,
+                        (
+                            self._riser_apart_text(route, spacing_m),
+                            self._inversion_text(result, route),
+                            self._deficit_error_text(route),
+                        ),
+                    )
+                ),
+            )
+            + self._contact_text(result, route)
+            if route.fed or route.kept_apart is None
+            else self._kept_apart_line(route.zone, route.kept_apart, spacing_m)
+            + self._contact_text(result, route)
+            for route in result.routes
+            for warning in route.warnings
+        ] + [
+            self._warning_line(
+                analysis_warning(warning), self._riser_gap_subject(gap, spacing_m), ""
+            )
+            + self._contact_text(result, gap)
+            for gap, warning in zip(result.riser_gaps, at_risers, strict=True)
+        ]
+
     def _warning_lines(self, warnings: Iterable[tuple[AnalysisWarning, str | None]]) -> str:
         """The list of ``warnings``, each with the zone or hot spot it is about (or ``None``).
 
@@ -1178,40 +1212,7 @@ class FeedingZonePanel(QDockWidget):
         result = self._routes
         if result is None:
             return ""
-        spacing_m = result.analysis.field.grid.spacing_m
-        at_risers = [w for w in result.warnings if w.quantity == FEEDING_RISER_GAP_QUANTITY]
-        text = self._warning_list(
-            [
-                self._warning_line(
-                    analysis_warning(warning),
-                    self._route_subject(result, route),
-                    self._gaps_text(route, spacing_m)
-                    or " ".join(
-                        filter(
-                            None,
-                            (
-                                self._riser_apart_text(route, spacing_m),
-                                self._inversion_text(result, route),
-                                self._deficit_error_text(route),
-                            ),
-                        )
-                    ),
-                )
-                + self._contact_text(result, route)
-                if route.fed or route.kept_apart is None
-                else self._kept_apart_line(route.zone, route.kept_apart, spacing_m)
-                + self._contact_text(result, route)
-                for route in result.routes
-                for warning in route.warnings
-            ]
-            + [
-                self._warning_line(
-                    analysis_warning(warning), self._riser_gap_subject(gap, spacing_m), ""
-                )
-                + self._contact_text(result, gap)
-                for gap, warning in zip(result.riser_gaps, at_risers, strict=True)
-            ]
-        )
+        text = self._warning_list(self.route_warning_lines(result))
         if self._old_field and advises_padding(result):
             note = self.tr(
                 "The deficits come from the old distance field, so the padding of the necks can "

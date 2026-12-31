@@ -25,7 +25,6 @@ __all__ = [
     "input_warnings",
     "proposal_rows",
     "quantities_without_source",
-    "route_warnings",
     "unfed_zones",
     "zone_list",
 ]
@@ -149,12 +148,3 @@ def input_warnings(proposals: RiserProposals) -> tuple[RuleWarning, ...]:
         for warning in _rule_warnings(proposals)
         if warning.code is not WarningCode.MISSING_SOURCE
     )
-
-
-def route_warnings(proposals: RiserProposals) -> tuple[tuple[int | None, RuleWarning], ...]:
-    """The warnings of the feeding routes, each with the zone it is about, or ``None``."""
-    routes = proposals.routes
-    of_zones = [(route.zone, warning) for route in routes.routes for warning in route.warnings]
-    named = [warning for _, warning in of_zones]
-    others = [(None, warning) for warning in routes.warnings if warning not in named]
-    return tuple(dict.fromkeys((*of_zones, *others)))

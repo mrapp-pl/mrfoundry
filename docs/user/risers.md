@@ -79,7 +79,9 @@ The table has a row for every proposed riser. Choosing a row highlights its zone
   enlarged to hold enough metal.
 - **Notes:** the warnings of this riser, or why it has no size. A riser without a size cannot be taken.
 - **In the list:** whether this riser is in the panel "Risers" already. It is not added twice. After you
-  delete it there, you can take it again.
+  delete it there, you can take it again. In a list opened from a file, a riser with the same diameter and
+  height counts as this one. "with another size" means that you took a riser of another size for the same
+  hot spot before: taking this one too gives two risers there.
 
 Below the table are the zones that no riser feeds, with the reason, and the warnings about the values and the
 feeding routes. The warnings about the zones themselves are in the panel "Feeding zones".

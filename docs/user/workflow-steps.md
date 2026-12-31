@@ -62,8 +62,9 @@ file (read only)." Each row has the columns "Step", "State" and "Reason". The st
     made by an app version that did not store one yet). The program stores the solid only when
     it makes the project, so neither reason goes away later.
 - "Not available yet": step 7, whatever the project holds, with the reason "The program does not
-  size risers yet." Running `mrf size-riser` or `mrf propose-risers` does not change it:
-  neither command stores a riser in the project.
+  size risers yet." Running `mrf size-riser` or `mrf propose-risers`, or
+  using the panel "Riser proposals", does not change it: none of them stores a riser in the
+  project.
 - "Not tracked": steps 5, 8, 9 and 11, whatever the project holds. The reasons are:
   - Step 5: "A generated mesh is not saved in the project file, so its state is unknown."
   - Step 8: "A gating calculation is not saved in the project file, so its state is unknown."
@@ -131,7 +132,8 @@ right when the code around them moves.
 7. **Risers:** `mrf size-riser` `app/cli_size_riser.py::run_size_riser`, with its options in
    `app/cli_size_riser.py::add_size_riser_parser`; `mrf propose-risers`
    `app/cli_propose_risers.py::run_propose_risers` and
-   `packages/mrf-workflow/src/mrfoundry/workflow/risers.py::propose_risers`; feeding routes note
+   `packages/mrf-workflow/src/mrfoundry/workflow/risers.py::propose_risers`, in the window
+   `app/main_window_riser_proposals.py::propose` and `::take_chosen`; feeding routes note
    `app/feeding_zone_panel.py::FeedingZonePanel.routes_text`; riser sizing rules
    `packages/mrf-rules/src/mrfoundry/rules/riser.py::required_riser_modulus_m`,
    `packages/mrf-rules/src/mrfoundry/rules/riser.py::size_cylindrical_riser` and

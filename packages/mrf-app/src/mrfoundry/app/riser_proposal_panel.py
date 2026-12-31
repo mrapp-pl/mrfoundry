@@ -37,8 +37,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.analysis.feeding import FeedingAnalysis
 from mrfoundry.app.cli_size_riser import COOLING_FACES
-from mrfoundry.app.feeding_zone_panel import NO_ZONE, analysis_warning
+from mrfoundry.app.feeding_zone_panel import NO_ZONE
 from mrfoundry.app.feeding_zone_rows import MISSING
 from mrfoundry.app.hot_spot_markers import zone_color_rgb
 from mrfoundry.app.input_entries import (
@@ -56,14 +57,12 @@ from mrfoundry.app.riser_proposal_rows import (
     input_warnings,
     proposal_rows,
     quantities_without_source,
-    route_warnings,
     unfed_zones,
     zone_list,
 )
 from mrfoundry.app.side_panel import SelectableLabel, fit_width_to_body, set_scrollable_body
 from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import RuleWarning
-from mrfoundry.project import AnalysisWarning
 from mrfoundry.rules.riser import (
     CHVORINOV_EXPONENT_QUANTITY,
     FEED_EFFICIENCY_QUANTITY,
@@ -111,13 +110,14 @@ class RiserProposalPanel(QDockWidget):
         self._rows: tuple[ProposalRow, ...] = ()
         self._outdated = False
         self._taken: frozenset[int] = frozenset()
+        self._other_size: frozenset[int] = frozenset()
         self._can_propose = False
         self._can_take = True
         self._reason = ""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
-        self.warning_text: Callable[[AnalysisWarning], str] | None = None
-        """Translates a warning of the routes (set by the window); English when ``None``."""
+        self.route_warning_lines: Callable[[FeedingAnalysis], list[str]] | None = None
+        """The translated warnings of the routes (set by the window); English when ``None``."""
 
         body = QWidget(self)
         body.setMinimumWidth(_PANEL_MIN_WIDTH_PX)
@@ -313,7 +313,7 @@ class RiserProposalPanel(QDockWidget):
         self.table.clearSelection()
         self._proposals = proposals
         self._outdated = outdated
-        self._taken = frozenset()
+        self._taken = self._other_size = frozenset()
         self._show_proposals()
         if proposals is not None:
             QTimer.singleShot(0, self, self._scroll_to_table)
@@ -321,11 +321,16 @@ class RiserProposalPanel(QDockWidget):
     def _scroll_to_table(self) -> None:
         self.scroll_area.ensureWidgetVisible(self.table)
 
-    def set_taken(self, zones: Iterable[int]) -> None:
-        """Say on which zones the proposed riser is in the panel "Risers" already."""
+    def set_taken(self, zones: Iterable[int], other_size: Iterable[int] = ()) -> None:
+        """Say on which zones the proposed riser is in the panel "Risers" already.
+
+        On the zones ``other_size`` a riser with another size was taken before. The proposed one
+        can still be taken.
+        """
         taken = frozenset(zones)
-        if taken != self._taken:
-            self._taken = taken
+        other = frozenset(other_size) - taken
+        if (taken, other) != (self._taken, self._other_size):
+            self._taken, self._other_size = taken, other
             self._show_proposals()
 
     def set_state(self, *, can_propose: bool, can_take: bool, reason: str) -> None:
@@ -406,9 +411,14 @@ class RiserProposalPanel(QDockWidget):
             row.diameter_mm or MISSING,
             row.height_mm or MISSING,
             decided if row.has_size else MISSING,
-            self.tr("yes") if row.zone in self._taken else self.tr("no"),
+            self._in_list_text(row.zone),
             "\n".join(notes),
         )
+
+    def _in_list_text(self, zone: int) -> str:
+        if zone in self._taken:
+            return self.tr("yes")
+        return self.tr("with another size") if zone in self._other_size else self.tr("no")
 
     def _no_size_text(self, row: ProposalRow) -> str:
         if row.needed_diameter_mm is None or row.largest_diameter_mm is None:
@@ -520,15 +530,14 @@ class RiserProposalPanel(QDockWidget):
                     "Given without a source, so the sizes have low confidence: {values}."
                 ).format(values=", ".join(names.get(name, name) for name in without_source))
             )
-        for zone, warning in route_warnings(proposals):
-            text = self.warning_text(analysis_warning(warning)) if self.warning_text else ""
-            text = text or warning.message
-            if zone is not None:
-                text = self.tr("Zone {zone}: {text}").format(zone=zone, text=text)
-            lines.append(text)
+        lines = [f"• {line}" for line in lines]
+        if self.route_warning_lines is None:
+            lines += [f"• {warning.message}" for warning in proposals.routes.warnings]
+        else:
+            lines += self.route_warning_lines(proposals.routes)
         if not lines:
             return self.tr("No warnings about the inputs and the feeding routes.")
-        return "\n".join([self.tr("Warnings:"), *(f"• {line}" for line in dict.fromkeys(lines))])
+        return "\n".join([self.tr("Warnings:"), *dict.fromkeys(lines)])
 
     def _input_warning_text(self, warning: RuleWarning) -> str:
         if (

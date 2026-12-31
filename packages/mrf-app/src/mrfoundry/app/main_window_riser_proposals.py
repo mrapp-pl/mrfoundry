@@ -18,12 +18,15 @@ seconds on a casting with dozens of zones. It therefore runs in the background.
 
 **Taken once.** The window remembers which riser of the list came from which proposal. The same
 proposal, also when it was calculated again, is not added a second time while that riser is in the
-list. After the user has deleted the riser, it can be taken again.
+list. After the user has deleted the riser, it can be taken again. A riser of a list that was opened
+from a file has no proposal; it counts as the first proposal with its diameter and height. When a
+riser with another size was taken for the same hot spot, the panel says so.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Final
@@ -39,6 +42,7 @@ from mrfoundry.app.error_texts import describe_error, log_error, show_error_dial
 from mrfoundry.app.recent_projects import read_setting
 from mrfoundry.app.riser_proposal_panel import RiserProposalPanel
 from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY
+from mrfoundry.core.units import m_to_mm
 from mrfoundry.workflow import (
     TOO_COARSE_GRID_REASON,
     FeedingZoneAnalysis,
@@ -70,6 +74,9 @@ _log = logging.getLogger(__name__)
 
 JOB_PROPOSE_RISERS: Final = "propose_risers"
 """Panel "Riser proposals" > Propose risers; nothing is stored."""
+
+_SAME_LENGTH_REL_TOL: Final = 1e-9
+"""Two lengths closer than this are the same one; numerical, not a physical constant."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -111,7 +118,7 @@ def add_riser_proposal_panel(window: MainWindow) -> None:
     """
     panel = RiserProposalPanel(window)
     panel.decimal_point = window.decimal_point
-    panel.warning_text = window.field_panel.warning_message
+    panel.route_warning_lines = window.feeding_zone_panel.route_warning_lines
     window.riser_proposal_panel = panel
     window.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, panel)
     panel.hide()
@@ -337,12 +344,41 @@ def _show_taken(window: MainWindow) -> None:
     if window._closed:
         return
     state, proposals = window._riser_proposals, window.riser_proposal_panel.proposals
-    forms: list[QWidget] = list(window.riser_panel.forms)
-    state.taken = [taken for taken in state.taken if taken.form in forms]
-    window.riser_proposal_panel.set_taken(
+    forms = window.riser_panel.forms
+    state.taken = [taken for taken in state.taken if any(form is taken.form for form in forms)]
+    risers = () if proposals is None else proposals.risers
+    zones = {
         riser.zone
-        for riser in (() if proposals is None else proposals.risers)
+        for riser in risers
         if any(_is_same_riser(riser, taken.proposal) for taken in state.taken)
+    }
+    known = [taken.form for taken in state.taken]
+    others = [form for form in forms if not any(form is taken for taken in known)]
+    for riser in risers:
+        size = riser.riser
+        if riser.zone in zones or size is None:
+            continue
+        for index, form in enumerate(others):
+            if _has_size(form.body_d.value, size.diameter_m) and _has_size(
+                form.body_h.value, size.height_m
+            ):
+                zones.add(riser.zone)
+                del others[index]  # one riser of the list stands for one proposal
+                break
+    window.riser_proposal_panel.set_taken(
+        zones,
+        other_size=(
+            riser.zone
+            for riser in risers
+            if any(riser.position_m == taken.proposal.position_m for taken in state.taken)
+        ),
+    )
+
+
+def _has_size(entered_mm: float | None, length_m: float) -> bool:
+    """Whether a field holds ``length_m``, but for the digits that a file or a field drops."""
+    return entered_mm is not None and math.isclose(
+        entered_mm, m_to_mm(length_m), rel_tol=_SAME_LENGTH_REL_TOL
     )
 
 
@@ -355,6 +391,7 @@ def take_chosen(window: MainWindow) -> int:
     state = window._riser_proposals
     state.refusal = _refusal(window)
     update_riser_proposals(window)
+    _show_taken(window)  # the list may be another one that draws the same
     chosen = window.riser_proposal_panel.chosen_risers()
     if not chosen or main_window_gating.is_loading(window):
         return 0

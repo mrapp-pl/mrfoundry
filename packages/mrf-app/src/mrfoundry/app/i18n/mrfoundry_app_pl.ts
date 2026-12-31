@@ -5676,6 +5676,10 @@ wall [mm]</source>
         <translation>nie</translation>
     </message>
     <message>
+        <source>with another size</source>
+        <translation>z innymi wymiarami</translation>
+    </message>
+    <message>
         <source>No size: with any diameter, a base that lies on zone {zone} as a whole takes so much of its cooling surface that the riser does not keep the margin over it.</source>
         <translation>Brak wymiarów: przy każdej średnicy podstawa leżąca w całości na strefie {zone} zabiera tyle jej powierzchni chłodzenia, że nadlew nie zachowuje względem niej zapasu.</translation>
     </message>
@@ -5726,10 +5730,6 @@ wall [mm]</source>
     <message>
         <source>Given without a source, so the sizes have low confidence: {values}.</source>
         <translation>Podano bez źródła, więc wymiary mają niską wiarygodność: {values}.</translation>
-    </message>
-    <message>
-        <source>Zone {zone}: {text}</source>
-        <translation>Strefa {zone}: {text}</translation>
     </message>
     <message>
         <source>No warnings about the inputs and the feeding routes.</source>
