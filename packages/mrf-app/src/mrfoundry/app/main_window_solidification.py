@@ -88,8 +88,8 @@ class SolidificationWindows:
     """The windows of the simulation that the main window has made."""
 
     dialog: SolidificationDialog | None = None
-    results: list[SolidificationResultsWindow] = field(default_factory=list)
     comparison: SolidificationComparisonWindow | None = None
+    results: list[SolidificationResultsWindow] = field(default_factory=list)
 
 
 def add_actions(window: MainWindow) -> None:
