@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import inspect
+import os
 import subprocess
 import sys
 import time
@@ -170,6 +171,12 @@ def _is_among(place_m: list[float], voxels_m: NDArray[np.float64]) -> bool:
     return bool(np.isclose(voxels_m, place_m, rtol=0.0, atol=1e-9).all(axis=1).any())
 
 
+_needs_opengl = pytest.mark.skipif(
+    sys.platform == "win32" and "CI" in os.environ,
+    reason="the Windows CI runners cannot create a VTK OpenGL context",
+)
+
+
 # -- the places ------------------------------------------------------------------------------
 
 
@@ -272,6 +279,38 @@ def test_touching_voxels_are_one_place_and_its_middle_is_marked() -> None:
     assert (place.cell, place.place_count, place.body_certain) == ((3, 0, 0), 1, True)
 
 
+def test_equal_risers_that_touch_share_a_place_and_it_is_not_certain(tmp_path: Path) -> None:
+    boxes: _Boxes = {
+        "casting": ((0, 0, 0), (40, 40, 20)),
+        "left": ((0, 0, 20), (20, 40, 60)),
+        "right": ((20, 0, 20), (40, 40, 60)),
+    }
+    _casting, left, right = load_playback(_case(tmp_path, boxes).path).last_places
+    assert left.time_s == right.time_s
+    assert left.cell == right.cell
+    for riser in (left, right):
+        assert (riser.place_count, riser.body_certain) == (1, False)
+
+
+def test_a_single_place_is_certain_when_another_body_froze_later() -> None:
+    place = _find([0.0, 5.0, 3.0, 9.0], _body("a", 5.0), _body("b", 9.0))[0]
+    assert (place.cell, place.place_count, place.body_certain) == ((1, 0, 0), 1, True)
+
+
+def test_places_that_differ_only_by_rounding_are_counted() -> None:
+    low_s, high_s = 7.69345221028642, 7.693452210286421
+    assert low_s < high_s
+    [place] = _find([0.0, low_s, 3.0, high_s], _body("a", high_s))
+    assert (place.cell, place.place_count) == ((3, 0, 0), 2)  # the true maximum is marked
+    first, second = _find([0.0, low_s, 3.0, high_s], _body("a", low_s), _body("b", high_s))
+    assert (first.cell, second.cell) == ((1, 0, 0), (3, 0, 0))
+    assert not first.body_certain
+    assert not second.body_certain
+    # A real difference, however small, is not rounding.
+    [place] = _find([0.0, high_s * (1 - 1e-6), 3.0, high_s], _body("a", high_s))
+    assert place.place_count == 1
+
+
 def test_a_body_without_a_voxel_and_a_time_that_is_not_there() -> None:
     empty, unknown = _find([1.0, 2.0, 5.0], _body("a", None, 0.0), _body("b", 4.0))
     assert (empty.no_place, empty.cell) == (NoPlace.NO_VOXEL, None)
@@ -360,6 +399,7 @@ def _click(window: SolidificationResultsWindow, row: int) -> None:
 _PLACES_TAB = 3
 
 
+@_needs_opengl
 @pytest.mark.gui
 def test_a_row_for_each_body_and_a_click_goes_there(
     qapp: QApplication,
@@ -404,6 +444,7 @@ def test_a_row_for_each_body_and_a_click_goes_there(
     assert (section.axis, section.layer, section.outline) == (2, cell[2], True)
 
 
+@_needs_opengl
 @pytest.mark.gui
 def test_enter_goes_there_as_well(
     qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], two_risers: _Case
@@ -460,6 +501,7 @@ def test_the_markers_stay_for_every_quantity_and_can_be_turned_off(
     assert plotter.renderer.GetViewProps().GetNumberOfItems() == count
 
 
+@_needs_opengl
 @pytest.mark.gui
 def test_a_body_without_a_place_says_why_and_a_click_does_nothing(
     qapp: QApplication, make_window: Callable[..., SolidificationResultsWindow], ended_early: _Case
@@ -522,6 +564,7 @@ def test_without_a_3d_view_there_is_only_the_table(
     assert window.tabs.currentIndex() == _PLACES_TAB
 
 
+@_needs_opengl
 @pytest.mark.gui
 @pytest.mark.parametrize("language", ["en", "pl"])
 def test_the_page_fits_a_small_screen_and_its_shortcut_is_its_own(
@@ -563,6 +606,7 @@ def test_the_page_fits_a_small_screen_and_its_shortcut_is_its_own(
 # -- the markers -----------------------------------------------------------------------------
 
 
+@_needs_opengl
 @pytest.mark.gui
 def test_a_marker_is_seen_through_the_metal_and_follows_the_camera(qapp: QApplication) -> None:
     from mrfoundry.app.last_places_page import LastPlaceMarkers, marker_labels

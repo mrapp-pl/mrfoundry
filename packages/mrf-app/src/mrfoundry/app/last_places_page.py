@@ -244,6 +244,11 @@ class LastPlacesPage(QWidget):
         if place.no_place is NoPlace.NOT_FOUND:
             return self.tr("No voxel in the file has this time, so the place is not known.")
         if not place.body_certain:
+            if place.place_count == 1:
+                return self.tr(
+                    "Not certain: another body of its kind froze last at the same time in the same "
+                    "place, so the marked voxel can belong to either."
+                )
             return self.tr(
                 "Not certain: {count} places have this time, and the file does not say which of "
                 "them belong to this body and which to another one of its kind. One is marked."

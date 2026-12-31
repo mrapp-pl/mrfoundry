@@ -2900,6 +2900,10 @@ prędkości</translation>
         <translation>Żaden woksel w pliku nie ma tego czasu, więc miejsce nie jest znane.</translation>
     </message>
     <message>
+        <source>Not certain: another body of its kind froze last at the same time in the same place, so the marked voxel can belong to either.</source>
+        <translation>Niepewne: inna bryła tego samego rodzaju zakrzepła ostatnia w tej samej chwili i w tym samym miejscu, więc zaznaczony woksel może należeć do każdej z nich.</translation>
+    </message>
+    <message>
         <source>Not certain: {count} places have this time, and the file does not say which of them belong to this body and which to another one of its kind. One is marked.</source>
         <translation>Niepewne: miejsc z tym czasem jest {count}, a plik nie mówi, które z nich należą do tej bryły, a które do innej tego samego rodzaju. Zaznaczono jedno.</translation>
     </message>

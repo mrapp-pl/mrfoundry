@@ -420,7 +420,8 @@ The column "Note" says what you have to know about a row:
   the others have the same time. Voxels that touch each other count as one place.
 - **"Not certain"**: several places have the time of this body, and the results file does not say which voxel
   belongs to which riser. This happens with equal risers. Each of them gets another one of the places if there
-  are enough, but the numbers of the two can be the wrong way round.
+  are enough, but the numbers of the two can be the wrong way round. If each riser has several last places, both
+  numbers can even be in one riser. Two equal risers that touch can share one place.
 
 A file that an older version of mrFOUNDRY wrote can lack the times of the bodies. It has one row, "All metal", and
 the tab says why. Run the simulation again to see the bodies.

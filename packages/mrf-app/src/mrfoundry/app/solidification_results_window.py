@@ -555,8 +555,9 @@ class SolidificationResultsWindow(QWidget):
         places = () if playback is None else playback.last_places
         grid = None if playback is None else playback.solidification_time.grid
         self.places_page.show_places(places, grid)
-        if self.last_place_markers is not None:
+        if self.last_place_markers is not None and self.plotter is not None:
             self.last_place_markers.show(places, grid)
+            self.plotter.render()
 
     def _show_markers(self, visible: bool) -> None:
         if self.last_place_markers is not None and self.plotter is not None:
