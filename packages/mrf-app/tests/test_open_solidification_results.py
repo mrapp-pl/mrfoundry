@@ -1,4 +1,4 @@
-"""Analysis > Open solidification results: a results file from the menu, and one job at a time.
+"""Results files from the Analysis menu, to play one or compare two, and one job at a time.
 
 Every value is FICTITIOUS.
 """
@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from mrfoundry.app import cli, solidification_series
+from mrfoundry.app import cli, solidification_comparison, solidification_series
 from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN
 
@@ -337,7 +337,7 @@ def test_canceling_in_a_results_window_keeps_the_status_message(
 
 
 def test_the_entry_has_a_free_letter_in_both_languages(window: MainWindow) -> None:
-    letters = {}
+    letters, compare_letters = {}, {}
     for language in ("en", "pl"):
         window.set_language(language)
         texts = [action.text() for action in window.analysis_menu.actions() if action.text()]
@@ -346,5 +346,136 @@ def test_the_entry_has_a_free_letter_in_both_languages(window: MainWindow) -> No
         text = window.open_solidification_results_action.text()
         letters[language] = text[text.index("&") + 1]
         assert window.open_solidification_results_action.statusTip()
+        text = window.compare_solidification_results_action.text()
+        compare_letters[language] = text[text.index("&") + 1]
+        assert window.compare_solidification_results_action.statusTip()
     window.set_language("en")
     assert letters == {"en": "O", "pl": "w"}
+    assert compare_letters == {"en": "m", "pl": "r"}
+
+
+# -- Compare solidification results --------------------------------------------------------
+
+
+def _hold_comparison(monkeypatch: pytest.MonkeyPatch, release: threading.Event) -> None:
+    """Let the comparison read a file only after ``release``."""
+    load = solidification_comparison.load_run_record
+
+    def held(path: Path) -> object:
+        assert release.wait(_HOLD_S)
+        return load(path)
+
+    monkeypatch.setattr("mrfoundry.app.solidification_comparison_window.load_run_record", held)
+
+
+def test_the_entry_compares_two_files_without_a_project(
+    qapp: QApplication, window: MainWindow, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert window._project_path is None
+    window.compare_solidification_results_action.trigger()
+    comparison = window._solidification.comparison
+    assert comparison is not None
+    assert comparison.isVisible()
+    assert comparison.isWindow()
+
+    folders = _answer(monkeypatch, bench.results)
+    for button in comparison.open_buttons:
+        button.click()
+        helpers.wait_until(qapp, lambda: not window.is_busy)
+    assert comparison.paths == (bench.results, bench.results)
+    assert comparison.comparison is not None
+    assert comparison.comparison.inputs == ()
+    # The second dialog starts where the first file is.
+    assert folders == ["", str(bench.folder)]
+
+    # The same window comes back, with its files.
+    comparison.close()
+    assert not comparison.isVisible()
+    window.compare_solidification_results_action.trigger()
+    assert window._solidification.comparison is comparison
+    assert comparison.isVisible()
+    assert comparison.paths == (bench.results, bench.results)
+
+
+def test_the_first_dialog_of_the_comparison_starts_at_an_open_result(
+    qapp: QApplication, window: MainWindow, bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _open(qapp, window, monkeypatch, bench.results)
+    window.compare_solidification_results_action.trigger()
+    comparison = window._solidification.comparison
+    assert comparison is not None
+    folders = _answer(monkeypatch, None)
+    comparison.open_buttons[0].click()
+    assert folders == [str(bench.folder)]
+    assert not window.is_busy
+
+
+def test_reading_a_file_for_the_comparison_counts_as_a_job(
+    qapp: QApplication,
+    window: MainWindow,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    release: threading.Event,
+) -> None:
+    player = _open(qapp, window, monkeypatch, bench.results)
+    window.compare_solidification_results_action.trigger()
+    comparison = window._solidification.comparison
+    assert comparison is not None
+    _hold_comparison(monkeypatch, release)
+    _answer(monkeypatch, bench.results)
+
+    comparison.open_buttons[0].click()
+
+    assert window.is_busy
+    text = "Reading a results file of a solidification simulation..."
+    assert window.statusBar().currentMessage() == text
+    assert not window.open_solidification_results_action.isEnabled()
+    assert not player.open_button.isEnabled()
+    assert [button.isEnabled() for button in comparison.open_buttons] == [False, False]
+    # Neither window closes under the thread.
+    assert not comparison.close()
+    assert not window.close()
+    assert window.isVisible()
+
+    release.set()
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+    assert comparison.paths == (bench.results, None)
+    assert player.open_button.isEnabled()
+    assert window.open_solidification_results_action.isEnabled()
+    assert [button.isEnabled() for button in comparison.open_buttons] == [True, True]
+
+
+def test_the_comparison_opens_no_file_during_another_job(
+    qapp: QApplication,
+    window: MainWindow,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    release: threading.Event,
+) -> None:
+    window.compare_solidification_results_action.trigger()
+    comparison = window._solidification.comparison
+    assert comparison is not None
+    _hold_reading(monkeypatch, release)
+    _answer(monkeypatch, bench.results)
+    window.open_solidification_results_action.trigger()
+
+    assert window.is_busy
+    # The entry still shows the window, whose buttons wait.
+    assert window.compare_solidification_results_action.isEnabled()
+    for button in comparison.open_buttons:
+        assert not button.isEnabled()
+        assert button.toolTip() == _WAIT
+    assert not comparison.open_file(0, bench.results)
+
+    release.set()
+    helpers.wait_until(qapp, lambda: not window.is_busy)
+    assert all(button.isEnabled() for button in comparison.open_buttons)
+    assert comparison.open_buttons[0].toolTip() == ""
+
+
+def test_closing_the_main_window_closes_the_comparison(window: MainWindow) -> None:
+    window.compare_solidification_results_action.trigger()
+    comparison = window._solidification.comparison
+    assert comparison is not None
+    assert window.close()
+    assert not comparison.isVisible()

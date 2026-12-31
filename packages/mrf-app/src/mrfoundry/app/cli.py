@@ -23,7 +23,8 @@ Commands::
                [--html <result.html>] [--pdf <result.pdf>] [--force]
     mrf solidify <project.mrcast> --inputs <inputs.toml> [--profile DIR]
                  (-o <results.h5> | --no-file | --estimate-only) [--yes] [...]
-    mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf] [--force]
+    mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf]
+               [--gating FILE] [--force]
     mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
     mrf profile show|check <profile-dir> [...]
     mrf hardware [--json]
@@ -117,6 +118,7 @@ import os
 import signal
 import sys
 from collections.abc import Callable, Iterable, Sequence
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO, cast
 
@@ -133,7 +135,11 @@ from mrfoundry.app.cli_args import (
 )
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_entry import SigintNote, run_noting_sigint
-from mrfoundry.app.cli_gating import add_gating_parser
+from mrfoundry.app.cli_gating import (
+    add_gating_parser,
+    gating_for_report,
+    require_other_than_inputs,
+)
 from mrfoundry.app.cli_hardware import add_hardware_parser
 from mrfoundry.app.cli_hot_spots import add_hot_spots_parser
 from mrfoundry.app.cli_mesh import add_mesh_parser
@@ -502,9 +508,9 @@ def _dispatch(args: argparse.Namespace, out: TextIO) -> int:
     return handler(args, out, sys.stderr)
 
 
-def _report_command(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
-    """Run ``mrf report`` as a :data:`CommandHandler` (it writes nothing to stderr)."""
-    return _report(args, out)
+def _report_command(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    """Run ``mrf report`` as a :data:`CommandHandler`."""
+    return _report(args, out, err)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -570,8 +576,9 @@ def _parser() -> argparse.ArgumentParser:
         description=(
             "Write a report of the project and its stored analyses, as an HTML file (the "
             "default) or a draft PDF. The report only shows values stored in the project; "
-            "nothing is recomputed. The format follows the suffix of the output file (.pdf "
-            "writes a draft PDF, anything else HTML) unless --format is given."
+            "nothing is recomputed. With --gating it also shows a gating calculation, made now "
+            "and not stored in the project. The format follows the suffix of the output file "
+            "(.pdf writes a draft PDF, anything else HTML) unless --format is given."
         ),
     )
     report.add_argument("project", help="the .mrcast project file")
@@ -580,6 +587,14 @@ def _parser() -> argparse.ArgumentParser:
         "--format",
         choices=_REPORT_FORMATS,
         help="html (the default) or pdf (draft); by default taken from the suffix of the output",
+    )
+    report.add_argument(
+        "--gating",
+        metavar="FILE",
+        help=(
+            "also show the gating calculation with its yield, calculated as mrf gating does with "
+            "the inputs of this TOML file"
+        ),
     )
     report.add_argument(
         "--force", action="store_true", help="overwrite the report file if it exists"
@@ -801,7 +816,7 @@ def _print_workflow_steps(loaded: LoadedProject, out: TextIO) -> None:
         )
 
 
-def _report(args: argparse.Namespace, out: TextIO) -> int:
+def _report(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.app.report_export import (
         PdfFontsMissingError,
         PdfQtMissingError,
@@ -810,11 +825,24 @@ def _report(args: argparse.Namespace, out: TextIO) -> int:
 
     project, output = Path(args.project), Path(args.output)
     require_output_folder(output)
+    gating, warning_lines = None, list[str]()
+    if args.gating is not None:
+        inputs_path = Path(args.gating)
+        require_other_than_inputs(output, inputs_path)
+        gating = partial(
+            gating_for_report,
+            project=project,
+            inputs_path=inputs_path,
+            warning_lines=warning_lines,
+            err=err,
+        )
     try:
-        write_project_report(project, output, overwrite=args.force, fmt=args.format)
+        write_project_report(project, output, overwrite=args.force, fmt=args.format, gating=gating)
     except (PdfFontsMissingError, PdfQtMissingError) as exc:
         raise ValueError(str(exc)) from exc  # reported like any other error, see main()
     print(f"wrote {output}", file=out)
+    for line in warning_lines:
+        print(line, file=err)
     return EXIT_OK
 
 

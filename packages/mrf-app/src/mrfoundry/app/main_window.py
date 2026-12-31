@@ -348,6 +348,7 @@ class MainWindow(QMainWindow):
     # Created by main_window_solidification.add_actions.
     solidification_action: QAction
     open_solidification_results_action: QAction
+    compare_solidification_results_action: QAction
     # Created by main_window_menus.build_menus, in the order of the menus.
     file_menu: QMenu
     new_project_action: QAction
@@ -358,6 +359,7 @@ class MainWindow(QMainWindow):
     save_project_action: QAction
     save_project_as_action: QAction
     export_report_action: QAction
+    export_report_with_gating_action: QAction
     export_step_action: QAction
     open_model_action: QAction
     profile_menu: QMenu
@@ -660,6 +662,9 @@ class MainWindow(QMainWindow):
         self.export_report_action.setText(self.tr("&Export report..."))
         self.export_report_action.setStatusTip(
             self.tr("Write an HTML or PDF report of the open project as saved in its file")
+        )
+        self.export_report_with_gating_action.setText(
+            self.tr("Export report with &gating calculation...")
         )
         self.export_step_action.setText(self.tr("Export S&TEP..."))
         self.export_step_action.setStatusTip(
@@ -1161,8 +1166,9 @@ class MainWindow(QMainWindow):
         file dialog cancels here too.
 
         Unsaved gating inputs, which are in no project, are offered for saving before that. The
-        first question is about the sheet of a simulation whose results file was not written: a user
-        who goes back to save it must not have saved or discarded anything yet.
+        first question is about the sheet of a simulation whose results file was not written, or was
+        changed, moved or deleted since: a user who goes back to save it must not have saved or
+        discarded anything yet.
         """
         if not main_window_solidification.may_drop_result(self):
             return False
@@ -1252,6 +1258,10 @@ class MainWindow(QMainWindow):
         """Ask for an HTML or PDF file and write the report of the open project to it."""
         return main_window_report.export_report_dialog(self)
 
+    def export_report_with_gating_dialog(self) -> bool:
+        """Do the same with the gating calculation that the window shows in the report."""
+        return main_window_report.export_report_with_gating_dialog(self)
+
     def _ask_save_path(
         self,
         title: str,
@@ -1319,9 +1329,14 @@ class MainWindow(QMainWindow):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def export_report(self, output: Path) -> bool:
-        """Write the report of the open project to ``output`` in a background job."""
-        return main_window_report.export_report(self, output)
+    def export_report(
+        self, output: Path, *, gating: main_window_gating.GatingRequest | None = None
+    ) -> bool:
+        """Write the report of the open project to ``output`` in a background job.
+
+        ``gating`` is the request of the shown gating calculation, to have it in the report too.
+        """
+        return main_window_report.export_report(self, output, gating=gating)
 
     def step_file_filters(self) -> list[str]:
         """Return the file dialog filters of exported STEP files: AP214 (the default), AP242."""
@@ -1490,7 +1505,7 @@ class MainWindow(QMainWindow):
         """Whether a background job (analysis, import, open, save or export) is running.
 
         Also while a solidification simulation is estimated or run in its own window, and while
-        a results window reads a file.
+        a results window or the comparison reads a file.
         """
         return self._worker is not None or main_window_solidification.is_busy(self)
 
@@ -1872,8 +1887,9 @@ class MainWindow(QMainWindow):
         Without a job, unsaved changes of the project (or earlier analyses that its file may
         lack) are offered for saving first. When the user saves, the window closes once the save
         has succeeded; when it fails, the window stays open. Unsaved gating inputs, the sheet of a
-        solidification simulation whose results file was not written, and unsaved inputs of the
-        simulation are asked about last, so that closing again after the save does not ask twice.
+        solidification simulation whose results file was not written, or was changed, moved or
+        deleted since, and unsaved inputs of the simulation are asked about last, so that closing
+        again after the save does not ask twice.
 
         The windows of the solidification simulation are children of this one. Qt does not ask
         them when their parent closes, so a job of theirs is asked about here.
