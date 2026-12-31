@@ -35,6 +35,7 @@ from mrfoundry.flow.scheme import (
     MIN_SURFACE_DISTANCE,
     ROUNDING_FILL,
     SETTLE_PASSES,
+    SMALLEST_WAY,
     SOLVED_FILL,
     WAVE_STEP_FACTOR,
 )
@@ -579,7 +580,7 @@ class ReferenceFillingSolver:
         fluid = self._open | self._inlet
         way = self._u[a] * c0
         passable = (self._open & self._at(fluid, a, -1)) | (fluid & self._at(self._open, a, -1))
-        face = np.flatnonzero(passable & (way != 0.0))
+        face = np.flatnonzero(passable & (np.abs(way) >= SMALLEST_WAY))
         donor = np.where(way[face] > 0.0, face - self._s[a], face)
         wet = self._fill[donor] > 0.0
         face, donor = face[wet], donor[wet]

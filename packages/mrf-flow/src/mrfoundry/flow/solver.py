@@ -16,6 +16,9 @@ __all__ = ["FillingSolver"]
 _STEPS_AT_ONCE = 20
 """Python looks for an interrupt from the keyboard after so many steps."""
 
+_MOST_THREADS = 1024
+"""The most that ``FillingFlow`` takes."""
+
 _NUMBERS = (
     "courant_number",
     "max_transport_courant_number",
@@ -28,6 +31,7 @@ _NUMBERS = (
     "max_surface_distance",
     "drop_end_fill",
     "rounding_fill",
+    "smallest_way",
     "full_region_room",
     "extrapolated_layers",
     "settle_passes",
@@ -48,9 +52,12 @@ class FillingSolver:
 
     def __init__(self, problem: FillingProblem, *, threads: int | None = None) -> None:
         if threads is None:
-            threads = os.process_cpu_count() or 1
-        if isinstance(threads, bool) or not isinstance(threads, int) or threads < 1:
-            raise ValueError(f"threads must be a whole number from 1 on, not {threads!r}")
+            threads = min(os.process_cpu_count() or 1, _MOST_THREADS)
+        whole = isinstance(threads, int) and not isinstance(threads, bool)
+        if not whole or not 1 <= threads <= _MOST_THREADS:
+            raise ValueError(
+                f"threads must be a whole number from 1 to {_MOST_THREADS}, not {threads!r}"
+            )
         self.problem = problem
         self.threads = threads
         # Set in FillingProblem.__post_init__.
@@ -93,7 +100,13 @@ class FillingSolver:
         return cast(int, progress["pressure_cycles"]) / solutions if solutions else 0.0
 
     def advance(self, time_s: float) -> None:
-        """Go on to exactly ``time_s``."""
+        """Go on to exactly ``time_s``.
+
+        Raises:
+            ValueError: ``time_s`` lies in the past or is not finite.
+            RuntimeError: The pressure did not settle or a fill is no number. The solver is then of
+                no more use, and every further call says so.
+        """
         while not self._flow.advance(time_s, max_steps=_STEPS_AT_ONCE, threads=self.threads):
             pass
 

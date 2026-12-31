@@ -31,6 +31,7 @@ struct FillingNumbers {
     double max_surface_distance = 0.0;
     double drop_end_fill = 0.0;
     double rounding_fill = 0.0;
+    double smallest_way = 0.0;
     double full_region_room = 0.0;
     std::int64_t extrapolated_layers = 0;
     std::int64_t settle_passes = 0;

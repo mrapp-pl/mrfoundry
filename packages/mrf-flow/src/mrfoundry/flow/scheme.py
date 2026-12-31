@@ -28,6 +28,9 @@ DROP_END_FILL = 1e-2
 """The rear of a free drop with less metal than this moves on as a whole."""
 ROUNDING_FILL = 1e-12
 """A fill this close to 0 or 1 is set to 0 or 1; the state reports the sum."""
+SMALLEST_WAY = 1e-30
+"""Metal that moves by a smaller part of a cell in a step stays where it is. Far below the rounding
+of a fill; without it, the volume below a plane underflows and is no number."""
 FULL_REGION_ROOM = 1e-9
 """A region with less room than this share of its cells is full. Larger than what the rounding of
 :data:`ROUNDING_FILL` adds up to in a run, or a full region would get one more, tiny step."""

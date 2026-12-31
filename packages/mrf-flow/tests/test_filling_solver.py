@@ -77,7 +77,33 @@ def _scattered_metal() -> FillingProblem:
     return _problem(open_cells, initial_fill=fill)
 
 
+def _metal_beside_a_shallow_cell() -> FillingProblem:
+    """A cell too shallow for a pressure beside full ones: what the first step does with it."""
+    fill = np.zeros((4, 1, 4))
+    fill[:3, 0, 0] = (1.0, 1.0, 0.4)
+    return _problem(np.ones(fill.shape, dtype=bool), initial_fill=fill)
+
+
+def _without_gravity() -> FillingProblem:
+    """A jet meets metal with a void in it, and only its speed closes the void."""
+    open_cells = np.ones((8, 3, 3), dtype=bool)
+    inlets = np.zeros_like(open_cells)
+    inlets[0] = True
+    fill = np.zeros(open_cells.shape)
+    fill[1:6] = 1.0
+    fill[3, 1, 1] = 0.7
+    return _problem(
+        open_cells & ~inlets,
+        inlet_cells=inlets,
+        inlet_velocity_m_per_s=(0.5, 0.0, 0.0),
+        initial_fill=fill,
+        gravity_m_per_s2=(0.0, 0.0, 0.0),
+    )
+
+
 CASES = {
+    "shallow": (_metal_beside_a_shallow_cell, 0.02),
+    "no gravity": (_without_gravity, 0.01),
     "swing": (_swinging_column, 0.4),
     "collapse": (_collapsing_column, 0.1),
     "jet": (_jet_into_a_box, 0.12),
@@ -162,6 +188,36 @@ def test_pressure_tolerance_does_not_move_the_result(
     np.testing.assert_allclose(fills[0], fills[1], rtol=0, atol=FILL_LIMIT)
 
 
+def test_many_closed_pockets() -> None:
+    """Pockets of two cells without a surface: on a coarse grid nothing of them is left."""
+    open_cells = np.zeros((24, 24, 24), dtype=bool)
+    open_cells[::4, ::4, ::4] = open_cells[1::4, ::4, ::4] = True
+    open_cells[:, 2, :] = True
+    fill = open_cells * 1.0
+    fill[:, 2, 12:] = 0.0
+    fill[0, 0, 0] = 0.7
+    solver = FillingSolver(
+        _problem(open_cells, initial_fill=fill, gravity_m_per_s2=(3.0, 1.0, -9.0)), threads=2
+    )
+    solver.advance(0.01)
+    state = solver.state()
+    assert np.isfinite(state.pressure_pa).all()
+    assert state.fill.sum() == pytest.approx(fill.sum(), rel=1e-9)
+
+
+def test_tiny_velocities_give_numbers() -> None:
+    """In this box a velocity shrinks by squaring in every step, until a volume was 0/0. It takes
+    luck to find one: this is the only seed in some 36,000."""
+    rng = np.random.default_rng(14998)
+    shape = (5, 8, 6)
+    assert tuple(rng.integers(2, 9, 3)) == shape
+    open_cells = rng.random(shape) > 0.3
+    fill = np.where(open_cells & (rng.random(shape) < 0.5), 1.0, 0.0)
+    solver = FillingSolver(_problem(open_cells, initial_fill=fill), threads=1)
+    solver.advance(0.1)
+    assert solver.state().fill.sum() == pytest.approx(fill.sum(), rel=1e-9)
+
+
 def test_pressure_cycles_do_not_grow_with_the_grid() -> None:
     """A vessel with a thin wall, half full, at 4 times the resolution."""
     cycles = []
@@ -186,7 +242,7 @@ def test_pressure_cycles_do_not_grow_with_the_grid() -> None:
     assert cycles[1] < 25.0
 
 
-@pytest.mark.parametrize("threads", [0, -1, 1.5, True])
+@pytest.mark.parametrize("threads", [0, -1, 1.5, True, 1025])
 def test_wrong_number_of_threads(threads: Any) -> None:
     with pytest.raises(ValueError, match="threads"):
         FillingSolver(_swinging_column(), threads=threads)

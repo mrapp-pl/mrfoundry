@@ -20,6 +20,7 @@ NUMBERS: dict[str, float | int] = {
     "max_surface_distance": 1.5,
     "drop_end_fill": 0.01,
     "rounding_fill": 1e-12,
+    "smallest_way": 1e-30,
     "full_region_room": 1e-9,
     "extrapolated_layers": 3,
     "settle_passes": 8,
@@ -108,6 +109,16 @@ def test_wrong_arguments(changed: dict[str, Any], error: type[Exception], messag
 def test_wrong_advance(time_s: float, options: dict[str, int], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         FillingFlow(**_arguments()).advance(time_s, **options)
+
+
+def test_failed_calculation_is_an_error_from_then_on() -> None:
+    flow = FillingFlow(**_arguments(gravity_m_per_s2=(0.0, 0.0, -1e308)))
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            flow.advance(1.0, max_steps=50)
+    for field in (flow.fill, flow.velocity_m_per_s, flow.pressure_over_density_m2_per_s2):
+        with pytest.raises(RuntimeError, match="failed before"):
+            field()
 
 
 def test_grid_without_open_cells() -> None:

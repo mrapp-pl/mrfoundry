@@ -145,7 +145,8 @@ class FillingFlow:
         """Go on to exactly ``time_s``, or by ``max_steps`` steps if that is less.
 
         Returns whether the time was reached. The result does not depend on ``threads``. A
-        RuntimeError says that the pressure could not be found; the object is then of no more use.
+        RuntimeError says that the pressure or a fill could not be calculated. After that, this
+        method and the ones that return fields raise it again.
         """
 
     def progress(self) -> dict[str, float | int | None]:

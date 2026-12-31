@@ -1062,7 +1062,8 @@ void FillingFlow::balance_closed_regions(ThreadTeam& team, double step_s, double
 
 // Keeps the calculated velocities and carries them on into the air around the liquid.
 void FillingFlow::extrapolate(ThreadTeam& team) {
-    const bool at_rest = steps_ == 0;
+    // Before the first pressure, all liquid has the velocity it starts with.
+    const bool at_rest = steps_ == 0 && system_.finest().count == 0;
     // Liquid too thin for a pressure flies on its own.
     const auto flies = [&](Index c) { return is_open(c) && fill_[c] > 0.0 && solved_[c] == 0; };
     std::vector<std::vector<std::array<Index, 2>>> unknown(block_count(band_.size()));
@@ -1185,7 +1186,7 @@ void FillingFlow::find_flux(ThreadTeam& team, std::size_t a, double c0) {
             const Index low = c - s_[a];
             const double way = u_[a][c] * c0;
             flux_[c] = 0.0;
-            if (way == 0.0 || !((is_open(c) && is_fluid(low)) || (is_open(low) && is_fluid(c)))) {
+            if (!(std::abs(way) >= numbers_.smallest_way) || !((is_open(c) && is_fluid(low)) || (is_open(low) && is_fluid(c)))) {
                 continue;
             }
             const Index donor = way > 0.0 ? low : c;
@@ -1250,6 +1251,9 @@ void FillingFlow::settle(ThreadTeam& team) {
                     continue;
                 }
                 double& f = fill_[c];
+                if (!std::isfinite(f)) {
+                    throw std::runtime_error("the fill of a cell is not a finite number");
+                }
                 for (const double level : {0.0, 1.0}) {
                     if (std::abs(f - level) < numbers_.rounding_fill) {
                         sum += level - f;

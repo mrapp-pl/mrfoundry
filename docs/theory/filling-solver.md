@@ -187,6 +187,7 @@ as large as that of harmless changes, such as another output interval.
 | `MIN_SURFACE_DISTANCE` | 1e-7 | avoids a division by 0; costs a pressure of 1e-7 voxel of metal |
 | `MAX_SURFACE_DISTANCE` | 1.5 | the farthest surface that lies in the next cell |
 | `DROP_END_FILL` | 1e-2 | choice |
+| `SMALLEST_WAY` | 1e-30 | far below rounding; avoids an underflow |
 | `ROUNDING_FILL`, `FULL_REGION_ROOM` | 1e-12, 1e-9 | well above the rounding of one step and of a run |
 | `EXTRAPOLATED_LAYERS` | 3 | the advection reads two |
 | `SETTLE_PASSES` | 8 | choice; the rest waits for the next step |
@@ -243,8 +244,10 @@ All others hold neither metal nor a velocity.
 **The pressure comes from an iteration.** The reference solves the equations of section 4 directly, which
 takes too much time and memory on a large grid. The fast solver uses conjugate gradients, starting from the
 last pressure. Each cycle is improved by a hierarchy of coarser grids: 2 x 2 x 2 cells become one, again
-and again, and on each grid the error that is smooth there is removed. So the number of cycles hardly
-depends on the size of the grid.
+and again, and on each grid the error that is smooth there is removed. In a mold the number of
+cycles hardly depends on the size of the grid. It does in a maze: a coarse cell joins what lies on both sides of
+a wall thinner than itself. A winding channel two cells wide with walls of one cell took 241 cycles on 120 x 120
+cells and 820 on 400 x 400. After 20,000 cycles the solver gives up with an error.
 
 It stops when no cell gains or loses more than `PRESSURE_TOLERANCE` = 1e-10 of its volume in a step through
 the error of the pressure. No metal is lost by this: what leaves one cell enters the next all the same.
@@ -268,6 +271,12 @@ the same limits.
 
 The last box shows what to expect after a splash: a difference of the size of rounding grows until single cells
 have nothing in common. The volume still agrees within 1e-10.
+
+In small boxes with random solid cells and random fills the solvers can part in the first few steps: in 10 of
+219 such boxes some cell differed by 2e-6 to 2.6e-2. The iteration leaves about 1e-11 of metal in cells that are
+exactly empty in the reference, and any metal counts as metal with a velocity. A smaller tolerance makes
+this rarer (4 of 219 at 1e-12, 2 of 219 at 1e-13). It is a sensitivity of the method, not an error of one
+of the two.
 
 How far the tolerance moves the result, against a tolerance of 1e-13 (largest difference in a cell over the
 run, and cycles for one solution):
@@ -293,7 +302,9 @@ ribs, a runner and a sprue, 300 mm high, half full, with metal entering at 1 m/s
 
 The memory is that of the arrays of the solver.
 
-@WHOLE@
+Filling the smallest of these from empty took 15,830 steps and 10 minutes on 4 threads, for 11 s of pouring.
+Other programs ran at the same time, so this is an upper limit. The largest speeds belonged to full
+cells, so traces of metal did not shorten the steps.
 
 Metal, not solid cells, costs time: a step takes about 0.3 microseconds for each cell with metal on 4 threads.
 The step gets shorter with the voxel, so a whole filling costs about 2.5 times as many steps on 16 times as many

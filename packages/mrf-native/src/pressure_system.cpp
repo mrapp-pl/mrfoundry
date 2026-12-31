@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
-#include <string>
+#include <sstream>
 
 namespace mrfoundry::native {
 
@@ -14,8 +14,13 @@ using Level = PressureSystem::Level;
 
 constexpr std::size_t kSmallestLevel = 64;  // unknowns; a smaller level is only smoothed
 constexpr int kSmallestSweeps = 8;
-constexpr std::size_t kMostCycles = 1000;
+constexpr std::size_t kMostCycles = 20000;  // a mold needs about 10, a long maze some 1000
 constexpr std::size_t kMostLevels = 32;
+
+// The larger of the two, or NaN if one of them is. std::max would hide it.
+inline double larger(double most, double value) {
+    return value <= most || std::isnan(most) ? most : value;
+}
 
 // Sum of the neighbors of the unknown i, each times its link.
 template <bool Finest>
@@ -332,20 +337,25 @@ std::size_t PressureSystem::solve(ThreadTeam& team, std::vector<double>& solutio
         for (std::size_t i = begin; i < end; ++i) {
             level.b[i] += neighbors<true>(level, solution.data(), i) -
                           level.diagonal[i] * solution[i];
-            most = std::max(most, std::abs(level.b[i]));
+            most = larger(most, std::abs(level.b[i]));
         }
         largest[block] = most;
     });
     double before = 0.0;
     for (std::size_t cycles = 0;; ++cycles) {
-        const double most = *std::max_element(largest.begin(), largest.end());
+        double most = 0.0;
+        for (const double value : largest) {
+            most = larger(most, value);
+        }
         if (most <= tolerance) {
             return cycles;
         }
         if (cycles == kMostCycles || !std::isfinite(most)) {
-            throw std::runtime_error("the pressure did not settle in " + std::to_string(cycles) +
-                                     " cycles: an equation is still off by " +
-                                     std::to_string(most) + " m/s");
+            std::ostringstream text;
+            text << "the pressure did not settle in " << cycles
+                 << " cycles: an equation is still off by " << most << " m/s, and " << tolerance
+                 << " m/s are allowed";
+            throw std::runtime_error(text.str());
         }
         cycle(team, 0, true);
         for_items(team, count, [&](std::size_t block, std::size_t begin, std::size_t end) {
@@ -379,7 +389,7 @@ std::size_t PressureSystem::solve(ThreadTeam& team, std::vector<double>& solutio
             for (std::size_t i = begin; i < end; ++i) {
                 solution[i] += way * direction_[i];
                 level.b[i] -= way * image_[i];
-                left = std::max(left, std::abs(level.b[i]));
+                left = larger(left, std::abs(level.b[i]));
             }
             largest[block] = left;
         });

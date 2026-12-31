@@ -533,6 +533,13 @@ struct GuardedFlow {
     explicit GuardedFlow(const FillingInput& input) : flow(input) {}
     FillingFlow flow;
     std::mutex in_use;
+    bool failed = false;  // in the middle of a step, so its values mean nothing
+
+    void check() const {
+        if (failed) {
+            throw std::runtime_error("the calculation of the filling failed before; start again");
+        }
+    }
 };
 
 FillingNumbers filling_numbers(const nb::dict& values) {
@@ -568,6 +575,7 @@ FillingNumbers filling_numbers(const nb::dict& values) {
     read("max_surface_distance", numbers.max_surface_distance);
     read("drop_end_fill", numbers.drop_end_fill);
     read("rounding_fill", numbers.rounding_fill);
+    read("smallest_way", numbers.smallest_way);
     read("full_region_room", numbers.full_region_room);
     count("extrapolated_layers", numbers.extrapolated_layers);
     count("settle_passes", numbers.settle_passes);
@@ -655,7 +663,15 @@ bool advance_filling(GuardedFlow& guarded, double time_s, std::int64_t max_steps
                      std::int64_t threads) {
     const nb::gil_scoped_release release;
     const std::scoped_lock lock(guarded.in_use);
-    return guarded.flow.advance(time_s, max_steps, threads);
+    guarded.check();
+    try {
+        return guarded.flow.advance(time_s, max_steps, threads);
+    } catch (const std::invalid_argument&) {
+        throw;  // before anything was changed
+    } catch (...) {
+        guarded.failed = true;
+        throw;
+    }
 }
 
 // One of the copy functions of the flow, as a new NumPy array.
@@ -666,6 +682,7 @@ nb::object filling_field(GuardedFlow& guarded, void (FillingFlow::*copy)(double*
     {
         const nb::gil_scoped_release release;
         const std::scoped_lock lock(guarded.in_use);
+        guarded.check();
         (guarded.flow.*copy)(values.get());
     }
     double* data = values.get();

@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -27,8 +26,8 @@ public:
             for (std::size_t worker = 1; worker < threads; ++worker) {
                 group_.threads.emplace_back([this, worker] { serve(worker); });
             }
-        } catch (const std::system_error&) {
-            // The system gives no more threads: the ones that run do all the blocks.
+        } catch (...) {
+            // No more threads or no memory for one: the ones that run do all the blocks.
         }
     }
     ThreadTeam(const ThreadTeam&) = delete;
