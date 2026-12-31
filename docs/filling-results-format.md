@@ -51,7 +51,7 @@ One text of fixed length with a JSON object, and the attribute `sha256`. Points 
 | `largest_fall_m` | Largest height that metal comes down, or `null` with `free_surface_flow`, which does not give it. |
 | `last_places_share` | Part of the metal in all last places. |
 | `last_place_count` | How many last places there are. |
-| `last_places` | The latest first, at most 1000: `point_m`, `volume_m3`, `poured_share` (part of the metal that is poured when the place is reached). |
+| `last_places` | The latest first, at most 1000: `point_m`, `volume_m3`, `poured_share` (part of the metal that is poured when the place is reached; with `free_surface_flow`, when it fills for good, which can be later than its `fill_time_s`). |
 | `warnings` | Of the grid and of the method: `code`, `message`, `quantity`, `value` (a number or `null`) and `valid_range` (`null`, or an object with `min`, `max` and `unit`). An infinite number is the text `"Infinity"` or `"-Infinity"`. At most 1000. Warnings of the import of the model are not here. |
 
 `fill_time_s / end_time_s` is the part of the metal that is poured, from 0 to 1. With `level_pools` it does not depend on the flow, so it is the better scale for a slider or a color bar.

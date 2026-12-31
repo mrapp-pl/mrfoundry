@@ -273,3 +273,27 @@ def test_a_jet_that_wets_everything_early_can_be_read_back(tmp_path: Any) -> Non
     )
     results = load_fill_results(path)
     np.testing.assert_array_equal(results.fill_time_s, early_s.astype(np.float32))
+
+
+def test_overlapping_bodies_are_not_counted_twice() -> None:
+    first = t0.boxes_union_mesh([((0.0, 0.0, 0.0), (0.030, 0.012, 0.030))])
+    second = t0.boxes_union_mesh([((0.012, 0.0, 0.0), (0.045, 0.012, 0.030))])
+    both = SurfaceMesh.from_arrays(
+        np.vstack([first.vertices, second.vertices]),
+        np.vstack([first.faces, np.asarray(second.faces) + len(first.vertices)]),
+    )
+    preview = _simulate(both, FillIngate((0.0, 0.006, 0.0), 5.4e-5))
+    assert preview.order.grid.inside_count == 15 * 4 * 10
+    assert "fill_flow_volume_ratio" not in {w.quantity for w in preview.warnings}
+
+
+def test_the_last_places_fill_for_good_after_a_jet() -> None:
+    # 1.4 m/s: the jet splashes over the whole bar long before the mold is full.
+    order = _simulate(
+        _boxes(((0.0, 0.0, 0.0), (0.200, 0.012, 0.040))),
+        FillIngate((0.0, 0.006, 0.0), 1.44e-4),
+        spacing_m=0.004,
+        flow=2e-4,
+    ).order
+    assert np.nanmax(order.fill_time_s) < 0.9 * order.end_time_s
+    assert 0.1 < order.last_places_share < 0.3

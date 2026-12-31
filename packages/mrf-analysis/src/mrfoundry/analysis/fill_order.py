@@ -177,7 +177,8 @@ class LastPlace:
         point_m: center of a voxel of the place that fills last in it, near their middle.
         volume_m3: volume of the place.
         poured_share: part of the metal that is poured when the level stands at the middle of its
-            last voxel, as in :attr:`FillOrder.fill_time_s`.
+            last voxel, as in :attr:`FillOrder.fill_time_s`; in a calculated flow, when that voxel
+            fills for good.
     """
 
     point_m: Point

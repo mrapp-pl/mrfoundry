@@ -161,6 +161,8 @@ def simulate_filling(
     reached, longest_s = _reached(grid, inlets, inward, speed_m_per_s)
     times_s, full_s, end_s = _fill_times(solver, reached, longest_s, on_progress)
     total = flow * end_s / grid.voxel_volume_m3
+    check = generated.fill_check  # it knows overlapping bodies and inverted normals
+    deviation = None if check is None else check.volume_deviation
     order = FillOrder(
         grid=grid,
         up=_vector(upward, 1.0),
@@ -174,7 +176,7 @@ def simulate_filling(
         warnings=_warnings(
             unreached=1.0 - np.count_nonzero(reached) / grid.inside_count,
             refused=1.0 - np.count_nonzero(reached) / total,
-            volume_ratio=grid.inside_count * grid.voxel_volume_m3 / mesh.volume_m3,
+            volume_ratio=None if deviation is None else 1.0 + deviation,
             area_ratios=[
                 float(ingate.flow_share * np.count_nonzero(inlets) * face_m2 / area_m2)
                 for ingate in placed
@@ -349,7 +351,7 @@ def _fill_times(
 
 
 def _warnings(
-    *, unreached: float, refused: float, volume_ratio: float, area_ratios: Sequence[float]
+    *, unreached: float, refused: float, volume_ratio: float | None, area_ratios: Sequence[float]
 ) -> tuple[RuleWarning, ...]:
     warnings: list[RuleWarning] = [
         RuleWarning(code=WarningCode.LOW_CONFIDENCE, quantity=FLOW_MODEL_QUANTITY, message=limit)
@@ -384,7 +386,7 @@ def _warnings(
             )
         )
     near = ValidityRange(min=1.0 - MAX_GRID_DEVIATION, max=1.0 + MAX_GRID_DEVIATION, unit="1")
-    if not near.contains(volume_ratio):
+    if volume_ratio is not None and not near.contains(volume_ratio):
         warnings.append(
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,
