@@ -353,6 +353,30 @@ take the folder that you give to the commands with `--public-materials`; an empt
 profile has every material of the run. **Material > Alloy** has no alloys to offer there, so set the alloy with
 `mrf set-alloy` as in [step 1](#step-1-make-the-project). [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
 
+### When each place froze
+
+Choose "Solidification time" as the quantity in the results window. The 3D view then shows in one picture
+when each voxel of the metal became fully solid, in seconds from the start of the run. The colors run from
+the first metal that froze to the last.
+
+![The results window with the solidification time of a run that ended before all metal was solid](../images/solidification-time.png)
+
+The picture shows a run with fictitious materials that ended early, so its times say nothing about a real casting.
+
+- It is one picture for the whole run. The time slider, the play button and the speed are off, and the
+  window says why. When you choose another quantity, the frame that you saw before comes back. The marker in
+  the temperature curves is at the end of the run while the picture is shown.
+- **Red metal was not solid at the end of the run.** It has no time, and a line below the color range says
+  what the red means. The line "Metal voxels" gives the lowest and the highest time of the other metal, and how many
+  voxels were not solid. If nothing froze, the whole casting is red and there is no color bar. To see the
+  missing times, run the simulation again with a larger `end_time_s`, or without stopping it.
+- **Metal that melted again** has the time at which it became solid for the last time. If it was not solid
+  again at the end, it is red.
+- The 3D view shows the outside of the metal. Inside a thick part the times are usually the latest, and red
+  metal can be there although the outside has none. Neither can be seen in the picture, but the line "Metal
+  voxels" counts them.
+- The times are those of the simulation, so all its warnings hold for them too.
+
 ## Compare two runs
 
 **Analysis > Compare solidification results** shows two results files side by side, for example a casting with
@@ -393,30 +417,6 @@ When none differs, the window says "No input that the files hold differs."
 
 The window keeps the runs that it has read, also after you close it, until you close the app. If a file was
 replaced since then, the window says so when you open the other one.
-
-### When each place froze
-
-Choose "Solidification time" as the quantity in the results window. The 3D view then shows in one picture
-when each voxel of the metal became fully solid, in seconds from the start of the run. The colors run from
-the first metal that froze to the last.
-
-![The results window with the solidification time of a run that ended before all metal was solid](../images/solidification-time.png)
-
-The picture shows a run with fictitious materials that ended early, so its times say nothing about a real casting.
-
-- It is one picture for the whole run. The time slider, the play button and the speed are off, and the
-  window says why. When you choose another quantity, the frame that you saw before comes back. The marker in
-  the temperature curves is at the end of the run while the picture is shown.
-- **Red metal was not solid at the end of the run.** It has no time, and a line below the color range says
-  what the red means. The line "Metal voxels" gives the lowest and the highest time of the other metal, and how many
-  voxels were not solid. If nothing froze, the whole casting is red and there is no color bar. To see the
-  missing times, run the simulation again with a larger `end_time_s`, or without stopping it.
-- **Metal that melted again** has the time at which it became solid for the last time. If it was not solid
-  again at the end, it is red.
-- The 3D view shows the outside of the metal. Inside a thick part the times are usually the latest, and red
-  metal can be there although the outside has none. Neither can be seen in the picture, but the line "Metal
-  voxels" counts them.
-- The times are those of the simulation, so all its warnings hold for them too.
 
 ## Half of a symmetric casting
 
