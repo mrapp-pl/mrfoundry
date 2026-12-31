@@ -101,8 +101,11 @@ from mrfoundry.analysis.modulus import (
     MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    is_volume_sampled,
 )
 from mrfoundry.analysis.stored_analysis import (
     with_casting_named,
@@ -172,6 +175,7 @@ _ZONE_TABLE_ROWS_SHOWN = 6
 _NECK_TABLE_ROWS_SHOWN = 4
 _ZONE_COLUMNS = 11
 _RADIUS_LARGER_COLUMN = 3
+_ZONE_MODULUS_COLUMN = 6
 _NECK_COLUMNS = 6
 _NECK_COMPARISON_COLUMNS = 8
 _NECK_COMPARISON_NUMBER_COLUMNS = range(2, 6)
@@ -198,6 +202,7 @@ of the check joins separate bodies."""
 _ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
     HOT_SPOT_UNDECIDED_ZONES_QUANTITY: HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     ZONE_BLOCK_ZONES_QUANTITY: ZONE_BLOCK_MODULUS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY: MODULUS_UNRESOLVED_WALLS_QUANTITY,
     ZONES_ABOVE_RADIUS_QUANTITY: ZONE_ABOVE_RADIUS_QUANTITY,
     MODULUS_CONTACT_GAPS_ZONES_QUANTITY: MODULUS_CONTACT_GAPS_QUANTITY,
 }
@@ -762,7 +767,12 @@ class FeedingZonePanel(QDockWidget):
             return self.tr("No hot spots yet. Use Analysis > Find hot spots.")
         threshold = self.number(length_mm_text(analysis.min_prominence_m))
         seconds = self.number(f"{analysis.total_time_s:.2f}")
-        if analysis.volumes.fallback is None:
+        if any(map(is_volume_sampled, analysis.moduli)):
+            volumes = self.tr(
+                "The volumes of the zones are estimated where bodies of the model overlap (see the "
+                "warnings)."
+            )
+        elif analysis.volumes.fallback is None:
             volumes = self.tr("The volumes of the zones are exact.")
         else:
             volumes = self.tr(
@@ -1654,8 +1664,8 @@ class FeedingZonePanel(QDockWidget):
             (
                 self.tr("V (cm³)"),
                 self.tr(
-                    "Volume of the zone, exact or counted in whole voxels; the summary above the "
-                    "table says which"
+                    "Volume of the zone, exact, estimated in part or counted in whole voxels; the "
+                    "summary above the table says which"
                 ),
             ),
             (
@@ -1957,12 +1967,19 @@ class FeedingZonePanel(QDockWidget):
             zone_cells.insert(_RADIUS_LARGER_COLUMN, larger)
             last = len(zone_cells) - 1
             for column, text in enumerate(zone_cells):
-                item = QTableWidgetItem(text)
+                # A riser sized from this modulus can be too small: the sign stands at the number.
+                too_small = (
+                    zone_row.riser_modulus_unknown
+                    or zone_row.thick_part_modulus_mm is not None
+                    or zone_row.riser_modulus_mm is not None
+                )
+                marked = column == _ZONE_MODULUS_COLUMN and too_small
+                item = QTableWidgetItem(f"{text} \u26a0" if marked else text)
                 alignment = Qt.AlignmentFlag.AlignVCenter | (
                     Qt.AlignmentFlag.AlignLeft if column <= 1 else Qt.AlignmentFlag.AlignRight
                 )
                 item.setTextAlignment(alignment)
-                if column == last and analysis is not None:
+                if (column == last or marked) and analysis is not None:
                     lines = [self._warning_line(w, None) for w in analysis.zones[row].warnings]
                     if lines:
                         # Rich text, so that Qt wraps the long lines.

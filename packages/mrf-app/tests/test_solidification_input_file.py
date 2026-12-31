@@ -50,6 +50,7 @@ mold_temperature_k = { value = 300 }
 sand_thickness_m = [[0, 0.02], [0.03, 0.04], [0.05, 0.06]]
 spacing_m = 0.005
 thinnest_wall_m = 0.01
+metal_contents = false
 open_casting_top = true
 up = [0, 0, 1]
 mold_above_open_top_m = 0
@@ -136,6 +137,7 @@ def test_every_key_reaches_the_inputs(tmp_path: Path) -> None:
     assert inputs.spacing_m == 0.005
     assert inputs.thinnest_wall_m == 0.01
     assert inputs.open_casting_top is True
+    assert inputs.metal_contents is False
     assert inputs.up == (0.0, 0.0, 1.0)
     assert inputs.mold_above_open_top_m == 0.0
     assert inputs.outer is not None

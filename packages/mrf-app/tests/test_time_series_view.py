@@ -90,7 +90,8 @@ class _StubPlotter:
         self.meshes.append((mesh, kwargs, actor))
         from vtkmodules.vtkRenderingAnnotation import vtkScalarBarActor
 
-        self.bars[kwargs["scalar_bar_args"]["title"]] = vtkScalarBarActor()
+        if kwargs["show_scalar_bar"]:
+            self.bars[kwargs["scalar_bar_args"]["title"]] = vtkScalarBarActor()
         return actor
 
     def remove_actor(self, actor: _StubActor, **_kwargs: Any) -> bool:
@@ -791,6 +792,14 @@ def test_a_series_with_only_nan_draws_nothing(qapp: QApplication) -> None:
     view.set_frame(1)
     assert plotter.meshes == []
     assert view.range_label.text() == "No values to show."
+
+
+def test_a_still_picture_has_one_frame(qapp: QApplication) -> None:
+    from mrfoundry.app.time_series_view import StillPicture, TimeSeriesView
+
+    still = StillPicture(lambda: "", "red", lambda: "", lambda count, total: f"{count}/{total}")
+    with pytest.raises(ValueError, match="one frame, got 2"):
+        TimeSeriesView(_series(2), still=still)
 
 
 def test_clear_removes_the_actor_and_the_color_bar(qapp: QApplication) -> None:
