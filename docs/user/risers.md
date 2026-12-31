@@ -8,9 +8,9 @@ Read this first:
 - **The program does not size or check the risers of this list.** Every size is yours to enter. It
   does not check whether a riser feeds the casting, touches it or overlaps another riser.
 - **The list is not stored in the project.** Save it to a file of its own.
-- **The list is not used anywhere else in the window yet.** The risers are not drawn in the 3D view and
-  not part of a simulation. The volumes in the section "Risers" of the panel "Gating inputs" are
-  separate values: the two panels do not exchange anything.
+- **Only the gating calculation can use the list.** A button in the panel "Gating inputs" fills in the
+  [volumes of the risers](#use-the-volumes-in-the-gating-calculation). The risers are not drawn in the 3D
+  view and not part of a simulation.
 
 Terms follow the [glossary](../GLOSSARY.md).
 
@@ -71,3 +71,14 @@ offered. Another project or model empties the list, because the base points belo
 If another program changed the file that the panel shows, "Save..." asks in the dialog "Replace file"
 before it replaces those changes. "Choose another file..." opens the save dialog again, and Cancel writes
 nothing.
+
+## Use the volumes in the gating calculation
+
+The yield of the [gating calculation](gating.md) counts the metal of the risers. In the section "Risers" of
+the panel "Gating inputs", "Fill in from the panel Risers" takes the volume of every riser of this list, so
+that you do not have to type it. Every riser must be complete.
+
+The volume is that of the body and the neck, both full cylinders. The metal is counted as if the riser were
+full, and an overlap with the casting is not taken off. The volumes do not follow the list: after a change
+that gives other volumes, a note in the panel "Gating inputs" says so, and they stay until you press the
+button again. [The riser volumes](gating.md#the-riser-volumes) has the details.
