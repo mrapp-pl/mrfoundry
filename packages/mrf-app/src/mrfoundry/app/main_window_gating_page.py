@@ -22,6 +22,7 @@ from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.cli_project_edit import _mold_top_text
 from mrfoundry.app.error_texts import describe_write_error, log_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem
+from mrfoundry.app.gating_report import FROM_PANEL, FROM_PARTING_PLANE
 from mrfoundry.app.main_window_report import REPORT_SUFFIX
 from mrfoundry.app.model_unit import model_import_warnings, unit_was_assumed
 from mrfoundry.app.project_file_name import writes_to_project_name
@@ -43,11 +44,6 @@ _log = logging.getLogger(__name__)
 
 _NAME_SUFFIX: Final = "-gating"
 """Added to the project name in the suggested file name, so that it is not that of the report."""
-
-_FROM_PARTING_PLANE: Final = (
-    "the parting plane of the project (the field in the panel Gating inputs is empty)"
-)
-_FROM_PANEL: Final = "the panel Gating inputs"
 
 
 class _ProjectNameError(ValueError):
@@ -134,7 +130,7 @@ def _page(window: MainWindow, *, for_print: bool) -> str:
         model_scale_to_m=imported.scale_to_m,
         model_unit_assumed=unit_was_assumed(loaded, imported),
         mold_top=_mold_top_text(window.mold_orientation),
-        gate_level_source=_FROM_PARTING_PLANE if request.from_parting_plane else _FROM_PANEL,
+        gate_level_source=FROM_PARTING_PLANE if request.from_parting_plane else FROM_PANEL,
         build_commit=versions[BUILD_COMMIT_KEY],
         app_version=versions[APP_VERSION_KEY],
         import_warnings=[warning.message for warning in model_import_warnings(loaded, imported)],
