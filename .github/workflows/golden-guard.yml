@@ -6,7 +6,8 @@ name: golden-guard
 on:
   pull_request:
   # Required check, so it must also report in the merge queue. A queued group can hold several
-  # PRs, and each one already passed this check on its own, so the queue run only reports success.
+  # PRs, and each one already passed this check on its own. The queue run checks the limits on
+  # refinement instead (docs/LIMITS.md), here because this job is quick and already required.
   merge_group:
 
 permissions:
@@ -22,6 +23,9 @@ jobs:
   golden-only:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read  # the label limit-lifted of a queued PR
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -30,8 +34,7 @@ jobs:
         if: github.event_name == 'merge_group'
         run: echo "Each PR in this merge group passed golden-only on its pull_request run."
 
-      - if: github.event_name == 'pull_request'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -56,3 +59,21 @@ jobs:
           # -I: do not import modules from the PR's working tree or from PYTHON* variables.
           git -c core.quotepath=off diff -z --name-only --no-renames "$BASE_SHA...$HEAD_SHA" \
             | python3 -I "$checker" -z
+
+      - name: Limits on refinement (merge queue)
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          # As above, the checker comes from the base commit, so that no PR checks itself.
+          : "${QUEUE_BASE_SHA:?QUEUE_BASE_SHA is empty}" "${QUEUE_HEAD_SHA:?QUEUE_HEAD_SHA is empty}"
+          checker="$RUNNER_TEMP/check_work_balance.py"
+          git show "$QUEUE_BASE_SHA:tools/check_work_balance.py" > "$checker"
+          if ! grep -q -- '"--gate"' "$checker"; then
+            echo "::notice::The base commit has no hard stop yet, so nothing is checked."
+            exit 0
+          fi
+          python3 -I "$checker" --gate "$QUEUE_BASE_SHA" --ref "$QUEUE_HEAD_SHA"
