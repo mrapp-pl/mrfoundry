@@ -431,7 +431,8 @@ Use the files that you have made. The input file has the voxels of 3 mm now.
    shows "All metal is solid after 165.2 s (2.753 min)", the times of the casting and of the riser, and the same
    four warnings.
 7. Press "View results". The results window shows the metal in 3D at the end of the run, when all of it is
-   solid. Choose "Temperature" or "Solid fraction" under "Quantity:". To see times in between, add for example
+   solid. Choose "Temperature" or "Solid fraction" under "Quantity:". "Solidification time" shows
+   [when each place froze](solidification.md#when-each-place-froze). To see times in between, add for example
    `output_times_s = [50.0, 100.0, 150.0]` to the input file, above `[[bodies]]`, and run it again.
 
 ## Next: your own casting

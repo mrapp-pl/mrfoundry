@@ -18,6 +18,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.separate_bodies import separate_bodies
 from mrfoundry.geometry.surface_mesh import contact_gap_m
+from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.mesh import generate_voxel_grid
 from mrfoundry.mesh.contact_gaps import ContactGaps
 from mrfoundry.mesh.surface_attribution import attribute_surface
@@ -362,3 +363,62 @@ def test_a_region_without_a_voxel_gives_no_gap_warning() -> None:
     grid = generate_voxel_grid(mesh, 0.0025, thinnest_wall_m=0.02).grid
     result = region_modulus(grid, grid.mask.astype(np.int64), 2, mesh)
     assert MODULUS_CONTACT_GAPS_QUANTITY not in [w.quantity for w in result.warnings]
+
+
+GAP_M = 0.00005
+"""Distance of the two fins of :func:`_blocks_with_fins`."""
+
+
+def _blocks_with_fins() -> SurfaceMesh:
+    """Two blocks, each with a 2 mm fin that no voxel center lies in, the fins one on the other."""
+    fins = []
+    for block, fin in (
+        (((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)), ((0.06, 0.0, 0.021), (0.12, 0.06, 0.023))),
+        (
+            ((0.13, 0.0, 0.0), (0.19, 0.06, 0.06)),
+            ((0.07, 0.0, 0.023 + GAP_M), (0.13, 0.06, 0.023 + GAP_M + 0.002)),
+        ),
+    ):
+        body = boxes_union_mesh([block, fin])
+        fins.append(trimesh.Trimesh(body.vertices, body.faces, process=False))
+    return _joined(*fins, deflection_m=1e-4)
+
+
+def test_a_gap_between_walls_that_the_grid_loses_belongs_to_the_nearest_region() -> None:
+    model = _blocks_with_fins()
+    analysis = analyze_casting_model(model, 0.02)
+    grid = generate_voxel_grid(model, 0.02, thinnest_wall_m=0.002).grid
+    in_gap_m2 = 2.0 * 0.05 * 0.06
+
+    split = attribute_surface(grid, grid.mask, model, contact_gap_m=1e-4)
+    assert 0.0 < split.contact_gap_area_by_label_m2[0] <= in_gap_m2 * 1.001
+    whole = split.with_far_surface()
+    total_m2 = sum(split.contact_gap_area_by_label_m2.values())
+    assert whole.contact_gap_area_by_label_m2[1] == pytest.approx(total_m2, rel=1e-9)
+    assert total_m2 == pytest.approx(in_gap_m2, rel=0.05)  # few sample points on this grid
+    assert whole.contact_gap_area_by_label_m2[0] == pytest.approx(0.0, abs=1e-12)
+
+    (warning,) = (
+        w for w in analysis.modulus.warnings if w.quantity == MODULUS_CONTACT_GAPS_QUANTITY
+    )
+    assert warning.value == pytest.approx(model.volume_m3 / model.area_m2, rel=1e-6)
+
+
+def test_each_region_gets_its_own_walls_and_gaps_that_the_grid_loses() -> None:
+    """The bodies keep to their own voxels, and their areas are added up."""
+    model = _blocks_with_fins()
+    grid = generate_voxel_grid(model, 0.02, thinnest_wall_m=0.002).grid
+    labels = grid.mask.astype(np.int32)
+    labels[grid.shape[0] // 2 :][grid.mask[grid.shape[0] // 2 :]] = 2
+
+    split = attribute_surface(grid, labels, model, contact_gap_m=1e-4)
+    whole = split.with_far_surface()
+
+    assert set(split.far_area_by_label_m2) == set(split.far_contact_gap_area_by_label_m2) == {1, 2}
+    in_gap_m2 = 0.05 * 0.06
+    body_m2 = 6 * 0.06**2 + 2 * 0.06 * (0.06 + 0.002)  # the end of the fin covers its root
+    for region in (1, 2):
+        gap_m2 = whole.contact_gap_area_by_label_m2[region]
+        assert gap_m2 == pytest.approx(in_gap_m2, rel=0.05)  # few sample points on this grid
+        assert whole.area_by_label_m2[region] + gap_m2 == pytest.approx(body_m2, rel=1e-6)
+    assert whole.unattributed_area_m2 == pytest.approx(0.0, abs=1e-12)

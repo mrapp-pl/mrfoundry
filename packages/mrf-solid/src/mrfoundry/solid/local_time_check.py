@@ -67,7 +67,7 @@ class LocalTimeCheck:
         self, problem: ConductionProblem, table: EnthalpyTable, metal_cells: IndexArray
     ) -> None:
         self._cells = metal_cells
-        self._cell_volume_m3 = problem.cell_volume_m3
+        self._volume_of_m3 = problem.volume_of_m3
         self._longest_edge_m = max(problem.spacing_m)
         self._metal = MetalGradient(problem, table, metal_cells)
         self._middle = 0.5 * math.fsum(freezing_ends_j_per_m3(table))
@@ -104,8 +104,8 @@ class LocalTimeCheck:
 
     def warnings(self, frozen: NDArray[np.bool_]) -> list[RuleWarning]:
         """The warning about the ``frozen`` metal cells, those with a local time; at most one."""
-        judged = self.voxels[frozen & np.isfinite(self.voxels)]
-        thin = judged[judged < MIN_FREEZING_ZONE_VOXELS]
+        too_thin = frozen & (self.voxels < MIN_FREEZING_ZONE_VOXELS)  # not where it is NaN
+        thin = self.voxels[too_thin]
         if not thin.size:
             return []
         if self._width_k == 0.0:
@@ -114,7 +114,7 @@ class LocalTimeCheck:
                 "a cell is only the time that the front takes to cross a voxel, with any voxel size"
             )
         else:
-            volume_m3 = thin.size * self._cell_volume_m3
+            volume_m3 = self._volume_of_m3(self._cells[too_thin])
             share = thin.size / np.count_nonzero(frozen)
             message = (
                 f"{cm3_text(volume_m3)} cm3 of the solid metal ({share:.1%}) froze in a zone less "
