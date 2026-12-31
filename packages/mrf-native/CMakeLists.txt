@@ -27,7 +27,7 @@ endif()
 find_package(Threads REQUIRED)
 add_library(mrf_native_bvh STATIC
   src/basins.cpp src/column_pieces.cpp src/conduction_step.cpp src/fill_order.cpp
-  src/spheres.cpp src/triangle_bvh.cpp)
+  src/filling_flow.cpp src/pressure_system.cpp src/spheres.cpp src/triangle_bvh.cpp)
 set_target_properties(mrf_native_bvh PROPERTIES
   POSITION_INDEPENDENT_CODE ON
   CXX_VISIBILITY_PRESET hidden

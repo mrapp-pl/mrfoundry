@@ -43,12 +43,13 @@ driver).
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Eight panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
-  model**, **Distance field**, **Gating inputs** and **Gating calculation** (right), and **Feeding
-  zones** (bottom). Each appears when it has something to show; the Parting plane and Workflow
+- Nine panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
+  model**, **Distance field**, **Gating inputs**, **Gating calculation** and **Risers** (right), and
+  **Feeding zones** (bottom). Each appears when it has something to show; the Parting plane and Workflow
   steps panels appear with a project open, the Feeding zones panel after Analysis > Find hot spots,
   and the two gating panels with the commands described in
-  [Gating inputs and Gating calculation](#gating-inputs-and-gating-calculation).
+  [Gating inputs and Gating calculation](#gating-inputs-and-gating-calculation), and the Risers panel
+  with [Analysis > Risers](#risers).
 - The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
   a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
   step starts. While a job runs, its message is followed by the time since it started, updated
@@ -128,6 +129,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
 | **Save as...** | Writes the open project to a new file, or creates a project from a model opened with Open model. Enabled with a project or a model open. See [Save as](#save-as). |
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
+| **Export report with gating calculation...** | Writes the same report with the gating calculation that the panel "Gating calculation" shows. Disabled without a result; the tool tip and the status bar then say why. See [Report](#report). |
 | **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Foundry profile** | **Choose directory...** chooses the foundry profile directory, **Forget directory** stops using it. See [Foundry profile](#foundry-profile). |
@@ -616,7 +618,7 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   [file has them again](#replacing-files) or a save works. This also holds when the same file was chosen through
   another path or a link. A form that shows another file does not change.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
-  but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
+  but is locked: "A calculation is running. Until it has finished, the inputs cannot be changed, and
   this window does not close with unsaved changes."
 - **Closing** the form, the window of the simulation or the main window asks about unsaved changes: "The
   inputs have unsaved changes. Save them?" Cancel keeps all of them open. While a value is missing or
@@ -626,6 +628,10 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   same questions before the form shows other inputs.
 - **Replacing a file** with comments, or one that another program changed, needs your consent first, see
   [Replacing files](#replacing-files).
+- **Thermocouples** can be placed on the casting with the mouse: "Place in the 3D view" in the row of the
+  thermocouple, then a click in the main window, and a depth below the surface.
+  [Placing a thermocouple in the 3D view](user/solidification.md#placing-a-thermocouple-in-the-3d-view)
+  explains it.
 
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
@@ -658,16 +664,48 @@ program cannot see that in the file, so the note appears there, too.
 An old warning in the list below, that the voxel faces have a larger area than the surface, was true for
 that run. It stays there. The sheet of a run names the version of the solver method.
 
-The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
+The window has four tabs above the player: "3D view", "Temperature curves", "Curve values" and "Last to
+freeze". The second
 plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
 table. The player moves the marker in both. They work on a computer that cannot show the 3D view, too. A
 file without thermocouples says there: "The file has no thermocouples. To record temperature curves, add
 [[thermocouples]] to the input file and run the simulation again."
 [Solidification simulation](user/solidification.md#in-the-app) explains how to read the curves.
 
+"Section" below the player cuts the metal in the 3D view open: "Off", or across the X, Y or Z axis, with a
+slider for the position in mm in model coordinates. The section goes through whole voxels and shows their
+stored values, without shading, so the colors are exactly those of the color bar. The part on the side of the
+camera is hidden, also after the camera has moved to the other side. "Outline" draws the outline of the whole
+metal as well. The section stays while the frames are played and when the quantity changes, and is off when
+another file opens. The color range and the lowest and highest value stay those of the whole metal, and the
+text says so. A voxel without a value is left out; in the picture of the solidification time it is red. Without a 3D view the window does not offer the section.
+
+The tab "Last to freeze" has a row for each body, such as the casting and every riser: when it was solid and
+where the voxel is that froze last, in mm in model coordinates. The 3D view marks each of these voxels with a
+dot and the number of the row, with and without a section and for every quantity. "Show the markers in the 3D
+view" on the tab turns them off. A click on a row, or Enter, moves the section to that voxel, along the axis
+that is chosen or X without one, and shows the 3D view. A body that was not solid at the end of the run has
+no last place, and its row says so. The tab says when several places froze last at the same time, when it is
+not certain which body a place belongs to, and when the file does not have the times of the bodies.
+[The last place in each body](user/solidification.md#the-last-place-in-each-body) explains the rows. Without a
+3D view the table is still there.
+
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no
 simulation can start, and the main window does not close.
+
+**Analysis > Compare solidification results** shows two results files side by side in one window. "Open file A..."
+and "Open file B..." read them one after the other; only their times, inputs and warnings stay in
+memory, not the fields. The tab "Comparison" has a table of the results with the difference B minus A in
+seconds and in percent of A, and below it the inputs that differ. The tab "Warnings" has the warnings of
+both files. Above the tabs the window says when the casting, the voxel size or the version of the solver is
+not the same, when a run ended before all metal was solid, and when a file does not say one of these. What a file
+does not hold is "unknown", never equal. The window gives no verdict. A file that cannot be read, or that is
+replaced while it is read, gives a message there, and the runs that are shown stay.
+The window does not
+follow its files. When it reads one file and finds that the other was changed or removed since, it says so. Closing the window only hides it: the entry brings it back with
+its runs. The entry is there also while the app works, but the two buttons wait until the job has ended.
+[Compare two runs](user/solidification.md#compare-two-runs) explains how to read the tables.
 
 ## Mold top and parting plane
 
@@ -776,12 +814,13 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 
 Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
 Polish) brings it back: it first lists the panels "Project", "Parting plane", "Workflow steps",
-"Casting model", "Distance field", "Feeding zones", "Gating inputs" and "Gating calculation", each
-with a check mark while the panel is shown. Choosing a panel shows it, or closes it if it is shown.
+"Casting model", "Distance field", "Feeding zones", "Gating inputs", "Gating calculation" and
+"Risers", each with a check mark while the panel is shown. Choosing a panel shows it, or closes it if
+it is shown.
 
 The panels still appear and hide by themselves as described below. An entry is disabled while its
 panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps entries
-without an open project, Casting model and Gating inputs before a model is opened, Distance field
+without an open project, Casting model, Gating inputs and Risers before a model is opened, Distance field
 without a shown analysis, Feeding zones until Analysis > Find hot spots has run for the shown
 analysis, and Gating calculation without a result. A shown panel can always be closed from the
 menu. The same entries are in the menu that opens with a right click on a panel title bar or on
@@ -1036,6 +1075,8 @@ for the 3D view, the Workflow steps panel is closed; the View menu shows it agai
   suggested name is the project file name with `-gating.html`. The status bar says "Gating
   calculation written: \<file>". Without a result it is disabled. It never replaces a project or the
   file of the gating inputs.
+- **File > Export report with gating calculation...** puts the shown result into the project report
+  instead. See [Report](#report).
 
 Two limits apply:
 
@@ -1048,6 +1089,25 @@ Two limits apply:
 
 The inputs, the levels, the ingates in the 3D view and a worked example are described in
 [user/gating.md](user/gating.md).
+
+### Risers
+
+**Analysis > Risers** opens the panel "Risers", one more tab beside the Casting model panel, with a list
+of cylindrical risers: id, open or blind, the sizes of the body and of an optional neck, the base point
+and the axis. It needs an opened model, and makes room for the 3D view like the gating panels.
+
+- **No size has a default.** What is missing or wrong is named below the fields. The axis of a new
+  riser is the mold top of the project, if one is set, and the panel says so.
+- **The list is not stored in the project.** "Save..." and "Open..." write and read a JSON file of its
+  own, a list of `RiserSpec` records with lengths in meters. A list with a missing or wrong value is not
+  saved; the message names the riser.
+- The app asks about unsaved risers before another list, model or project replaces them, and before
+  the window closes. Another model or project empties the list.
+- The app does not size or check these risers, and does not use the list anywhere else yet.
+
+The fields and the file are described in [user/risers.md](user/risers.md).
+
+![Panel Risers with one complete riser and a new one](images/risers-panel.png)
 
 ## Warnings
 
@@ -1240,6 +1300,33 @@ unsaved changes you chose not to save with "Export saved version" and an analysi
 in the report" already named. If the question before the export said that some analyses may be
 missing, those not shown are named only together with the one shown.
 
+**File > Export report with gating calculation...** is the same export, HTML or PDF, with one more
+section: the [gating calculation](report.md#gating-calculation) that the panel "Gating calculation"
+shows, with its yield. Nothing is calculated again, and nothing of it is stored in the project. The
+entry is disabled without a result, also after a change has removed it. The questions above come as
+usual. "Unsaved changes" then also says: "The report will also show the gating calculation of this
+window. It was made with the mold top and the parting plane of this window, also when the project file
+has others." With "Export saved version" the section says when the project stores another mold top,
+or another parting plane than the one the gate level was taken from.
+
+![The entry in the File menu, with the result it takes; the inputs are invented and the 3D view is off](images/export-report-with-gating.png)
+
+The export is refused in "Cannot export report", and nothing is written, when the calculation is out
+of date:
+
+- "The gating calculation does not belong to the project any more: an input, the model, the mold top
+  or the parting plane has changed since. No report was written. Calculate the gating system again,
+  then export again." This happens when the result goes after you chose the entry, for example because
+  "Save and export" took over a parting plane that another program had set.
+- "Another program changed the mold top or the parting plane in the project file, so the gating
+  calculation of this window does not belong to it any more. Use File > Save, which takes over the
+  change or asks about it, calculate the gating system again, then export again." Another parting
+  plane matters only when the gate level was taken from it.
+
+The report cannot replace the file of the gating inputs either.
+An input that you change while the report is being written does not stop it: the report has the
+calculation from the moment the writing started.
+
 If another program replaced the project file with another casting model since the project was
 opened, the export is refused with "The project file was replaced by another program. Reopen it,
 then export again." and nothing is written. If the window lists analyses, only the window still
@@ -1291,10 +1378,10 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation and the
+The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation, risers and the
 [form of the simulation inputs](#the-form-of-the-input-file)) ask before they replace an existing
 file. The system dialog asks about the name you typed. When the app adds a suffix afterwards
-(`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists, it asks again in a
+(`.mrcast`, `.html`, `.pdf`, `.step`, `.toml` or `.json`) and the resulting file exists, it asks again in a
 dialog "Replace file": "\<name> already exists. Do you want to replace it?" (preselected answer: No).
 Declining writes nothing. The form of the simulation inputs has other buttons, see below. A name that
 was not changed gets no second question, except for the gating inputs and the inputs of a simulation
@@ -1309,6 +1396,8 @@ even if you already agreed to replace the file in the system dialog. If the app 
 both questions are in this one dialog. "Replace" writes the file, "Choose another file..." opens
 the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 [user/gating.md](user/gating.md#when-saving-asks-before-it-replaces-a-file).
+Saving the [risers](#risers) asks in the same way about changes of another program; a JSON file has no
+comments.
 
 The form "Inputs of the solidification simulation" asks in the same cases, also when you press "Save"
 and no save dialog opens, and with the same three buttons:
@@ -1349,7 +1438,7 @@ convergence (h/2), Feeding routes and the gating calculation run in the backgrou
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
 project, Open recent, Open model, Foundry profile, Analyze, Find hot spots, Calculate gating
 system, Export gating calculation, Open solidification results, Computation settings, Save, Save
-as, Export report, Export STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
+as, Export report, Export report with gating calculation, Export STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
 panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
 Feeding zones panel) are disabled, and files dropped on the window are refused.
 
@@ -1395,7 +1484,7 @@ Discard drops the ones that the file lacks. If the file holds another casting mo
 read as a project, the dialog says so and offers **Save as...** instead of Save. Unsaved inputs of
 the Gating inputs panel, which are saved to a file of their own, are asked about in the same way,
 after the project if both have unsaved changes. If one of these inputs is missing or wrong, only
-Discard and Cancel are offered.
+Discard and Cancel are offered. The same holds for the list in the Risers panel.
 The last questions are about the sheet of a
 [solidification simulation](#solidification-simulation) whose results file was not written, or was
 changed, moved or deleted since, and about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).

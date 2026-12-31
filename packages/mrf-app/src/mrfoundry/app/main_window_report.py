@@ -20,6 +20,12 @@ sets the pattern for the next ones:
   window), which ``pyside6-lupdate`` reads, so the ``.ts`` files do not change.
 - Constants of the block move with it and are re-exported from ``main_window``.
 
+File > Export report with gating calculation is the same export with the gating calculation that the
+window shows, which no project stores (:mod:`mrfoundry.app.gating_report`). The export remembers the
+request of that calculation from the start. When the window shows another one or none by the time
+the report is made, for example after a save that took over a mold top from the file, the export is
+refused (:func:`_refuse_outdated_gating`).
+
 The report is rendered from the project file as saved by a background job
 (:mod:`mrfoundry.app.background_jobs`); a PDF is then made from the HTML on the GUI thread
 (:func:`_write_report_pdf`).
@@ -36,6 +42,7 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
+from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.error_texts import (
     describe_error,
     describe_write_error,
@@ -43,6 +50,7 @@ from mrfoundry.app.error_texts import (
     show_error_dialog,
 )
 from mrfoundry.app.file_suffix import file_stem, file_suffix
+from mrfoundry.app.gating_report import GatingOutdatedError, window_gating
 from mrfoundry.app.main_window_analysis import named_analyses
 from mrfoundry.app.main_window_settings import changed_settings, conflict_text
 from mrfoundry.app.main_window_unsaved import (
@@ -58,13 +66,14 @@ from mrfoundry.app.main_window_unsaved import (
     with_earlier_analyses_note,
 )
 from mrfoundry.app.path_checks import path_is_file
-from mrfoundry.app.report_export import report_format, write_report_bytes
+from mrfoundry.app.report_export import GatingSource, report_format, write_report_bytes
 from mrfoundry.project import AnalysisRecord, LoadedProject
 from mrfoundry.project.errors import ProjectFileError
 from mrfoundry.workflow import MoldSetting, ProjectSetting, SettingConflict
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.main_window_gating import GatingRequest
 
 _log = logging.getLogger(__name__)
 
@@ -109,7 +118,20 @@ def report_output_path(
     return target.with_name(target.name + wanted)
 
 
-def export_report_dialog(window: "MainWindow") -> bool:
+class _OutputIsInputFileError(ValueError):
+    """The report would replace the file of the gating inputs."""
+
+
+def export_report_with_gating_dialog(window: "MainWindow") -> bool:
+    """Do what :func:`export_report_dialog` does, with the shown gating calculation in the report.
+
+    Returns ``False`` without a shown calculation; the menu entry is disabled then.
+    """
+    gating = window._gating.shown  # before a typed parting height is committed, which may end it
+    return gating is not None and export_report_dialog(window, gating=gating)
+
+
+def export_report_dialog(window: "MainWindow", *, gating: "GatingRequest | None" = None) -> bool:
     """Ask for an HTML or PDF file and write the report of the open project to it.
 
     The report is rendered from the project file as saved. Analyses are stored when they
@@ -130,10 +152,15 @@ def export_report_dialog(window: "MainWindow") -> bool:
     none. A value typed into the parting plane spin box but not confirmed yet is committed
     first, so it counts as an unsaved change. Returns whether the export job (or the save
     before it) started.
+
+    ``gating`` is the request of the gating calculation to have in the report. The question about
+    unsaved changes then says that the calculation is that of the window.
     """
     window.parting_plane_panel.commit_pending_input()
     path = window._project_path
     if path is None or window._loaded_project is None or window.is_busy:
+        return False
+    if _refuse_outdated_gating(window, gating):
         return False
     if (
         window._shown is not None
@@ -143,12 +170,12 @@ def export_report_dialog(window: "MainWindow") -> bool:
         return False
     save_first = False
     if window._could_lose_changes:
-        answer = _ask_export_with_unsaved_changes(window, path)
+        answer = _ask_export_with_unsaved_changes(window, path, with_gating=gating is not None)
         if answer is None:
             return False
         if answer and save_is_refused(window):
             # The report is then made from the new file, so its name is suggested from that one.
-            return window._save_as_then(window.export_report_dialog)
+            return window._save_as_then(partial(export_report_dialog, window, gating=gating))
         save_first = answer
     suggested = path.with_name(file_stem(path) + REPORT_SUFFIX)
     output = window._ask_save_path(
@@ -163,8 +190,30 @@ def export_report_dialog(window: "MainWindow") -> bool:
     if output is None:
         return False
     if save_first:
-        return window.save_current_project(then=partial(window.export_report, output))
-    return window.export_report(output)
+        return window.save_current_project(
+            then=partial(window.export_report, output, gating=gating)
+        )
+    return window.export_report(output, gating=gating)
+
+
+def _refuse_outdated_gating(window: "MainWindow", gating: "GatingRequest | None") -> bool:
+    """Whether the window no longer shows the calculation ``gating``; the user is told then."""
+    if gating is None or window._gating.shown == gating:
+        return False
+    show_error_dialog(
+        window,
+        QCoreApplication.translate("MainWindow", "Cannot export report"),
+        QCoreApplication.translate(
+            "MainWindow",
+            "The gating calculation does not belong to the project any more: an input, the model, "
+            "the mold top or the parting plane has changed since. No report was written. Calculate "
+            "the gating system again, then export again.",
+        ),
+        GatingOutdatedError(
+            "the window no longer shows the gating calculation chosen for the report"
+        ),
+    )
+    return True
 
 
 def ask_to_go_on(window: "MainWindow", title: str, text: str, go_on: str) -> bool:
@@ -201,13 +250,16 @@ def _ask_export_without_shown_analysis(window: "MainWindow", path: Path) -> bool
     )
 
 
-def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool | None:
+def _ask_export_with_unsaved_changes(
+    window: "MainWindow", path: Path, *, with_gating: bool = False
+) -> bool | None:
     """Ask what to do before a report export with what the file ``path`` does not, or may not, hold.
 
     That is the unsaved changes, earlier analyses that the file may lack, or both. Returns
     ``True`` to save and export, ``False`` to export the saved version, ``None`` to cancel. When
     the file holds another casting model or cannot be read as a project, ``True`` means to save the
-    project to another file.
+    project to another file. ``with_gating`` tells that the report gets the shown gating
+    calculation: it is made with the settings of the window, whatever the answer.
     """
     save_text = QCoreApplication.translate("MainWindow", "Save and export")
     if save_is_refused(window):
@@ -227,6 +279,13 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
             "window. The report would not show the missing ones. Save the project before "
             "exporting?",
         ).format(name=path.name)
+    if with_gating:
+        note = QCoreApplication.translate(
+            "MainWindow",
+            "The report will also show the gating calculation of this window. It was made with the "
+            "mold top and the parting plane of this window, also when the project file has others.",
+        )
+        text = f"{text}\n\n{note}"
     box = QMessageBox(window)
     box.setIcon(QMessageBox.Icon.Question)
     # A file name may contain "<": never read it as rich text.
@@ -252,7 +311,23 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
     return None
 
 
-def export_report(window: "MainWindow", output: Path) -> bool:
+def _gating_source(window: "MainWindow", gating: "GatingRequest") -> GatingSource:
+    """What gives the job the shown calculation, whose request is ``gating``."""
+    result, imported = window.gating_result_panel.result, window._import_result
+    assert result is not None
+    assert imported is not None
+    return partial(
+        window_gating,
+        request=gating,
+        result=result,
+        imported=imported,
+        saved=window._saved_project,
+    )
+
+
+def export_report(
+    window: "MainWindow", output: Path, *, gating: "GatingRequest | None" = None
+) -> bool:
     """Write the report of the open project to ``output`` in a background job.
 
     The format follows the suffix of ``output`` (``.pdf`` is PDF, anything else HTML).
@@ -260,21 +335,39 @@ def export_report(window: "MainWindow", output: Path) -> bool:
     in a message box, and so is what the written report has otherwise than the window
     (:func:`_tell_report_differs`). Returns whether the job started: ``False`` without a project or
     while another job runs.
+
+    ``gating`` is the request of the gating calculation to have in the report. The export is refused
+    when the window does not show that calculation any more, and when ``output`` is the file of the
+    gating inputs.
     """
     path = window._project_path
     held = window._loaded_project
     if path is None or held is None or window.is_busy:
         return False
+    if _refuse_outdated_gating(window, gating):
+        return False
+    source = None
+    if gating is not None:
+        try:
+            inputs = window.gating_input_panel.path
+            if inputs is not None and _same_file(output, inputs):
+                raise _OutputIsInputFileError(
+                    f"the report must differ from the file of the gating inputs: {output}"
+                )
+        except (OSError, _OutputIsInputFileError) as error:
+            _show_export_error(window, output, error)
+            return False
+        source = _gating_source(window, gating)
     if report_format(output) == "pdf":
         return window._start_job(
             JOB_EXPORT_REPORT,
-            partial(background_jobs.render_report_pdf_source, path, held, output),
+            partial(background_jobs.render_report_pdf_source, path, held, output, gating=source),
             on_success=partial(_write_report_pdf, window),
             on_failure=partial(_show_export_error, window, output, project=path),
         )
     return window._start_job(
         JOB_EXPORT_REPORT,
-        partial(background_jobs.export_report, path, held, output),
+        partial(background_jobs.export_report, path, held, output, gating=source),
         on_success=partial(_on_report_written, window),
         on_failure=partial(_show_export_error, window, output, project=path),
     )
@@ -495,6 +588,22 @@ def is_project_read_error(project: Path, error: BaseException) -> bool:
         return True
 
 
+def _write_error_reason(window: "MainWindow", output: Path, error: BaseException) -> str:
+    if isinstance(error, GatingOutdatedError):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "Another program changed the mold top or the parting plane in the project file, so the "
+            "gating calculation of this window does not belong to it any more. Use File > Save, "
+            "which takes over the change or asks about it, calculate the gating system again, then "
+            "export again.",
+        )
+    if isinstance(error, _OutputIsInputFileError):
+        return QCoreApplication.translate(
+            "MainWindow", "The output file must differ from the file of the gating inputs."
+        )
+    return describe_write_error(error, output, window_holds_analyses=holds_earlier_analyses(window))
+
+
 def _show_export_error(
     window: "MainWindow", output: Path, error: BaseException, *, project: Path | None = None
 ) -> None:
@@ -513,12 +622,7 @@ def _show_export_error(
         log_error(_log, f"report {output.name}", error)
         text = QCoreApplication.translate(
             "MainWindow", "The report {name} could not be written:\n{reason}"
-        ).format(
-            name=output.name,
-            reason=describe_write_error(
-                error, output, window_holds_analyses=holds_earlier_analyses(window)
-            ),
-        )
+        ).format(name=output.name, reason=_write_error_reason(window, output, error))
     show_error_dialog(
         window, QCoreApplication.translate("MainWindow", "Cannot export report"), text, error
     )

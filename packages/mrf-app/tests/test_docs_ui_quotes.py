@@ -68,6 +68,7 @@ DOCS = (
     "docs/user/gating.md",
     "docs/user/getting-started.md",
     "docs/user/keyboard-shortcuts.md",
+    "docs/user/risers.md",
     "docs/user/solidification.md",
     "docs/user/solidification-example.md",
     "docs/user/troubleshooting.md",
