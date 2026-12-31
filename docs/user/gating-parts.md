@@ -140,8 +140,8 @@ parts as they are in the panel when you choose the menu entry, saved or not. Not
   runner that touches only the ingates, pass the check although no metal can flow from one group to the other.
   Look at the parts in the 3D view.
 - **Without the solid of the casting,** as in a project from an STL file, the file holds the added parts alone.
-  Then only the contact between the parts of the gating system is checked, so a single part is refused. Whether
-  they touch the casting is not checked, and the window says so.
+  Then every part must touch another part of the gating system; a riser or the casting does not count, so a
+  single part is refused. Whether the parts touch the casting is not checked, and the window says so.
 
 ## Save and open the parts
 

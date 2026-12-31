@@ -71,7 +71,9 @@ class StepContentsDialog(QDialog):
             )
             if has_solid:
                 self._add_text(
-                    self.tr("Without both, the file will hold the solid stored in the project.")
+                    self.tr(
+                        "With nothing chosen, the file will hold the solid stored in the project."
+                    )
                 )
         self._layout.addStretch(1)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, self)

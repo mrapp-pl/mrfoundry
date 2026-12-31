@@ -348,7 +348,7 @@ _APART: Final = [
     pytest.param(
         ".stl",
         _PARTS.model_copy(update={"sprue": _FAR_SPRUE}),
-        ["or at a point: Sprue."],
+        ["or at a point: Sprue.", "Whether they touch the casting or a riser could not be checked"],
         id="sprue, STL",
     ),
     pytest.param(
@@ -379,6 +379,7 @@ def test_a_part_without_contact_is_named_and_no_file_is_written(
     title, text = session.boxes[-1]
     assert title == "Cannot export STEP"
     assert all(sentence in text for sentence in said)
+    assert ("touch nothing else" in text) == (suffix == ".step" and "Sprue" in text)
     assert ("touches the casting" in text) == any("touches the casting" in s for s in said)
     assert "no contact with any other part" in session.details[-1]
     assert session.output.read_bytes() == _OLD

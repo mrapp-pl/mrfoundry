@@ -402,6 +402,14 @@ def _describe_gating_error(error: Any, step_export: ModuleType) -> str:
             "These parts of the gating system could not be built or checked: {parts}. See the "
             "details.",
         ).format(parts=names)
+    if isinstance(error, step_export.GatingUncheckedApartError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "These parts touch no other part of the gating system, or only along a line or at a "
+            "point: {parts}. Whether they touch the casting or a riser could not be checked, "
+            "because the project does not hold the solid of the casting. Without it, every part "
+            "must touch another part of the gating system.",
+        ).format(parts=names)
     texts = []
     if names:
         texts.append(

@@ -439,7 +439,7 @@ def _show_gating_written(
             "twice.",
         ),
     ]
-    if gating.filter is not None:
+    if gating.filter is not None and gating.runner is not None:
         texts.append(
             QCoreApplication.translate(
                 "MainWindow",

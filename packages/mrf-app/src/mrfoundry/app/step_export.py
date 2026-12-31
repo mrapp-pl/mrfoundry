@@ -84,6 +84,7 @@ __all__ = [
     "GatingApartError",
     "GatingCastingError",
     "GatingPartError",
+    "GatingUncheckedApartError",
     "InvalidShapeError",
     "NotClosedSolidError",
     "RiserApartError",
@@ -150,6 +151,10 @@ class GatingPartError(ValueError):
 
 class GatingApartError(GatingPartError):
     """The parts :attr:`parts`, among them maybe the casting, touch nothing else."""
+
+
+class GatingUncheckedApartError(GatingApartError):
+    """The parts :attr:`parts` touch no other part, and there is no casting to check them with."""
 
 
 class GatingCastingError(GatingPartError):
@@ -454,7 +459,8 @@ def _check_gating_contacts(solids: dict[str, Any]) -> None:
         alone = _ALONE.search(str(exc))
         if alone is None:
             raise GatingPartError(str(exc)) from exc
-        raise GatingApartError(str(exc), *alone[1].split(", ")) from exc
+        apart = GatingApartError if CASTING_NAME in solids else GatingUncheckedApartError
+        raise apart(str(exc), *alone[1].split(", ")) from exc
     except RuntimeError as exc:
         both = _TWO_PARTS.search(str(exc))
         raise GatingPartError(str(exc), *(both.groups() if both else ())) from exc
@@ -483,7 +489,8 @@ def export_loaded_gating(
 
     Raises:
         GatingApartError, GatingPartError: a part, or the casting, has no contact, or a part cannot
-            be built or checked. Nothing is written.
+            be built or checked; without ``casting`` a :class:`GatingUncheckedApartError`. Nothing
+            is written.
         GatingCastingError: the casting is not a single solid. Nothing is written.
         ValueError: as in :func:`export_loaded_risers`.
         InvalidShapeError, StoredSolidSizeError, StepError, OSError: as in

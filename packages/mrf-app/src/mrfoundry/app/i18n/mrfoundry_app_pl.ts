@@ -373,6 +373,10 @@
         <translation>Nie można zbudować lub sprawdzić tych elementów układu wlewowego: {parts}. Zobacz szczegóły.</translation>
     </message>
     <message>
+        <source>These parts touch no other part of the gating system, or only along a line or at a point: {parts}. Whether they touch the casting or a riser could not be checked, because the project does not hold the solid of the casting. Without it, every part must touch another part of the gating system.</source>
+        <translation>Te elementy nie stykają się z żadnym innym elementem układu wlewowego albo stykają się tylko wzdłuż linii lub w punkcie: {parts}. Nie można było sprawdzić, czy stykają się z odlewem lub nadlewem, bo projekt nie zawiera bryły odlewu. Bez niej każdy element musi stykać się z innym elementem układu wlewowego.</translation>
+    </message>
+    <message>
         <source>These parts of the gating system touch nothing else, or only along a line or at a point: {parts}.</source>
         <translation>Te elementy układu wlewowego nie stykają się z niczym albo stykają się tylko wzdłuż linii lub w punkcie: {parts}.</translation>
     </message>
@@ -8453,8 +8457,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Bez bryły odlewu nie można sprawdzić, czy układ wlewowy styka się z odlewem.</translation>
     </message>
     <message>
-        <source>Without both, the file will hold the solid stored in the project.</source>
-        <translation>Bez obu plik będzie zawierał bryłę przechowywaną w projekcie.</translation>
+        <source>With nothing chosen, the file will hold the solid stored in the project.</source>
+        <translation>Jeśli nic nie wybierzesz, plik będzie zawierał bryłę przechowywaną w projekcie.</translation>
     </message>
     <message>
         <source>Choose the file...</source>
