@@ -1458,7 +1458,7 @@ class SolidificationDialog(QWidget):
         texts = [text]
         if self._was_refused:
             texts.append(self.tr("Too late to cancel: the result is being saved or is ready."))
-        elif self._close_refused:
+        elif self._close_refused and not self._is_canceling:  # else that is done already
             texts.append(
                 self.tr("Stop or cancel the calculation before you close this window.")
                 if self.is_running

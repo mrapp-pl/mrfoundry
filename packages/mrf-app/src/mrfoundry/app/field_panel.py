@@ -59,11 +59,14 @@ from mrfoundry.analysis.hot_spots import (
 from mrfoundry.analysis.modulus import (
     MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+    MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
     MODULUS_REFERENCE_VOLUME_QUANTITY,
     MODULUS_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_QUANTITY,
     MODULUS_VOLUME_SAMPLED_QUANTITY,
@@ -130,6 +133,7 @@ from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
     display_zero,
     format_significant,
+    m3_to_cm3,
     m_to_mm,
     mm_to_m,
 )
@@ -139,7 +143,9 @@ from mrfoundry.mesh.fill_check import (
     THIN_SECTION_QUANTITY,
     UNRESOLVED_GAP_QUANTITY,
     UNRESOLVED_SURFACE_QUANTITY,
+    UNRESOLVED_SURFACE_TOLERANCE,
     VOLUME_DEVIATION_QUANTITY,
+    VOLUME_DEVIATION_RTOL,
 )
 from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY, WALL_ESTIMATE_QUANTITY
 from mrfoundry.mesh.material_domain import (
@@ -156,6 +162,10 @@ from mrfoundry.mesh.material_domain import (
     INTERFACE_RATIO_UNCERTAINTY_QUANTITY,
     LOST_CELLS_QUANTITY,
     METAL_ABOVE_TOP_QUANTITY,
+    METAL_ADDED_QUANTITY,
+    METAL_CONTENTS_UNKNOWN_QUANTITY,
+    METAL_UNDECIDED_QUANTITY,
+    METAL_WITHOUT_CELL_QUANTITY,
     OPEN_TOP_AREA_RATIO_QUANTITY,
     SECOND_TOP_QUANTITY,
     THIN_CUT_END_QUANTITY,
@@ -247,8 +257,14 @@ _FINER_SPACING_QUANTITIES = frozenset(
         UNRESOLVED_GAP_QUANTITY,
         MODULUS_VOLUME_DEVIATION_QUANTITY,
         MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+        MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
         HOT_SPOT_VOXELS_ACROSS_QUANTITY,
         HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+        METAL_ADDED_QUANTITY,
+        METAL_UNDECIDED_QUANTITY,
+        METAL_WITHOUT_CELL_QUANTITY,
     }
 )
 """Quantities of the warnings whose text ends, in every language, in one sentence with the advice to
@@ -842,11 +858,20 @@ class FieldPanel(QDockWidget):
         """Return the solidification-modulus line: M = V/A of the whole casting."""
         if analysis.modulus is None:
             return self.tr("Solidification modulus: not computed (stored before it was added)")
-        texts = modulus_texts(analysis.modulus)
+        texts = modulus_texts(analysis.modulus, warnings=analysis.warnings)
         if texts.modulus_mm is None:
             return self.tr(
                 "Solidification modulus: undefined (V = {volume} cm³, A = {area} cm²)"
             ).format(volume=self.number(texts.volume_cm3), area=self.number(texts.area_cm2))
+        if texts.not_for_riser:
+            return self.tr(
+                "Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²); not "
+                "for a riser, see the warning"
+            ).format(
+                modulus=self.number(texts.modulus_mm),
+                volume=self.number(texts.volume_cm3),
+                area=self.number(texts.area_cm2),
+            )
         return self.tr(
             "Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)"
         ).format(
@@ -1621,6 +1646,60 @@ class FieldPanel(QDockWidget):
                 "the bodies into one in the CAD program for the exact volume."
             ).format(share=self.number(f"{100.0 * warning.value:.1f}"))
         if (
+            warning.quantity == MODULUS_UNRESOLVED_WALLS_QUANTITY
+            and warning.value
+            and warning.valid_max is not None
+        ):
+            return self.tr(
+                "Size a riser from {without} mm or more, not from the solidification modulus "
+                "V/A = {modulus} mm: more than {limit} % of the cooling surface is on walls that "
+                "the voxel grid does not resolve, and a thick part beside them freezes later than "
+                "V/A says. Beside many such walls the first value can be less than half of the "
+                "right one. Give a finer voxel spacing, or none: the program then chooses it from "
+                "the thinnest wall."
+            ).format(
+                without=self.mm(warning.value),
+                modulus=self.mm(warning.valid_max),
+                limit=self.number(format_significant(100.0 * UNRESOLVED_SURFACE_TOLERANCE)),
+            )
+        if (
+            warning.quantity == MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY
+            and warning.value is not None
+        ):
+            return self.tr(
+                "The moduli V/A of many feeding zones are too small for a riser: more than {limit} "
+                "% of the cooling surface is on walls that the voxel grid does not resolve, and a "
+                "thick part beside them freezes later than V/A says. Size each riser from the "
+                "modulus that the text for its zone names, or more; it is up to {percent} % higher "
+                "than V/A. Beside many such walls it can be less than half of the right one. The "
+                "last column of the zone table shows the text for each zone when you point at it. "
+                "Give a finer voxel spacing, or none: the program then chooses it from the "
+                "thinnest wall."
+            ).format(
+                limit=self.number(format_significant(100.0 * UNRESOLVED_SURFACE_TOLERANCE)),
+                percent=self.number(f"{warning.value * 100.0:.0f}"),
+            )
+        if warning.quantity == MODULUS_FOR_RISER_UNKNOWN_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Size no riser on this voxel grid, also not from the solidification modulus: "
+                "{share} % of the metal has no voxel (at most {limit} % allowed), so the grid "
+                "cannot tell the modulus of the thick part. Give a finer voxel spacing, or "
+                "none: the program then chooses it from the thinnest wall."
+            ).format(
+                share=self.number(f"{100.0 * warning.value:.1f}"),
+                limit=self.number(format_significant(100.0 * VOLUME_DEVIATION_RTOL)),
+            )
+        if warning.quantity in (
+            MODULUS_UNRESOLVED_WALLS_QUANTITY,
+            MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+        ):
+            return self.tr(
+                "Size no riser from the solidification modulus: more than {limit} % of the cooling "
+                "surface is on walls that the voxel grid does not resolve, and a thick part beside "
+                "them freezes later than V/A says. The feeding zones give a modulus for each "
+                "riser where the grid allows it. Give a finer voxel spacing."
+            ).format(limit=self.number(format_significant(100.0 * UNRESOLVED_SURFACE_TOLERANCE)))
+        if (
             warning.quantity == MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY
             and warning.value is not None
         ):
@@ -1849,8 +1928,8 @@ class FieldPanel(QDockWidget):
                 "The modulus of a feeding zone, {modulus} mm, is larger than the radius of its "
                 "largest sphere, at most {radius} mm. Where the zone joins other zones or bodies "
                 "it has no cooling surface, which raises its modulus. This need not be an error, "
-                "but compare the modulus, and that of its thick part if one is given, with those "
-                "of the zones around it before you size a riser from it."
+                "but compare the modulus, or the one for its thick part or its riser if another "
+                "warning gives one, with those of the zones around it before you size a riser."
             ).format(modulus=modulus, radius=radius)
         if warning.quantity == ZONES_ABOVE_RADIUS_QUANTITY and warning.value is not None:
             modulus, radius = self._above_mm(warning.value, warning.valid_max)
@@ -1858,9 +1937,9 @@ class FieldPanel(QDockWidget):
                 "The moduli of many feeding zones are larger than the radius of their largest "
                 "sphere. The largest of these moduli is {modulus} mm, with a radius of at most "
                 "{radius} mm. Where a zone joins other zones or bodies it has no cooling surface, "
-                "which raises its modulus. This need not be an error, but compare the modulus, and "
-                "that of its thick part if one is given, with those of the zones around it before "
-                "you size a riser from it. The last column of "
+                "which raises its modulus. This need not be an error, but compare the modulus, or "
+                "the one for its thick part or its riser if another warning gives one, with those "
+                "of the zones around it before you size a riser. The last column of "
                 "the zone table shows the text for each zone when you point at it."
             ).format(modulus=modulus, radius=radius)
         if warning.quantity == HOT_SPOT_UNDECIDED_ZONES_QUANTITY and warning.value is not None:
@@ -2067,6 +2146,34 @@ class FieldPanel(QDockWidget):
                 "solidification simulation takes the heat transfer coefficient there wrong by "
                 "this factor. Give a finer voxel spacing."
             ).format(ratio=self.number(_fixed_significant(warning.value, 3)))
+        if warning.quantity == METAL_WITHOUT_CELL_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Some metal lies in parts so thin that no voxel there is metal: {volume} cm³. "
+                "A solidification simulation leaves this metal and its heat out. Give a finer "
+                "voxel spacing."
+            ).format(volume=self.number(_fixed_significant(m3_to_cm3(warning.value), 3)))
+        if warning.quantity == METAL_ADDED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "Parts much thinner than a voxel hold more metal in the grid than in the "
+                "model: {volume} cm³ more. A nearly empty voxel would make a solidification "
+                "simulation too slow. These parts freeze too late in it. Give a finer voxel "
+                "spacing."
+            ).format(volume=self.number(_fixed_significant(m3_to_cm3(warning.value), 3)))
+        if warning.quantity == METAL_UNDECIDED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The surfaces of overlapping bodies pass through the same voxels. Each of "
+                "these voxels counts as all metal or no metal, so the amount of metal can be "
+                "wrong by up to {volume} cm³. Give a finer voxel spacing."
+            ).format(volume=self.number(_fixed_significant(m3_to_cm3(warning.value), 3)))
+        if warning.quantity == METAL_CONTENTS_UNKNOWN_QUANTITY:
+            return self.tr(
+                "How much metal the voxels at the surface hold is not known: the triangles of "
+                "a body are not consistently oriented, a body encloses a part of space twice "
+                "or is partly inside out, or a part without a metal voxel lies too far away. "
+                "That part is left out. Every metal voxel counts as full, so in a "
+                "solidification simulation a wall that does not fit the voxel grid freezes "
+                "too early or too late. Repair the model."
+            )
         # Results of older versions still have this one and the one on its uncertainty below.
         if warning.quantity == INTERFACE_AREA_RATIO_QUANTITY and warning.value is not None:
             return self.tr(

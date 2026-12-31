@@ -119,11 +119,17 @@ and how much memory and time the run needs at most. A temperature that comes fro
 only after the run. Check the temperatures, the sand and the sizes first: a body of the wrong size has the
 wrong `unit`. Read the warnings, too.
 
-The line `casting volume on the voxel grid:` compares the casting that is simulated with your drawing. The
-simulation holds whole voxels, so a wall can become up to a voxel thicker or thinner. If the difference is
-too large for you, give a smaller `spacing_m`: more metal than drawn takes longer to freeze. A small
-difference is no proof that every wall is right, because one that is too thick and one that is too thin
-cancel each other. If the line says that the volume of the model is not available, a warning says why.
+The line `casting volume on the voxel grid:` compares the voxels of the casting with your drawing. A voxel
+is metal as a whole or not at all, so on the grid a wall can be up to a voxel too thick or too thin. The
+run corrects the amount of metal for this: a voxel at the surface holds as much metal as the drawing has
+there. If that changes the volume, the end of the line gives the one that the run counts. For a casting
+alone it is that of the model, unless a warning says otherwise. Where a riser joins the casting inside a voxel, all metal of that voxel
+counts for one of the two, so their volumes can be several percent off while the sum is right. The shape still consists
+of whole voxels, so if the difference on the grid is large, give a smaller `spacing_m`. A small difference
+is no proof that every wall is right, because one that is too thick and one that is too thin cancel each
+other. With `metal_contents = false` in the input file every metal voxel counts as full, and more metal
+than drawn takes longer to freeze. If the line says that the volume of the model is not available, a
+warning says why.
 
 The lines `material ...:` and `contact ...:` show the values of the profile that the run calculates with:
 density, latent heat, the temperatures at which the metal freezes, specific heat, thermal conductivity
@@ -187,8 +193,9 @@ instead of `-o casting.h5`. An existing results file is not replaced: give anoth
 - A chill changes the time of the casting only if it cools the place that freezes last. To see what it
   does elsewhere, run once with and once without it, with a results file, and compare the fields
   there. A thermocouple in the metal above the chill shows the difference as a curve.
-- `volume` is the volume of the voxels. When it is far from the volume of the model, the voxels are too
-  coarse.
+- `volume` is the metal that the run counts. It is near the volume of the model also when the voxels are
+  too coarse, except beside a riser and with `metal_contents = false`. Look at the line
+  `casting volume on the voxel grid:` to see how well the voxels fit.
 - **Round and inclined walls** are shown on the grid as stairs, which have a larger area than the wall. The
   program makes up for it, so with fine voxels their times are about as exact as those of straight walls.
   With coarse voxels the times are normally too long: with 4 to 10 voxels across the part, 2 to 13 %
@@ -245,7 +252,7 @@ How to read a pocket:
 
 - **It is a place to look at, not a defect.** How much metal it lacks depends on the shrinkage of the
   alloy, which the simulation does not use.
-- The volume is that of the voxels that were not **fully** solid at that time, also where they were nearly
+- The volume is that of the metal in the voxels that were not **fully** solid at that time, also where they were nearly
   solid. It is not the size of a cavity. Metal of the gating system is not counted.
 - The times are those of the simulation, so all its warnings hold for the pockets too. **Repeat the run with
   a smaller voxel**: the pocket of the cube above has 19.5 cm3 with voxels of 5 mm, 14.25 cm3 with 2.5 mm and
@@ -282,7 +289,9 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    The estimate and the run read the saved file. While the form has unsaved changes of the chosen file,
    neither can start: save the changes, or close the form and discard them. After a save that fails, or
    after Cancel in the question before a file is replaced, the form shows "Unsaved changes" even if you changed
-   nothing, if the file that it shows is gone, was changed by another program or cannot be read. If the file is
+   nothing, if the file that it shows is gone, was changed by another program or cannot be read. It also shows
+   this when the app finds that the file is gone or cannot be read at **Edit file...**, **Estimate** or
+   **Start simulation**, or when the estimate or the run has ended. If the file is
    gone, save the inputs again, if needed to another file. To take over the changes of another program, close
    the form, answer Discard and open the file again. When you
    save a file that you wrote by hand, the app asks before its comments are lost.
@@ -320,19 +329,42 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    hold all that the page shows. A new estimate or run, another input file, profile or project, and the end
    of the app drop it; **File > Save as** keeps it. You can also save it after a run that you ended early, and
    after one whose results file could not be written. When the results file
-   could not be written, the app asks before it drops the sheet. If the project or the input file was changed after the run, the sheet is still that
+   could not be written, or was changed, moved or deleted after the run, the app asks before it drops a sheet
+   that you have not saved. If the project or the input file was changed after the run, the sheet is still that
    of the run.
 
+**To look inside the casting**, choose X, Y or Z beside "Section" below the player. The part of the
+casting in front of the section is then hidden, and you see the metal inside, which the
+outside does not show. It works for every quantity, also while the frames are played.
+
+![The solidification results window with a section across Y through an invented disc with a riser, and its outline; the materials are invented too](../images/solidification-section.png)
+
+- Move the section with the slider beside it. The position is in mm in the coordinates of the model. It is
+  that of the centers of the voxels on the section, because the section goes through whole voxels: the color
+  of each is its stored value, and nothing is interpolated.
+- Turn the casting as usual. The part on your side of the section is always the hidden one, so from the other
+  side you see the other half.
+- "Outline" also draws the outline of the whole casting, so that you see where the section is.
+- A color means the same with and without a section: the color range stays that of the whole metal in all
+  frames. Compare the colors on the section itself with the color bar: only there are they exact, because
+  the outside behind it is shaded and looks darker on some sides. A voxel without a value is left out,
+  except in the picture of the solidification time, where it is red.
+  The lowest and the highest value stay those of the whole metal as well, and the line says so:
+  "Whole metal in this frame, not only the section". The hottest place can therefore be outside the section
+  that you see.
+- "Off" shows the whole casting again. Another quantity keeps the section; another file starts without one.
+
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
-solidification results**. It needs no project, and each file gets a window of its own, so you can compare
-two runs. It is not available while the app works.
+solidification results**. It needs no project, and each file gets a window of its own. It is not available
+while the app works. To see the times of two runs side by side, use
+[Compare two runs](#compare-two-runs).
 
 **Compare only runs of the same solver version.** The solver is the part of the program that calculates the
 temperatures. A newer one can give other times for the same inputs. If the window says "An older version of
 the solver calculated this run. Its times and temperatures can differ from those of today. Run the simulation
 again.", do that before you compare the file with a newer one. The note can also appear for a run whose
 times would not change; [the page about the app](../desktop-app.md#solidification-simulation) says when.
-Versions 5 and 6 differ so little that the window says nothing, and their runs can be compared.
+Versions 5 and 6 differ so little that their runs can be compared with each other; the note appears for both.
 
 **The curves of thermocouples** are in the same window. A thermocouple is a point of the input file whose
 temperature is recorded in every step ([All keys](#all-keys)). The tab "Temperature curves" plots the
@@ -457,10 +489,51 @@ The picture shows a run with fictitious materials that ended early, so its times
   missing times, run the simulation again with a larger `end_time_s`, or without stopping it.
 - **Metal that melted again** has the time at which it became solid for the last time. If it was not solid
   again at the end, it is red.
-- The 3D view shows the outside of the metal. Inside a thick part the times are usually the latest, and red
-  metal can be there although the outside has none. Neither can be seen in the picture, but the line "Metal
-  voxels" counts them.
+- Without a section the 3D view shows the outside of the metal. Inside a thick part the times are usually the
+  latest, and red metal can be there although the outside has none. Choose X, Y or Z beside "Section" to look
+  there. The line below the player counts all metal without a time, also with a section.
 - The times are those of the simulation, so all its warnings hold for them too.
+
+## Compare two runs
+
+**Analysis > Compare solidification results** shows two results files side by side, for example a casting with
+and without a riser. It needs no project. Open the first file with **Open file A...** and the second with
+**Open file B...**.
+
+![Two invented runs side by side: B has no riser and a higher pouring temperature](../images/solidification-comparison.png)
+
+The upper table has the time after which all metal and each body was solid, the metal that was not solid at the
+end, the end of the run, the voxel size and the version of the solver. The last two columns give the time of B
+minus that of A, in seconds and in percent of A: `+` means that B took longer. The app does not say which
+run is better, because that depends on what you want: a casting that freezes sooner is good, a riser that does
+is not.
+
+The lower table lists the inputs that differ, with both values: materials, temperatures, sand, bodies, the
+heat transfer between the metal and the mold, and the settings of the run. Inputs that are equal are not listed.
+When none differs, the window says "No input that the files hold differs."
+
+- **Read the lines above the tables first.** They say what can change the times besides your
+  change: another casting, another voxel size, another version of the solver, or a run that ended before all
+  metal was solid. To see what one change does, give both runs the same `spacing_m` and change only
+  that. Without `spacing_m` the program can take other voxels for each variant.
+- **"unknown" does not mean equal.** A results file does not hold everything. It has a hash of the surface of the
+  casting, but not the shape of a riser, a chill or another body. The window takes such a body as the same only when
+  both runs have the same voxels and the volumes and areas are equal. A shift that is so small
+  that no voxel changes is not noticed. In all other cases it says "unknown", although the volume is equal:
+  with another voxel size, for the risers that stay when you remove one of several, and for two risers that
+  are just alike, because they could have changed places.
+- The casting counts as another one when its surface has other triangles, also when the shape is the same.
+  Export and import the model once and use that project for both runs.
+- Bodies are matched by name. A riser that has another `name` in the second input file is
+  listed twice, each time with "not in this run" for the other file. Use the same names in both input files.
+- A file from an older version may lack the times of the single bodies, or which casting it is for. The
+  time of all metal is in every file.
+- Where the values come from is not compared: sources, notes and the layer of the profile.
+- The tab "Warnings" has all warnings of both files. They count here too: when both runs have voxels that are
+  too coarse, their difference can be wrong as well.
+
+The window keeps the runs that it has read, also after you close it, until you close the app. If a file was
+replaced since then, the window says so when you open the other one.
 
 ## Half of a symmetric casting
 
@@ -506,6 +579,7 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 #mold_type = "..."               # for values of the profile that depend on it
 #spacing_m = ...                 # voxel edge; without it: chosen by the program (see "Read the result")
 #thinnest_wall_m = ...           # a known wall, instead of the estimate of the program
+#metal_contents = ...            # false counts every metal voxel as full; without it: the metal drawn there
 #stop_when_solid = ...           # false goes on to end_time_s when all metal is solid
 #output_times_s = [..., ...]     # times at which the fields are stored as well
 #safety_factor = ...             # share of the largest possible time step
@@ -547,6 +621,7 @@ sand_thickness_m = ...            # or [[x_min, x_max], [y_min, y_max], [z_min, 
 | `the cell limit ... forces a voxel spacing of ...` | A warning: with the mold, the voxel size that suits the thinnest wall needs more voxels than the program allows, so it took about the finest that fits. Such a run can take hours: look at the estimate, and give a larger `spacing_m` if it is too long. |
 | `... the finest spacing that fits ... leaves only ... voxels across the thinnest wall` | The casting is large for its thin walls. Less sand helps a little. If the message calls the wall an estimate and you know the wall, give it as `thinnest_wall_m`. If it names a core or a chill, cut that body to the region around the casting. With a `spacing_m` of your own the run starts, but thin walls can then be missing on the grid. |
 | `the domain cuts off ... cells` | A chill, a sleeve or a core is thicker than the sand. `sand_thickness_m` is measured from the metal: make it larger than the thickest of them. |
+| `the metal can be off by up to ... cm3 where the surfaces of overlapping bodies pass through the same voxels` | A warning: bodies that overlap leave the amount of metal open in these voxels. Join them to one body in CAD, or give a smaller `spacing_m`. |
 | `body '...' has no cell in the domain` | The body lies outside the mold: its `unit` is wrong, or it has other coordinates than the casting. |
 | `on the grid these bodies have no contact with the casting` | The `unit` or the coordinates of the body are wrong, or the drawing leaves a gap. A riser that does not touch the casting cannot feed it. |
 | `bodies touch on the grid although the model has a gap` | The drawing leaves a gap that is narrower than a voxel, and the simulation closes it: a riser above it feeds the casting as if they were one piece. The message gives the width of the gap. If the bodies are meant to touch, close the gap in the drawing. |

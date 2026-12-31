@@ -397,33 +397,10 @@ def test_the_note_about_older_solvers_was_decided_for_the_solver_of_today() -> N
 
 
 @pytest.mark.parametrize(
-    ("version", "ratios", "differs"),
-    [
-        # Rounding of the areas, as in the file of the worked example that version 4 wrote.
-        (4, (0.9999999999999949, 0.9999999999999547), False),
-        (4, (1.0 + 3e-6,), False),
-        (4, (1.0 + 1e-5,), True),
-        (4, (1.0 - 1e-5,), True),
-        (4, (1.197,), True),  # a cylinder
-        (4, (1.0, 1.199), True),  # a round riser on a plate
-        (4, (1.199, 1.0), True),
-        (4, (0.8, 1.2), True),  # each region counts, not their mean
-        (4, (0.84,), True),  # a closed slot
-        (4, (1.0, None), True),
-        (4, (float("nan"),), True),
-        (4, (), True),
-        (3, (1.0,), True),
-        (1, (1.0,), True),
-        (None, (1.0,), True),
-        (5, (1.197,), False),
-        (5, (), False),
-        (6, (1.197,), False),
-    ],
+    ("version", "differs"), [(None, True), (1, True), (4, True), (5, True), (6, True), (7, False)]
 )
-def test_when_an_older_solver_can_give_other_times(
-    version: int | None, ratios: tuple[float | None, ...], differs: bool
-) -> None:
-    assert older_solver_can_differ(version, ratios) is differs
+def test_when_an_older_solver_can_give_other_times(version: int | None, differs: bool) -> None:
+    assert older_solver_can_differ(version) is differs
 
 
 def _with_record(results: Path, name: str, change: Callable[[dict[str, Any]], object]) -> Path:
@@ -433,15 +410,11 @@ def _with_record(results: Path, name: str, change: Callable[[dict[str, Any]], ob
     return _changed(results, name, provenance=record)
 
 
-def _version(version: object, *ratios: object) -> Callable[[dict[str, Any]], None]:
-    """Change the version of the solver, and the ratios of the metal regions if they are given."""
+def _version(version: object) -> Callable[[dict[str, Any]], None]:
+    """Change the version of the solver."""
 
     def change(record: dict[str, Any]) -> None:
         record["solver"]["version"] = version
-        regions = record["domain"]["generation"]["interfaces"]
-        assert len(regions) == 2  # the block and the riser
-        for region, ratio in zip(regions, ratios, strict=False):
-            region["area_ratio"] = ratio
 
     return change
 
@@ -452,30 +425,17 @@ def _drop(record: dict[str, Any], *names: str) -> None:
     del record[names[-1]]
 
 
-def _version_4_without(*names: str) -> Callable[[dict[str, Any]], None]:
-    def change(record: dict[str, Any]) -> None:
-        _version("4")(record)
-        _drop(record, *names)
-
-    return change
-
-
 @pytest.mark.parametrize(
     ("name", "change", "older"),
     [
-        ("along the grid", _version("4"), False),  # the block and riser of _run, as they are
-        ("round", _version("4", 1.0, 1.199), True),
-        ("no ratio", _version("4", 1.0, None), True),
-        ("ratio is a text", _version("4", 1.0, "1.0"), True),
-        ("no generation", _version_4_without("domain", "generation"), True),
-        ("no interfaces", _version_4_without("domain", "generation", "interfaces"), True),
+        ("version of today", _version(SOLVER_VERSION), False),
         ("version 3", _version("3"), True),
-        ("version 5", _version("5", 1.0, 1.199), False),
+        ("version 6", _version("6"), True),
         ("no version", lambda record: _drop(record, "solver", "version"), True),
         ("no solver", lambda record: _drop(record, "solver"), True),
         ("solver is a text", lambda record: record.update(solver="4"), True),
         ("no number", _version("5a"), True),
-        ("version is a number", _version(5), True),
+        ("version is a number", _version(7), True),
         ("too many digits", _version("5" * 5000), True),
     ],
 )
@@ -564,6 +524,43 @@ def test_another_quantity_keeps_the_speed_and_goes_on_playing(
     assert not before.is_playing
     assert after.is_playing
     assert (after.frame_index, after.frames_per_second) == (1, before.frames_per_second)
+
+
+def test_the_section_stays_for_a_quantity_and_is_off_for_another_file(
+    qapp: QApplication,
+    make_window: Callable[..., SolidificationResultsWindow],
+    results: Path,
+    stopped: Path,
+) -> None:
+    from mrfoundry.app.time_series_view import Section
+
+    window = make_window(view_3d=True)
+    assert _open(qapp, window, results)
+    assert window.player is not None
+    assert window.player.section.axis is None
+    window.player.set_frame(1)
+    window.player.play()
+    section = Section(axis=1, layer=2, outline=True)
+    window.player.set_section(section)
+    assert window.player.is_playing
+
+    inside = tuple(slice(_SAND_CELLS, _SAND_CELLS + n) for n in _METAL_SHAPE)
+    metal = _metal_in_file(results)[inside][:, 2, :]
+    for index, name in enumerate(("temperature_k", "solid_fraction")):
+        window.quantity_combo.setCurrentIndex(index)
+        assert window.player.section == section
+        assert window.player.frame_index == 1
+        assert window.player.is_playing
+        stored = _in_file(results, name)[1][inside][:, 2, :][metal]
+        shown = stored - _ZERO_CELSIUS_K if index == 0 else stored * 100.0
+        np.testing.assert_array_equal(_drawn(window), shown)
+
+    # A file that cannot be shown leaves the section; another file starts without one.
+    assert not _open(qapp, window, results.with_name("missing.h5"))
+    assert window.player.section == section
+    assert _open(qapp, window, stopped)
+    assert window.player.section.axis is None
+    assert not window.player.section.outline
 
 
 def test_without_opengl_only_the_controls_work(
@@ -767,7 +764,7 @@ def test_a_file_of_an_older_solver_says_so(
         "An older version of the solver calculated this run. Its times and temperatures can differ "
         "from those of today. Run the simulation again."
     )
-    assert _open(qapp, window, _with_record(results, "old round.h5", _version("4", 1.0, 1.199)))
+    assert _open(qapp, window, _with_record(results, "old.h5", _version("6")))
     assert note in window.notes_label.text().split("\n")
     switcher.set_language("pl")
     qapp.processEvents()
@@ -777,9 +774,8 @@ def test_a_file_of_an_older_solver_says_so(
     ) in window.notes_label.text().split("\n")
     switcher.set_language("en")
     qapp.processEvents()
-    for path in (results, _with_record(results, "old grid.h5", _version("4"))):
-        assert _open(qapp, window, path)
-        assert "older version" not in window.notes_label.text()
+    assert _open(qapp, window, results)
+    assert "older version" not in window.notes_label.text()
 
 
 def test_one_frame_is_shown_and_does_not_play(
@@ -1228,6 +1224,8 @@ def test_a_low_window_cuts_off_no_number_of_the_color_bar(
     language: str,
     case: str,
 ) -> None:
+    from mrfoundry.app.time_series_view import Section
+
     switcher.set_language(language)
     window = make_window(view_3d=True)
     window.show()
@@ -1237,6 +1235,7 @@ def test_a_low_window_cuts_off_no_number_of_the_color_bar(
     plotter, player = window.plotter, window.player
     assert plotter is not None
     assert player is not None
+    player.set_section(Section(axis=0, layer=1, outline=True))  # its texts are the longest
     for size in ((640, 480), (1, 1)):
         _resize(qapp, window, *size)
         assert plotter.height() >= 140
@@ -1393,13 +1392,15 @@ def test_a_result_that_cannot_be_drawn_leaves_the_open_one(
     stopped: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mrfoundry.app.time_series_view import TimeSeriesView
+    from mrfoundry.app.time_series_view import Section, TimeSeriesView
 
     window = make_window(view_3d=True)
     assert _open(qapp, window, results)
     window.quantity_combo.setCurrentIndex(1)
     assert window.player is not None
     window.player.set_frame(1)
+    section = Section(axis=2, layer=1, outline=True)
+    window.player.set_section(section)
     drawn = _drawn(window)
 
     calls: list[tuple[Any, ...]] = []
@@ -1420,6 +1421,7 @@ def test_a_result_that_cannot_be_drawn_leaves_the_open_one(
     assert "stopped early" not in window.notes_label.text()
     assert window.quantity_combo.currentIndex() == 1
     assert window.player.frame_index == 1
+    assert window.player.section == section
     np.testing.assert_array_equal(_drawn(window), drawn)
     assert window.open_button.isEnabled()
 
@@ -1598,13 +1600,14 @@ def test_no_shortcut_letter_is_used_twice(
         assert player is not None
         letters = [window.open_button.text(), window.quantity_label.text()]
         letters += [player.speed_label.text(), player.play_button.text()]
+        letters += [player.section_label.text(), player.outline_check.text()]
         player.play()
         letters.append(player.play_button.text())
         player.pause()
         # Play and Pause are one button, which has one of its two texts at a time.
         used = [text[text.index("&") + 1].lower() for text in letters]
-        assert len(set(used[:4])) == 4, used
-        assert used[4] not in used[:3], used
+        assert len(set(used[:6])) == 6, used
+        assert used[6] not in used[:3] + used[4:6], used
 
 
 # -- the keyboard --------------------------------------------------------------------------
@@ -1661,6 +1664,10 @@ def test_tab_goes_down_the_window(
         ]
         if player.is_still:
             controls = [player.frame_values_label]
+        if window.plotter is not None:
+            controls.append(player.section_combo)
+            if player.section.axis is not None:
+                controls += [player.section_slider, player.outline_check]
         assert player.range_label.text()  # with a text it is a Tab stop
         controls.append(player.range_label)
         if player.is_still:  # both files have metal that was not solid at the end
@@ -1676,6 +1683,9 @@ def test_tab_goes_down_the_window(
     for name in ("Solid fraction", _TIME, "Solid fraction"):
         _choose(window, name)
         assert _tab_stops(window) == expected()
+    assert window.player is not None
+    window.player.section_combo.setCurrentIndex(1)
+    assert _tab_stops(window) == expected()
     for path in (unfinished, long_name, unfinished):
         assert _open(qapp, window, path)
         window._keep_texts_whole()  # places the name, as a shown window does

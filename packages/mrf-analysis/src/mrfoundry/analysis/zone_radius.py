@@ -61,8 +61,8 @@ their moduli, in meters, and its range ends at :func:`largest_radius_m` of that 
 
 _ADVICE: Final = (
     "where a zone joins other zones or bodies it has no cooling surface, which raises its modulus; "
-    "this need not be an error, but compare the modulus, and that of its thick part if one is "
-    "given, with those of the zones around it before you size a riser from it"
+    "this need not be an error, but compare the modulus, or the one for its thick part or its "
+    "riser if another warning gives one, with those of the zones around it before you size a riser"
 )
 """End of both warnings."""
 

@@ -33,8 +33,9 @@ warning (:data:`~mrfoundry.analysis.modulus.MODULUS_UNATTRIBUTED_SURFACE_QUANTIT
 :data:`~mrfoundry.analysis.modulus.MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY` when the
 triangles are not consistently oriented, or
 :data:`~mrfoundry.analysis.modulus.MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY` where the surface
-has no metal on either side) can come too, and the one that the volume is counted
-in whole voxels because the mesh is of another solid
+has no metal on either side) can come too, that about walls that the grid does not resolve
+(:data:`~mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY`), and the one that the
+volume is counted in whole voxels because the mesh is of another solid
 (:data:`~mrfoundry.analysis.modulus.MODULUS_VOLUME_COUNTED_QUANTITIES`). A mesh close enough
 to the one of the field can pass without any warning.
 

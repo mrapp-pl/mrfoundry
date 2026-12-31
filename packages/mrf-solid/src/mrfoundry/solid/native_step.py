@@ -94,6 +94,9 @@ class NativeUpdateStep:
                 for faces in problem.outer_faces
             ],
             [(axis, *problem.reduced_contacts(axis)) for axis in AXES],
+            None
+            if problem.metal_contents is None
+            else (problem.metal_contents.cells, problem.metal_contents.contents),
         )
 
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
