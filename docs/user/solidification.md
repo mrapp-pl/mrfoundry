@@ -465,7 +465,8 @@ line, a point or a gap is none. If the casting is a STEP model of one closed sol
 it. If there is a gap elsewhere, for example between the runner and the ingates, the parts are taken, and the form
 names those that are not connected to the casting. For any other casting, such as an STL file, the parts are checked against each other only. An
 ingate that touches no other part is then not refused, because it can still end in the casting; the form names it.
-The same holds for a sprue when there is no runner, and for a runner that is the only part. Look at these places yourself, and read the warnings of the
+The same holds for a sprue when there is no runner, and for a runner that is the only part.
+The form also names a sprue and a runner that no ingate joins to the casting. Look at these places yourself, and read the warnings of the
 estimate: one of them names a gating system that has no contact with the casting on the voxels.
 
 **Parts that meet share a volume,** and the metal there counts once. Each voxel belongs to one body: first the

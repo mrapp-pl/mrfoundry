@@ -196,7 +196,15 @@ def _filter_text() -> str:
 def _notes(surface_only: bool, unattached: Sequence[str], unconnected: Sequence[str]) -> list[str]:
     """What the form says about the contacts of the bodies."""
     texts = []
-    if unconnected:
+    if unconnected and surface_only:
+        texts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "No ingate joins these parts to the casting: {names}. Check the positions in the "
+                'panel "Gating system".',
+            ).format(names=_part_names(unconnected))
+        )
+    elif unconnected:
         texts.append(
             QCoreApplication.translate(
                 "MainWindow",

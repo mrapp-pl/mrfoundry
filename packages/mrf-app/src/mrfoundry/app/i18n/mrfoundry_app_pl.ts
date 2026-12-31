@@ -5318,6 +5318,10 @@ Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje br
         <translation>Góra wlewu głównego jest przyjęta jako otwarta na powietrze, bo tam wlewa się metal. Odznacz „Górna powierzchnia jest otwarta” przy tej bryle, jeśli przykrywa ją forma.</translation>
     </message>
     <message>
+        <source>No ingate joins these parts to the casting: {names}. Check the positions in the panel &quot;Gating system&quot;.</source>
+        <translation>Żaden wlew doprowadzający nie łączy tych elementów z odlewem: {names}. Sprawdź położenia w panelu „Układ wlewowy”.</translation>
+    </message>
+    <message>
         <source>Not connected to the casting, also not through other parts: {names}. Check the positions in the panel &quot;Gating system&quot;.</source>
         <translation>Bez połączenia z odlewem, także przez inne elementy: {names}. Sprawdź położenia w panelu „Układ wlewowy”.</translation>
     </message>

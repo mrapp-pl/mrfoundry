@@ -216,10 +216,17 @@ def test_a_sprue_that_the_mold_covers_stays_covered(session: _Session) -> None:
     assert "taken as open" not in session.form.gating_note.text()
 
 
+@pytest.mark.parametrize(
+    ("suffix", "text"),
+    [
+        (".step", "Not connected to the casting, also not through other parts: Sprue, Runner."),
+        (".stl", "No ingate joins these parts to the casting: Sprue, Runner."),
+    ],
+)
 def test_parts_with_a_gap_before_the_casting_are_named(
-    make_session: Callable[[str], _Session],
+    make_session: Callable[[str], _Session], suffix: str, text: str
 ) -> None:
-    session = make_session(".step")
+    session = make_session(suffix)
     session.open()
     apart = tuple(
         _ingate(x_m).model_copy(update={"runner_point_m": (x_m, -0.014, 0.0)})
@@ -227,8 +234,7 @@ def test_parts_with_a_gap_before_the_casting_are_named(
     )
     session.show_parts(_PARTS.model_copy(update={"ingates": apart}))
     assert session.take_gating() == []
-    note = session.form.gating_note.text()
-    assert "Not connected to the casting, also not through other parts: Sprue, Runner." in note
+    assert text in session.form.gating_note.text()
 
 
 def test_an_stl_casting_says_what_was_not_checked(session: _Session) -> None:

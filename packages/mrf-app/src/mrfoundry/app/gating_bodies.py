@@ -96,7 +96,8 @@ class GatingModels:
     unattached: tuple[str, ...]
     """With :attr:`surface_only`, the parts that touch no other part and may end in the casting."""
     unconnected: tuple[str, ...]
-    """Without :attr:`surface_only`, the parts that no contact joins to the casting."""
+    """The parts that no contact joins to the casting; with :attr:`surface_only`, those that no
+    contact joins to a part that may end in it."""
     project: LoadedProject
     """The project as read from its file."""
 
@@ -176,9 +177,10 @@ def build_gating_models(
         message = "no part has contact with the casting"
         raise GatingModelError(GatingRefusal.CASTING_APART, tuple(solids), message)
 
-    unconnected: tuple[str, ...] = ()
-    if casting is not None:
-        unconnected = tuple(name for name in solids if name not in joined[_CASTING])
+    ends = {_CASTING}
+    if casting is None:
+        ends = {name for name in solids if _may_end_in_casting(name, parts)}
+    unconnected = tuple(name for name in solids if ends.isdisjoint(joined[name]))
 
     contents = {}
     for name, solid in solids.items():
@@ -204,7 +206,7 @@ def _geometry(
 
 
 def _may_end_in_casting(name: str, parts: GatingParts) -> bool:
-    """Whether a part that meets no other part can be right, as far as the parts tell."""
+    """Whether a part can lead into the casting itself, as far as the parts tell."""
     if name == PartKind.SPRUE:
         return parts.runner is None
     return name != PartKind.RUNNER or len(metal_parts(parts)) == 1

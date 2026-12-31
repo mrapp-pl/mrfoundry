@@ -161,12 +161,13 @@ def test_a_runner_that_is_the_only_part_can_end_in_an_stl_casting(tmp_path: Path
     assert _build(tmp_path, "stl", GatingParts(runner=straight)).unattached == ("runner",)
 
 
-def test_parts_with_a_gap_before_the_casting_are_named(tmp_path: Path) -> None:
+@pytest.mark.parametrize("kind", ["step", "stl"])
+def test_parts_with_a_gap_before_the_casting_are_named(tmp_path: Path, kind: str) -> None:
     apart = tuple(
         _ingate(x_m).model_copy(update={"runner_point_m": (x_m, -0.014, 0.0)})
         for x_m in (0.012, 0.048)
     )
-    models = _build(tmp_path, "step", _PARTS.model_copy(update={"ingates": apart}))
+    models = _build(tmp_path, kind, _PARTS.model_copy(update={"ingates": apart}))
     assert models.unconnected == ("sprue", "runner")
 
 
