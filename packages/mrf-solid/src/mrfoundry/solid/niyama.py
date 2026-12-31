@@ -593,7 +593,7 @@ class Niyama:
         count = int(np.count_nonzero(cells))
         if not count:
             return []
-        volume_m3 = count * self._run.problem.cell_volume_m3
+        volume_m3 = self._run.problem.volume_of_m3(self._run.metal_cells[cells])
         return [
             RuleWarning(
                 code=WarningCode.OUT_OF_RANGE,

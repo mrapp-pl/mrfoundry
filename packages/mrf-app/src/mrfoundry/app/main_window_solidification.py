@@ -279,7 +279,14 @@ def open_results(window: MainWindow, path: Path) -> SolidificationResultsWindow 
 
 def close_refused_text(window: MainWindow) -> str:
     """Why the main window cannot close because of these windows; empty if it can."""
-    if is_calculating(window):
+    dialog = window._solidification.dialog
+    if dialog is not None and dialog.is_busy:
+        if not dialog.is_running:  # an estimate cannot be stopped, only canceled
+            return QCoreApplication.translate(
+                "MainWindow",
+                "An estimate of the solidification simulation is running. Cancel it in its window, "
+                "then close.",
+            )
         return QCoreApplication.translate(
             "MainWindow",
             "A solidification simulation is running. Stop or cancel it in its window, then close.",

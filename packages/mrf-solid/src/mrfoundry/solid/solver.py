@@ -93,6 +93,7 @@ from mrfoundry.core.materials import ResolvedMaterial, ScalarProperty, TableProp
 from mrfoundry.core.units import cm3_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import GeneratedMaterialDomain, MaterialDomain
+from mrfoundry.mesh.metal_contents import MetalContents
 from mrfoundry.solid.conditions import (
     DEFAULT_SAFETY_FACTOR,
     Convection,
@@ -149,14 +150,16 @@ __all__ = [
     "simulate_solidification",
 ]
 
-SOLVER_VERSION: Final = "6"
+SOLVER_VERSION: Final = "7"
 """Version of the method. Bump it whenever the same input would give other results. Since version 2
 every cell of a metal poured just above its liquidus has a liquidus time. Version 3 takes the
 liquidus time of an alloy that freezes at one temperature a little below the liquid end of its
 latent heat (:data:`FREEZING_BEGUN_SHARE`). Version 4 reads a thermocouple on the contact of two
 materials in the metal, then in the chill or sleeve, then in the sand. Version 5 corrects the
 contact conductance of the voxel faces of curved and oblique walls for their larger area. Version 6
-takes longer steps in the mold away from the metal."""
+takes longer steps in the mold away from the metal. Version 7 gives a voxel at the surface of the
+metal the metal that the model has there (:mod:`mrfoundry.mesh.metal_contents`), unless a run asks
+for full voxels."""
 
 FREEZING_BEGUN_SHARE: Final = 1e-6
 """Share of the latent heat that a cell must have given off to count as freezing, for an alloy
@@ -246,6 +249,12 @@ CONTACT_AREA_ASSUMPTIONS: Final = {
 }
 """The assumption about the voxel faces of a run with and without contact area factors."""
 
+METAL_CONTENTS_ASSUMPTION: Final = (
+    "Every metal cell holds the metal that the model has there, apart from the amounts that the "
+    "record of the metal contents and its warnings give; the heat paths are those of whole voxels."
+)
+"""The assumption of a run with metal contents (:mod:`mrfoundry.mesh.metal_contents`)."""
+
 type FloatArray = NDArray[np.float64]
 type IndexArray = NDArray[np.intp]
 
@@ -299,7 +308,10 @@ def simulate_solidification(
     observer_names = [observer.name for observer in observers]
     _require_own_names("observer", observer_names)
     contact_area = domain.contact_area if isinstance(domain, GeneratedMaterialDomain) else None
-    setup = set_up_run(grid, materials, initial, outer, _mold_end(domain, outer), contact_area)
+    contents = domain.metal_contents if isinstance(domain, GeneratedMaterialDomain) else None
+    setup = set_up_run(
+        grid, materials, initial, outer, _mold_end(domain, outer), contact_area, contents
+    )
     limit = step_limit(setup.problem)
     step_s = _time_step(settings, limit)
     step = update_step(setup.problem)
@@ -322,7 +334,7 @@ def simulate_solidification(
     reports = dict(zip(observer_names, finished, strict=True))
 
     warnings = [*_domain_warnings(domain), *observed.input_warnings]
-    warnings += _box_warnings(run, initial, _heat_per_cooling_area_j_per_m2(grid, setup))
+    warnings += _box_warnings(run, initial, _heat_per_cooling_area_j_per_m2(grid, setup, contents))
     warnings += _stopped_warnings(run)
     # No time to judge: the caller stopped the run before any metal was solid, or none can be.
     too_warm = any(w.quantity == COLDEST_TEMPERATURE_QUANTITY for w in setup.warnings)
@@ -350,7 +362,11 @@ def simulate_solidification(
     )
     unique = tuple(dict.fromkeys(warnings))
     corrected = isinstance(domain, GeneratedMaterialDomain) and domain.contact_area is not None
-    assumptions = (*ASSUMPTIONS, CONTACT_AREA_ASSUMPTIONS[corrected])
+    assumptions = (
+        *ASSUMPTIONS,
+        CONTACT_AREA_ASSUMPTIONS[corrected],
+        *([] if contents is None else [METAL_CONTENTS_ASSUMPTION]),
+    )
     return SolidificationResult(
         domain=grid,
         outputs=tuple(run.outputs),
@@ -664,7 +680,7 @@ class _Run:
     @property
     def unfinished_volume_m3(self) -> float:
         """Volume of the metal cells that are not fully solid now."""
-        return float(np.count_nonzero(~self.solidus.reached)) * self._problem.cell_volume_m3
+        return self._problem.volume_of_m3(self.metal_cells[~self.solidus.reached])
 
     def execute(self, stop_requested: Callable[[], bool] | None) -> None:
         """Take the steps up to the end time, or until all metal is solid or the caller stops."""
@@ -854,6 +870,15 @@ class _Run:
             change -= initial[number]  # in place: this is the peak of the memory of a run
             changes.append(float(np.sum(change)))
             del change  # before the next material takes its own
+        contents = self._problem.metal_contents
+        if contents is not None:  # only the difference, so the full cells keep every bit
+            starts = np.zeros(int(self._problem.material_ids.max()) + 1)
+            for number, value in initial.items():
+                if number < starts.size:
+                    starts[number] = value
+            change = flat[contents.cells]
+            change -= starts[self._problem.material_ids.reshape(-1)[contents.cells]]
+            changes.append(float(np.sum(change * (contents.contents - 1.0))))
         return math.fsum(changes) * self._problem.cell_volume_m3
 
     def on_grid(self, metal_values: FloatArray) -> FloatArray:
@@ -950,7 +975,9 @@ def _mold_end(
     return side if isinstance(condition, Convection) else None
 
 
-def _heat_per_cooling_area_j_per_m2(domain: MaterialDomain, setup: RunSetup) -> float:
+def _heat_per_cooling_area_j_per_m2(
+    domain: MaterialDomain, setup: RunSetup, contents: MetalContents | None = None
+) -> float:
     """What the metal gives off until it is solid, per area of its faces toward the mold; infinite
     without such faces, so that no heat through the mold counts then."""
     solid = setup.metal_table.fully_solid_enthalpy_j_per_m3
@@ -960,8 +987,12 @@ def _heat_per_cooling_area_j_per_m2(domain: MaterialDomain, setup: RunSetup) -> 
     area_m2 = math.fsum(
         domain.face_area_m2(one.material_id, other.material_id) for one in metal for other in mold
     )
+    extra = np.zeros(max(domain.table.metal_ids) + 1)
+    if contents is not None:
+        numbers = domain.material_ids.reshape(-1)[contents.cells]
+        extra = contents.sums(numbers, extra.size)
     heat_j = domain.cell_volume_m3 * math.fsum(
-        domain.cells_of(entry.material_id)
+        (domain.cells_of(entry.material_id) + float(extra[entry.material_id]))
         * (setup.initial_enthalpy_j_per_m3[entry.material_id] - solid)
         for entry in metal
         if domain.cells_of(entry.material_id)
