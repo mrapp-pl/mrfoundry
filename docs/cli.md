@@ -1710,17 +1710,21 @@ wrote cube.h5
   second Ctrl-C ends the command at once: during the run without a result, after it without the file.
 - **When stdout cannot be written**, the result is printed to stderr after a `note:`. This happens with
   `mrf solidify ... | tee log`, because a Ctrl-C in the terminal ends `tee` as well; `tee -i` goes on.
-- **`casting volume on the voxel grid:`** is the volume that is simulated, and how far it is from the
-  volume of the model that `mrf info` prints. The simulation holds whole voxels, so a wall can become up
-  to a voxel thicker or thinner. The line comes before the run, with `--estimate-only` too. There is no
-  comparison when the volume of the model is not known, for example with bodies that overlap; a
-  `warning:` then says why.
+- **`casting volume on the voxel grid:`** is the volume of the voxels of the casting, and how far it
+  is from the volume of the model that `mrf info` prints. A wall can be up to a voxel thicker or
+  thinner on the grid. The run gives the voxels at the surface the metal that the model has there;
+  `the run counts` is the volume with that. Where a riser joins the casting inside a voxel, all metal
+  of the voxel counts for one of them, so this volume can be several percent off the model. It is missing when it has the same digits, and with
+  `metal_contents = false` in the input file, where every metal voxel counts as full. The line comes
+  before the run, with `--estimate-only` too. There is no comparison when the volume of the model is
+  not known, for example with bodies that overlap; a `warning:` then says why.
 - **`casting:` and `body ...:`** give the time and the volume of each metal body. Two risers in one
   model file, or a whole gating system, are one body with one time, that of the last of them: give each
   riser a table `[[bodies]]` of its own. Two castings in one model have one time too, and every riser is
   compared with it. For a riser file or a casting with several bodies, a `warning:` before the run says
   so. Castings that a runner in the same model joins are one body and give no warning. Chills, sleeves
-  and cores have no line. The volume counts the voxels a body keeps; where two bodies overlap, a voxel belongs to one of them only.
+  and cores have no line. The volume is that of the metal that the run counts, as in the line above; where
+  two bodies meet or overlap, a voxel and all metal in it belong to one of them only.
 - **`note on body ...:`** comes for each riser that was solid before the last voxel of the casting. It
   compares the calculated times, without a threshold, and is no verdict: another riser may feed the
   part that freezes later, and a small difference can come from the voxels.
@@ -1736,8 +1740,8 @@ wrote cube.h5
   the cube, not a point on it.
 - **`--pockets`** adds a line `pockets:` and one line `pocket N:` for each pocket of metal that was cut
   off from every riser while it was not solid, the largest first and at most ten: when, a place in the
-  middle of it, the volume of its voxels that were not fully solid then, its share of the casting, and
-  why. The user guide explains [how to read them](user/solidification.md#metal-that-no-riser-reaches).
+  middle of it, the volume of its metal that was not fully solid then, its share of the voxels of the
+  casting, and why. The user guide explains [how to read them](user/solidification.md#metal-that-no-riser-reaches).
   A pocket of fewer than 27 voxels is only counted, because the grid does not resolve it. An empty
   list does not mean that the casting is fed. When the casting was not solid at the end, a last
   line says that later pockets are not known. The times and the temperatures do not change. The runs
@@ -1746,7 +1750,6 @@ wrote cube.h5
   the results file has no place for them.
 - **Not all metal solid** at `end_time_s` is not an error (exit code 0). The line `all metal solid
   after:` then says `not reached`, with the share of the metal that was not solid.
-- **The volume** is that of the voxels. It differs from the volume of the model when they are coarse.
 - **The warnings** go to stderr in full; the `warnings:` line counts them, those before the run
   included. The two temperatures share one line when both have no source; the results file has one
   warning for each. In the example the voxels are far too coarse, and a warning says so: the times

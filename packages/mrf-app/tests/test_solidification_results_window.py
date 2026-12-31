@@ -397,33 +397,10 @@ def test_the_note_about_older_solvers_was_decided_for_the_solver_of_today() -> N
 
 
 @pytest.mark.parametrize(
-    ("version", "ratios", "differs"),
-    [
-        # Rounding of the areas, as in the file of the worked example that version 4 wrote.
-        (4, (0.9999999999999949, 0.9999999999999547), False),
-        (4, (1.0 + 3e-6,), False),
-        (4, (1.0 + 1e-5,), True),
-        (4, (1.0 - 1e-5,), True),
-        (4, (1.197,), True),  # a cylinder
-        (4, (1.0, 1.199), True),  # a round riser on a plate
-        (4, (1.199, 1.0), True),
-        (4, (0.8, 1.2), True),  # each region counts, not their mean
-        (4, (0.84,), True),  # a closed slot
-        (4, (1.0, None), True),
-        (4, (float("nan"),), True),
-        (4, (), True),
-        (3, (1.0,), True),
-        (1, (1.0,), True),
-        (None, (1.0,), True),
-        (5, (1.197,), False),
-        (5, (), False),
-        (6, (1.197,), False),
-    ],
+    ("version", "differs"), [(None, True), (1, True), (4, True), (5, True), (6, True), (7, False)]
 )
-def test_when_an_older_solver_can_give_other_times(
-    version: int | None, ratios: tuple[float | None, ...], differs: bool
-) -> None:
-    assert older_solver_can_differ(version, ratios) is differs
+def test_when_an_older_solver_can_give_other_times(version: int | None, differs: bool) -> None:
+    assert older_solver_can_differ(version) is differs
 
 
 def _with_record(results: Path, name: str, change: Callable[[dict[str, Any]], object]) -> Path:
@@ -433,15 +410,11 @@ def _with_record(results: Path, name: str, change: Callable[[dict[str, Any]], ob
     return _changed(results, name, provenance=record)
 
 
-def _version(version: object, *ratios: object) -> Callable[[dict[str, Any]], None]:
-    """Change the version of the solver, and the ratios of the metal regions if they are given."""
+def _version(version: object) -> Callable[[dict[str, Any]], None]:
+    """Change the version of the solver."""
 
     def change(record: dict[str, Any]) -> None:
         record["solver"]["version"] = version
-        regions = record["domain"]["generation"]["interfaces"]
-        assert len(regions) == 2  # the block and the riser
-        for region, ratio in zip(regions, ratios, strict=False):
-            region["area_ratio"] = ratio
 
     return change
 
@@ -452,30 +425,17 @@ def _drop(record: dict[str, Any], *names: str) -> None:
     del record[names[-1]]
 
 
-def _version_4_without(*names: str) -> Callable[[dict[str, Any]], None]:
-    def change(record: dict[str, Any]) -> None:
-        _version("4")(record)
-        _drop(record, *names)
-
-    return change
-
-
 @pytest.mark.parametrize(
     ("name", "change", "older"),
     [
-        ("along the grid", _version("4"), False),  # the block and riser of _run, as they are
-        ("round", _version("4", 1.0, 1.199), True),
-        ("no ratio", _version("4", 1.0, None), True),
-        ("ratio is a text", _version("4", 1.0, "1.0"), True),
-        ("no generation", _version_4_without("domain", "generation"), True),
-        ("no interfaces", _version_4_without("domain", "generation", "interfaces"), True),
+        ("version of today", _version(SOLVER_VERSION), False),
         ("version 3", _version("3"), True),
-        ("version 5", _version("5", 1.0, 1.199), False),
+        ("version 6", _version("6"), True),
         ("no version", lambda record: _drop(record, "solver", "version"), True),
         ("no solver", lambda record: _drop(record, "solver"), True),
         ("solver is a text", lambda record: record.update(solver="4"), True),
         ("no number", _version("5a"), True),
-        ("version is a number", _version(5), True),
+        ("version is a number", _version(7), True),
         ("too many digits", _version("5" * 5000), True),
     ],
 )
@@ -767,7 +727,7 @@ def test_a_file_of_an_older_solver_says_so(
         "An older version of the solver calculated this run. Its times and temperatures can differ "
         "from those of today. Run the simulation again."
     )
-    assert _open(qapp, window, _with_record(results, "old round.h5", _version("4", 1.0, 1.199)))
+    assert _open(qapp, window, _with_record(results, "old.h5", _version("6")))
     assert note in window.notes_label.text().split("\n")
     switcher.set_language("pl")
     qapp.processEvents()
@@ -777,9 +737,8 @@ def test_a_file_of_an_older_solver_says_so(
     ) in window.notes_label.text().split("\n")
     switcher.set_language("en")
     qapp.processEvents()
-    for path in (results, _with_record(results, "old grid.h5", _version("4"))):
-        assert _open(qapp, window, path)
-        assert "older version" not in window.notes_label.text()
+    assert _open(qapp, window, results)
+    assert "older version" not in window.notes_label.text()
 
 
 def test_one_frame_is_shown_and_does_not_play(
