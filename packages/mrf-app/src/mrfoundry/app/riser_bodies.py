@@ -5,6 +5,8 @@
 the solids of ``mrf-cad``. STEP, because it holds the exact cylinder and its unit: the reader of the
 bodies chooses the triangles, as for every STEP model of the user. :func:`write_models` puts the
 files into the folder of the input file; when one cannot be written, the files are as they were.
+:mod:`mrfoundry.app.gating_bodies` does the same with the parts of the gating system and shares what
+does not depend on the kind of body.
 
 What is checked
 ---------------
@@ -49,7 +51,7 @@ if TYPE_CHECKING:
     from mrfoundry.cad.risers import CylinderRiserGeometry
 
 __all__ = [
-    "RISER_FILE_UNIT",
+    "MODEL_FILE_UNIT",
     "ModelsNotWrittenError",
     "RiserModelError",
     "RiserModels",
@@ -57,11 +59,14 @@ __all__ = [
     "build_riser_models",
     "is_apart",
     "is_riser_file_name",
-    "riser_file_name",
+    "model_file_name",
+    "name_in_file_name",
+    "read_same_casting",
+    "single_solid",
     "write_models",
 ]
 
-RISER_FILE_UNIT = "mm"
+MODEL_FILE_UNIT = "mm"
 """The length unit of the files, which they declare too: ``mrf-cad`` writes STEP in millimeters."""
 
 type _Array = NDArray[np.float64]
@@ -111,23 +116,40 @@ class RiserModels:
     """The project as read from its file."""
 
 
-def riser_file_name(inputs_stem: str, riser_id: str) -> str:
-    """The name of the model file of a riser.
+def model_file_name(inputs_stem: str, body: str) -> str:
+    """The name of the model file of the body ``body``, such as a riser with its id.
 
     It begins with the name of the input file, so that the lists taken into two input files of one
     folder, for example two variants of the risers, do not replace the models of each other.
     """
-    return f"{inputs_stem}-{riser_id}.step"
+    return f"{inputs_stem}-{body}.step"
+
+
+def name_in_file_name(name: str) -> str | None:
+    """The part of ``name`` that is the body if :func:`model_file_name` gave it, else ``None``."""
+    head, dash, body = name.removesuffix(".step").rpartition("-")
+    return body if name.endswith(".step") and head and dash else None
 
 
 def is_riser_file_name(name: str) -> bool:
-    """Whether :func:`riser_file_name` can have given ``name``, for any input file and riser."""
-    head, dash, riser_id = name.removesuffix(".step").rpartition("-")
-    return (
-        name.endswith(".step")
-        and bool(head and dash)
-        and re.fullmatch(RISER_ID_PATTERN, riser_id) is not None
-    )
+    """Whether :func:`model_file_name` can have given ``name``, for any input file and riser."""
+    riser_id = name_in_file_name(name)
+    return riser_id is not None and re.fullmatch(RISER_ID_PATTERN, riser_id) is not None
+
+
+def read_same_casting(project: Path, held: LoadedProject) -> LoadedProject:
+    """Read the file ``project``, which must hold the casting model of ``held``.
+
+    Raises:
+        ProjectReplacedError: the file holds another casting model.
+        ProjectFileError, OSError: the file cannot be read.
+    """
+    loaded, _ = read_project_once(project)
+    try:
+        check_same_model(loaded, held)
+    except ProjectMismatchError as error:
+        raise ProjectReplacedError(str(error)) from error
+    return loaded
 
 
 def build_riser_models(
@@ -156,12 +178,7 @@ def build_riser_models(
     from mrfoundry.cad import StepError, build_risers, riser_solids_from_specs, shape_to_step_bytes
     from mrfoundry.cad.risers import geometry_from_spec
 
-    loaded, _ = read_project_once(project)
-    try:
-        check_same_model(loaded, held)
-    except ProjectMismatchError as error:
-        raise ProjectReplacedError(str(error)) from error
-
+    loaded = read_same_casting(project, held)
     geometries = [geometry_from_spec(spec) for spec in specs]
     solids = []
     for spec, geometry in zip(specs, geometries, strict=True):
@@ -180,7 +197,7 @@ def build_riser_models(
             except RuntimeError as error:
                 raise RiserModelError(RiserRefusal.NOT_BUILT, pair, str(error)) from error
 
-    casting = _single_solid(loaded)
+    casting = single_solid(loaded)
     for spec, geometry in zip(specs, geometries, strict=True):
         if casting is None:
             if is_apart(mesh, geometry):
@@ -206,7 +223,7 @@ def build_riser_models(
     return RiserModels(tuple(specs), tuple(contents), casting is None, loaded)
 
 
-def _single_solid(loaded: LoadedProject) -> Any:
+def single_solid(loaded: LoadedProject) -> Any:
     """The casting (a ``TopoDS_Shape``) if it is a STEP model of one closed solid, else ``None``.
 
     It is read from the model under ``input/``, from which the simulation takes the casting too, and

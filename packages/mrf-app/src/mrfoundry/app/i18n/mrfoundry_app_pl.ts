@@ -4012,6 +4012,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Tworzenie modeli nadlewów...</translation>
     </message>
     <message>
+        <source>Building the models of the gating system...</source>
+        <translation>Tworzenie modeli układu wlewowego...</translation>
+    </message>
+    <message>
         <source>Proposing risers...</source>
         <translation>Dobieranie propozycji nadlewów...</translation>
     </message>
@@ -5324,6 +5328,90 @@ Zastąpić je modelami nadlewów? Anuluj nic nie zapisuje i zachowuje bryły w d
     <message>
         <source>Added to the panel Risers: {count}. Choose the kind and place each riser on the casting there.</source>
         <translation>Dodano do panelu Nadlewy: {count}. Wybierz tam rodzaj każdego nadlewu i wskaż jego miejsce na odlewie.</translation>
+    </message>
+    <message>
+        <source>The parts are taken from the panel &quot;Gating system&quot; (Analysis &gt; Gating system) only when there is a sprue, a runner or an ingate and every part is complete.</source>
+        <translation>Elementy są brane z panelu „Układ wlewowy” (Analiza &gt; Układ wlewowy) tylko wtedy, gdy jest wlew główny, belka wlewowa lub wlew doprowadzający i każdy element jest kompletny.</translation>
+    </message>
+    <message>
+        <source>Take the parts without the filter</source>
+        <translation>Weź elementy bez filtra</translation>
+    </message>
+    <message>
+        <source>Without contact with any other part, or only along a line or at a point: {names}. Correct the position or the size in the panel &quot;Gating system&quot;.</source>
+        <translation>Bez styku z żadnym innym elementem albo styk tylko wzdłuż linii lub w punkcie: {names}. Popraw położenie lub wymiar w panelu „Układ wlewowy”.</translation>
+    </message>
+    <message>
+        <source>No part touches the casting, or only along a line or at a point: {names}. Correct the position or the size in the panel &quot;Gating system&quot;.</source>
+        <translation>Żaden element nie styka się z odlewem albo styka się tylko wzdłuż linii lub w punkcie: {names}. Popraw położenie lub wymiar w panelu „Układ wlewowy”.</translation>
+    </message>
+    <message>
+        <source>The model of the gating system could not be made: {names}. See the details.</source>
+        <translation>Nie udało się utworzyć modelu układu wlewowego: {names}. Zobacz szczegóły.</translation>
+    </message>
+    <message>
+        <source>Parts of the gating system</source>
+        <translation>Elementy układu wlewowego</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the one for which these inputs were opened. The parts of the gating system belong to that other model.</source>
+        <translation>Główne okno pokazuje inny model odlewu niż ten, dla którego otwarto te dane. Elementy układu wlewowego należą do tego innego modelu.</translation>
+    </message>
+    <message>
+        <source>Some bodies look like parts of a gating system, but the input file does not say of which one. Press the button to take the present gating system.</source>
+        <translation>Niektóre bryły wyglądają na elementy układu wlewowego, ale plik danych nie mówi, którego. Naciśnij przycisk, aby wziąć obecny układ wlewowy.</translation>
+    </message>
+    <message>
+        <source>The gating bodies are not those of the present gating system: they come from earlier parts. Press the button again to take the present ones.</source>
+        <translation>Bryły układu wlewowego nie są tymi z obecnego układu wlewowego: pochodzą z wcześniejszych elementów. Naciśnij przycisk ponownie, aby wziąć obecne.</translation>
+    </message>
+    <message>
+        <source>The models of the gating system are written into the folder of the input file, and these inputs have no file yet. Save the inputs first?</source>
+        <translation>Modele układu wlewowego są zapisywane w folderze pliku danych, a te dane nie mają jeszcze pliku. Zapisać najpierw dane?</translation>
+    </message>
+    <message>
+        <source>These bodies look like parts of an earlier gating system, but they were changed or read from a file, so it is not certain: {names}.
+
+Replace them with the parts of the present gating system, or keep them as well?</source>
+        <translation>Te bryły wyglądają na elementy wcześniejszego układu wlewowego, ale zostały zmienione lub wczytane z pliku, więc nie jest to pewne: {names}.
+
+Zastąpić je elementami obecnego układu wlewowego, czy zachować je obok?</translation>
+    </message>
+    <message>
+        <source>These files already exist in the folder {folder}: {names}.
+
+Replace them with the models of the gating system? Cancel writes nothing and keeps the bodies of the inputs.</source>
+        <translation>Te pliki już istnieją w folderze {folder}: {names}.
+
+Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje bryły w danych.</translation>
+    </message>
+    <message>
+        <source>Parts of the gating system taken as bodies of the simulation: {count}</source>
+        <translation>Elementy układu wlewowego wzięte jako bryły symulacji: {count}</translation>
+    </message>
+    <message>
+        <source>The filter does not become a body. The simulation has the runner full of metal where the filter stands.</source>
+        <translation>Filtr nie staje się bryłą. W symulacji belka wlewowa jest w miejscu filtra pełna metalu.</translation>
+    </message>
+    <message>
+        <source>The top of the sprue is taken as open to the air, because the metal is poured in there. Clear &quot;The top is open&quot; of that body if the mold covers it.</source>
+        <translation>Góra wlewu głównego jest przyjęta jako otwarta na powietrze, bo tam wlewa się metal. Odznacz „Górna powierzchnia jest otwarta” przy tej bryle, jeśli przykrywa ją forma.</translation>
+    </message>
+    <message>
+        <source>No ingate joins these parts to the casting: {names}. Check the positions in the panel &quot;Gating system&quot;.</source>
+        <translation>Żaden wlew doprowadzający nie łączy tych elementów z odlewem: {names}. Sprawdź położenia w panelu „Układ wlewowy”.</translation>
+    </message>
+    <message>
+        <source>Not connected to the casting, also not through other parts: {names}. Check the positions in the panel &quot;Gating system&quot;.</source>
+        <translation>Bez połączenia z odlewem, także przez inne elementy: {names}. Sprawdź położenia w panelu „Układ wlewowy”.</translation>
+    </message>
+    <message>
+        <source>The casting model is not a single closed STEP solid, so the parts were checked against each other only. Not checked: whether a part touches the casting.</source>
+        <translation>Model odlewu nie jest jedną zamkniętą bryłą STEP, więc elementy sprawdzono tylko względem siebie nawzajem. Nie sprawdzono, czy element styka się z odlewem.</translation>
+    </message>
+    <message>
+        <source>Without contact with any other part: {names}.</source>
+        <translation>Bez styku z żadnym innym elementem: {names}.</translation>
     </message>
 </context>
 <context>
@@ -6934,6 +7022,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Lista nadlewów nie jest już tą z tej symulacji. Wynik dotyczy nadlewów sprzed zmiany.</translation>
     </message>
     <message>
+        <source>The gating system is not the one of this simulation any more. The result is for the gating system as it was before.</source>
+        <translation>Układ wlewowy nie jest już tym z tej symulacji. Wynik dotyczy układu wlewowego sprzed zmiany.</translation>
+    </message>
+    <message>
         <source>The model file of a body was changed after this simulation. The result is for the body as it was before.</source>
         <translation>Plik modelu bryły zmieniono po tej symulacji. Wynik dotyczy bryły sprzed zmiany.</translation>
     </message>
@@ -6944,6 +7036,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>The riser bodies of the input file are not those of the present list of risers. To simulate it, take its risers again in the form of the input file.</source>
         <translation>Bryły nadlewów w pliku danych nie są tymi z obecnej listy nadlewów. Aby ją symulować, weź jej nadlewy ponownie w formularzu pliku danych.</translation>
+    </message>
+    <message>
+        <source>The gating bodies of the input file are not those of the present gating system. To simulate it, take it again in the form of the input file.</source>
+        <translation>Bryły układu wlewowego w pliku danych nie są tymi z obecnego układu wlewowego. Aby go symulować, weź go ponownie w formularzu pliku danych.</translation>
     </message>
     <message>
         <source>The project was changed after the estimate. Estimate again before you start.</source>
@@ -6960,6 +7056,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>The list of risers was changed after the estimate. Estimate again before you start.</source>
         <translation>Lista nadlewów została zmieniona po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The gating system was changed after the estimate. Estimate again before you start.</source>
+        <translation>Układ wlewowy został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>The model file of a body was changed after the estimate. Estimate again before you start.</source>
@@ -7799,6 +7899,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Take the risers of the list</source>
         <translation>Weź nadlewy z listy</translation>
+    </message>
+    <message>
+        <source>Take the gating system</source>
+        <translation>Weź układ wlewowy</translation>
     </message>
     <message>
         <source>Materials and temperatures</source>

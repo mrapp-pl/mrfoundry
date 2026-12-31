@@ -637,6 +637,11 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   these bodies and leaves the others. When the list has changed, the form and the window of the simulation
   say that the bodies are not those of the present list, and an estimate made before is dropped.
   [Taking the risers of the list](user/solidification.md#taking-the-risers-of-the-list) explains it.
+- **Gating system:** "Take the gating system" does the same with the sprue, the runner and the ingates of the panel
+  [Gating system](#gating-system). The filter does not become a body, and the app says so at the click. The app
+  first refuses parts without contact and names those that are not connected to the casting; for a casting that is not one closed STEP solid it
+  checks only the parts against each other, and says so.
+  [Taking the gating system](user/solidification.md#taking-the-gating-system) explains it.
 - **Thermocouples** can be placed on the casting with the mouse: "Place in the 3D view" in the row of the
   thermocouple, then a click in the main window, and a depth below the surface.
   [Placing a thermocouple in the 3D view](user/solidification.md#placing-a-thermocouple-in-the-3d-view)
@@ -1170,8 +1175,9 @@ enter a sprue, a runner, ingates and a filter and see them on the casting. It ne
 - The app asks about unsaved parts before another file, model or project replaces them, and before the window
   closes. Another model or project empties the panel.
 - **File > Export STEP...** can write the parts to a STEP file, each as a separate solid (see
-  [STEP solid](#step-solid)). Only this export checks whether they touch each other and the casting. The app does
-  not use the parts anywhere else yet.
+  [STEP solid](#step-solid)). The [form of the simulation inputs](#the-form-of-the-input-file) takes them,
+  without the filter, as bodies when you ask for it. Both check the contacts of the parts then. The panel
+  itself does not check them, and nothing else uses the parts yet.
 
 The fields and the file are described in [user/gating-parts.md](user/gating-parts.md).
 

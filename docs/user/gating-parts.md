@@ -9,9 +9,12 @@ Read this first:
   shows the areas of the [gating calculation](gating.md) beside the areas of your sizes, but gives no verdict
   and changes nothing.
 - **The parts are not stored in the project.** Save them to a file of their own.
-- **The parts are drawn and can be [exported as STEP](#export-the-parts-as-step).** Only the export checks
-  whether they touch each other and the casting. They are not part of a simulation. The filter is a box: nothing
-  is cut out of the runner around it.
+- **The panel only draws the parts.** It does not check whether they touch each other or the casting. The filter
+  is a box: nothing is cut out of the runner around it.
+- **They can be [exported as STEP](#export-the-parts-as-step).** The export checks the contacts.
+- **A simulation of the solidification has them only when you ask for it,** with "Take the gating system" in the
+  form of its inputs. The contacts are checked then, and the filter is left out: see
+  [Taking the gating system](solidification.md#taking-the-gating-system).
 
 Terms follow the [glossary](../GLOSSARY.md).
 

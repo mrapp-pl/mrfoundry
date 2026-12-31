@@ -296,7 +296,8 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    the form, answer Discard and open the file again. When you
    save a file that you wrote by hand, the app asks before its comments are lost.
    The foundry profile is the one of the app; you can choose another one for this window.
-   Risers can be [taken from the list](#taking-the-risers-of-the-list) in the panel "Risers", and
+   Risers can be [taken from the list](#taking-the-risers-of-the-list) in the panel "Risers", the sprue, the
+   runner and the ingates [from the panel "Gating system"](#taking-the-gating-system), and
    thermocouples can be placed with the mouse, see [below](#placing-a-thermocouple-in-the-3d-view).
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
@@ -433,6 +434,49 @@ app says for such a file that its bodies are not those of the present list.
 
 **A sleeve is not taken.** If a riser of the list has a sleeve, the form says so. Add the sleeve as a body with
 a model and a material of its own; without it the riser is simulated bare.
+
+### Taking the gating system
+
+The sprue, the runner and the ingates of the panel "Gating system" ([Parts of the gating
+system](gating-parts.md)) can become bodies in the same way. Complete the parts, open the input file in the form,
+and press "Take the gating system" beside the button for the risers. Nothing happens without this click.
+
+![The section with the bodies in the form, after the gating system was taken](../images/simulation-gating.png)
+
+*An invented gating system. The picture was made without a screen.*
+
+**What you get.** Each part becomes a body of the kind "gating system" with a STEP file of its own in the folder
+of the input file: for `solidify.toml` these are `solidify-sprue.step`, `solidify-runner.step`,
+`solidify-ingate_1.step` and so on.
+
+**The filter does not become a body.** The simulation has the runner full of metal where the filter stands. The
+app says so before it takes the parts, and below the button. Whether this is right for the solidification is not
+settled yet.
+
+**The top of the sprue is taken as open** to the air, because the metal is poured in there. A run then needs the
+condition of "Open metal surface" and the direction that is up. The app does not fill in the condition, and the
+form says when it is missing. If the mold covers the sprue, clear "The top is open" of that body. When you take the
+parts again, the app asks about this body, because you changed it: "Replace them" gives it the new model and leaves
+the box clear. "Keep them" is refused while the body uses the file that the new sprue needs.
+
+**What is refused.** Nothing changes, and the message names the parts, when a part cannot be built, when a part
+has a missing or wrong value, or when a part has no contact. Contact means a volume or a part of a face in common; a
+line, a point or a gap is none. If the casting is a STEP model of one closed solid, at least one part must touch
+it. If there is a gap elsewhere, for example between the runner and the ingates, the parts are taken, and the form
+names those that are not connected to the casting. For any other casting, such as an STL file, the parts are checked against each other only. An
+ingate that touches no other part is then not refused, because it can still end in the casting; the form names it.
+The same holds for a sprue when there is no runner, and for a runner that is the only part.
+The form also names a sprue and a runner that no ingate joins to the casting. Look at these places yourself, and read the warnings of the
+estimate: one of them names a gating system that has no contact with the casting on the voxels.
+
+**Parts that meet share a volume,** and the metal there counts once. Each voxel belongs to one body: first the
+casting, then the risers, then the parts of the gating system in the order of the form. So the volume of an ingate
+in the result is less than that of its model. In an invented example with voxels of 2 mm, the volume of the
+whole gating system was 0.2 % smaller than that of the joined solids.
+
+Everything else is as for the risers: the question before a file is replaced, which bodies a second click
+replaces, and what the app says when the parts have changed. Only a change of the filter does not count, because
+it changes no body.
 
 ### Placing a thermocouple in the 3D view
 

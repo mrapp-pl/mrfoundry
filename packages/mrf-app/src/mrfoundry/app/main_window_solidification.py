@@ -36,8 +36,9 @@ that need both sides:
   for which the inputs were opened, and it has to be that of the project file, which the simulation
   reads (:func:`_other_model_text`).
 
-- **The risers of the list can be bodies** of the input file:
-  :mod:`mrfoundry.app.main_window_riser_bodies`.
+- **The risers of the list and the parts of the gating system can be bodies** of the input file:
+  :mod:`mrfoundry.app.main_window_riser_bodies` and
+  :mod:`mrfoundry.app.main_window_gating_bodies`.
 
 The dialog calculates with the number of threads of Analysis > Computation settings
 (:func:`threads_of_run`), which it asks for when a job starts.
@@ -50,7 +51,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtGui import QAction
@@ -59,17 +60,21 @@ from PySide6.QtWidgets import QFileDialog
 from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.compute_settings import ThreadChoice, load_compute_settings, threads_to_use
+from mrfoundry.app.main_window_gating_bodies import GATING_SOURCE
 from mrfoundry.app.main_window_riser_bodies import (
-    TakenRisers,
+    RISER_SOURCE,
+    BodySource,
+    TakenBodies,
     check_models_read,
     inputs_opened,
     inputs_saved,
-    list_of_inputs,
-    take_risers,
-    update_riser_bodies,
+    sources_of_inputs,
+    take_bodies,
+    update_taken_bodies,
 )
 from mrfoundry.app.main_window_unsaved import note_file_error, note_file_read
 from mrfoundry.app.profile_setting import load_profile_dir
+from mrfoundry.workflow import BodyRole
 
 if TYPE_CHECKING:
     from mrfoundry.app.ingate_picking import Point
@@ -107,6 +112,11 @@ __all__ = [
     "update_state",
 ]
 
+_BODY_SOURCES: Final[dict[BodyRole, BodySource]] = {
+    source.role: source for source in (RISER_SOURCE, GATING_SOURCE)
+}
+"""The panels that bodies of a simulation can be taken from, by the role of these bodies."""
+
 
 @dataclass
 class SolidificationWindows:
@@ -125,9 +135,12 @@ class SolidificationWindows:
     """The thermocouple that the next click in the 3D view places."""
     row_to_return_to: ThermocoupleRow | None = None
     """The thermocouple whose placing ended last."""
-    form_risers: TakenRisers | None = None
-    """The list of risers that bodies in the form were made from, if that is known."""
-    riser_lists: dict[str, TakenRisers] = field(default_factory=dict)
+    body_sources: dict[BodyRole, BodySource] = field(default_factory=_BODY_SOURCES.copy)
+    form_bodies: dict[BodyRole, TakenBodies] = field(default_factory=dict)
+    """What bodies in the form were taken from, where that is known."""
+    saved_bodies: dict[BodyRole, dict[str, TakenBodies]] = field(
+        default_factory=lambda: {role: {} for role in _BODY_SOURCES}
+    )
     """The same for the saved input files, by their resolved paths."""
 
 
@@ -172,7 +185,7 @@ def retranslate_actions(window: MainWindow) -> None:
     )
     _update_open_buttons(window)
     _update_placing(window)
-    update_riser_bodies(window)
+    update_taken_bodies(window)
 
 
 def is_calculating(window: MainWindow) -> bool:
@@ -233,7 +246,7 @@ def update_state(window: MainWindow) -> None:
         if window.is_busy:  # when that ends, set_state enables the button again
             dialog.show_results_button.setEnabled(False)
     _update_placing(window)
-    update_riser_bodies(window)
+    update_taken_bodies(window)
 
 
 def _update_open_buttons(window: MainWindow) -> None:
@@ -271,9 +284,12 @@ def show_dialog(window: MainWindow) -> None:
         )
         dialog.form_opened.connect(lambda form: _on_form_opened(window, form))
         dialog.job_ended.connect(lambda _has_result: check_models_read(window))
-        dialog.riser_list_of = lambda inputs: list_of_inputs(window, inputs)
-        dialog.present_riser_list = window.riser_panel.riser_specs
-        window.riser_panel.risers_changed.connect(lambda: _on_risers_changed(window))
+        dialog.sources_of = lambda inputs: sources_of_inputs(window, inputs)
+        dialog.present_sources = lambda: {
+            role: source.present(window) for role, source in windows.body_sources.items()
+        }
+        window.riser_panel.risers_changed.connect(lambda: _on_sources_changed(window))
+        window.gating_parts_panel.parts_changed.connect(lambda: _on_sources_changed(window))
         windows.dialog = dialog
     window.parting_plane_panel.commit_pending_input()  # it can change the project
     update_state(window)
@@ -294,15 +310,15 @@ def _has_public_materials() -> bool:
         return False
 
 
-def _on_risers_changed(window: MainWindow) -> None:
-    update_riser_bodies(window)
+def _on_sources_changed(window: MainWindow) -> None:
+    update_taken_bodies(window)
     if window._solidification.dialog is not None:
-        window._solidification.dialog.follow_riser_list()
+        window._solidification.dialog.follow_sources()
 
 
 def _on_inputs_saved(window: MainWindow, form: SolidificationInputPanel, path: Path) -> None:
     inputs_saved(window, form, path)
-    _on_risers_changed(window)
+    _on_sources_changed(window)
 
 
 def _on_busy_changed(window: MainWindow) -> None:
@@ -460,8 +476,10 @@ def _on_form_opened(window: MainWindow, form: SolidificationInputPanel) -> None:
         form.form.thermocouples_changed.connect(lambda: _update_placing(window))
         form.opened.connect(lambda: _on_form_opened(window, form))
         form.closed.connect(lambda: _on_form_closed(window))
-        form.form.risers_requested.connect(lambda: take_risers(window))
-        form.form.changed.connect(lambda: update_riser_bodies(window))
+        form.form.bodies_requested.connect(
+            lambda role: take_bodies(window, windows.body_sources[role])
+        )
+        form.form.changed.connect(lambda: update_taken_bodies(window))
         form.saved.connect(lambda path: _on_inputs_saved(window, form, path))
     windows.form_is_open = True
     model = shown_model(window)
@@ -470,7 +488,7 @@ def _on_form_opened(window: MainWindow, form: SolidificationInputPanel) -> None:
     windows.form_model = model
     inputs_opened(window, form)
     _update_placing(window)
-    update_riser_bodies(window)
+    update_taken_bodies(window)
 
 
 def _on_form_closed(window: MainWindow) -> None:

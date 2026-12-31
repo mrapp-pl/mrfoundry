@@ -49,12 +49,13 @@ file...", "Estimate" or "Start simulation", before any question, and not in betw
 on a slow network drive. As after a save in the form, the estimate goes when the content is another
 one, and the result stays with a note. A new comment counts as a change, too.
 
-**The risers of the list** in the panel "Risers" can be bodies of the input file. The owner knows
-the list that they were made from (:attr:`SolidificationDialog.riser_list_of`) and the present one
-(:attr:`SolidificationDialog.present_riser_list`), and calls
-:meth:`SolidificationDialog.follow_riser_list` when it has changed and
+**The risers of the list** in the panel "Risers" and **the parts of the gating system** can be
+bodies of the input file. For the role of each, the owner knows what they were made from
+(:attr:`SolidificationDialog.sources_of`) and what the panel has now
+(:attr:`SolidificationDialog.present_sources`), and calls
+:meth:`SolidificationDialog.follow_sources` when that has changed and
 :meth:`SolidificationDialog.follow_models` when model files were written anew. The window says as
-long as it is so that the bodies are not those of the present list. A change of the list since the
+long as it is so that the bodies are not those of the panel. A change in the panel since the
 estimate drops the estimate, and a result stays with a note.
 
 **The sheet of a run** can only be made right after it, because a results file does not hold all
@@ -83,7 +84,7 @@ import errno
 import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final
 
@@ -155,11 +156,13 @@ from mrfoundry.app.solidification_texts import progress_text
 from mrfoundry.app.window_placement import fit_to_screen
 from mrfoundry.core.materials import material_files
 from mrfoundry.project import LoadedProject, ProjectFileError
-from mrfoundry.workflow import STAGE_RESULTS_FILE, RunProgress
+from mrfoundry.workflow import STAGE_RESULTS_FILE, BodyRole, RunProgress
 
 __all__ = ["SolidificationDialog"]
 
 _log = logging.getLogger(__name__)
+
+type _Sources = Mapping[BodyRole, object]
 
 _DEFAULT_SIZE_PX: Final = (760, 640)
 _FORM_SIZE_PX: Final = (680, 720)
@@ -274,16 +277,17 @@ class SolidificationDialog(QWidget):
         self._close_refused = False
         self._message_time_s = 0.0
 
-        self.riser_list_of: Callable[[Path], object] = lambda _inputs: None
-        """Gives the list of risers that bodies of an input file were made from, or ``None``."""
-        self.present_riser_list: Callable[[], object] = lambda: None
-        """Gives the present list of risers, to be compared with that of the bodies."""
-        self._estimated_with: tuple[object, object] = (None, None)
-        """The list of the bodies and the present list, when the last estimate started."""
-        self._calculated_risers: object = None
-        """The list that the bodies of the last run were made from, or ``None``."""
-        self._risers_changed = False
-        """The list of risers has changed since the estimate."""
+        self.sources_of: Callable[[Path], _Sources] = lambda _inputs: {}
+        """Gives what the bodies of an input file were made from in the panels, by their role; a
+        role is left out when that is not known."""
+        self.present_sources: Callable[[], _Sources] = lambda: {}
+        """Gives what the panels have now, to be compared with that of the bodies."""
+        self._estimated_with: tuple[_Sources, _Sources] = ({}, {})
+        """The two of them, when the last estimate started."""
+        self._calculated_sources: _Sources = {}
+        """What the bodies of the last run were made from."""
+        self._changed_sources: frozenset[BodyRole] = frozenset()
+        """The roles whose panel has changed since the estimate."""
         self._models_changed = False
         """The program has written models of bodies anew since the estimate."""
         self._result_has_old_models = False
@@ -520,7 +524,7 @@ class SolidificationDialog(QWidget):
         self._threads_changed = False
         self._inputs_changed = False
         self._inputs_changed_outside = False
-        self._risers_changed = False
+        self._changed_sources = frozenset()
         self._models_changed = False
 
     def _clear_result(self) -> None:
@@ -531,7 +535,7 @@ class SolidificationDialog(QWidget):
         self._sheet_file = None
         self._result_is_old = False
         self._result_has_old_inputs = False
-        self._calculated_risers = None
+        self._calculated_sources = {}
         self._result_has_old_models = False
         self._written = None
         self._error = None
@@ -690,18 +694,20 @@ class SolidificationDialog(QWidget):
             self._update_open_form()
         self._update()  # a question can come next
 
-    def follow_riser_list(self) -> None:
-        """Take note of a change of the list of risers, or of the list that bodies are from."""
+    def follow_sources(self) -> None:
+        """Take note of a change in a panel that bodies come from, or of what bodies are from."""
         if self.is_busy:
             return  # _on_finished looks at it
-        self._drop_estimate_of_other_risers()
+        self._drop_estimate_of_other_sources()
         self._update()
 
-    def _drop_estimate_of_other_risers(self) -> None:
+    def _drop_estimate_of_other_sources(self) -> None:
         taken, present = self._estimated_with
-        if self._preview is not None and taken is not None and present != self.present_riser_list():
+        now = self.present_sources()
+        changed = frozenset(role for role in taken if present.get(role) != now.get(role))
+        if self._preview is not None and changed:
             self._preview = None
-            self._risers_changed = True
+            self._changed_sources = changed
 
     def follow_models(self) -> None:
         """Take note that the program has written models of bodies; reads those of the last jobs."""
@@ -719,18 +725,13 @@ class SolidificationDialog(QWidget):
         """The files that the shown estimate has read, each with the hash of its content."""
         return () if self._preview is None else self._preview.estimate.hashes
 
-    def _riser_list_of_inputs(self) -> object:
-        return None if self._inputs is None else self.riser_list_of(self._inputs)
+    def _sources_of_inputs(self) -> _Sources:
+        return {} if self._inputs is None else self.sources_of(self._inputs)
 
-    def _has_old_risers(self) -> bool:
-        """Whether bodies of the input file are those of another list than the present one."""
-        taken = self._riser_list_of_inputs()
-        return taken is not None and taken != self.present_riser_list()
-
-    def _result_has_old_risers(self) -> bool:
-        """Whether the last run had other risers than the present list."""
-        taken = self._calculated_risers
-        return taken is not None and taken != self.present_riser_list()
+    def _old_sources(self, taken: _Sources) -> frozenset[BodyRole]:
+        """The roles of the bodies that were made from something else than their panel has now."""
+        present = self.present_sources()
+        return frozenset(role for role, source in taken.items() if source != present.get(role))
 
     def close_input_form(self) -> bool:
         """Get ready for the end of the owner; return whether nothing is left to be saved.
@@ -840,7 +841,7 @@ class SolidificationDialog(QWidget):
         assert self._project is not None  # else there is an obstacle
         assert self._inputs is not None  # can_estimate
         self._forget_results()
-        self._estimated_with = (self._riser_list_of_inputs(), self.present_riser_list())
+        self._estimated_with = (self._sources_of_inputs(), self.present_sources())
         request = SolidificationRequest(
             self._project,
             self._inputs,
@@ -890,7 +891,7 @@ class SolidificationDialog(QWidget):
         self._run_estimate = self._preview.estimate
         self._calculated = self._preview.casting  # the run refuses a file with another one
         self._calculated_inputs = self._estimated_inputs_hash(self._preview)
-        self._calculated_risers = self._riser_list_of_inputs()
+        self._calculated_sources = self._sources_of_inputs()
         self._begin(
             solidification_run_job(
                 self._preview.estimate,
@@ -1052,7 +1053,7 @@ class SolidificationDialog(QWidget):
         else:
             self._was_canceled = True
             self._run_was_canceled = isinstance(job, SolidificationRunJob)
-        self._drop_estimate_of_other_risers()
+        self._drop_estimate_of_other_sources()
         if not self.isActiveWindow():
             QApplication.alert(self, 0)
         self._update()
@@ -1358,16 +1359,23 @@ class SolidificationDialog(QWidget):
                     "inputs as they were before."
                 )
             )
-        has_old_risers = self._result_has_old_risers()
+        old_sources = self._old_sources(self._calculated_sources)
         if self._outcome is not None or self._written is not None:
-            if has_old_risers:
+            if BodyRole.RISER in old_sources:
                 texts.append(
                     self.tr(
                         "The list of risers is not the one of this simulation any more. The result "
                         "is for the risers as they were before."
                     )
                 )
-            elif self._result_has_old_models:
+            if BodyRole.GATING in old_sources:
+                texts.append(
+                    self.tr(
+                        "The gating system is not the one of this simulation any more. The result "
+                        "is for the gating system as it was before."
+                    )
+                )
+            if self._result_has_old_models and not old_sources:
                 texts.append(
                     self.tr(
                         "The model file of a body was changed after this simulation. The result is "
@@ -1377,15 +1385,23 @@ class SolidificationDialog(QWidget):
         if (
             self._result_is_old
             or self._result_has_old_inputs
-            or has_old_risers
+            or old_sources
             or self._result_has_old_models
         ) and self._has_sheet():
             texts.append(self.tr("The sheet of this simulation does not show the change either."))
-        if self._has_old_risers():
+        old_in_inputs = self._old_sources(self._sources_of_inputs())
+        if BodyRole.RISER in old_in_inputs:
             texts.append(
                 self.tr(
                     "The riser bodies of the input file are not those of the present list of "
                     "risers. To simulate it, take its risers again in the form of the input file."
+                )
+            )
+        if BodyRole.GATING in old_in_inputs:
+            texts.append(
+                self.tr(
+                    "The gating bodies of the input file are not those of the present gating "
+                    "system. To simulate it, take it again in the form of the input file."
                 )
             )
         obstacle = self._obstacle_text()
@@ -1422,10 +1438,17 @@ class SolidificationDialog(QWidget):
                         "before you start."
                     )
                 )
-            elif self._risers_changed:
+            elif BodyRole.RISER in self._changed_sources:
                 texts.append(
                     self.tr(
                         "The list of risers was changed after the estimate. Estimate again before "
+                        "you start."
+                    )
+                )
+            elif self._changed_sources:
+                texts.append(
+                    self.tr(
+                        "The gating system was changed after the estimate. Estimate again before "
                         "you start."
                     )
                 )
