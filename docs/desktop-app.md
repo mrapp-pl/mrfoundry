@@ -43,12 +43,13 @@ driver).
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Eight panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
-  model**, **Distance field**, **Gating inputs** and **Gating calculation** (right), and **Feeding
-  zones** (bottom). Each appears when it has something to show; the Parting plane and Workflow
+- Nine panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
+  model**, **Distance field**, **Gating inputs**, **Gating calculation** and **Risers** (right), and
+  **Feeding zones** (bottom). Each appears when it has something to show; the Parting plane and Workflow
   steps panels appear with a project open, the Feeding zones panel after Analysis > Find hot spots,
   and the two gating panels with the commands described in
-  [Gating inputs and Gating calculation](#gating-inputs-and-gating-calculation).
+  [Gating inputs and Gating calculation](#gating-inputs-and-gating-calculation), and the Risers panel
+  with [Analysis > Risers](#risers).
 - The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
   a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
   step starts. While a job runs, its message is followed by the time since it started, updated
@@ -663,7 +664,8 @@ program cannot see that in the file, so the note appears there, too.
 An old warning in the list below, that the voxel faces have a larger area than the surface, was true for
 that run. It stays there. The sheet of a run names the version of the solver method.
 
-The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
+The window has four tabs above the player: "3D view", "Temperature curves", "Curve values" and "Last to
+freeze". The second
 plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
 table. The player moves the marker in both. They work on a computer that cannot show the 3D view, too. A
 file without thermocouples says there: "The file has no thermocouples. To record temperature curves, add
@@ -677,6 +679,16 @@ camera is hidden, also after the camera has moved to the other side. "Outline" d
 metal as well. The section stays while the frames are played and when the quantity changes, and is off when
 another file opens. The color range and the lowest and highest value stay those of the whole metal, and the
 text says so. A voxel without a value is left out; in the picture of the solidification time it is red. Without a 3D view the window does not offer the section.
+
+The tab "Last to freeze" has a row for each body, such as the casting and every riser: when it was solid and
+where the voxel is that froze last, in mm in model coordinates. The 3D view marks each of these voxels with a
+dot and the number of the row, with and without a section and for every quantity. "Show the markers in the 3D
+view" on the tab turns them off. A click on a row, or Enter, moves the section to that voxel, along the axis
+that is chosen or X without one, and shows the 3D view. A body that was not solid at the end of the run has
+no last place, and its row says so. The tab says when several places froze last at the same time, when it is
+not certain which body a place belongs to, and when the file does not have the times of the bodies.
+[The last place in each body](user/solidification.md#the-last-place-in-each-body) explains the rows. Without a
+3D view the table is still there.
 
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no
@@ -802,12 +814,13 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 
 Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
 Polish) brings it back: it first lists the panels "Project", "Parting plane", "Workflow steps",
-"Casting model", "Distance field", "Feeding zones", "Gating inputs" and "Gating calculation", each
-with a check mark while the panel is shown. Choosing a panel shows it, or closes it if it is shown.
+"Casting model", "Distance field", "Feeding zones", "Gating inputs", "Gating calculation" and
+"Risers", each with a check mark while the panel is shown. Choosing a panel shows it, or closes it if
+it is shown.
 
 The panels still appear and hide by themselves as described below. An entry is disabled while its
 panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps entries
-without an open project, Casting model and Gating inputs before a model is opened, Distance field
+without an open project, Casting model, Gating inputs and Risers before a model is opened, Distance field
 without a shown analysis, Feeding zones until Analysis > Find hot spots has run for the shown
 analysis, and Gating calculation without a result. A shown panel can always be closed from the
 menu. The same entries are in the menu that opens with a right click on a panel title bar or on
@@ -1076,6 +1089,30 @@ Two limits apply:
 
 The inputs, the levels, the ingates in the 3D view and a worked example are described in
 [user/gating.md](user/gating.md).
+
+### Risers
+
+**Analysis > Risers** opens the panel "Risers", one more tab beside the Casting model panel, with a list
+of cylindrical risers: id, open or blind, the sizes of the body and of an optional neck, the base point
+and the axis. It needs an opened model, and makes room for the 3D view like the gating panels.
+
+- **No size has a default.** What is missing or wrong is named below the fields. The axis of a new
+  riser is the mold top of the project, if one is set, and the panel says so.
+- **The list is not stored in the project.** "Save..." and "Open..." write and read a JSON file of its
+  own, a list of `RiserSpec` records with lengths in meters. A list with a missing or wrong value is not
+  saved; the message names the riser.
+- The app asks about unsaved risers before another list, model or project replaces them, and before
+  the window closes. Another model or project empties the list.
+- "Fill in from the panel Risers" in the panel "Gating inputs" takes the volumes of these risers, body and
+  neck as full cylinders, for the poured mass and the yield. It asks before it replaces volumes, fills in
+  nothing while a riser is not complete, and a note says when the list gives other volumes since.
+- The app does not size or check these risers, and does not use the list anywhere else yet.
+
+The fields and the file are described in [user/risers.md](user/risers.md).
+
+![Panel Risers with one complete riser and a new one](images/risers-panel.png)
+
+![Panel Gating inputs with volumes from the list of risers and the note that the list has changed](images/gating-riser-volumes.png)
 
 ## Warnings
 
@@ -1346,10 +1383,10 @@ working.
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation and the
+The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation, risers and the
 [form of the simulation inputs](#the-form-of-the-input-file)) ask before they replace an existing
 file. The system dialog asks about the name you typed. When the app adds a suffix afterwards
-(`.mrcast`, `.html`, `.pdf`, `.step` or `.toml`) and the resulting file exists, it asks again in a
+(`.mrcast`, `.html`, `.pdf`, `.step`, `.toml` or `.json`) and the resulting file exists, it asks again in a
 dialog "Replace file": "\<name> already exists. Do you want to replace it?" (preselected answer: No).
 Declining writes nothing. The form of the simulation inputs has other buttons, see below. A name that
 was not changed gets no second question, except for the gating inputs and the inputs of a simulation
@@ -1364,6 +1401,8 @@ even if you already agreed to replace the file in the system dialog. If the app 
 both questions are in this one dialog. "Replace" writes the file, "Choose another file..." opens
 the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 [user/gating.md](user/gating.md#when-saving-asks-before-it-replaces-a-file).
+Saving the [risers](#risers) asks in the same way about changes of another program; a JSON file has no
+comments.
 
 The form "Inputs of the solidification simulation" asks in the same cases, also when you press "Save"
 and no save dialog opens, and with the same three buttons:
@@ -1450,7 +1489,7 @@ Discard drops the ones that the file lacks. If the file holds another casting mo
 read as a project, the dialog says so and offers **Save as...** instead of Save. Unsaved inputs of
 the Gating inputs panel, which are saved to a file of their own, are asked about in the same way,
 after the project if both have unsaved changes. If one of these inputs is missing or wrong, only
-Discard and Cancel are offered.
+Discard and Cancel are offered. The same holds for the list in the Risers panel.
 The last questions are about the sheet of a
 [solidification simulation](#solidification-simulation) whose results file was not written, or was
 changed, moved or deleted since, and about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).

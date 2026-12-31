@@ -1631,6 +1631,34 @@
         <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
+        <source>No metal reaches {share} % of the casting in the preview of the filling: it is not joined to an ingate, or only over the edges of voxels. Give it an ingate, or use a finer voxel spacing if a thin wall leads to it.</source>
+        <translation>W podglądzie wypełniania metal nie dociera do {share} % odlewu: ta część nie łączy się z żadnym wlewem doprowadzającym albo styka się z resztą tylko krawędziami wokseli. Dodaj do niej wlew doprowadzający, a jeśli prowadzi do niej cienka ścianka, zmniejsz rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>In the preview of the filling, {share} % of the metal found no room: an ingate went on after everything joined to it was full. The split of the flow between the ingates does not fit the casting.</source>
+        <translation>W podglądzie wypełniania {share} % metalu nie znalazło miejsca: przez jeden z wlewów doprowadzających metal płynął dalej, gdy wszystko, co się z nim łączy, było już pełne. Podział przepływu między wlewy nie pasuje do odlewu.</translation>
+    </message>
+    <message>
+        <source>The preview of the filling divides the flow between {count} ingates by a simple rule. The real split depends on speed and losses, so do not rely on where their metal meets.</source>
+        <translation>Podgląd wypełniania dzieli przepływ między wlewy doprowadzające (liczba: {count}) według prostej reguły. Prawdziwy podział zależy od prędkości i strat, więc nie polegaj na miejscach, w których spotyka się ich metal.</translation>
+    </message>
+    <message>
+        <source>In the preview of the filling, metal falls or runs down by up to {height} mm from the point of an ingate or from a rim. The preview lets it arrive at once and without splashing.</source>
+        <translation>W podglądzie wypełniania metal spada lub spływa o nawet {height} mm od punktu wlewu doprowadzającego lub od krawędzi przelewu. Podgląd przyjmuje, że dociera na dół od razu i bez rozbryzgu.</translation>
+    </message>
+    <message>
+        <source>The casting is flat as it lies in the mold: its height is {ratio} of its width. Metal can shoot over the floor, which the preview of the filling does not show. The limit comes from our own study, without a source.</source>
+        <translation>Odlew leży w formie płasko: jego wysokość to {ratio} szerokości. Metal może wystrzelić strugą po dnie, czego podgląd wypełniania nie pokazuje. Granica pochodzi z naszego własnego badania i nie ma źródła.</translation>
+    </message>
+    <message>
+        <source>The ingates are fast for the height of the casting (S = {ratio}). The metal jets and splashes, and the real order of filling can be quite different from the preview. The limit comes from our own study, without a source.</source>
+        <translation>Metal we wlewach doprowadzających płynie zbyt szybko jak na wysokość odlewu (S = {ratio}). Metal tryska i się rozbryzguje, a prawdziwa kolejność wypełniania może być zupełnie inna niż w podglądzie. Granica pochodzi z naszego własnego badania i nie ma źródła.</translation>
+    </message>
+    <message>
+        <source>It was not checked whether the ingates are too fast for the preview of the filling. That needs the area of every ingate and the gravitational acceleration.</source>
+        <translation>Nie sprawdzono, czy metal we wlewach doprowadzających nie płynie zbyt szybko dla podglądu wypełniania. Do tego potrzebne są pole każdego wlewu i przyspieszenie ziemskie.</translation>
+    </message>
+    <message>
         <source>The modulus of a feeding zone, {modulus} mm, is larger than the radius of its largest sphere, at most {radius} mm. Where the zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, or the one for its thick part or its riser if another warning gives one, with those of the zones around it before you size a riser.</source>
         <translation>Moduł strefy zasilania, {modulus} mm, jest większy niż promień jej największej kuli wpisanej, najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj ten moduł, albo moduł grubej części lub moduł dla nadlewu, jeśli podaje go inne ostrzeżenie, z modułami sąsiednich stref.</translation>
     </message>
@@ -2082,6 +2110,34 @@
         <translation>Dane układu wlewowego mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
     </message>
     <message>
+        <source>Replace riser volumes</source>
+        <translation>Zastąp objętości nadlewów</translation>
+    </message>
+    <message>
+        <source>The section Risers has volumes already. Do you want to replace them with those of the panel Risers?</source>
+        <translation>Sekcja Nadlewy zawiera już objętości. Czy zastąpić je objętościami z panelu Nadlewy?</translation>
+    </message>
+    <message>
+        <source>The list in the panel Risers is not complete.</source>
+        <translation>Lista w panelu Nadlewy nie jest kompletna.</translation>
+    </message>
+    <message>
+        <source>There is no riser in the panel Risers.</source>
+        <translation>W panelu Nadlewy nie ma żadnego nadlewu.</translation>
+    </message>
+    <message>
+        <source>No volume was filled in, and the inputs here did not change.</source>
+        <translation>Nie wypełniono żadnej objętości, a dane w tym panelu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>Cannot fill in the riser volumes</source>
+        <translation>Nie można wypełnić objętości nadlewów</translation>
+    </message>
+    <message>
+        <source>The volumes were taken from an earlier list: the panel Risers has changed since. They stay as they are until you fill them in again.</source>
+        <translation>Objętości pochodzą z wcześniejszej listy: panel Nadlewy zmienił się od tego czasu. Pozostaną bez zmian, dopóki nie wypełnisz ich ponownie.</translation>
+    </message>
+    <message>
         <source>Discard the changes?</source>
         <translation>Czy odrzucić zmiany?</translation>
     </message>
@@ -2256,6 +2312,14 @@
     <message>
         <source>Risers</source>
         <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>The panel Risers can give the volumes: body and neck as full cylinders. The metal is counted as if the riser were full, and an overlap with the casting is not taken off.</source>
+        <translation>Objętości można wziąć z panelu Nadlewy: korpus i szyjka jako pełne walce. Metal jest liczony tak, jakby nadlew był pełny, a część wspólna z odlewem nie jest odejmowana.</translation>
+    </message>
+    <message>
+        <source>Fill in from the panel Risers</source>
+        <translation>Wypełnij z panelu Nadlewy</translation>
     </message>
     <message>
         <source>Add a riser</source>
@@ -2915,6 +2979,77 @@ prędkości</translation>
     <message>
         <source>&amp;Contents</source>
         <translation>&amp;Spis treści</translation>
+    </message>
+</context>
+<context>
+    <name>LastPlacesPage</name>
+    <message>
+        <source>All metal</source>
+        <translation>Cały metal</translation>
+    </message>
+    <message>
+        <source>Not solid at the end of the run, so there is no last place.</source>
+        <translation>Niezakrzepły na końcu symulacji, więc nie ma ostatniego miejsca.</translation>
+    </message>
+    <message>
+        <source>No voxel, so there is no last place.</source>
+        <translation>Brak wokseli, więc nie ma ostatniego miejsca.</translation>
+    </message>
+    <message>
+        <source>No voxel in the file has this time, so the place is not known.</source>
+        <translation>Żaden woksel w pliku nie ma tego czasu, więc miejsce nie jest znane.</translation>
+    </message>
+    <message>
+        <source>Not certain: another body of its kind froze last at the same time in the same place, so the marked voxel can belong to either.</source>
+        <translation>Niepewne: inna bryła tego samego rodzaju zakrzepła ostatnia w tej samej chwili i w tym samym miejscu, więc zaznaczony woksel może należeć do każdej z nich.</translation>
+    </message>
+    <message>
+        <source>Not certain: {count} places have this time, and the file does not say which of them belong to this body and which to another one of its kind. One is marked.</source>
+        <translation>Niepewne: miejsc z tym czasem jest {count}, a plik nie mówi, które z nich należą do tej bryły, a które do innej tego samego rodzaju. Zaznaczono jedno.</translation>
+    </message>
+    <message>
+        <source>{count} places froze last at the same time, for example in a symmetric body. One is marked.</source>
+        <translation>Liczba miejsc, które zakrzepły ostatnie w tej samej chwili: {count}, na przykład w bryle symetrycznej. Zaznaczono jedno.</translation>
+    </message>
+    <message>
+        <source>The voxel of each body that froze last in the simulation. This is not a prediction of porosity.</source>
+        <translation>Woksel każdej bryły, który w symulacji zakrzepł ostatni. To nie jest prognoza porowatości.</translation>
+    </message>
+    <message>
+        <source>The file does not say when each body froze, as files of older versions do not, so there is one row for all metal. Run the simulation again to see the bodies.</source>
+        <translation>Plik nie mówi, kiedy zakrzepła każda bryła (nie mówią tego pliki starszych wersji), więc jest jeden wiersz dla całego metalu. Uruchom symulację ponownie, aby zobaczyć bryły.</translation>
+    </message>
+    <message>
+        <source>Click a row to move the section to that place.</source>
+        <translation>Kliknij wiersz, aby przesunąć przekrój do tego miejsca.</translation>
+    </message>
+    <message>
+        <source>Show the &amp;markers in the 3D view</source>
+        <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Last place to freeze in each body</source>
+        <translation>Miejsce, które zakrzepło ostatnie, w każdej bryle</translation>
+    </message>
+    <message>
+        <source>No.</source>
+        <translation>Nr</translation>
+    </message>
+    <message>
+        <source>Body</source>
+        <translation>Bryła</translation>
+    </message>
+    <message>
+        <source>Solid after</source>
+        <translation>Zakrzepła po</translation>
+    </message>
+    <message>
+        <source>Position x; y; z (mm)</source>
+        <translation>Położenie x; y; z (mm)</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>Uwaga</translation>
     </message>
 </context>
 <context>
@@ -4433,6 +4568,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>Results files (*.h5);;All files (*)</source>
         <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
     </message>
+    <message>
+        <source>R&amp;isers</source>
+        <translation>&amp;Nadlewy</translation>
+    </message>
+    <message>
+        <source>Enter the risers of the casting; the list is not saved in the project</source>
+        <translation>Wprowadź nadlewy odlewu; lista nie jest zapisywana w projekcie</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -4931,6 +5074,309 @@ wall [mm]</source>
     <message>
         <source>Closes the dock widget</source>
         <translation>Zamyka panel</translation>
+    </message>
+</context>
+<context>
+    <name>RiserPanel</name>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>kind</source>
+        <translation>rodzaj</translation>
+    </message>
+    <message>
+        <source>body diameter</source>
+        <translation>średnica korpusu</translation>
+    </message>
+    <message>
+        <source>body height</source>
+        <translation>wysokość korpusu</translation>
+    </message>
+    <message>
+        <source>neck diameter</source>
+        <translation>średnica szyjki</translation>
+    </message>
+    <message>
+        <source>neck height</source>
+        <translation>wysokość szyjki</translation>
+    </message>
+    <message>
+        <source>base point</source>
+        <translation>punkt podstawy</translation>
+    </message>
+    <message>
+        <source>axis</source>
+        <translation>oś</translation>
+    </message>
+    <message>
+        <source>The {field} is missing.</source>
+        <translation>Brakuje wartości: {field}.</translation>
+    </message>
+    <message>
+        <source>Missing from the {field}: {components}.</source>
+        <translation>Brakujące współrzędne ({field}): {components}.</translation>
+    </message>
+    <message>
+        <source>The id {id} must start with a lowercase letter and contain only lowercase letters, digits and underscores.</source>
+        <translation>Identyfikator {id} musi zaczynać się małą literą od a do z i zawierać tylko takie litery, cyfry i podkreślenia.</translation>
+    </message>
+    <message>
+        <source>The id {id} is also the id of riser {other}: every riser needs an id of its own.</source>
+        <translation>Identyfikator {id} ma już nadlew {other}: każdy nadlew musi mieć własny identyfikator.</translation>
+    </message>
+    <message>
+        <source>The kind {kind} must be &apos;open&apos; or &apos;blind&apos;.</source>
+        <translation>Rodzaj {kind} jest nieprawidłowy: dozwolone są „open” (otwarty) i „blind” (zakryty).</translation>
+    </message>
+    <message>
+        <source>The {field} must be a finite number of millimeters, got {value}.</source>
+        <translation>Wartość „{field}” musi być skończoną liczbą milimetrów, a jest: {value}.</translation>
+    </message>
+    <message>
+        <source>The {field} must be greater than 0 mm, got {value} mm.</source>
+        <translation>Wartość „{field}” musi być większa niż 0 mm, a wynosi {value} mm.</translation>
+    </message>
+    <message>
+        <source>The {field} is empty but the {filled} is not: fill both for a neck, or leave both empty for no neck.</source>
+        <translation>Pole „{field}” jest puste, a pole „{filled}” nie: wypełnij oba, jeśli nadlew ma szyjkę, albo zostaw oba puste, jeśli jej nie ma.</translation>
+    </message>
+    <message>
+        <source>{components} of the {field} must be a finite number.</source>
+        <translation>Współrzędne {components} ({field}) muszą być skończonymi liczbami.</translation>
+    </message>
+    <message>
+        <source>The riser axis must not be the zero vector.</source>
+        <translation>Oś nadlewu nie może być wektorem zerowym.</translation>
+    </message>
+    <message>
+        <source>The reason, in English: {reason}</source>
+        <translation>Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
+        <source>The axis is the mold top of the project: {direction}.</source>
+        <translation>Oś jest kierunkiem góry formy z projektu: {direction}.</translation>
+    </message>
+    <message>
+        <source>The axis was taken from the mold top {direction}, which the project no longer has. Check the axis.</source>
+        <translation>Oś przyjęto z góry formy {direction}, której projekt już nie ma. Sprawdź oś.</translation>
+    </message>
+    <message>
+        <source>The axis was taken from the mold top {direction}, but the mold top is now {now}. Check the axis.</source>
+        <translation>Oś przyjęto z góry formy {direction}, ale góra formy to teraz {now}. Sprawdź oś.</translation>
+    </message>
+    <message>
+        <source>The axis is empty because no mold top is chosen.</source>
+        <translation>Oś jest pusta, bo nie wybrano góry formy.</translation>
+    </message>
+    <message>
+        <source>Risers (*{suffix})</source>
+        <translation>Nadlewy (*{suffix})</translation>
+    </message>
+    <message>
+        <source>Open risers</source>
+        <translation>Otwórz nadlewy</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>{name} was not opened. The risers in the panel did not change.</source>
+        <translation>Plik {name} nie został otwarty. Nadlewy w panelu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>Cannot open risers</source>
+        <translation>Nie można otworzyć nadlewów</translation>
+    </message>
+    <message>
+        <source>Save risers</source>
+        <translation>Zapisz nadlewy</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>Cannot save risers</source>
+        <translation>Nie można zapisać nadlewów</translation>
+    </message>
+    <message>
+        <source>There is no riser to save.</source>
+        <translation>Nie ma nadlewu do zapisania.</translation>
+    </message>
+    <message>
+        <source>The list is saved only when every riser is complete.</source>
+        <translation>Listę można zapisać dopiero wtedy, gdy każdy nadlew jest kompletny.</translation>
+    </message>
+    <message>
+        <source>The first field to correct is: {field}</source>
+        <translation>Pierwsze pole do poprawienia: {field}</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>{name} cannot be read, so changes by another program may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program mogą zostać utracone. Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Another program changed {name} after it was opened or saved here. Saving replaces those changes with the risers in the panel.</source>
+        <translation>Inny program zmienił plik {name} po tym, jak został tu otwarty lub zapisany. Zapis zastąpi te zmiany nadlewami z panelu.</translation>
+    </message>
+    <message>
+        <source>Cancel writes nothing and keeps the risers in the panel.</source>
+        <translation>Anuluj niczego nie zapisuje i zostawia nadlewy w panelu.</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zastąp</translation>
+    </message>
+    <message>
+        <source>Choose another file...</source>
+        <translation>Wybierz inny plik...</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The risers have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Nadlewy mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
+    </message>
+    <message>
+        <source>The risers have unsaved changes. Save them?</source>
+        <translation>Nadlewy mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>{name} was not saved.</source>
+        <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: save the list to a file of its own. The sizes are yours to enter; the program does not size or check the risers.</source>
+        <translation>Lista nie jest zapisywana w projekcie: zapisz ją do osobnego pliku. Wymiary podajesz samodzielnie; program nie dobiera ani nie sprawdza nadlewów.</translation>
+    </message>
+    <message>
+        <source>Open...</source>
+        <translation>Otwórz...</translation>
+    </message>
+    <message>
+        <source>Save...</source>
+        <translation>Zapisz...</translation>
+    </message>
+    <message>
+        <source>Add a riser</source>
+        <translation>Dodaj nadlew</translation>
+    </message>
+    <message>
+        <source>open</source>
+        <translation>otwarty</translation>
+    </message>
+    <message>
+        <source>blind</source>
+        <translation>zakryty</translation>
+    </message>
+    <message>
+        <source>Riser {number}</source>
+        <translation>Nadlew {number}</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Delete riser {number}</source>
+        <translation>Usuń nadlew {number}</translation>
+    </message>
+    <message>
+        <source>Id</source>
+        <translation>Identyfikator</translation>
+    </message>
+    <message>
+        <source>Kind</source>
+        <translation>Rodzaj</translation>
+    </message>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>Body diameter (mm)</source>
+        <translation>Średnica korpusu (mm)</translation>
+    </message>
+    <message>
+        <source>Body height (mm)</source>
+        <translation>Wysokość korpusu (mm)</translation>
+    </message>
+    <message>
+        <source>Neck diameter (mm)</source>
+        <translation>Średnica szyjki (mm)</translation>
+    </message>
+    <message>
+        <source>Neck height (mm)</source>
+        <translation>Wysokość szyjki (mm)</translation>
+    </message>
+    <message>
+        <source>Neck: both values, or none for no neck</source>
+        <translation>Szyjka: obie wartości albo żadna, jeśli jej nie ma</translation>
+    </message>
+    <message>
+        <source>Base point on the casting (mm)</source>
+        <translation>Punkt podstawy na odlewie (mm)</translation>
+    </message>
+    <message>
+        <source>Axis from the casting into the riser</source>
+        <translation>Oś od odlewu w głąb nadlewu</translation>
+    </message>
+    <message>
+        <source>Sleeve, kept from the file: {sleeve}</source>
+        <translation>Otulina, zachowana z pliku: {sleeve}</translation>
+    </message>
+    <message>
+        <source>Sources, kept from the file also when you change a size: {keys}</source>
+        <translation>Źródła, zachowane z pliku także po zmianie wymiaru: {keys}</translation>
+    </message>
+    <message>
+        <source>File: none yet</source>
+        <translation>Plik: jeszcze żaden</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>There is no riser yet.</source>
+        <translation>Nie ma jeszcze żadnego nadlewu.</translation>
+    </message>
+    <message>
+        <source>Risers: {count}.</source>
+        <translation>Liczba nadlewów: {count}.</translation>
+    </message>
+    <message>
+        <source>No value is missing or wrong.</source>
+        <translation>Nie ma wartości brakujących ani błędnych.</translation>
+    </message>
+    <message>
+        <source>Risers with a missing or wrong value: {numbers}.</source>
+        <translation>Nadlewy z brakującą lub błędną wartością: {numbers}.</translation>
     </message>
 </context>
 <context>
@@ -6799,6 +7245,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Curve values</source>
         <translation>Wartości krzywych</translation>
+    </message>
+    <message>
+        <source>Last to freeze</source>
+        <translation>Ostatnie miejsca</translation>
     </message>
     <message>
         <source>Views of the result</source>

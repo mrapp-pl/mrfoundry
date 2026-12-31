@@ -479,13 +479,18 @@ def fit_field_panel_height(window: "MainWindow") -> None:
 
 
 def _panel_sharing_the_column(window: "MainWindow") -> QDockWidget | None:
-    """Return the Casting model or gating panel that is visible in the column of the field panel.
+    """Return the Casting model, gating or Risers panel visible in the column of the field panel.
 
     Qt does not hide a panel behind another tab: it moves the panel out of the window, where
     it keeps the height it last had. Only the panel in front has the height of the column.
     """
     area = window.dockWidgetArea(window.field_panel)
-    for panel in (window.model_panel, window.gating_input_panel, window.gating_result_panel):
+    for panel in (
+        window.model_panel,
+        window.gating_input_panel,
+        window.gating_result_panel,
+        window.riser_panel,
+    ):
         if (
             not panel.isHidden()
             and not panel.isFloating()

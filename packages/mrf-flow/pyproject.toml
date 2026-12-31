@@ -9,6 +9,7 @@ dependencies = [
     "numpy>=2.2",
     "scipy>=1.14",
     "mrf-core",
+    "mrf-native",
 ]
 
 [build-system]

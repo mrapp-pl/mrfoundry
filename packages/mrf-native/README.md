@@ -13,6 +13,8 @@ module exposes:
   the mesh and the nearest triangle (see below);
 - `ConductionStep(...)`, one explicit step of heat conduction on a grid of cells, for the
   solidification simulation of `mrf-solid` (see below);
+- `FillingFlow(...)`, the flow of a liquid with a free surface into a mold, for the filling
+  simulation of `mrf-flow` (see below);
 - `ColumnPieces(...)`, triangles clipped to the columns of a grid, for the volume fractions of
   `mrf-mesh` (see below);
 - `steepest_ascent(...)` and `basin_passes(...)`, the two loops over neighboring voxels with which
@@ -96,6 +98,18 @@ meets such a voxel. Use them through `mrfoundry.analysis.zone_block`, which has 
 - **The same result for every number of threads.** The climb runs on one.
 - **Memory:** 8 bytes per voxel of the box for the spheres, 2 per voxel of the grid for the climb.
 
+## The order of filling
+
+`fill_order(metal, inlets, shares)` fills a casting from its inlets with level pools that spill over
+their rims, and tells how much metal is poured when the level stands at the middle of each cell. Use
+it through `mrfoundry.analysis.fill_order`, which has the method and its limits.
+
+- **No metal is lost:** the levels follow from volumes counted in cells.
+- **One thread,** so the number of threads cannot change the result.
+- **Memory:** 20 bytes per cell of the box, and a little for each pool.
+- **Speed:** a ball in 8 million cells took 0.1 s. Every pool that fills costs a new look at the
+  streams, so very many small pits are slow: 90 000 pits in 5.4 million cells took 12 s.
+
 ## The conduction step
 
 `ConductionStep` holds the cells, the material curves, the contact resistances and the outer faces
@@ -123,6 +137,17 @@ where its accuracy is derived.
 
 `tools/bench_solidification_step.py` measures its time and memory next to those of the NumPy step.
 
+## The filling of a mold
+
+`FillingFlow` holds a grid of open cells, inlets and the liquid in them. `advance(time_s, max_steps=...,
+threads=1)` goes on to a time and returns whether it got there within the steps. Use it through
+`mrfoundry.flow.FillingSolver`. [How the solvers work](../../docs/theory/filling-solver.md) derives the
+method and gives its accuracy, time and memory.
+
+- **Close to the NumPy solver, not the same bits**: the pressure comes from an iteration.
+- **The same bits for every number of threads.**
+- **One Python thread at a time**: calls on the same object wait for each other.
+
 ## Layout
 
 | Path | What |
@@ -133,7 +158,11 @@ where its accuracy is derived.
 | `src/conduction_step.hpp`, `src/conduction_step.cpp` | The conduction step, plain C++ without Python. |
 | `src/basins.hpp`, `src/basins.cpp` | The loops of the hot spots, plain C++ without Python. |
 | `src/spheres.hpp`, `src/spheres.cpp` | The two loops of the thick parts, plain C++ without Python. |
-| `src/parallel_blocks.hpp` | The threads of all of them: runs a list of blocks. |
+| `src/fill_order.hpp`, `src/fill_order.cpp` | The order of filling, plain C++ without Python. |
+| `src/filling_flow.hpp`, `src/filling_flow.cpp` | The filling of a mold, plain C++ without Python. |
+| `src/pressure_system.hpp`, `src/pressure_system.cpp` | Its pressure: conjugate gradients with a hierarchy of grids. |
+| `src/thread_team.hpp` | Its threads, which stay for a whole call: its loops are too short to start new ones. |
+| `src/parallel_blocks.hpp` | The threads of all the others: runs a list of blocks. |
 | `src/mrfoundry/native/__init__.py` | Re-exports the public names of `mrfoundry.native._native`. |
 | `src/mrfoundry/native/_native.pyi` | Hand-written type stub for mypy. Update it with every change to the bindings. |
 | `tests/` | pytest tests run against the compiled module. |

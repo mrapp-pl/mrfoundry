@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -24,6 +25,8 @@
 #include "basins.hpp"
 #include "column_pieces.hpp"
 #include "conduction_step.hpp"
+#include "fill_order.hpp"
+#include "filling_flow.hpp"
 #include "parallel_blocks.hpp"
 #include "spheres.hpp"
 #include "triangle_bvh.hpp"
@@ -52,6 +55,9 @@ using mrfoundry::native::CellBox;
 using mrfoundry::native::CellContents;
 using mrfoundry::native::ColumnPieces;
 using mrfoundry::native::ConductionStep;
+using mrfoundry::native::FillingFlow;
+using mrfoundry::native::FillingInput;
+using mrfoundry::native::FillingNumbers;
 using mrfoundry::native::MaterialCurves;
 using mrfoundry::native::NewState;
 using mrfoundry::native::OldState;
@@ -533,6 +539,195 @@ double advance_part(const ConductionStep& step, nb::handle old_enthalpy,
     }
 }
 
+// --- the filling of a mold ------------------------------------------------------------------
+
+// The flow changes with every step, so one Python thread at a time can use it.
+struct GuardedFlow {
+    explicit GuardedFlow(const FillingInput& input) : flow(input) {}
+    FillingFlow flow;
+    std::mutex in_use;
+    bool failed = false;  // in the middle of a step, so its values mean nothing
+
+    void check() const {
+        if (failed) {
+            throw std::runtime_error("the calculation of the filling failed before; start again");
+        }
+    }
+};
+
+FillingNumbers filling_numbers(const nb::dict& values) {
+    FillingNumbers numbers;
+    std::size_t used = 0;
+    const auto find = [&](const char* name) {
+        ++used;
+        if (!values.contains(name)) {
+            throw std::invalid_argument(std::string("numbers has no ") + name);
+        }
+        return nb::object(values[name]);
+    };
+    const auto read = [&](const char* name, double& to) {
+        to = number_argument(find(name), name);
+        if (!(to > 0.0) || !std::isfinite(to)) {
+            throw std::invalid_argument(std::string(name) + " must be positive and finite");
+        }
+    };
+    const auto count = [&](const char* name, std::int64_t& to) {
+        to = scalar_argument<std::int64_t>(find(name), name);
+        if (to < 1 || to > 100) {
+            throw std::invalid_argument(std::string(name) + " must be from 1 to 100");
+        }
+    };
+    read("courant_number", numbers.courant_number);
+    read("max_transport_courant_number", numbers.max_transport_courant_number);
+    read("wave_step_factor", numbers.wave_step_factor);
+    read("solved_fill", numbers.solved_fill);
+    read("capped_fill", numbers.capped_fill);
+    read("almost_full", numbers.almost_full);
+    read("almost_empty", numbers.almost_empty);
+    read("min_surface_distance", numbers.min_surface_distance);
+    read("max_surface_distance", numbers.max_surface_distance);
+    read("drop_end_fill", numbers.drop_end_fill);
+    read("rounding_fill", numbers.rounding_fill);
+    read("smallest_way", numbers.smallest_way);
+    read("full_region_room", numbers.full_region_room);
+    count("extrapolated_layers", numbers.extrapolated_layers);
+    count("settle_passes", numbers.settle_passes);
+    read("pressure_tolerance", numbers.pressure_tolerance);
+    if (values.size() != used) {
+        throw std::invalid_argument("numbers has a name that the scheme does not know");
+    }
+    return numbers;
+}
+
+// A C-contiguous array of three dimensions with this dtype, used in place.
+template <typename T>
+InputArray grid_argument(nb::handle value, const char* name, const char* dtype) {
+    InputArray array = array_argument(value, name);
+    if (array.dtype() != nb::dtype<T>()) {
+        throw nb::type_error((std::string(name) + " must have the dtype " + dtype).c_str());
+    }
+    if (array.ndim() != 3 || !is_c_contiguous(array) ||
+        reinterpret_cast<std::uintptr_t>(array.data()) % alignof(T) != 0) {
+        throw std::invalid_argument(std::string(name) +
+                                    " must be C-contiguous and aligned with three dimensions, "
+                                    "got the shape " +
+                                    shape_text(array));
+    }
+    return array;
+}
+
+std::array<double, 3> vector_argument(const nb::tuple& values, const char* name) {
+    if (values.size() != 3) {
+        throw std::invalid_argument(std::string(name) + " must have three values");
+    }
+    std::array<double, 3> result{};
+    for (std::size_t a = 0; a < 3; ++a) {
+        result[a] = number_argument(values[a], name);
+        if (!std::isfinite(result[a])) {
+            throw std::invalid_argument(std::string(name) + " must be finite");
+        }
+    }
+    return result;
+}
+
+void init_filling_flow(nb::pointer_and_handle<GuardedFlow> self, nb::handle open_cells,
+                       nb::handle inlet_cells, nb::handle fill, double voxel_size_m,
+                       const nb::tuple& gravity, const nb::tuple& inlet_velocity,
+                       double inlet_stop_time_s, const nb::dict& numbers) {
+    const InputArray open = grid_argument<std::uint8_t>(open_cells, "open_cells", "uint8");
+    const InputArray inlet = grid_argument<std::uint8_t>(inlet_cells, "inlet_cells", "uint8");
+    const InputArray start = grid_argument<double>(fill, "initial_fill", "float64");
+    FillingInput input;
+    input.shape = {open.shape(0), open.shape(1), open.shape(2)};
+    for (std::size_t a = 0; a < 3; ++a) {
+        if (inlet.shape(a) != open.shape(a) || start.shape(a) != open.shape(a)) {
+            throw std::invalid_argument("the arrays must have the same shape");
+        }
+    }
+    input.open = static_cast<const std::uint8_t*>(open.data());
+    input.inlet = static_cast<const std::uint8_t*>(inlet.data());
+    input.fill = static_cast<const double*>(start.data());
+    for (std::size_t c = 0; c < open.size(); ++c) {
+        if (input.open[c] != 0 && input.inlet[c] != 0) {
+            throw std::invalid_argument("a cell cannot be open and an inlet");
+        }
+        if (!(input.fill[c] >= 0.0 && input.fill[c] <= 1.0)) {
+            throw std::invalid_argument("initial_fill must be from 0 to 1");
+        }
+    }
+    if (!(voxel_size_m > 0.0) || !std::isfinite(voxel_size_m)) {
+        throw std::invalid_argument("voxel_size_m must be positive and finite");
+    }
+    if (std::isnan(inlet_stop_time_s)) {
+        throw std::invalid_argument("inlet_stop_time_s must be a number");
+    }
+    input.voxel_m = voxel_size_m;
+    input.gravity = vector_argument(gravity, "gravity_m_per_s2");
+    input.inlet_velocity = vector_argument(inlet_velocity, "inlet_velocity_m_per_s");
+    input.inlet_stop_time_s = inlet_stop_time_s;
+    input.numbers = filling_numbers(numbers);
+    if (nb::inst_ready(self.h)) {
+        throw nb::type_error("this FillingFlow was initialized by another thread");
+    }
+    new (self.p) GuardedFlow(input);
+}
+
+bool advance_filling(GuardedFlow& guarded, double time_s, std::int64_t max_steps,
+                     std::int64_t threads) {
+    const nb::gil_scoped_release release;
+    const std::scoped_lock lock(guarded.in_use);
+    guarded.check();
+    try {
+        return guarded.flow.advance(time_s, max_steps, threads);
+    } catch (const std::invalid_argument&) {
+        throw;  // before anything was changed
+    } catch (...) {
+        guarded.failed = true;
+        throw;
+    }
+}
+
+// One of the copy functions of the flow, as a new NumPy array.
+template <std::size_t Parts>
+nb::object filling_field(GuardedFlow& guarded, void (FillingFlow::*copy)(double*) const) {
+    const auto& shape = guarded.flow.shape();
+    auto values = std::make_unique<double[]>(shape[0] * shape[1] * shape[2] * Parts);
+    {
+        const nb::gil_scoped_release release;
+        const std::scoped_lock lock(guarded.in_use);
+        guarded.check();
+        (guarded.flow.*copy)(values.get());
+    }
+    double* data = values.get();
+    const nb::capsule owner(values.release(),
+                            [](void* p) noexcept { delete[] static_cast<double*>(p); });
+    const std::size_t dimensions[4]{shape[0], shape[1], shape[2], Parts};
+    return nb::cast(nb::ndarray<nb::numpy, double>(data, Parts == 1 ? 3 : 4, dimensions, owner));
+}
+
+nb::dict filling_progress(GuardedFlow& guarded) {
+    std::unique_lock lock(guarded.in_use, std::defer_lock);
+    {
+        const nb::gil_scoped_release release;  // another thread may hold the lock for long
+        lock.lock();
+    }
+    const FillingFlow& flow = guarded.flow;
+    nb::dict result;
+    result["time_s"] = flow.time_s();
+    result["steps"] = flow.steps();
+    result["inflow_cells"] = flow.inflow_cells();
+    result["rounded_cells"] = flow.rounded_cells();
+    if (std::isnan(flow.full_time_s())) {
+        result["full_time_s"] = nb::none();
+    } else {
+        result["full_time_s"] = flow.full_time_s();
+    }
+    result["pressure_cycles"] = flow.pressure_cycles();
+    result["pressure_solutions"] = flow.pressure_solutions();
+    result["bytes"] = flow.bytes();
+    return result;
+}
+
 // --- the pieces of triangles in grid columns ----------------------------------------------
 
 // An array of exactly this type, used in place while the caller waits.
@@ -725,6 +920,44 @@ ResultArray<std::int32_t> basins_of_ways(nb::handle next) {
     return to_numpy(std::move(basins), count);
 }
 
+// --- the order of filling -----------------------------------------------------------------
+
+nb::tuple fill_order(nb::handle metal, nb::handle inlets, nb::handle shares) {
+    const GridShape shape = grid_shape(metal, "metal");
+    const InputArray inside = plain_array<bool>(metal, "metal", "bool", {shape.x, shape.y, shape.z});
+    const std::size_t count = array_argument(inlets, "inlets").size();
+    const InputArray cells = plain_array<std::int64_t>(inlets, "inlets", "int64", {count});
+    const InputArray parts = plain_array<double>(shares, "shares", "float64", {count});
+    if (shape.cells() > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max())) {
+        throw std::invalid_argument("metal must have fewer than 2^31 cells");
+    }
+    const auto* is_metal = static_cast<const unsigned char*>(inside.data());
+    const auto* cell = static_cast<const std::int64_t*>(cells.data());
+    const auto* part = static_cast<const double*>(parts.data());
+    double sum = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (cell[i] < 0 || static_cast<std::size_t>(cell[i]) >= shape.cells() ||
+            is_metal[cell[i]] == 0) {
+            throw std::invalid_argument("every inlet must be a cell of the metal");
+        }
+        if (!(part[i] > 0.0)) throw std::invalid_argument("shares must be positive");
+        sum += part[i];
+    }
+    if (!(std::abs(sum - 1.0) <= 1e-9)) {
+        throw std::invalid_argument("shares must add up to 1");
+    }
+    std::unique_ptr<double[]> reached;
+    mrfoundry::native::FillSummary summary;
+    {
+        const nb::gil_scoped_release release;
+        reached.reset(new double[shape.cells()]);
+        summary = mrfoundry::native::fill_order(shape, is_metal, {cell, cell + count},
+                                                {part, part + count}, reached.get());
+    }
+    return nb::make_tuple(to_numpy(std::move(reached), shape.cells()), summary.largest_fall,
+                          summary.refused);
+}
+
 // --- the thick part of a feeding zone ------------------------------------------------------
 
 ResultArray<std::uint8_t> cover_with_spheres(nb::handle level, nb::handle radii_m,
@@ -810,6 +1043,22 @@ NB_MODULE(_native, m) {
              nb::arg("z_m"), nb::kw_only(), nb::arg("least_m") = 0.0, nb::arg("threads") = 1,
              "Return (distance_m, triangle) for every cell of a grid: float32 distances and int32 "
              "rows of the face array.");
+    nb::class_<GuardedFlow>(m, "FillingFlow",
+                            "Flow of a liquid with a free surface into a mold on a grid.")
+        .def("__init__", &init_filling_flow, nb::arg("open_cells"), nb::arg("inlet_cells"),
+             nb::arg("initial_fill"), nb::arg("voxel_size_m"), nb::arg("gravity_m_per_s2"),
+             nb::arg("inlet_velocity_m_per_s"), nb::arg("inlet_stop_time_s"), nb::arg("numbers"))
+        .def("advance", &advance_filling, nb::arg("time_s"), nb::kw_only(),
+             nb::arg("max_steps"), nb::arg("threads") = 1,
+             "Go on to the time, or by max_steps steps; return whether the time was reached.")
+        .def("progress", &filling_progress, "Time, steps and sums of the run.")
+        .def("fill",
+             [](GuardedFlow& flow) { return filling_field<1>(flow, &FillingFlow::copy_fill); })
+        .def("velocity_m_per_s",
+             [](GuardedFlow& flow) { return filling_field<3>(flow, &FillingFlow::copy_velocity); })
+        .def("pressure_over_density_m2_per_s2", [](GuardedFlow& flow) {
+            return filling_field<1>(flow, &FillingFlow::copy_pressure_over_density);
+        });
     nb::class_<ConductionStep>(m, "ConductionStep",
                                "One explicit step of heat conduction on a grid of cells.")
         .def("__init__", &init_conduction_step, nb::arg("material_ids"), nb::arg("spacing_m"),
@@ -865,6 +1114,10 @@ NB_MODULE(_native, m) {
           "touch.");
     m.def("basins_of_ways", &basins_of_ways, nb::arg("next"),
           "Return for every voxel the number of the end of its way.");
+    m.def("fill_order", &fill_order, nb::arg("metal"), nb::arg("inlets"), nb::arg("shares"),
+          "Return (reached, largest_fall, refused): the metal poured, in cells, when the level "
+          "stands at the middle of each cell, the largest fall in layers, and the metal that found "
+          "no room. The first axis of metal is the height, the lowest layer first.");
     m.def("cover_with_spheres", &cover_with_spheres, nb::arg("level"), nb::arg("radii_m"),
           nb::arg("spacing_m"), nb::arg("doubt"), nb::kw_only(), nb::arg("threads") = 1,
           "Return for every voxel whether a sphere holds its center: 0 no, 2 in doubt, 3 yes.");

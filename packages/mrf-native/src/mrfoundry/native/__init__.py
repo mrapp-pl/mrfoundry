@@ -7,6 +7,7 @@ names so callers never import the private module.
 from mrfoundry.native._native import (
     ColumnPieces,
     ConductionStep,
+    FillingFlow,
     TriangleBvh,
     add,
     basin_passes,
@@ -14,12 +15,14 @@ from mrfoundry.native._native import (
     climb_to_covered,
     cover_with_spheres,
     cpp_standard,
+    fill_order,
     steepest_ascent,
 )
 
 __all__ = [
     "ColumnPieces",
     "ConductionStep",
+    "FillingFlow",
     "TriangleBvh",
     "add",
     "basin_passes",
@@ -27,5 +30,6 @@ __all__ = [
     "climb_to_covered",
     "cover_with_spheres",
     "cpp_standard",
+    "fill_order",
     "steepest_ascent",
 ]

@@ -31,11 +31,11 @@ The keyboard focus
 ------------------
 
 Qt lets a panel behind another tab keep the focus, so a key press could change an input that nobody
-sees. When one of the two panels covers the one with the focus, it therefore takes the focus over,
-on its scroll area: the arrow keys scroll the panel there and change nothing. Tab also reaches the
-fields of a covered panel, which then comes to the front (:class:`_FocusKeeper`). The scroll area
-also has the focus while the button that calculates is disabled, because Qt would give it to the
-next input field.
+sees. When one of the two panels, or the panel Risers beside them, covers the one with the focus, it
+therefore takes the focus over, on its scroll area: the arrow keys scroll the panel there and
+change nothing. Tab also reaches the fields of a covered panel, which then comes to the front
+(:class:`_FocusKeeper`). The scroll area also has the focus while the button that calculates is
+disabled, because Qt would give it to the next input field.
 
 The input panel stays in front of the result while the user works in it: when an input was changed
 while the calculation ran, or when the user went to another field meanwhile. The next keys belong
@@ -63,6 +63,14 @@ The rows of the input panel are the one list of ingates. An
 :class:`~mrfoundry.app.ingate_picking.IngatePicker` shows their points as markers with the same
 numbers and hands back the points that the user places, moves or deletes in the 3D view. A picker
 belongs to one drawn model, so a new one is made when the model is drawn anew.
+
+The risers
+----------
+
+The button in the section "Risers" of the input panel fills in the volumes of the risers in the
+panel "Risers" (:func:`fill_riser_volumes`). Nothing else does. When that list changes, the input
+panel is told its volumes and says that its own are those of an earlier list
+(:func:`show_listed_riser_volumes`).
 
 The inputs belong to a casting: when the window shows another one, they are emptied. The user was
 asked about unsaved inputs before (``MainWindow.maybe_save_changes``), and cannot enter new ones
@@ -98,6 +106,8 @@ from mrfoundry.app.main_window_profile import refresh_profile
 from mrfoundry.app.main_window_project import JOB_CREATE_PROJECT, JOB_IMPORT, JOB_OPEN_PROJECT
 from mrfoundry.app.number_text import localize_number
 from mrfoundry.app.recent_projects import read_setting
+from mrfoundry.app.riser_panel import RiserPanel
+from mrfoundry.app.riser_rows import riser_volume_m3
 from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY
 from mrfoundry.core.units import LENGTH_ZERO_BELOW_M, display_zero, format_significant, m_to_mm
 from mrfoundry.core.validity import Result
@@ -120,6 +130,7 @@ __all__ = [
     "add_gating_panels",
     "calculate",
     "close_gating",
+    "fill_riser_volumes",
     "gating_error_text",
     "is_loading",
     "model_replaced",
@@ -131,6 +142,8 @@ __all__ = [
     "retranslate_gating_actions",
     "show_gating_inputs",
     "show_gating_result",
+    "show_listed_riser_volumes",
+    "show_tab",
     "stop_placing_without_panel",
     "update_gating",
 ]
@@ -179,8 +192,19 @@ class GatingState:
 # -- panels and actions ----------------------------------------------------------------
 
 
+type _TabPanel = GatingInputPanel | GatingResultPanel | RiserPanel
+
+
+def _tab_panels(window: MainWindow) -> tuple[_TabPanel, ...]:
+    """The panels that are tabs of the Casting model panel, in the order of the tabs."""
+    return window.gating_input_panel, window.gating_result_panel, window.riser_panel
+
+
 def add_gating_panels(window: MainWindow) -> None:
     """Create the two panels, hidden, as tabs of the Casting model panel.
+
+    The panel Risers, which is there already (:mod:`mrfoundry.app.main_window_risers`), becomes the
+    tab after them.
 
     As tabs they take no room from the 3D view but the width of the wider panel or of the tabs.
     """
@@ -193,6 +217,8 @@ def add_gating_panels(window: MainWindow) -> None:
         panel.hide()
         panel.decimal_point = window.decimal_point
         _put_scroll_area_before_body(panel)
+    window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, window.riser_panel)
+    window.riser_panel.hide()
     _stack_panels(window)
     _TabWidthKeeper(window)
     _FocusKeeper(window)
@@ -203,6 +229,8 @@ def add_gating_panels(window: MainWindow) -> None:
     window.gating_input_panel.inputs_changed.connect(window._update_gating)
     window.gating_input_panel.calculation_requested.connect(window.calculate_gating)
     window.gating_input_panel.placing_requested.connect(window._place_ingates)
+    window.gating_input_panel.riser_volumes_requested.connect(lambda: fill_riser_volumes(window))
+    window.riser_panel.risers_changed.connect(lambda: show_listed_riser_volumes(window))
     window.gating_input_panel.toggleViewAction().triggered.connect(window._on_gating_inputs_toggled)
     window.gating_result_panel.toggleViewAction().triggered.connect(
         window._on_gating_result_toggled
@@ -236,7 +264,7 @@ class _TabWidthKeeper(QObject):
 
 
 class _FocusKeeper(QObject):
-    """Keeps the keyboard focus out of a gating panel that is behind another tab.
+    """Keeps the keyboard focus out of a panel of :func:`_tab_panels` behind another tab.
 
     A child of the window, so that Qt ends its connection to the application with the window.
     """
@@ -244,7 +272,7 @@ class _FocusKeeper(QObject):
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
         self._window = window
-        self._panels = (window.gating_input_panel, window.gating_result_panel)
+        self._panels = _tab_panels(window)
         # Qt reports the panel that is covered before the one in front: wait for both.
         self._tab_timer = QTimer(self)
         self._tab_timer.setSingleShot(True)
@@ -280,7 +308,7 @@ class _FocusKeeper(QObject):
             panel.raise_()
 
     def _covered_panel(self) -> QDockWidget | None:
-        """The gating panel that has the focus behind another tab."""
+        """The panel that has the focus behind another tab."""
         focused = _covered_focus(self._window)
         if focused is None:
             return None
@@ -303,7 +331,7 @@ def _put_scroll_area_before_body(panel: GatingInputPanel | GatingResultPanel) ->
 
 def _stack_panels(window: MainWindow) -> None:
     before: QDockWidget = window.model_panel
-    for panel in (window.gating_input_panel, window.gating_result_panel):
+    for panel in _tab_panels(window):
         window.tabifyDockWidget(before, panel)
         before = panel
 
@@ -344,6 +372,8 @@ def place_panels_after_restore(window: MainWindow, settings: QSettings) -> None:
     # Qt writes the object name of every panel into the layout, in UTF-16.
     if window.gating_input_panel.objectName().encode("utf-16-be") not in stored.data():
         _stack_panels(window)
+    elif window.riser_panel.objectName().encode("utf-16-be") not in stored.data():
+        window.tabifyDockWidget(window.gating_result_panel, window.riser_panel)
 
 
 def retranslate_gating_actions(window: MainWindow) -> None:
@@ -386,19 +416,20 @@ def show_gating_inputs(window: MainWindow) -> str:
     When that leaves too little of the 3D view, the Workflow steps panel is closed; the View menu
     shows it again. Return the message about that, or an empty text.
     """
-    window.gating_input_panel.show()
-    window.gating_input_panel.raise_()
-    closed = _make_room_for_the_view(window)
-    _take_covered_focus(window, window.gating_input_panel)
-    return closed
+    return show_tab(window, window.gating_input_panel)
 
 
 def show_gating_result(window: MainWindow) -> str:
     """Show the result panel in front, with room for the 3D view; return what was closed for it."""
-    window.gating_result_panel.show()
-    window.gating_result_panel.raise_()
+    return show_tab(window, window.gating_result_panel)
+
+
+def show_tab(window: MainWindow, panel: _TabPanel) -> str:
+    """Show ``panel`` in front, with room for the 3D view; return what was closed for it."""
+    panel.show()
+    panel.raise_()
     closed = _make_room_for_the_view(window)
-    _take_covered_focus(window, window.gating_result_panel)
+    _take_covered_focus(window, panel)
     return closed
 
 
@@ -420,7 +451,7 @@ def _drop_covered_focus(window: MainWindow) -> None:
         covered.clearFocus()
 
 
-def _take_covered_focus(window: MainWindow, panel: GatingInputPanel | GatingResultPanel) -> None:
+def _take_covered_focus(window: MainWindow, panel: _TabPanel) -> None:
     """Give the focus to ``panel``, just shown, if nothing has it or nobody sees what has it."""
     if _covered_focus(window) is None and window.focusWidget() is not None:
         return
@@ -609,7 +640,7 @@ def model_replaced(window: MainWindow, result: ImportResult) -> None:
     window.gating_result_panel.set_result(None)
     window.gating_result_panel.set_note("")
     window.gating_result_panel.hide()
-    if not window.gating_input_panel.isHidden():
+    if not (window.gating_input_panel.isHidden() and window.riser_panel.isHidden()):
         _make_room_for_the_view(window)  # a project has just brought the Workflow steps back
 
 
@@ -878,6 +909,41 @@ def _range_text(_found: dict[str, str], _decimal_point: str) -> str:
         "An input is far too large or too small to calculate with. Check the numbers and their "
         "units.",
     )
+
+
+# -- volumes of the risers ---------------------------------------------------------------
+
+
+def _listed_riser_volumes_m3(window: MainWindow) -> tuple[float, ...]:
+    return tuple(map(riser_volume_m3, window.riser_panel.riser_specs()))
+
+
+def show_listed_riser_volumes(window: MainWindow) -> None:
+    """Tell the input panel the volumes of the list of risers; its fields stay as they are."""
+    if not window._closed:
+        window.gating_input_panel.set_listed_riser_volumes(_listed_riser_volumes_m3(window))
+
+
+def fill_riser_volumes(window: MainWindow) -> None:
+    """Fill the riser volumes of the input panel from the list of risers.
+
+    Nothing is filled in when the list is empty or a riser of it is not complete, which a message
+    says, or when the user does not want to replace the volumes that are there.
+    """
+    panel, risers = window.gating_input_panel, window.riser_panel
+    if not risers.is_complete:
+        panel.show_no_riser_volumes(risers.status_text())  # which names the risers
+        return
+    volumes_m3 = _listed_riser_volumes_m3(window)
+    if not volumes_m3:
+        panel.show_no_riser_volumes()
+        return
+    if not panel.may_replace_riser_volumes(volumes_m3):
+        return
+    # A job may have brought another casting, with an empty list, while the question was open.
+    if is_loading(window) or _listed_riser_volumes_m3(window) != volumes_m3:
+        return
+    panel.take_riser_volumes(volumes_m3)
 
 
 # -- ingates in the 3D view ------------------------------------------------------------

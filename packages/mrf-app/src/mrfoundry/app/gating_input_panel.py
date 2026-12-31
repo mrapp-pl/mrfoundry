@@ -60,6 +60,16 @@ that fit above the fields that they belong to. The engineer picks each one, and 
 type of the profile, which is no input and only selects what is offered;
 :mod:`mrfoundry.app.gating_profile_picker` has the rules.
 
+Volumes of the list of risers
+-----------------------------
+
+The panel does not know the panel "Risers". The window gives it the volumes of that list, for two
+uses: a button asks for them (:attr:`GatingInputPanel.riser_volumes_requested`) and the window then
+fills them in (:meth:`GatingInputPanel.take_riser_volumes`), and after a change of the list
+(:meth:`GatingInputPanel.set_listed_riser_volumes`) a note says that the volumes in the fields are
+those of an earlier list. A volume never follows the list by itself. Filled in, it is an input like
+a typed one; when the user types another number over it, it no longer counts as one of the list.
+
 Saving over a file
 ------------------
 
@@ -288,7 +298,14 @@ class _RiserRow(_Row):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.volume = NumberEntry(self, to_si=cm3_to_m3, from_si=m3_to_cm3)
+        self.taken_m3: float | None = None
+        """The volume that was filled in from the list of risers, ``None`` if none was."""
         self._set_entries(self.volume)
+
+    @property
+    def holds_taken_volume(self) -> bool:
+        """Whether the field still has the volume that was filled in from the list of risers."""
+        return self.taken_m3 is not None and self.volume.value == self.taken_m3
 
 
 class _RowList[RowT: _Row](QWidget):
@@ -402,6 +419,8 @@ class GatingInputPanel(QDockWidget):
     """The user pressed the button that calculates."""
     placing_requested = Signal(bool)
     """The user wants to start or to stop placing the ingates in the 3D view."""
+    riser_volumes_requested = Signal()
+    """The user pressed the button that fills in the volumes of the list of risers."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -428,6 +447,10 @@ class GatingInputPanel(QDockWidget):
         self._former_levels: dict[tuple[str, str], MoldOrientation] = {}
         """Levels that were there when the mold top changed or that came from a file that names one,
         with the one they were right for."""
+        self._listed_volumes_m3: tuple[float, ...] = ()
+        """The volumes of the risers in the list of the window now."""
+        self._taken_volumes_m3: tuple[float, ...] = ()
+        """Those of the list when they were filled in last."""
         # The widths depend on the font, which the fields get after the panel.
         self._font_timer = QTimer(self)
         self._font_timer.setSingleShot(True)
@@ -543,6 +566,11 @@ class GatingInputPanel(QDockWidget):
         self._body_layout.addWidget(self.ingates)
 
         self.risers_heading = self._section(body)
+        self.risers_note = self._wrapped_label(body)
+        self.fill_risers_button = QPushButton(body)
+        self._body_layout.addWidget(self.fill_risers_button)
+        self.riser_list_label = self._selectable_label(body)
+        self.riser_list_label.hide()
         self.risers = _RowList(body, _RiserRow, 0)
         self._body_layout.addWidget(self.risers)
 
@@ -563,6 +591,7 @@ class GatingInputPanel(QDockWidget):
         self.calculate_button.clicked.connect(lambda: self.calculation_requested.emit())
         self.place_button.clicked.connect(self.placing_requested)
         self.confirm_levels_button.clicked.connect(self.confirm_levels)
+        self.fill_risers_button.clicked.connect(lambda: self.riser_volumes_requested.emit())
         for level in (self.gate_level, self.metal_level):  # before _on_changed tells the window
             level.changed.connect(self._on_level_changed)
         self.mold_type_box.chosen_by_user.connect(self._refresh)  # no input changed
@@ -661,6 +690,10 @@ class GatingInputPanel(QDockWidget):
         if not self.filters_check.isChecked():
             unused |= {self.filter_count, *self.filter_capacity, *self.filter_ratio}
         return unused
+
+    def entered(self) -> object:
+        """Everything entered, equal for equal inputs: tells whether something was typed since."""
+        return self._state()
 
     def _state(self, *, in_file: bool = False) -> object:
         """Everything entered, to tell whether it was saved.
@@ -766,6 +799,12 @@ class GatingInputPanel(QDockWidget):
         self.gate_level_note.setText(self.gate_level_note_text())
         self.gate_level_note.setVisible(self.takes_offered_gate_level)
         self.confirm_levels_button.setAccessibleDescription(self.levels_check_text())
+        riser_list = self.riser_list_text()
+        self.riser_list_label.setText(riser_list)
+        self.riser_list_label.setVisible(bool(riser_list))
+        self.fill_risers_button.setAccessibleDescription(
+            " ".join(filter(None, (self.risers_note.text(), riser_list)))
+        )
         self.file_label.set_full_text(self.file_text())
         self.status_label.setText(self.status_text())
         self._profile_picker.refresh()
@@ -797,6 +836,8 @@ class GatingInputPanel(QDockWidget):
         # The first field of an ingate, which gets the focus when a row is added or removed.
         if any(entry is row.entries[0] for row in self.ingates.rows):
             return (self.ingates_note.text(),)
+        if any(entry is row.volume and row.holds_taken_volume for row in self.risers.rows):
+            return (self.riser_list_text(),)
         return ()
 
     def _reading_note(self, entry: Entry) -> str:
@@ -1142,6 +1183,67 @@ class GatingInputPanel(QDockWidget):
             self._loading = False
         self._after_rows_changed_outside(relabel=True)
 
+    # -- volumes of the list of risers ---------------------------------------------------
+
+    def set_listed_riser_volumes(self, volumes_m3: Sequence[float]) -> None:
+        """Take the volumes of the risers in the list of the window, only to compare with them."""
+        if tuple(volumes_m3) != self._listed_volumes_m3:
+            self._listed_volumes_m3 = tuple(volumes_m3)
+            self._refresh()
+
+    def may_replace_riser_volumes(self, volumes_m3: Sequence[float]) -> bool:
+        """Whether no entered volume is lost to ``volumes_m3``, or the user agrees to that."""
+        rows = self.risers.rows
+        if all(row.volume.is_blank for row in rows):
+            return True
+        if [row.volume.value for row in rows] == list(volumes_m3):
+            return True
+        answer = QMessageBox.question(
+            self,
+            self.tr("Replace riser volumes"),
+            self.tr(
+                "The section Risers has volumes already. Do you want to replace them with those of "
+                "the panel Risers?"
+            ),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def take_riser_volumes(self, volumes_m3: Sequence[float]) -> None:
+        """Have one riser for each of ``volumes_m3``, the volumes of the list of the window."""
+        self._loading = True
+        try:
+            self.risers.set_count(len(volumes_m3))
+            for row, volume_m3 in zip(self.risers.rows, volumes_m3, strict=True):
+                row.volume.set_value(volume_m3, self.decimal_point())
+                row.taken_m3 = volume_m3
+        finally:
+            self._loading = False
+        self._listed_volumes_m3 = self._taken_volumes_m3 = tuple(volumes_m3)
+        self._after_rows_changed_outside(relabel=True)
+
+    def show_no_riser_volumes(self, reason: str = "") -> None:
+        """Say that no volume was filled in: the list is not complete (``reason``), or empty."""
+        text = (
+            " ".join((self.tr("The list in the panel Risers is not complete."), reason))
+            if reason
+            else self.tr("There is no riser in the panel Risers.")
+        )
+        unchanged = self.tr("No volume was filled in, and the inputs here did not change.")
+        self._show_error(self.tr("Cannot fill in the riser volumes"), f"{text}\n\n{unchanged}")
+
+    def riser_list_text(self) -> str:
+        """Return that the list has changed since its volumes were filled in, or an empty text."""
+        if self._listed_volumes_m3 == self._taken_volumes_m3 or not any(
+            row.holds_taken_volume for row in self.risers.rows
+        ):
+            return ""
+        return self.tr(
+            "The volumes were taken from an earlier list: the panel Risers has changed since. They "
+            "stay as they are until you fill them in again."
+        )
+
     def _after_rows_changed_outside(self, *, relabel: bool) -> None:
         if relabel:
             self._retranslate_rows()
@@ -1342,6 +1444,7 @@ class GatingInputPanel(QDockWidget):
             self.risers.set_count(len(content.riser_volumes_m3))
             for riser, volume in zip(self.risers.rows, content.riser_volumes_m3, strict=True):
                 riser.volume.set_value(volume, point)
+                riser.taken_m3 = None  # now the volume of the file
             filters = content.filters
             self.filters_check.setChecked(filters is not None)
             self.filter_count.set_value(None if filters is None else filters.count)
@@ -1838,6 +1941,14 @@ class GatingInputPanel(QDockWidget):
         self._describe_place_button()
         self.ingates.add_button.setText(self.tr("Add an ingate"))
         self.risers_heading.setText(self.tr("Risers"))
+        self.risers_note.setText(
+            self.tr(
+                "The panel Risers can give the volumes: body and neck as full cylinders. The metal "
+                "is counted as if the riser were full, and an overlap with the casting is not "
+                "taken off."
+            )
+        )
+        self.fill_risers_button.setText(self.tr("Fill in from the panel Risers"))
         self.risers.add_button.setText(self.tr("Add a riser"))
 
         self.filters_heading.setText(self.tr("Filters"))

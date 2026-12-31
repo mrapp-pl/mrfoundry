@@ -1,0 +1,155 @@
+"""``mrf fill``: the printed lines, the .vti file and the refused arguments.
+
+The model has two chambers joined above a rim, as in the user guide. All flows are fictitious.
+"""
+
+import io
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+import numpy as np
+import pytest
+import pyvista
+import trimesh
+
+from mrfoundry.app import cli
+from mrfoundry.geometry import t0
+
+INGATE = ("--ingate-mm", "0", "6", "0")
+GIVEN = ("--flow-cm3-per-s", "72", *INGATE, "--spacing-mm", "3")
+
+
+def _run(*args: str | Path) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        try:
+            code = cli.main([str(a) for a in args])
+        except SystemExit as exc:  # argparse
+            code = int(exc.code or 0)
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.fixture(scope="module")
+def project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("fill")
+    solid = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.048, 0.012, 0.096)),
+            ((0.060, 0.0, 0.0), (0.108, 0.012, 0.096)),
+            ((0.0, 0.0, 0.060), (0.108, 0.012, 0.096)),
+        ]
+    )
+    mesh = trimesh.Trimesh(np.asarray(solid.vertices) * 1000.0, solid.faces, process=False)
+    mesh.export(folder / "part.stl", file_type="stl")
+    assert _run("import", folder / "part.stl", "--unit", "mm", "-o", folder / "p.mrcast")[0] == 0
+    assert _run("set-mold", folder / "p.mrcast", "--top", "+z")[0] == 0
+    return folder / "p.mrcast"
+
+
+def test_the_lines_and_the_warnings(project: Path) -> None:
+    before = project.read_bytes()
+    code, out, err = _run(
+        "fill", project, *GIVEN, "--ingate-area-cm2", "1.44", "--gravity-m-per-s2", "9.81"
+    )
+    assert code == 0, err
+    assert out.splitlines() == [
+        "result: order of filling, preview (approximate)",
+        "model: level_pools v1, not compared with measured castings; no inertia, no friction, "
+        "no air",
+        "stored: nothing is stored in the project",
+        "grid: 38 x 6 x 34 voxels",
+        "spacing: 3 x 3 x 3 mm",
+        "ingate 1: (1.5, 4.5, 1.5) mm, 2.598 mm from the given point, 100.0 % of the flow",
+        "last to fill: 1 place(s) with the last 10.1 % of the metal",
+        "  1: (52.5, 4.5, 94.5) mm, 11.7 cm3, reached after 98.3 % of the metal",
+        "warnings: 1",
+    ]
+    assert err.splitlines() == [
+        "warning: metal falls or runs down by up to 60 mm from the point of an ingate or from a "
+        "rim; the preview lets it arrive at once and without splashing"
+    ]
+    # Neither a velocity nor a filling time: both only repeat the given flow.
+    assert "m/s" not in out + err
+    assert " s" not in out.replace(" stored", "").replace(" splashing", "")
+    assert project.read_bytes() == before
+
+
+def test_the_vti_file_holds_the_fill_times(project: Path, tmp_path: Path) -> None:
+    output = tmp_path / "fill.vti"
+    code, out, err = _run("fill", project, *GIVEN, "-o", output)
+    assert code == 0, err
+    assert out.splitlines()[-1] == f"fill times: {output}"
+    image = pyvista.read(output)
+    times = image.cell_data["fill_time_s"]
+    # 115.2 cm3 of metal at 72 cm3/s; the middle of the last layer is half of 3.888 cm3 before it.
+    volume_cm3 = 2 * 48 * 12 * 60 / 1000 + 108 * 12 * 36 / 1000
+    assert np.nanmax(times) == pytest.approx((volume_cm3 - 3.888 / 2) / 72, rel=1e-6)
+    assert np.nanmax(image.cell_data["poured_share"]) == pytest.approx(
+        1 - 3.888 / 2 / volume_cm3, rel=1e-6
+    )
+    assert np.count_nonzero(np.isfinite(times)) * 0.027 == pytest.approx(volume_cm3)
+    # The order of the axes: far in the second chamber, near its floor, is late.
+    cell = int(image.find_containing_cell((0.1065, 0.0045, 0.0015)))
+    late = np.asarray(times)[cell]
+    assert late == pytest.approx(0.492)
+    assert "approximate" in image.field_data["result"][0]
+    assert image.field_data["method"][0] == "level_pools v1"
+
+    code, _, err = _run("fill", project, *GIVEN, "-o", output)
+    assert code == cli.EXIT_ERROR
+    assert "--force" in err
+    assert _run("fill", project, *GIVEN, "-o", output, "--force")[0] == 0
+
+
+def test_more_places_than_are_printed_are_counted(project: Path) -> None:
+    from dataclasses import replace
+
+    from mrfoundry.analysis.fill_order import FillIngate
+    from mrfoundry.app.cli_fill import MAX_PLACES, fill_lines
+    from mrfoundry.workflow import preview_filling
+
+    preview = preview_filling(
+        t0.cube(0.05).mesh, (0.0, 0.0, 1.0), 1e-4, [FillIngate((0.0, 0.0, 0.0))], spacing_m=0.01
+    )
+    places = preview.order.last_places * (MAX_PLACES + 2)
+    lines = fill_lines(replace(preview, order=replace(preview.order, last_places=places)))
+    assert "  and 2 more" in lines
+
+
+@pytest.mark.parametrize(
+    ("args", "code", "message"),
+    [
+        (("--flow-cm3-per-s", "0", *INGATE), cli.EXIT_USAGE, "must be positive"),
+        (("--flow-cm3-per-s", "72"), cli.EXIT_USAGE, "--ingate-mm"),
+        (INGATE, cli.EXIT_USAGE, "--flow-cm3-per-s"),
+        ((*GIVEN, *INGATE, "--ingate-area-cm2", "1"), cli.EXIT_USAGE, "every ingate or none"),
+        ((*GIVEN, "-o", "x.stl"), cli.EXIT_ERROR, "must end in .vti"),
+        (
+            ("--flow-cm3-per-s", "72", *INGATE, "--spacing-mm", "0.01"),
+            cli.EXIT_ERROR,
+            "use a coarser --spacing-mm",
+        ),
+    ],
+)
+def test_wrong_arguments(project: Path, args: tuple[str, ...], code: int, message: str) -> None:
+    result, out, err = _run("fill", project, *args)
+    assert result == code
+    assert message in err
+    assert out == ""
+
+
+def test_a_project_without_a_mold_top_is_told_how_to_set_it(project: Path, tmp_path: Path) -> None:
+    other = tmp_path / "q.mrcast"
+    assert _run("import", project.with_name("part.stl"), "--unit", "mm", "-o", other)[0] == 0
+    code, _, err = _run("fill", other, *GIVEN)
+    assert code == cli.EXIT_ERROR
+    assert "mrf set-mold" in err
+
+
+def test_a_negative_coordinate_is_a_number(project: Path) -> None:
+    code, out, err = _run(
+        "fill", project, "--flow-cm3-per-s", "72", "--ingate-mm", "-1.5", "-2", "6",
+        "--spacing-mm", "3",
+    )  # fmt: skip
+    assert code == 0, err
+    assert "ingate 1: (1.5, 1.5, 4.5) mm" in out

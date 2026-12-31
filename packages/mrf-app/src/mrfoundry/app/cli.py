@@ -16,16 +16,19 @@ Commands::
                   [--convergence] [--riser-zone N ...]
     mrf size-riser --zone-modulus-mm M --margin X --margin-basis modulus|time
                    --height-to-diameter R --cooling-faces none|top|bottom|both [...]
-    mrf propose-risers <project.mrcast> [--analysis N] [--riser-zone N ...] --margin X
-                   --margin-basis modulus|time --height-to-diameter R
-                   --cooling-faces none|top|bottom|both --feed-efficiency E --shrinkage B [...]
     mrf gating <project.mrcast> --inputs <inputs.toml> [--json <result.json>]
                [--html <result.html>] [--pdf <result.pdf>] [--force]
     mrf solidify <project.mrcast> --inputs <inputs.toml> [--profile DIR]
                  (-o <results.h5> | --no-file | --estimate-only) [--yes] [...]
+    mrf fill <project.mrcast> --flow-cm3-per-s Q --ingate-mm X Y Z [...] [-o <field.vti>]
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf]
                [--gating FILE] [--force]
     mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
+    mrf propose-risers <project.mrcast> [--analysis N] [--riser-zone N ...] --margin X
+                   --margin-basis modulus|time --height-to-diameter R
+                   --cooling-faces none|top|bottom|both --feed-efficiency E --shrinkage B [...]
+    mrf risers <project.mrcast> <risers.json> [-o <out.step>] [--risers-only] [--solid NAME]
+               [--schema AP214|AP242] [--force]
     mrf profile show|check <profile-dir> [...]
     mrf hardware [--json]
 
@@ -49,6 +52,9 @@ record, formatted by :mod:`mrfoundry.app.wall_text`. Warnings do not change the 
 ``mrf export-step`` writes a STEP solid stored in the ``cad/`` folder of the project to a
 STEP file; :mod:`mrfoundry.app.cli_step` implements it and documents its options.
 
+``mrf risers`` builds cylindrical risers from a JSON file of ``RiserSpec`` records and writes them
+as STEP; :mod:`mrfoundry.app.cli_risers` implements it and documents its options.
+
 ``mrf run`` is the entry point of the project's whole pipeline (PLAN layer L4). The only
 pipeline step that exists today is the distance-field analysis, so it calls the same
 :func:`~mrfoundry.workflow.run_distance_analysis` as ``mrf analyze``, with the same options,
@@ -71,6 +77,9 @@ its options. ``mrf propose-risers`` proposes such risers for the feeding zones o
 ``mrf solidify`` simulates how the casting of a project freezes, with the inputs of a TOML file and
 the materials of a foundry profile (ADR 0014); :mod:`mrfoundry.app.cli_solidify` implements it and
 documents its options.
+
+``mrf fill`` shows the order in which the casting fills, an approximate preview (ADR 0023);
+:mod:`mrfoundry.app.cli_fill` implements it and documents its options.
 
 ``mrf profile show`` and ``mrf profile check`` show or check a foundry profile directory
 (ADR 0017); :mod:`mrfoundry.app.cli_profile` implements them and documents their options.
@@ -135,6 +144,7 @@ from mrfoundry.app.cli_args import (
 )
 from mrfoundry.app.cli_encoding import use_utf8_when_redirected
 from mrfoundry.app.cli_entry import SigintNote, run_noting_sigint
+from mrfoundry.app.cli_fill import add_fill_parser
 from mrfoundry.app.cli_gating import (
     add_gating_parser,
     gating_for_report,
@@ -150,6 +160,7 @@ from mrfoundry.app.cli_project_edit import (
     add_project_edit_parsers,
 )
 from mrfoundry.app.cli_propose_risers import add_propose_risers_parser
+from mrfoundry.app.cli_risers import add_risers_parser
 from mrfoundry.app.cli_size_riser import add_size_riser_parser
 from mrfoundry.app.cli_solidify import add_solidify_parser
 from mrfoundry.app.cli_step import add_step_parser
@@ -566,9 +577,9 @@ def _parser() -> argparse.ArgumentParser:
 
     add_hot_spots_parser(commands)
     add_size_riser_parser(commands)
-    add_propose_risers_parser(commands)
     add_gating_parser(commands)
     add_solidify_parser(commands)
+    add_fill_parser(commands)
 
     report = commands.add_parser(
         "report",
@@ -602,6 +613,8 @@ def _parser() -> argparse.ArgumentParser:
     report.set_defaults(handler=_report_command)
 
     add_step_parser(commands)
+    add_propose_risers_parser(commands)
+    add_risers_parser(commands)
     add_profile_parser(commands)
     add_hardware_parser(commands)
     return parser
