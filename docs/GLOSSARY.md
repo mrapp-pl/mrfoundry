@@ -178,6 +178,7 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | kolejność wypełniania (podgląd) | order of filling (preview) | `fill_order` | Approximate order in which the voxels of a casting fill, from level pools without inertia (`mrfoundry.analysis.fill_order`, ADR 0023). Not a filling simulation. |
 | czas dotarcia metalu | fill time | `fill_time_s` | Per voxel: time from the start of the pour at which the metal level stands at its middle, for the given flow. Not the pour time. |
 | miejsca wypełniane na końcu | last places to fill | `last_places` | Connected voxels that fill with about the last 10 % of the metal. |
+| TODO(term) | calculated filling | `simulate_filling` | The filling of a casting calculated as a flow (`mrf fill --method flow`), in the same form as the order of filling. Not validated. |
 | TODO(term) | results file of the order of filling | `fill_results_bytes`, `load_fill_results` | HDF5 file with the result of `mrf fill`; see [filling-results-format.md](filling-results-format.md). |
 | współczynnik wydatku (strat) | loss coefficient | `loss_coefficient` | μ in the choke formula, in (0, 1]. |
 | zbieżność wlewu głównego | sprue taper | `sprue_top_area_m2` | Sprue shaped like the falling stream. |

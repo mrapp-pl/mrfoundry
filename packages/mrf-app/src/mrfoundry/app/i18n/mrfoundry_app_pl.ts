@@ -1651,6 +1651,18 @@
         <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
+        <source>The filling was calculated without friction at the walls, without air and without freezing, and the method was not compared with a casting or an experiment. Do not trust a time to fill through a sprue or a thin channel.</source>
+        <translation>Wypełnianie obliczono bez tarcia o ścianki, bez powietrza i bez krzepnięcia, a metody nie porównano z odlewem ani z doświadczeniem. Nie polegaj na czasie wypełniania przez wlew główny lub cienki kanał.</translation>
+    </message>
+    <message>
+        <source>On the voxel grid the casting has {ratio} % of its volume, and the times of the calculated filling change with it. Use a voxel spacing that divides its walls, or a finer one.</source>
+        <translation>Na siatce wokselowej odlew ma {ratio} % swojej objętości i razem z nią zmieniają się czasy obliczonego wypełniania. Podaj rozmiar woksela, który dzieli grubość ścianek bez reszty, albo po prostu mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>On the voxel grid an ingate has {ratio} % of its area, so the speed and the split of the flow in the calculated filling are not those of the areas you gave. Give a finer voxel spacing.</source>
+        <translation>Na siatce wokselowej wlew doprowadzający ma {ratio} % swojego pola, więc prędkość i podział przepływu w obliczonym wypełnianiu nie odpowiadają podanym polom. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
         <source>No metal reaches {share} % of the casting in the preview of the filling: it is not joined to an ingate, or only over the edges of voxels. Give it an ingate, or use a finer voxel spacing if a thin wall leads to it.</source>
         <translation>W podglądzie wypełniania metal nie dociera do {share} % odlewu: ta część nie łączy się z żadnym wlewem doprowadzającym albo styka się z resztą tylko krawędziami wokseli. Dodaj do niej wlew doprowadzający, a jeśli prowadzi do niej cienka ścianka, zmniejsz rozmiar woksela.</translation>
     </message>
@@ -3968,6 +3980,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Tworzenie modeli nadlewów...</translation>
     </message>
     <message>
+        <source>Proposing risers...</source>
+        <translation>Dobieranie propozycji nadlewów...</translation>
+    </message>
+    <message>
         <source>Working...</source>
         <translation>Przetwarzanie...</translation>
     </message>
@@ -5175,6 +5191,60 @@ Zastąpić je modelami nadlewów? Anuluj nic nie zapisuje i zachowuje bryły w d
         <source>Enter the sprue, the runner, the ingates and the filter and see them on the casting; they are not saved in the project</source>
         <translation>Wpisz wlew główny, belkę wlewową, wlewy doprowadzające i filtr i zobacz je na odlewie; nie są zapisywane w projekcie</translation>
     </message>
+    <message>
+        <source>&amp;Propose risers</source>
+        <translation>&amp;Zaproponuj nadlewy</translation>
+    </message>
+    <message>
+        <source>Propose risers for the feeding zones shown (available after Find hot spots); nothing is saved in the project</source>
+        <translation>Zaproponuj nadlewy dla pokazanych stref zasilania (dostępne po znalezieniu gorących węzłów); nic nie zapisuje się w projekcie</translation>
+    </message>
+    <message>
+        <source>No riser is sized from these zones: the analysis was made by a newer version of mrFOUNDRY. Update mrFOUNDRY.</source>
+        <translation>Dla tych stref nie dobiera się nadlewów: analizę wykonała nowsza wersja mrFOUNDRY. Zaktualizuj mrFOUNDRY.</translation>
+    </message>
+    <message>
+        <source>No riser is sized from these zones: the analysis was made from another model. Run the analysis again.</source>
+        <translation>Dla tych stref nie dobiera się nadlewów: analizę wykonano dla innego modelu. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>No riser is sized from these zones: the analysis was made from the model in another size. Run the analysis again.</source>
+        <translation>Dla tych stref nie dobiera się nadlewów: analizę wykonano dla modelu o innych wymiarach. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>No riser is sized from these zones: the analysis was made by an older method, or it is not in the project. Run the analysis again.</source>
+        <translation>Dla tych stref nie dobiera się nadlewów: analizę wykonano starszą metodą albo nie ma jej w projekcie. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>To propose risers, use Analysis &gt; Find hot spots first.</source>
+        <translation>Aby otrzymać propozycje nadlewów, użyj najpierw Analiza &gt; Znajdź gorące węzły.</translation>
+    </message>
+    <message>
+        <source>To propose risers, fill in the fields: what is missing or wrong is named below each.</source>
+        <translation>Aby otrzymać propozycje nadlewów, wypełnij pola: pod każdym jest napisane, czego brakuje lub co jest błędne.</translation>
+    </message>
+    <message>
+        <source>Risers proposed: {count}, without a size: {without}.</source>
+        <translation>Zaproponowane nadlewy: {count}, w tym bez wymiarów: {without}.</translation>
+    </message>
+    <message>
+        <source>The calculation refused a value: no zone has a modulus, or an input is far too large or too small. See the details.</source>
+        <translation>Obliczenie odrzuciło wartość: żadna strefa nie ma modułu albo któraś z danych jest o wiele za duża lub za mała. Zobacz szczegóły.</translation>
+    </message>
+    <message>
+        <source>Riser proposals failed</source>
+        <translation>Nie udało się zaproponować nadlewów</translation>
+    </message>
+    <message>
+        <source>The risers could not be proposed:
+{reason}</source>
+        <translation>Nie udało się zaproponować nadlewów:
+{reason}</translation>
+    </message>
+    <message>
+        <source>Added to the panel Risers: {count}. Choose the kind and place each riser on the casting there.</source>
+        <translation>Dodano do panelu Nadlewy: {count}. Wybierz tam rodzaj każdego nadlewu i wskaż jego miejsce na odlewie.</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -5870,8 +5940,8 @@ wall [mm]</source>
         <translation>Nadlewy</translation>
     </message>
     <message>
-        <source>Not stored in the project: save the list to a file of its own. The sizes are yours to enter; the program does not size or check the risers.</source>
-        <translation>Lista nie jest zapisywana w projekcie: zapisz ją do osobnego pliku. Wymiary podajesz samodzielnie; program nie dobiera ani nie sprawdza nadlewów.</translation>
+        <source>Not stored in the project: save the list to a file of its own. Enter the sizes, or take them from the panel Riser proposals; the program does not check the risers of this list.</source>
+        <translation>Lista nie jest zapisywana w projekcie: zapisz ją do osobnego pliku. Wpisz wymiary albo weź je z panelu Propozycje nadlewów; program nie sprawdza nadlewów z tej listy.</translation>
     </message>
     <message>
         <source>Open...</source>
@@ -5988,6 +6058,249 @@ wall [mm]</source>
     <message>
         <source>Risers with a missing or wrong value: {numbers}.</source>
         <translation>Nadlewy z brakującą lub błędną wartością: {numbers}.</translation>
+    </message>
+</context>
+<context>
+    <name>RiserProposalPanel</name>
+    <message>
+        <source>{key} is not a valid source key.</source>
+        <translation>{key} nie jest poprawnym kluczem źródła.</translation>
+    </message>
+    <message>
+        <source>Missing: choose one.</source>
+        <translation>Brak: wybierz jedną z możliwości.</translation>
+    </message>
+    <message>
+        <source>Missing.</source>
+        <translation>Brak wartości.</translation>
+    </message>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>Must be a fraction from 0 to below 1.</source>
+        <translation>Wartość musi być ułamkiem od 0 do mniej niż 1.</translation>
+    </message>
+    <message>
+        <source>Must be greater than 0 and at most 1.</source>
+        <translation>Wartość musi być większa od 0 i nie większa niż 1.</translation>
+    </message>
+    <message>
+        <source>Must be greater than 0.</source>
+        <translation>Wartość musi być większa od 0.</translation>
+    </message>
+    <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
+        <source>feed volume</source>
+        <translation>objętość zasilania</translation>
+    </message>
+    <message>
+        <source>modulus of zone {zone}</source>
+        <translation>moduł strefy {zone}</translation>
+    </message>
+    <message>
+        <source>yes</source>
+        <translation>tak</translation>
+    </message>
+    <message>
+        <source>no</source>
+        <translation>nie</translation>
+    </message>
+    <message>
+        <source>with another size</source>
+        <translation>z innymi wymiarami</translation>
+    </message>
+    <message>
+        <source>No size: with any diameter, a base that lies on zone {zone} as a whole takes so much of its cooling surface that the riser does not keep the margin over it.</source>
+        <translation>Brak wymiarów: przy każdej średnicy podstawa leżąca w całości na strefie {zone} zabiera tyle jej powierzchni chłodzenia, że nadlew nie zachowuje względem niej zapasu.</translation>
+    </message>
+    <message>
+        <source>No size: the feed volume asks for a diameter of {needed} mm, but above {largest} mm a base that lies on zone {zone} as a whole takes so much of its cooling surface that the riser does not keep the margin over it.</source>
+        <translation>Brak wymiarów: objętość zasilania wymaga średnicy {needed} mm, ale powyżej {largest} mm podstawa leżąca w całości na strefie {zone} zabiera tyle jej powierzchni chłodzenia, że nadlew nie zachowuje względem niej zapasu.</translation>
+    </message>
+    <message>
+        <source>No size: another zone asks for a diameter of {needed} mm, but above {largest} mm a base that lies on zone {zone} as a whole takes so much of its cooling surface that the riser does not keep the margin over it.</source>
+        <translation>Brak wymiarów: inna strefa wymaga średnicy {needed} mm, ale powyżej {largest} mm podstawa leżąca w całości na strefie {zone} zabiera tyle jej powierzchni chłodzenia, że nadlew nie zachowuje względem niej zapasu.</translation>
+    </message>
+    <message>
+        <source>The riser holds too little metal for the shrinkage: with a feed efficiency that is not above the shrinkage, no riser volume is enough.</source>
+        <translation>Nadlew ma za mało metalu na skurcz: gdy sprawność nadlewu nie jest większa niż skurcz, żadna objętość nadlewu nie wystarczy.</translation>
+    </message>
+    <message>
+        <source>The proposals were removed: an input, the zones, the analysis or the model has changed since. Propose the risers again.</source>
+        <translation>Propozycje usunięto: od tego czasu zmieniła się któraś z danych, strefy, analiza albo model. Zaproponuj nadlewy ponownie.</translation>
+    </message>
+    <message>
+        <source>Choose the rows of the risers you want (Ctrl+click for more than one). A riser gets its diameter and height in the panel Risers; its kind, its neck and its place on the casting are yours to enter there.</source>
+        <translation>Zaznacz wiersze wybranych nadlewów (Ctrl+klik, aby zaznaczyć więcej niż jeden). Nadlew dostaje w panelu Nadlewy średnicę i wysokość; jego rodzaj, szyjkę i miejsce na odlewie podajesz tam samodzielnie.</translation>
+    </message>
+    <message>
+        <source>Zones without feed: none.</source>
+        <translation>Strefy bez zasilania: brak.</translation>
+    </message>
+    <message>
+        <source>the zone has no modulus, so no riser can be sized</source>
+        <translation>strefa nie ma modułu, więc nie można dobrać nadlewu</translation>
+    </message>
+    <message>
+        <source>Zones without feed: {zones}. No riser is sized for them.</source>
+        <translation>Strefy bez zasilania: {zones}. Nie dobrano dla nich nadlewu.</translation>
+    </message>
+    <message>
+        <source>Zone {zone}: {reason}.</source>
+        <translation>Strefa {zone}: {reason}.</translation>
+    </message>
+    <message>
+        <source>the voxel grid is too coarse for the thin walls of the casting and gives no modulus for a riser; analyze again with a finer voxel spacing, if the cell limit allows one, or without a spacing, so that the program chooses it from the thinnest wall</source>
+        <translation>siatka wokseli jest za gruba dla cienkich ścianek odlewu i nie daje modułu do doboru nadlewu; wykonaj analizę ponownie z mniejszym rozmiarem woksela, jeśli pozwala na to limit komórek, albo bez podanego rozmiaru, aby program dobrał go z najcieńszej ścianki</translation>
+    </message>
+    <message>
+        <source>Note: the feeding distance is not checked, because the program has no data with a source for it: a zone that is listed as fed can be too far from its riser</source>
+        <translation>Uwaga: zasięg zasilania nie jest sprawdzany, bo program nie ma dla niego danych ze źródłem: strefa podana jako zasilana może być za daleko od swojego nadlewu</translation>
+    </message>
+    <message>
+        <source>Given without a source, so the sizes have low confidence: {values}.</source>
+        <translation>Podano bez źródła, więc wymiary mają niską wiarygodność: {values}.</translation>
+    </message>
+    <message>
+        <source>No warnings about the inputs and the feeding routes.</source>
+        <translation>Brak ostrzeżeń o danych i drogach zasilania.</translation>
+    </message>
+    <message>
+        <source>Warnings:</source>
+        <translation>Ostrzeżenia:</translation>
+    </message>
+    <message>
+        <source>The margin of {value} is below 1: the riser solidifies before the zone it should feed.</source>
+        <translation>Zapas {value} jest mniejszy niż 1: nadlew krzepnie wcześniej niż strefa, którą ma zasilać.</translation>
+    </message>
+    <message>
+        <source>margin</source>
+        <translation>zapas</translation>
+    </message>
+    <message>
+        <source>Chvorinov exponent</source>
+        <translation>wykładnik Chworinowa</translation>
+    </message>
+    <message>
+        <source>height-to-diameter ratio</source>
+        <translation>smukłość nadlewu</translation>
+    </message>
+    <message>
+        <source>feed efficiency</source>
+        <translation>sprawność nadlewu</translation>
+    </message>
+    <message>
+        <source>shrinkage</source>
+        <translation>skurcz</translation>
+    </message>
+    <message>
+        <source>Margin of the riser over the zone</source>
+        <translation>Zapas nadlewu względem strefy</translation>
+    </message>
+    <message>
+        <source>Exponent of Chvorinov&apos;s rule</source>
+        <translation>Wykładnik reguły Chworinowa</translation>
+    </message>
+    <message>
+        <source>Height of the riser over its diameter</source>
+        <translation>Wysokość nadlewu podzielona przez średnicę</translation>
+    </message>
+    <message>
+        <source>Feed efficiency (fraction above 0, at most 1)</source>
+        <translation>Sprawność nadlewu (ułamek większy od 0, najwyżej 1)</translation>
+    </message>
+    <message>
+        <source>Volumetric shrinkage (fraction from 0 to below 1)</source>
+        <translation>Skurcz objętościowy (ułamek od 0 do mniej niż 1)</translation>
+    </message>
+    <message>
+        <source>Riser proposals</source>
+        <translation>Propozycje nadlewów</translation>
+    </message>
+    <message>
+        <source>Cylindrical risers by the modulus method for the zones of the panel Feeding zones. No value has a default: enter those of your alloy, riser type and foundry practice. A value without a source key is accepted with a warning. Neither the values nor the proposals are stored in the project.</source>
+        <translation>Nadlewy walcowe dobrane metodą modułów dla stref z panelu Strefy zasilania. Żadna wartość nie ma wartości domyślnej: wpisz te dla swojego stopu, typu nadlewu i praktyki odlewni. Wartość bez klucza źródła jest przyjmowana z ostrzeżeniem. Ani wartości, ani propozycje nie są przechowywane w projekcie.</translation>
+    </message>
+    <message>
+        <source>Source keys, separated by commas</source>
+        <translation>Klucze źródeł, oddzielone przecinkami</translation>
+    </message>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>the modulus</source>
+        <translation>moduł</translation>
+    </message>
+    <message>
+        <source>the solidification time</source>
+        <translation>czas krzepnięcia</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>brak</translation>
+    </message>
+    <message>
+        <source>top</source>
+        <translation>górna</translation>
+    </message>
+    <message>
+        <source>bottom</source>
+        <translation>dolna</translation>
+    </message>
+    <message>
+        <source>top and bottom</source>
+        <translation>górna i dolna</translation>
+    </message>
+    <message>
+        <source>The margin multiplies</source>
+        <translation>Zapas mnoży</translation>
+    </message>
+    <message>
+        <source>Cooling end faces of the riser</source>
+        <translation>Chłodzące podstawy nadlewu</translation>
+    </message>
+    <message>
+        <source>Propose risers</source>
+        <translation>Zaproponuj nadlewy</translation>
+    </message>
+    <message>
+        <source>Take into the list</source>
+        <translation>Weź do listy</translation>
+    </message>
+    <message>
+        <source>Zone</source>
+        <translation>Strefa</translation>
+    </message>
+    <message>
+        <source>Feeds zones</source>
+        <translation>Zasila strefy</translation>
+    </message>
+    <message>
+        <source>Diameter (mm)</source>
+        <translation>Średnica (mm)</translation>
+    </message>
+    <message>
+        <source>Height (mm)</source>
+        <translation>Wysokość (mm)</translation>
+    </message>
+    <message>
+        <source>Size decided by</source>
+        <translation>O wymiarach decyduje</translation>
+    </message>
+    <message>
+        <source>In the list</source>
+        <translation>Na liście</translation>
+    </message>
+    <message>
+        <source>Notes</source>
+        <translation>Uwagi</translation>
     </message>
 </context>
 <context>

@@ -30,6 +30,7 @@ _PANEL_TITLES = {
     "feeding_zone_panel": ("Feeding zones", "Strefy zasilania"),
     "gating_input_panel": ("Gating inputs", "Dane układu wlewowego"),
     "gating_result_panel": ("Gating calculation", "Obliczenie układu wlewowego"),
+    "riser_proposal_panel": ("Riser proposals", "Propozycje nadlewów"),
 }
 
 

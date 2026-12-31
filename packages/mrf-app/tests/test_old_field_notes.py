@@ -226,6 +226,7 @@ def zone_panel(
     from mrfoundry.app.feeding_zone_panel import FeedingZonePanel
 
     monkeypatch.setattr(main_window_zones, "ZoneMarkerView", MagicMock())
+    monkeypatch.setattr(main_window_zones, "zones_changed", MagicMock())
 
     def make(project: Path, risers: tuple[int, ...] = (1,)) -> FeedingZonePanel:
         loaded = load_project(project)

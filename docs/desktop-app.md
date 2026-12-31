@@ -43,14 +43,16 @@ driver).
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Ten panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
+- Eleven panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
   model**, **Distance field**, **Gating inputs**, **Gating calculation**, **Risers** and
-  **Gating system** (right), and **Feeding zones** (bottom). Each appears when it has something to show; the Parting plane and Workflow
+  **Gating system** (right), and **Feeding zones** and **Riser proposals** (bottom). Each appears
+  when it has something to show; the Parting plane and Workflow
   steps panels appear with a project open, the Feeding zones panel after Analysis > Find hot spots,
-  and the two gating panels with the commands described in
+  the two gating panels with the commands described in
   [Gating inputs and Gating calculation](#gating-inputs-and-gating-calculation), the Risers panel
-  with [Analysis > Risers](#risers), and the Gating system panel with
-  [Analysis > Gating system](#gating-system).
+  with [Analysis > Risers](#risers), the Gating system panel with
+  [Analysis > Gating system](#gating-system), and the Riser proposals panel with
+  [Analysis > Propose risers](#riser-proposals).
 - The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
   a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
   step starts. While a job runs, its message is followed by the time since it started, updated
@@ -822,13 +824,13 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
 Polish) brings it back: it first lists the panels "Project", "Parting plane", "Workflow steps",
 "Casting model", "Distance field", "Feeding zones", "Gating inputs", "Gating calculation",
-"Risers" and "Gating system", each with a check mark while the panel is shown. Choosing a panel shows it, or closes it if
+"Risers", "Gating system" and "Riser proposals", each with a check mark while the panel is shown. Choosing a panel shows it, or closes it if
 it is shown.
 
 The panels still appear and hide by themselves as described below. An entry is disabled while its
 panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps entries
 without an open project, Casting model, Gating inputs, Risers and Gating system before a model is opened, Distance field
-without a shown analysis, Feeding zones until Analysis > Find hot spots has run for the shown
+without a shown analysis, Feeding zones and Riser proposals until Analysis > Find hot spots has run for the shown
 analysis, and Gating calculation without a result. A shown panel can always be closed from the
 menu. The same entries are in the menu that opens with a right click on a panel title bar or on
 the tool bar.
@@ -1063,6 +1065,28 @@ a new analysis or new zones drop them, and choosing other riser zones drops the 
 comparison. Details:
 [user/hot-spots-and-feeding-zones.md](user/hot-spots-and-feeding-zones.md#in-the-desktop-app).
 
+### Riser proposals
+
+**Analysis > Propose risers** opens the panel "Riser proposals", a tab beside the Feeding zones panel. It is
+available after Analysis > Find hot spots.
+
+- The panel has a field for every value that [`mrf propose-risers`](cli.md#mrf-propose-risers) needs, with its
+  source keys. **No value has a default.** What is missing or wrong is named below its field.
+- "Propose risers" calculates in the background and lists the risers: the zone that carries each one, the
+  zones it feeds, its size, what decided the size, and its warnings. A riser without a size stays in the table
+  with the reason. Zones without feed have the reason too. Choosing a row highlights the zone in the 3D view.
+- "Take into the list" adds the chosen risers to the panel [Risers](#risers), with a free id, the diameter and
+  the height. The kind, the neck and the base point are for the user to enter. The same proposal is not added
+  twice while its riser is in the list.
+- Other zones, another analysis or model, or a changed value remove the proposals. An analysis that the
+  command would refuse is refused here too, with the reason.
+- Nothing is stored in the project. The feeding distance is not checked.
+
+The fields and the table are described in
+[user/risers.md](user/risers.md#let-the-program-propose-risers).
+
+![Panel Riser proposals with two risers, the first one taken into the panel Risers](images/riser-proposals.png)
+
 ### Gating inputs and Gating calculation
 
 These two panels calculate a gating system from values you enter; the app has no default for any
@@ -1103,7 +1127,8 @@ The inputs, the levels, the ingates in the 3D view and a worked example are desc
 of cylindrical risers: id, open or blind, the sizes of the body and of an optional neck, the base point
 and the axis. It needs an opened model, and makes room for the 3D view like the gating panels.
 
-- **No size has a default.** What is missing or wrong is named below the fields. The axis of a new
+- **No size has a default.** Enter the sizes, or take them from the [riser proposals](#riser-proposals).
+  What is missing or wrong is named below the fields. The axis of a new
   riser is the mold top of the project, if one is set, and the panel says so.
 - The [form of the simulation inputs](#the-form-of-the-input-file) takes these risers as bodies when you
   ask for it, and checks then that they touch the casting and do not overlap.
@@ -1120,7 +1145,7 @@ and the axis. It needs an opened model, and makes room for the 3D view like the 
 - "Fill in from the panel Risers" in the panel "Gating inputs" takes the volumes of these risers, body and
   neck as full cylinders, for the poured mass and the yield. It asks before it replaces volumes, fills in
   nothing while a riser is not complete, and a note says when the list gives other volumes since.
-- The app does not size these risers.
+- The app does not check whether these risers feed the casting.
 
 The fields, the placing and the file are described in [user/risers.md](user/risers.md).
 

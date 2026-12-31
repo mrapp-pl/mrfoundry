@@ -53,6 +53,7 @@ meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts i
 - :mod:`mrfoundry.app.main_window_gating`: the gating calculation;
 - :mod:`mrfoundry.app.main_window_risers`: the list of the risers;
 - :mod:`mrfoundry.app.main_window_gating_parts`: the parts of the gating system;
+- :mod:`mrfoundry.app.main_window_riser_proposals`: the risers that the program proposes;
 - :mod:`mrfoundry.app.main_window_report`: the report export;
 - :mod:`mrfoundry.app.main_window_step`: the STEP export.
 
@@ -121,6 +122,7 @@ from mrfoundry.app import (
     main_window_project,
     main_window_recent,
     main_window_report,
+    main_window_riser_proposals,
     main_window_risers,
     main_window_save_as,
     main_window_solidification,
@@ -200,6 +202,7 @@ from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.project_panel import MOLD_TOP_LABELS, ProjectPanel
 from mrfoundry.app.riser_panel import RiserPanel
+from mrfoundry.app.riser_proposal_panel import RiserProposalPanel
 from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
 from mrfoundry.app.version import app_version as app_version
 from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
@@ -360,6 +363,9 @@ class MainWindow(QMainWindow):
     gating_parts_panel: GatingPartsPanel
     gating_parts_action: QAction
     _gating_parts_view: GatingPartsView | None
+    # Created by main_window_riser_proposals.add_riser_proposal_panel.
+    riser_proposal_panel: RiserProposalPanel
+    propose_risers_action: QAction
     # Created by main_window_solidification.add_actions.
     solidification_action: QAction
     open_solidification_results_action: QAction
@@ -517,6 +523,8 @@ class MainWindow(QMainWindow):
         main_window_risers.add_riser_panel(self)
         main_window_gating_parts.add_gating_parts_panel(self)
         main_window_gating.add_gating_panels(self)
+        self._riser_proposals = main_window_riser_proposals.RiserProposalState()
+        main_window_riser_proposals.add_riser_proposal_panel(self)
         self.riser_panel.risers_changed.connect(self._update_step_action)
         self._solidification = main_window_solidification.SolidificationWindows()
         main_window_solidification.add_actions(self)
@@ -586,6 +594,7 @@ class MainWindow(QMainWindow):
         self.resize(*_DEFAULT_WINDOW_SIZE_PX)
         restore_window_layout(settings, self)  # after the default size and all docks
         main_window_gating.place_panels_after_restore(self, settings)
+        main_window_riser_proposals.place_panel_after_restore(self, settings)
         self._left_panel_heights = LeftPanelHeights(self, settings)
         self._update_recent_menu()
         self._update_actions()
@@ -731,6 +740,7 @@ class MainWindow(QMainWindow):
         main_window_gating.retranslate_gating_actions(self)
         main_window_risers.retranslate_riser_action(self)
         main_window_gating_parts.retranslate_gating_parts_action(self)
+        main_window_riser_proposals.retranslate_riser_proposals(self)
         main_window_solidification.retranslate_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
@@ -1840,7 +1850,7 @@ class MainWindow(QMainWindow):
             return self._import_result is not None
         if panel is self.field_panel:
             return self._shown is not None
-        if panel is self.feeding_zone_panel:
+        if panel in (self.feeding_zone_panel, self.riser_proposal_panel):
             return self.feeding_zone_panel.analysis is not None
         if panel in (self.gating_input_panel, self.riser_panel, self.gating_parts_panel):
             return self._import_result is not None

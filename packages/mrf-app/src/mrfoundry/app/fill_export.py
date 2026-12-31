@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Final
 import numpy as np
 import pyvista as pv
 
-from mrfoundry.analysis.fill_order import FILL_ORDER_METHOD, FILL_ORDER_VERSION
 from mrfoundry.app.field_export import GEOMETRY_UNIT_FIELD_DATA, _vti_bytes
 from mrfoundry.app.report_export import write_report_bytes
 
@@ -44,8 +43,8 @@ def write_fill_order_vti(order: FillOrder, output: Path) -> None:
     times = order.fill_time_s.ravel(order="F")
     image.cell_data[FILL_TIME_ARRAY] = times.astype(np.float32)
     image.cell_data[POURED_SHARE_ARRAY] = (times / order.end_time_s).astype(np.float32)
-    image.field_data["result"] = "order of filling, preview (approximate)"
-    image.field_data["method"] = f"{FILL_ORDER_METHOD} v{FILL_ORDER_VERSION}"
+    image.field_data["result"] = f"{order.title} (approximate)"
+    image.field_data["method"] = f"{order.method} v{order.method_version}"
     image.field_data["flow_m3_per_s"] = [order.flow_m3_per_s]
     image.field_data[GEOMETRY_UNIT_FIELD_DATA] = "m"
     write_report_bytes(output, _vti_bytes(image, output), error_prefix="")

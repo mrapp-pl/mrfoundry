@@ -32,6 +32,7 @@ _TITLES = {
     "gatingResultPanel": ("Gating calculation", "Obliczenie układu wlewowego"),
     "riserPanel": ("Risers", "Nadlewy"),
     "gatingPartsPanel": ("Gating system", "Układ wlewowy"),
+    "riserProposalPanel": ("Riser proposals", "Propozycje nadlewów"),
 }
 
 

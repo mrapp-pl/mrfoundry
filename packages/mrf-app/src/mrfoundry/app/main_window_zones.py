@@ -66,6 +66,7 @@ from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.hot_spot_cost import convergence_check_cost, hot_spot_step_cost
 from mrfoundry.app.hot_spot_markers import hot_spot_markers
 from mrfoundry.app.main_window_analysis import chosen_threads
+from mrfoundry.app.main_window_riser_proposals import update_riser_proposals, zones_changed
 from mrfoundry.mesh import CellLimitError
 from mrfoundry.workflow import STAGE_HOT_SPOTS, FeedingZoneAnalysis
 
@@ -91,6 +92,7 @@ def update_hot_spot_action(window: "MainWindow") -> None:
     shown = window._shown is not None and window._surface_mesh is not None
     window.find_hot_spots_action.setEnabled(shown and not window.is_busy)
     window.feeding_zone_panel.set_busy(window.is_busy)
+    update_riser_proposals(window)
 
 
 def find_hot_spots(window: "MainWindow") -> bool:
@@ -158,6 +160,7 @@ def _on_hot_spots_succeeded(window: "MainWindow", shown: ShownAnalysis, result: 
         window._zone_markers.show(
             hot_spot_markers(result), visible=window.feeding_zone_panel.markers_visible
         )
+    zones_changed(window)
 
 
 def _other_size_reason(window: "MainWindow") -> str:
@@ -355,6 +358,7 @@ def clear_feeding_zones(window: "MainWindow") -> None:
         window._zone_markers = None
     window.feeding_zone_panel.set_analysis(None)
     window.feeding_zone_panel.hide()
+    zones_changed(window)
 
 
 def on_zone_selected(window: "MainWindow", zone: int) -> None:

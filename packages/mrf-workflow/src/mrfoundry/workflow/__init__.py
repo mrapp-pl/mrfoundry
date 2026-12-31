@@ -86,6 +86,15 @@ from mrfoundry.workflow.project_merge import (
     check_same_model,
     merge_stored_analyses,
 )
+from mrfoundry.workflow.riser_places import (
+    NoRiserPlace,
+    RiserPlace,
+    overlapping_risers,
+    place_risers,
+    riser_spec,
+    riser_specs,
+    risers_below_the_top,
+)
 from mrfoundry.workflow.risers import (
     FEEDING_DISTANCE_NOTE,
     TOO_COARSE_GRID_REASON,
@@ -104,6 +113,7 @@ if TYPE_CHECKING:
         fill_results_bytes,
         load_fill_results,
     )
+    from mrfoundry.workflow.filling_simulation import simulate_filling
     from mrfoundry.workflow.hot_spot_check import (
         Circumstance,
         HotSpotCheck,
@@ -218,6 +228,7 @@ __all__ = [
     "MoldAssemblyBody",
     "MoldSetting",
     "NeckModuli",
+    "NoRiserPlace",
     "NoRiserSize",
     "ObserverFailedError",
     "PourTimeInput",
@@ -229,6 +240,7 @@ __all__ = [
     "RegionTimes",
     "RiserComparison",
     "RiserInputs",
+    "RiserPlace",
     "RiserProposals",
     "RunEstimate",
     "RunLimits",
@@ -270,14 +282,20 @@ __all__ = [
     "load_fill_results",
     "merge_stored_analyses",
     "modulus_record",
+    "overlapping_risers",
+    "place_risers",
     "prepare_solidification",
     "preview_filling",
     "propose_risers",
     "read_distance_field",
     "require_casting_model_file",
+    "riser_spec",
+    "riser_specs",
+    "risers_below_the_top",
     "run_distance_analysis",
     "run_solidification",
     "save_solidification_run",
+    "simulate_filling",
 ]
 
 # The names imported on first use, by module. The imports above are for type checkers, and
@@ -332,6 +350,7 @@ _LAZY_NAMES = {
     ),
     "filling": ("FillPreview", "preview_filling"),
     "filling_file": ("FillResults", "fill_results_bytes", "load_fill_results"),
+    "filling_simulation": ("simulate_filling",),
     "solidification_file": ("save_solidification_run",),
 }
 _LAZY_MODULE_OF_NAME = {name: module for module, names in _LAZY_NAMES.items() for name in names}

@@ -109,6 +109,7 @@ def _add_analysis_menu_and_tool_bar(window: "MainWindow") -> None:
     window.analysis_menu.addAction(window.analyze_action)
     window.find_hot_spots_action.triggered.connect(window.find_hot_spots)
     window.analysis_menu.addAction(window.find_hot_spots_action)
+    window.analysis_menu.addAction(window.propose_risers_action)
     # Shown only while a job runs that can be canceled, as the button that
     # MainWindow.__init__ puts next to the progress bar (main_window_jobs.show_cancel_controls).
     window.cancel_job_action.triggered.connect(window.cancel_job)
@@ -198,6 +199,7 @@ def _add_view_menu(window: "MainWindow") -> None:
         window.gating_result_panel,
         window.riser_panel,
         window.gating_parts_panel,
+        window.riser_proposal_panel,
     ):
         action = dock.toggleViewAction()
         window.view_menu.addAction(action)
