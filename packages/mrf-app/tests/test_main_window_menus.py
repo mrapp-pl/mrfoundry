@@ -29,6 +29,7 @@ _MENUS: Final[dict[str, list[str]]] = {
         "save_project_action",
         "save_project_as_action",
         "export_report_action",
+        "export_report_with_gating_action",
         "export_step_action",
         _SEPARATOR,
         "open_model_action",

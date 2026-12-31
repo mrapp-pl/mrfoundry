@@ -3178,6 +3178,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Zapisz raport HTML lub PDF otwartego projektu w stanie zapisanym w pliku</translation>
     </message>
     <message>
+        <source>Export report with &amp;gating calculation...</source>
+        <translation>Eksportuj raport z obliczeniem układu &amp;wlewowego...</translation>
+    </message>
+    <message>
         <source>Export S&amp;TEP...</source>
         <translation>Eksportuj S&amp;TEP...</translation>
     </message>
@@ -3598,6 +3602,18 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>The project file {name} may no longer hold all earlier analyses listed in this window. The report would not show the missing ones. Save the project before exporting?</source>
         <translation>W pliku projektu {name} może już nie być wszystkich wcześniejszych analiz wymienionych w tym oknie. Raport nie pokaże brakujących. Czy zapisać projekt przed eksportem?</translation>
+    </message>
+    <message>
+        <source>The report will also show the gating calculation of this window. It was made with the mold top and the parting plane of this window, also when the project file has others.</source>
+        <translation>Raport pokaże też obliczenie układu wlewowego z tego okna. Wykonano je z górą formy i płaszczyzną podziału z tego okna, także wtedy, gdy plik projektu ma inne.</translation>
+    </message>
+    <message>
+        <source>The gating calculation does not belong to the project any more: an input, the model, the mold top or the parting plane has changed since. No report was written. Calculate the gating system again, then export again.</source>
+        <translation>Obliczenie układu wlewowego nie należy już do projektu: od tego czasu zmieniły się dane, model, góra formy albo płaszczyzna podziału. Raport nie został zapisany. Oblicz układ wlewowy ponownie, a potem wyeksportuj jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Another program changed the mold top or the parting plane in the project file, so the gating calculation of this window does not belong to it any more. Use File &gt; Save, which takes over the change or asks about it, calculate the gating system again, then export again.</source>
+        <translation>Inny program zmienił górę formy albo płaszczyznę podziału w pliku projektu, więc obliczenie układu wlewowego z tego okna już do niego nie należy. Użyj polecenia Plik &gt; Zapisz, które przejmie tę zmianę albo o nią zapyta, oblicz układ wlewowy ponownie, a potem wyeksportuj jeszcze raz.</translation>
     </message>
     <message>
         <source>Save and export</source>
@@ -4148,6 +4164,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Write the shown gating calculation to an HTML or PDF file (available when the panel Gating calculation has a result)</source>
         <translation>Zapisuje pokazane obliczenie układu wlewowego do pliku HTML lub PDF (dostępne, gdy w panelu Obliczenie układu wlewowego jest wynik)</translation>
+    </message>
+    <message>
+        <source>Write an HTML or PDF report of the open project as saved in its file, with the shown gating calculation</source>
+        <translation>Zapisz raport HTML lub PDF otwartego projektu w stanie zapisanym w pliku, z pokazanym obliczeniem układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Not available: the panel Gating calculation has no result. Use Analysis &gt; Calculate gating system first.</source>
+        <translation>Niedostępne: panel Obliczenie układu wlewowego nie ma wyniku. Najpierw użyj polecenia Analiza &gt; Oblicz układ wlewowy.</translation>
     </message>
     <message>
         <source>The panel Workflow steps was closed to make room for the 3D view. The View menu shows it again.</source>

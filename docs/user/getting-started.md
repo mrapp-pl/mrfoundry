@@ -182,7 +182,8 @@ changes, or when the file [may lack earlier analyses](troubleshooting.md#the-ana
 the app asks first and offers "Save and export". The report file must differ from the project file
 ([Report](../desktop-app.md#report)). From a terminal the same report is
 `mrf report project.mrcast -o report.html` ([cli.md](../cli.md#mrf-report)). How to read it:
-[report.md](../report.md).
+[report.md](../report.md). To have a gating calculation in the report too, see
+[Put the calculation into the project report](gating.md#put-the-calculation-into-the-project-report).
 
 ## 8. Export the casting as a STEP file
 

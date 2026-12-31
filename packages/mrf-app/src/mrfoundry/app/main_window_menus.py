@@ -70,6 +70,13 @@ def _add_file_menu(window: "MainWindow") -> None:
     window.export_report_action = QAction(window)
     window.export_report_action.triggered.connect(window.export_report_dialog)
     window.file_menu.addAction(window.export_report_action)
+    window.export_report_with_gating_action = QAction(window)
+    window.export_report_with_gating_action.triggered.connect(
+        window.export_report_with_gating_dialog
+    )
+    window.file_menu.addAction(window.export_report_with_gating_action)
+    # Its tool tip says why it is disabled: not every style shows the status tip of such an entry.
+    window.file_menu.setToolTipsVisible(True)
     window.export_step_action = QAction(window)
     window.export_step_action.triggered.connect(window.export_step_dialog)
     window.file_menu.addAction(window.export_step_action)

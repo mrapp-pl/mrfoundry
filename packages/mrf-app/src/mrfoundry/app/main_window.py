@@ -358,6 +358,7 @@ class MainWindow(QMainWindow):
     save_project_action: QAction
     save_project_as_action: QAction
     export_report_action: QAction
+    export_report_with_gating_action: QAction
     export_step_action: QAction
     open_model_action: QAction
     profile_menu: QMenu
@@ -660,6 +661,9 @@ class MainWindow(QMainWindow):
         self.export_report_action.setText(self.tr("&Export report..."))
         self.export_report_action.setStatusTip(
             self.tr("Write an HTML or PDF report of the open project as saved in its file")
+        )
+        self.export_report_with_gating_action.setText(
+            self.tr("Export report with &gating calculation...")
         )
         self.export_step_action.setText(self.tr("Export S&TEP..."))
         self.export_step_action.setStatusTip(
@@ -1252,6 +1256,10 @@ class MainWindow(QMainWindow):
         """Ask for an HTML or PDF file and write the report of the open project to it."""
         return main_window_report.export_report_dialog(self)
 
+    def export_report_with_gating_dialog(self) -> bool:
+        """Do the same with the gating calculation that the window shows in the report."""
+        return main_window_report.export_report_with_gating_dialog(self)
+
     def _ask_save_path(
         self,
         title: str,
@@ -1319,9 +1327,14 @@ class MainWindow(QMainWindow):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def export_report(self, output: Path) -> bool:
-        """Write the report of the open project to ``output`` in a background job."""
-        return main_window_report.export_report(self, output)
+    def export_report(
+        self, output: Path, *, gating: main_window_gating.GatingRequest | None = None
+    ) -> bool:
+        """Write the report of the open project to ``output`` in a background job.
+
+        ``gating`` is the request of the shown gating calculation, to have it in the report too.
+        """
+        return main_window_report.export_report(self, output, gating=gating)
 
     def step_file_filters(self) -> list[str]:
         """Return the file dialog filters of exported STEP files: AP214 (the default), AP242."""
