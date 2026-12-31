@@ -6,7 +6,7 @@ All sizes are invented and chosen only to make the shapes easy to check.
 import itertools
 import math
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -319,6 +319,19 @@ def test_an_edge_a_point_or_a_gap_is_not_contact(other: TopoDS_Shape) -> None:
         gating_contacts({"a": BOX, "b": other, "c": touching})
 
 
+@pytest.mark.parametrize("bottom_z_m", [-0.05, 0.0, 0.01, 0.08])
+@pytest.mark.parametrize("height_m", [0.03, 0.1, 0.2])
+def test_sprue_that_touches_a_flat_side_along_a_line_is_not_contact(
+    bottom_z_m: float, height_m: float
+) -> None:
+    # OCCT fuses many of these pairs into one invalid solid.
+    touching = _box((-0.1, 0.0, 0.0), (0.1, 0.1, 0.1))
+    for x in (0.01, 0.03, 0.05, 0.08):
+        sprue = SprueGeometry(0.03, 0.03, height_m, (x, -0.015, bottom_z_m), Z).solid()
+        with pytest.raises(ValueError, match=r"no contact with any other part .*: sprue$"):
+            gating_contacts({"box": BOX, "sprue": sprue, "touching": touching})
+
+
 def test_ingate_short_of_the_runner_is_refused_by_name() -> None:
     moved = replace(INGATE, runner_point_m=(-0.05, 0.03, 0.0), runner_overlap_m=0.001)
     solids = gating_solids({**SYSTEM, "ingate 1": moved})
@@ -400,6 +413,14 @@ def test_impossible_vector_names_part_and_field(
 ) -> None:
     with pytest.raises(ValueError, match=rf"^part 7: {field} must be three finite numbers"):
         gating_solids({"part 7": _with(part, field, value)})
+
+
+@pytest.mark.parametrize("value", [None, "0.1", (0.1, None, 0.0)])
+@pytest.mark.parametrize("part", [SPRUE, RUNNER, INGATE, FILTER])
+def test_missing_field_is_named(part: GatingPartGeometry, value: object) -> None:
+    for field in fields(part):
+        with pytest.raises(ValueError, match=rf"^part 7: {field.name}\b"):
+            gating_solids({"part 7": _with(part, field.name, value)})
 
 
 @pytest.mark.parametrize(

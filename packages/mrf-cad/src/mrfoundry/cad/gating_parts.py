@@ -17,10 +17,13 @@ import itertools
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from numbers import Real
+from typing import Final, cast
 
 import numpy as np
 from numpy.typing import NDArray
+from OCP.BRep import BRep_Builder
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakePolygon,
@@ -31,16 +34,15 @@ from OCP.BRepLib import BRepLib
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.Precision import Precision
-from OCP.TopAbs import TopAbs_SHELL, TopAbs_SOLID
+from OCP.TopAbs import TopAbs_FACE, TopAbs_ShapeEnum, TopAbs_SHELL, TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
-from OCP.TopoDS import TopoDS, TopoDS_Shape, TopoDS_Shell, TopoDS_Solid
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Shape, TopoDS_Shell, TopoDS_Solid
 
 from mrfoundry.cad.solids import (
     _OCCT_CONFUSION_M,
     Vector3,
     _checked_build,
     _count_unique,
-    _fuse,
     _occt_errors,
     _require_above_occt_tolerance,
     _require_finite_vector,
@@ -108,7 +110,7 @@ class SprueGeometry:
         _require_length("top_d_m", self.top_d_m)
         _require_length("bottom_d_m", self.bottom_d_m)
         _require_length("height_m", self.height_m)
-        _require_finite_vector("bottom_m", self.bottom_m)
+        _require_vector("bottom_m", self.bottom_m)
         axis = _unit("axis", self.axis)
         top_r_m = self.top_d_m / 2.0
         bottom_r_m = self.bottom_d_m / 2.0
@@ -130,7 +132,8 @@ class RunnerGeometry:
 
     The line runs through the middle of the base of the section, and the runner rises
     from it along ``up``. At a corner the two pieces are cut on the plane that halves the
-    angle, so they meet without a gap and no metal is counted twice.
+    angle, so they meet without a gap and no metal is counted twice. The outer side of a
+    sharp corner therefore reaches far past its point.
 
     Attributes:
         points_m: the points of the line, at least two, from one end to the other.
@@ -217,8 +220,8 @@ class IngateGeometry:
         area_m2 = self.section_area_m2()
         _require_length("runner_overlap_m", self.runner_overlap_m)
         _require_length("casting_overlap_m", self.casting_overlap_m)
-        _require_finite_vector("runner_point_m", self.runner_point_m)
-        _require_finite_vector("casting_point_m", self.casting_point_m)
+        _require_vector("runner_point_m", self.runner_point_m)
+        _require_vector("casting_point_m", self.casting_point_m)
         start = np.array(self.runner_point_m, dtype=np.float64)
         end = np.array(self.casting_point_m, dtype=np.float64)
         distance_m = math.dist(start, end)
@@ -276,7 +279,7 @@ class FilterGeometry:
         """
         area_m2 = self.face_area_m2()
         _require_length("thickness_m", self.thickness_m)
-        _require_finite_vector("center_m", self.center_m)
+        _require_vector("center_m", self.center_m)
         along = _unit("direction", self.direction)
         up = _perpendicular_unit("up", self.up, along, "direction")
         bottom = np.array(self.center_m, dtype=np.float64) - self.face_height_m / 2.0 * up
@@ -316,10 +319,10 @@ def gating_solids(parts: Mapping[str, GatingPartGeometry]) -> dict[str, TopoDS_S
 def gating_contacts(solids: Mapping[str, TopoDS_Shape]) -> list[tuple[str, str]]:
     """Return the pairs of names whose solids meet, and refuse a solid that meets none.
 
-    Two solids meet when they have a face or a volume in common, so that their union is
-    one solid. An edge, a point or a gap is not contact. OCCT takes a gap up to about its
-    confusion tolerance (1e-7 m) as closed. Put the casting into ``solids`` to check the
-    contact of the ingates with it too.
+    Two solids meet when they have a volume or a part of a face in common. An edge, a
+    point or a gap is not contact. OCCT takes a gap below about its confusion tolerance
+    (1e-7 m) as closed. Put the casting into ``solids`` to check the contact of the ingates
+    with it too.
 
     Only a solid without any contact is refused. Two groups of parts with a gap between
     the groups are not; the returned pairs show them.
@@ -334,11 +337,8 @@ def gating_contacts(solids: Mapping[str, TopoDS_Shape]) -> list[tuple[str, str]]
             raise ValueError(f"{name} must be one valid solid")
     pairs: list[tuple[str, str]] = []
     for first, second in itertools.combinations(solids, 2):
-        try:
-            _fuse(solids[first], solids[second], f"{first} and {second}")
-        except ValueError:  # the union is not one solid
-            continue
-        pairs.append((first, second))
+        if _meet(solids[first], solids[second], f"{first} and {second}"):
+            pairs.append((first, second))
     touching = {name for pair in pairs for name in pair}
     alone = [name for name in solids if name not in touching]
     if alone:
@@ -348,14 +348,63 @@ def gating_contacts(solids: Mapping[str, TopoDS_Shape]) -> list[tuple[str, str]]
     return pairs
 
 
+def _meet(first: TopoDS_Shape, second: TopoDS_Shape, what: str) -> bool:
+    """Whether two solids have a volume or a part of a face in common.
+
+    The union does not tell: for a cylinder that touches a flat face along a line OCCT may
+    return one invalid solid.
+    """
+    if _has_common(first, second, TopAbs_SOLID, what):
+        return True
+    return _has_common(_faces_of(first), _faces_of(second), TopAbs_FACE, what)
+
+
+def _has_common(
+    first: TopoDS_Shape, second: TopoDS_Shape, kind: TopAbs_ShapeEnum, what: str
+) -> bool:
+    with _occt_errors(f"build the boolean intersection of {what}"):
+        common = BRepAlgoAPI_Common(first, second)
+        done = common.IsDone()
+    if not done:
+        raise RuntimeError(f"OCCT boolean intersection failed for {what}")
+    with _occt_errors(f"read the boolean intersection of {what}"):
+        return bool(TopExp_Explorer(common.Shape(), kind).More())
+
+
+def _faces_of(solid: TopoDS_Shape) -> TopoDS_Compound:
+    """Return the faces of ``solid`` without its volume, so that OCCT intersects surfaces."""
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    faces = TopExp_Explorer(solid, TopAbs_FACE)
+    while faces.More():
+        builder.Add(compound, faces.Current())
+        faces.Next()
+    return compound
+
+
+def _require_real(name: str, value: object) -> None:
+    """Refuse a missing size (``None``) or a text by the name of its field."""
+    if not isinstance(value, Real):
+        raise ValueError(f"{name} must be a number, got {value!r}")
+
+
+def _require_vector(name: str, vector: object) -> None:
+    """Refuse a missing vector or component, then a non-finite one, by the name of its field."""
+    if not isinstance(vector, tuple | list) or not all(isinstance(c, Real) for c in vector):
+        raise ValueError(f"{name} must be three finite numbers, got {vector!r}")
+    _require_finite_vector(name, cast(Vector3, vector))
+
+
 def _require_length(name: str, value: float) -> None:
+    _require_real(name, value)
     _require_positive(name, value)
     _require_above_occt_tolerance(name, value)
 
 
 def _unit(name: str, vector: Vector3) -> _Floats:
     """Return ``vector`` with length 1; refuse a zero or non-finite one."""
-    _require_finite_vector(name, vector)
+    _require_vector(name, vector)
     components = np.array([float(component) for component in vector], dtype=np.float64)
     # Scale by the largest component first, so that the length does not overflow.
     scale = float(np.abs(components).max())
@@ -392,6 +441,7 @@ def _top_width_m(width_m: float, height_m: float, draft_angle_rad: float) -> flo
     """Width of the trapezoid at its top, after checking all three sizes."""
     _require_length("width_m", width_m)
     _require_length("height_m", height_m)
+    _require_real("draft_angle_rad", draft_angle_rad)
     _require_zero_or_positive("draft_angle_rad", draft_angle_rad)
     if draft_angle_rad >= math.pi / 2.0:
         raise ValueError(f"draft_angle_rad must be below pi/2, got {draft_angle_rad!r}")
@@ -414,10 +464,12 @@ def _points_in_plane(name: str, points_m: Sequence[Vector3], up: _Floats) -> _Fl
     A point may be off the plane by OCCT's confusion tolerance; it is moved onto it, so
     that the faces of the runner are flat.
     """
+    if not isinstance(points_m, tuple | list):
+        raise ValueError(f"{name} must hold at least two points, got {points_m!r}")
     if len(points_m) < 2:
         raise ValueError(f"{name} must hold at least two points, got {len(points_m)}")
     for index, point in enumerate(points_m):
-        _require_finite_vector(f"{name}[{index}]", point)
+        _require_vector(f"{name}[{index}]", point)
     points = np.array(points_m, dtype=np.float64)
     for index, (first, second) in enumerate(itertools.pairwise(points)):
         length_m = math.dist(first, second)
