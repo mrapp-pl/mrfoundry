@@ -60,7 +60,7 @@ from mrfoundry.app.input_entries import in_layout_order as _in_layout_order
 from mrfoundry.app.model_readers import STEP_SUFFIXES, model_format_for
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.project_panel import MOLD_TOP_LABELS
-from mrfoundry.app.riser_bodies import riser_file_name
+from mrfoundry.app.riser_bodies import is_riser_file_name
 from mrfoundry.app.side_panel import plain_tool_tip
 from mrfoundry.app.solidification_input_entries import (
     ADIABATIC,
@@ -189,6 +189,8 @@ class BodyRow(ItemRow):
         self._set_entries(self.name, self.role, self.file, self.unit, self.material, self.open_top)
         self._from_list: object = None
         """The :meth:`_entered` of the body as it came from the list of risers, or ``None``."""
+        self._is_read = False
+        """Whether the body was read from a file, which does not say where it comes from."""
 
     def _entered(self) -> object:
         return tuple(entry.state() for entry in self.entries)
@@ -202,6 +204,7 @@ class BodyRow(ItemRow):
         self.material.set_value(body.material)
         self.open_top.box.setChecked(body.open_top)
         self._from_list = self._entered() if from_list else None
+        self._is_read = not from_list
 
     @property
     def is_from_list(self) -> bool:
@@ -211,12 +214,12 @@ class BodyRow(ItemRow):
     @property
     def may_be_from_list(self) -> bool:
         """Whether this can be a riser of the list: by what is known, or by the name of its file."""
-        name, path = self.name.value, self.file.path
+        path = self.file.path
         return self._from_list is not None or (
-            self.role.choice == BodyRole.RISER.value
-            and name is not None
+            self._is_read
+            and self.role.choice == BodyRole.RISER.value
             and path is not None
-            and path.name.endswith(riser_file_name("", name))
+            and is_riser_file_name(path.name)
         )
 
 

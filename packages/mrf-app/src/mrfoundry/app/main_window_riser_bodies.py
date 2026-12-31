@@ -14,18 +14,25 @@ the inputs as after any other change of them.
 was changed since or read from a file, and whose name and file look like a riser of the list, the
 user is asked. Every other body stays.
 
-**An earlier list.** :class:`TakenRisers` is kept for the inputs in the form and, when they are
-saved, for the input file. While it differs from the list in the panel "Risers", the form and the
-window of the simulation say so (:meth:`~mrfoundry.app.solidification_dialog.SolidificationDialog.
+**Another list.** :class:`TakenRisers` is kept for the inputs in the form and, when they are saved,
+for the input file. While it differs from the list in the panel "Risers", the form and the window of
+the simulation say so (:meth:`~mrfoundry.app.solidification_dialog.SolidificationDialog.
 follow_riser_list`). It lasts as long as the program: the input file does not hold it.
+
+The models are written at the click, but the inputs only when the user saves them, and an input file
+that was saved under another name shares its models with the first one. So every input file whose
+models were replaced since is marked (:func:`_mark_replaced`): its bodies are those of no known list
+until it is saved with new ones. The same holds when an estimate or a run has read a model that this
+program did not write (:func:`check_models_read`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -47,6 +54,7 @@ if TYPE_CHECKING:
 __all__ = [
     "JOB_RISER_BODIES",
     "TakenRisers",
+    "check_models_read",
     "inputs_opened",
     "inputs_saved",
     "list_of_inputs",
@@ -67,16 +75,45 @@ class TakenRisers:
     specs: tuple[RiserSpec, ...]
     surface_only: bool
     """Whether they were checked against the triangles of the casting only."""
+    models: Mapping[str, str]
+    """The SHA-256 of each model file that was written, by its resolved path."""
+    is_replaced: bool = False
+    """Whether a model file has another content since, so that :attr:`specs` does not hold."""
 
 
 def _key(path: Path) -> str:
     return os.path.realpath(path)
 
 
-def list_of_inputs(window: MainWindow, inputs: Path) -> tuple[RiserSpec, ...] | None:
-    """The list that the riser bodies of the file ``inputs`` were made from, if that is known."""
+def list_of_inputs(window: MainWindow, inputs: Path) -> object:
+    """The list that the riser bodies of the file ``inputs`` were made from, if that is known.
+
+    When the models were replaced since, it is the :class:`TakenRisers`, which equals no list.
+    """
     taken = window._solidification.riser_lists.get(_key(inputs))
-    return None if taken is None else taken.specs
+    return taken if taken is None or taken.is_replaced else taken.specs
+
+
+def _mark_replaced(window: MainWindow, now: Mapping[str, str | None]) -> None:
+    """Mark the inputs with a model whose content ``now`` is not the one written for them."""
+
+    def marked(taken: TakenRisers) -> TakenRisers:
+        is_other = any(now.get(file, sha) != sha for file, sha in taken.models.items())
+        return replace(taken, is_replaced=True) if is_other else taken
+
+    windows = window._solidification
+    windows.riser_lists = {key: marked(taken) for key, taken in windows.riser_lists.items()}
+    if windows.form_risers is not None:
+        windows.form_risers = marked(windows.form_risers)
+
+
+def check_models_read(window: MainWindow) -> None:
+    """Compare the models that the last estimate has read with those that were written."""
+    dialog = window._solidification.dialog
+    if dialog is not None:
+        _mark_replaced(window, {_key(path): content for path, content in dialog.files_read})
+        dialog.follow_riser_list()
+        update_riser_bodies(window)
 
 
 def inputs_opened(window: MainWindow, form: SolidificationInputPanel) -> None:
@@ -118,18 +155,24 @@ def update_riser_bodies(window: MainWindow) -> None:
 def _note(window: MainWindow) -> str:
     windows = window._solidification
     taken = windows.form_risers
-    if taken is None or windows.form is None:
+    if windows.form is None:
         return ""
     form = windows.form.form
     if not (form.list_risers or form.uncertain_risers):
         return ""
+    if taken is None:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "Some bodies look like risers of a list, but the input file does not say of which one. "
+            "Press the button to take the present list.",
+        )
     texts = []
-    if taken.specs != window.riser_panel.riser_specs():
+    if taken.is_replaced or taken.specs != window.riser_panel.riser_specs():
         texts.append(
             QCoreApplication.translate(
                 "MainWindow",
-                "The riser bodies are those of an earlier list of risers. Press the button again "
-                "to take the present list.",
+                "The riser bodies are not those of the present list of risers. Press the button "
+                "again to take them.",
             )
         )
     if taken.surface_only:
@@ -299,11 +342,17 @@ def _on_built(window: MainWindow, path: Path, models: object) -> None:
         if present == asked_about:
             break
     try:
-        write_models(files, present)
+        written = write_models(files, present)
     except ModelsNotWrittenError as error:
         log_error(_log, "models of the risers", error)
         show_error_dialog(form, _title(), _not_written_text(error), error)
         return
+    hashes = {_key(file): hashlib.sha256(content).hexdigest() for file, content in files.items()}
+    taken = TakenRisers(models.specs, models.surface_only, hashes)
+    if any(body.path in written for body in form.saved_content.bodies):
+        # The saved inputs use the new models already, also if the user discards the new bodies.
+        windows.riser_lists.setdefault(_key(path), replace(taken, is_replaced=True))
+    _mark_replaced(window, hashes)
     form.form.put_risers(
         [
             BodyFile(
@@ -318,7 +367,7 @@ def _on_built(window: MainWindow, path: Path, models: object) -> None:
         ],
         replaced,
     )
-    windows.form_risers = TakenRisers(models.specs, models.surface_only)
+    windows.form_risers = taken
     if not form.is_modified:  # the same names and files as before, so there is nothing to save
         inputs_saved(window, form, path)
     if windows.dialog is not None:

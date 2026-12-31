@@ -631,7 +631,7 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   [Risers](#risers) in the folder of the input file and puts the risers into the bodies. The app first checks
   that they touch the casting and do not overlap, and asks before it replaces a file. The next click replaces
   these bodies and leaves the others. When the list has changed, the form and the window of the simulation
-  say that the bodies are those of an earlier list, and an estimate made before is dropped.
+  say that the bodies are not those of the present list, and an estimate made before is dropped.
   [Taking the risers of the list](user/solidification.md#taking-the-risers-of-the-list) explains it.
 - **Thermocouples** can be placed on the casting with the mouse: "Place in the 3D view" in the row of the
   thermocouple, then a click in the main window, and a depth below the surface.

@@ -54,7 +54,7 @@ the list that they were made from (:attr:`SolidificationDialog.riser_list_of`) a
 (:attr:`SolidificationDialog.present_riser_list`), and calls
 :meth:`SolidificationDialog.follow_riser_list` when it has changed and
 :meth:`SolidificationDialog.follow_models` when model files were written anew. The window says as
-long as it is so that the bodies are those of an earlier list. A change of the list since the
+long as it is so that the bodies are not those of the present list. A change of the list since the
 estimate drops the estimate, and a result stays with a note.
 
 **The sheet of a run** can only be made right after it, because a results file does not hold all
@@ -714,11 +714,16 @@ class SolidificationDialog(QWidget):
             self._result_has_old_models = _has_other_models(self._run_estimate)
         self._update()
 
+    @property
+    def files_read(self) -> tuple[tuple[Path, str | None], ...]:
+        """The files that the shown estimate has read, each with the hash of its content."""
+        return () if self._preview is None else self._preview.estimate.hashes
+
     def _riser_list_of_inputs(self) -> object:
         return None if self._inputs is None else self.riser_list_of(self._inputs)
 
     def _has_old_risers(self) -> bool:
-        """Whether bodies of the input file are those of an earlier list of risers."""
+        """Whether bodies of the input file are those of another list than the present one."""
         taken = self._riser_list_of_inputs()
         return taken is not None and taken != self.present_riser_list()
 
@@ -1379,9 +1384,8 @@ class SolidificationDialog(QWidget):
         if self._has_old_risers():
             texts.append(
                 self.tr(
-                    "The riser bodies of the input file are those of an earlier list of risers. To "
-                    "simulate the present list, take its risers again in the form of the input "
-                    "file."
+                    "The riser bodies of the input file are not those of the present list of "
+                    "risers. To simulate it, take its risers again in the form of the input file."
                 )
             )
         obstacle = self._obstacle_text()

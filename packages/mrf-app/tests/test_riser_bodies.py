@@ -183,6 +183,8 @@ def test_the_neck_and_the_body_count_apart() -> None:
     beside_m = _BOX_M[0] + 0.005  # between the radius of the neck, 2 mm, and of the body, 10 mm
     assert _cylinder((beside_m, 0.04, _TOP_M - 0.009), up, neck=True)  # the body begins above
     assert not _cylinder((beside_m, 0.04, _TOP_M - 0.011), up, neck=True)
+    # Only the side of the neck cuts in: its base is beside the box, and the body begins above.
+    assert not _cylinder((_BOX_M[0] + 0.001, 0.04, _TOP_M - 0.005), up, neck=True)
 
 
 def test_the_surface_test_agrees_with_points_on_the_triangles() -> None:

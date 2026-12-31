@@ -61,6 +61,7 @@ from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.compute_settings import ThreadChoice, load_compute_settings, threads_to_use
 from mrfoundry.app.main_window_riser_bodies import (
     TakenRisers,
+    check_models_read,
     inputs_opened,
     inputs_saved,
     list_of_inputs,
@@ -269,6 +270,7 @@ def show_dialog(window: MainWindow) -> None:
             lambda folder, content: check_profile_used(window, folder, content)
         )
         dialog.form_opened.connect(lambda form: _on_form_opened(window, form))
+        dialog.job_ended.connect(lambda _has_result: check_models_read(window))
         dialog.riser_list_of = lambda inputs: list_of_inputs(window, inputs)
         dialog.present_riser_list = window.riser_panel.riser_specs
         window.riser_panel.risers_changed.connect(lambda: _on_risers_changed(window))

@@ -421,10 +421,15 @@ entered yourself stay. After the input file was opened again, or after you chang
 cannot be certain. It then names the bodies and asks whether to replace or keep them. The model file of a
 riser that is no longer in the list stays in the folder; delete it yourself if you do not need it.
 
-**When the list changes later,** the form and the window of the simulation say that the bodies are those of
-an earlier list. An estimate made before the change is dropped, and the window says that a result is for the
-risers as they were. The app knows this only until it is closed, because the input file does not hold the
-list. After a new start, press the button again if you are not sure.
+**When the list changes later,** the form and the window of the simulation say that the bodies are not
+those of the present list. An estimate made before the change is dropped, and the window says that a result is
+for the risers as they were. The app knows this only until it is closed, because the input file does not hold
+the list. After a new start, the form says that it does not know the list; press the button again then.
+
+**The models are replaced at once, the input file only when you save it.** If you replace the files and then
+discard the new bodies in the form, the saved input file already uses the new models. The same holds for an
+input file that you saved under another name: both use the same models until you press the button again. The
+app says for such a file that its bodies are not those of the present list.
 
 **A sleeve is not taken.** If a riser of the list has a sleeve, the form says so. Add the sleeve as a body with
 a model and a material of its own; without it the riser is simulated bare.

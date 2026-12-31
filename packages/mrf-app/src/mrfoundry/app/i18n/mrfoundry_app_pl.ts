@@ -4406,8 +4406,12 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Poczekaj, aż zakończy się bieżąca operacja.</translation>
     </message>
     <message>
-        <source>The riser bodies are those of an earlier list of risers. Press the button again to take the present list.</source>
-        <translation>Bryły nadlewów pochodzą z wcześniejszej listy nadlewów. Naciśnij przycisk ponownie, aby wziąć obecną listę.</translation>
+        <source>Some bodies look like risers of a list, but the input file does not say of which one. Press the button to take the present list.</source>
+        <translation>Niektóre bryły wyglądają na nadlewy z listy, ale plik danych nie mówi, z której. Naciśnij przycisk, aby wziąć obecną listę.</translation>
+    </message>
+    <message>
+        <source>The riser bodies are not those of the present list of risers. Press the button again to take them.</source>
+        <translation>Bryły nadlewów nie są tymi z obecnej listy nadlewów. Naciśnij przycisk ponownie, aby je wziąć.</translation>
     </message>
     <message>
         <source>The casting model is not a single closed STEP solid, so the risers were checked against the triangles of its surface only. Not checked: whether a riser meets the casting along a face, or only along a line or at a point.</source>
@@ -5891,8 +5895,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Karta tej symulacji również nie pokazuje tej zmiany.</translation>
     </message>
     <message>
-        <source>The riser bodies of the input file are those of an earlier list of risers. To simulate the present list, take its risers again in the form of the input file.</source>
-        <translation>Bryły nadlewów w pliku danych pochodzą z wcześniejszej listy nadlewów. Aby symulować obecną listę, weź jej nadlewy ponownie w formularzu pliku danych.</translation>
+        <source>The riser bodies of the input file are not those of the present list of risers. To simulate it, take its risers again in the form of the input file.</source>
+        <translation>Bryły nadlewów w pliku danych nie są tymi z obecnej listy nadlewów. Aby ją symulować, weź jej nadlewy ponownie w formularzu pliku danych.</translation>
     </message>
     <message>
         <source>The project was changed after the estimate. Estimate again before you start.</source>

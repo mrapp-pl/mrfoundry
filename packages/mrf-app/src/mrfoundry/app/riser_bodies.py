@@ -25,6 +25,7 @@ of a :class:`RiserModelError` is in English, and its attributes name the risers 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -38,7 +39,7 @@ from mrfoundry.app.input_file_replacement import Unreadable, present_bytes
 from mrfoundry.app.model_readers import STEP_SUFFIXES
 from mrfoundry.app.report_export import ProjectReplacedError, read_project_once, write_report_bytes
 from mrfoundry.app.thermocouple_place import surface_place
-from mrfoundry.core.risers import RiserSpec
+from mrfoundry.core.risers import RISER_ID_PATTERN, RiserSpec
 from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_tolerance_m
 from mrfoundry.project import LoadedProject
@@ -55,6 +56,7 @@ __all__ = [
     "RiserRefusal",
     "build_riser_models",
     "is_apart",
+    "is_riser_file_name",
     "riser_file_name",
     "write_models",
 ]
@@ -112,10 +114,20 @@ class RiserModels:
 def riser_file_name(inputs_stem: str, riser_id: str) -> str:
     """The name of the model file of a riser.
 
-    It begins with the name of the input file, so that two input files in one folder, for example
-    two variants of the risers, do not use the same models.
+    It begins with the name of the input file, so that the lists taken into two input files of one
+    folder, for example two variants of the risers, do not replace the models of each other.
     """
     return f"{inputs_stem}-{riser_id}.step"
+
+
+def is_riser_file_name(name: str) -> bool:
+    """Whether :func:`riser_file_name` can have given ``name``, for any input file and riser."""
+    head, dash, riser_id = name.removesuffix(".step").rpartition("-")
+    return (
+        name.endswith(".step")
+        and bool(head and dash)
+        and re.fullmatch(RISER_ID_PATTERN, riser_id) is not None
+    )
 
 
 def build_riser_models(
@@ -178,7 +190,10 @@ def build_riser_models(
         try:
             build_risers(casting, (spec,))
         except ValueError as error:
-            raise RiserModelError(RiserRefusal.APART, (spec.id,), str(error)) from error
+            # The other reason is a union that OCCT made invalid.
+            apart = "does not touch the casting" in str(error)
+            refusal = RiserRefusal.APART if apart else RiserRefusal.NOT_BUILT
+            raise RiserModelError(refusal, (spec.id,), str(error)) from error
         except RuntimeError as error:
             raise RiserModelError(RiserRefusal.NOT_BUILT, (spec.id,), str(error)) from error
 
