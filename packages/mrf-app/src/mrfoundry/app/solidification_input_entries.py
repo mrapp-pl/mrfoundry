@@ -451,6 +451,11 @@ class ItemList[RowT: ItemRow](QWidget):
         for row in self.rows:
             row.set_locked(locked)
 
+    def remove_rows(self, rows: Sequence[RowT]) -> None:
+        """Remove ``rows``; the others keep their inputs."""
+        for row in rows:
+            self._remove(row)
+
     def _remove(self, row: RowT) -> None:
         self.rows.remove(row)
         self._layout.removeWidget(row)

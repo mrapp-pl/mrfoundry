@@ -115,6 +115,12 @@ If another program changed the file that the panel shows, "Save..." asks in the 
 before it replaces those changes. "Choose another file..." opens the save dialog again, and Cancel writes
 nothing.
 
+## Take the risers into a simulation
+
+A simulation of the solidification gets the risers only when you say so, with the button "Take the risers of
+the list" in the form of its inputs. The app then checks that every riser touches the casting and that no two
+of them overlap. [Taking the risers of the list](solidification.md#taking-the-risers-of-the-list) explains it.
+
 ## Use the volumes in the gating calculation
 
 The yield of the [gating calculation](gating.md) counts the metal of the risers. In the section "Risers" of
