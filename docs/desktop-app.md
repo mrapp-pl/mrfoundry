@@ -616,7 +616,7 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   [file has them again](#replacing-files) or a save works. This also holds when the same file was chosen through
   another path or a link. A form that shows another file does not change.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
-  but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
+  but is locked: "A calculation is running. Until it has finished, the inputs cannot be changed, and
   this window does not close with unsaved changes."
 - **Closing** the form, the window of the simulation or the main window asks about unsaved changes: "The
   inputs have unsaved changes. Save them?" Cancel keeps all of them open. While a value is missing or
@@ -626,6 +626,10 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   same questions before the form shows other inputs.
 - **Replacing a file** with comments, or one that another program changed, needs your consent first, see
   [Replacing files](#replacing-files).
+- **Thermocouples** can be placed on the casting with the mouse: "Place in the 3D view" in the row of the
+  thermocouple, then a click in the main window, and a depth below the surface.
+  [Placing a thermocouple in the 3D view](user/solidification.md#placing-a-thermocouple-in-the-3d-view)
+  explains it.
 
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
@@ -687,6 +691,19 @@ not certain which body a place belongs to, and when the file does not have the t
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no
 simulation can start, and the main window does not close.
+
+**Analysis > Compare solidification results** shows two results files side by side in one window. "Open file A..."
+and "Open file B..." read them one after the other; only their times, inputs and warnings stay in
+memory, not the fields. The tab "Comparison" has a table of the results with the difference B minus A in
+seconds and in percent of A, and below it the inputs that differ. The tab "Warnings" has the warnings of
+both files. Above the tabs the window says when the casting, the voxel size or the version of the solver is
+not the same, when a run ended before all metal was solid, and when a file does not say one of these. What a file
+does not hold is "unknown", never equal. The window gives no verdict. A file that cannot be read, or that is
+replaced while it is read, gives a message there, and the runs that are shown stay.
+The window does not
+follow its files. When it reads one file and finds that the other was changed or removed since, it says so. Closing the window only hides it: the entry brings it back with
+its runs. The entry is there also while the app works, but the two buttons wait until the job has ended.
+[Compare two runs](user/solidification.md#compare-two-runs) explains how to read the tables.
 
 ## Mold top and parting plane
 
