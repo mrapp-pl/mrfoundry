@@ -320,9 +320,9 @@ def gating_contacts(solids: Mapping[str, TopoDS_Shape]) -> list[tuple[str, str]]
     """Return the pairs of names whose solids meet, and refuse a solid that meets none.
 
     Two solids meet when they have a volume or a part of a face in common. An edge, a
-    point or a gap is not contact. OCCT takes a gap below about its confusion tolerance
-    (1e-7 m) as closed. Put the casting into ``solids`` to check the contact of the ingates
-    with it too.
+    point or a gap is not contact. OCCT takes a gap of up to a few times its confusion
+    tolerance (1e-7 m) as closed. Put the casting into ``solids`` to check the contact of
+    the ingates with it too.
 
     Only a solid without any contact is refused. Two groups of parts with a gap between
     the groups are not; the returned pairs show them.

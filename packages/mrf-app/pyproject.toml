@@ -13,6 +13,8 @@ dependencies = [
     "vtk>=9.3.1",
     "numpy>=2.2",
     "trimesh>=4.5",
+    # pydantic.ValidationError, raised for an invalid RiserSpec.
+    "pydantic>=2.10",
     "mrf-core",
     "mrf-project",
     "mrf-geometry",

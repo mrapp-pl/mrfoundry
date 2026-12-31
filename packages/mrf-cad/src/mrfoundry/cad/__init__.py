@@ -5,7 +5,8 @@ are in millimeters and are converted in :mod:`mrfoundry.cad.step_io`.
 :class:`StepReader` reads STEP files into ``mrfoundry.geometry.SurfaceMesh``; the
 composition root in ``mrf-app`` registers it in the reader registry (ADR 0008).
 :mod:`mrfoundry.cad.project_solids` stores STEP solids in the ``cad/`` folder of a
-``.mrcast`` project and reads them back.
+``.mrcast`` project and reads them back. :func:`build_risers` and
+:func:`riser_solids_from_specs` turn ``mrfoundry.core.risers.RiserSpec`` into riser solids.
 :mod:`mrfoundry.cad.gating_parts` builds the parts of a gating system as solids.
 """
 
@@ -27,6 +28,7 @@ from mrfoundry.cad.project_solids import (
     shape_from_step_bytes,
     shape_to_step_bytes,
 )
+from mrfoundry.cad.risers import build_risers, riser_solids_from_specs
 from mrfoundry.cad.solids import (
     ShapeSignature,
     Vector3,
@@ -91,6 +93,7 @@ __all__ = [
     "Vector3",
     "add_cad_solid",
     "area_m2",
+    "build_risers",
     "casting_model_to_cad",
     "close_idle_step_readers",
     "fuse_solids",
@@ -106,6 +109,7 @@ __all__ = [
     "read_step",
     "read_step_with_unit",
     "register_step_reader",
+    "riser_solids_from_specs",
     "shape_from_step_bytes",
     "shape_signature",
     "shape_to_step_bytes",

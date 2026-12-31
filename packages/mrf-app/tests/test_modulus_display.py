@@ -21,6 +21,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
@@ -148,6 +149,32 @@ def test_an_exact_volume_has_an_interval_and_no_deviation() -> None:
     ]
     expected = ModulusInterval(low_mm="18.57", high_mm="19.05", missing_percent="2.5")
     assert modulus_texts(lost, counted=False, warnings=both).interval == expected
+
+
+def _walls_warning(value: float | None) -> AnalysisWarning:
+    return AnalysisWarning(
+        code="out_of_range",
+        message="walls",
+        quantity=MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        value=value,
+    )
+
+
+def test_a_modulus_with_lost_walls_is_not_for_a_riser() -> None:
+    # Issue #2528: V/A counts the walls that the grid does not resolve, and a riser sized from it
+    # can be too small.
+    assert not modulus_texts(CUBE_MODULUS).not_for_riser
+    assert modulus_texts(CUBE_MODULUS, warnings=[_walls_warning(None)]).not_for_riser
+
+
+def test_the_report_says_beside_the_modulus_that_it_is_not_for_a_riser() -> None:
+    from mrfoundry.report.html import _UNRESOLVED_WALLS_QUANTITY, _modulus_rows
+
+    assert _UNRESOLVED_WALLS_QUANTITY == MODULUS_UNRESOLVED_WALLS_QUANTITY
+    rows = _modulus_rows(CUBE_MODULUS, [_walls_warning(None)])
+    assert [name for name, _ in rows][:2] == ["Solidification modulus", "Modulus for a riser"]
+    assert dict(rows)["Modulus for a riser"].startswith("not V/A")
+    assert "Modulus for a riser" not in dict(_modulus_rows(CUBE_MODULUS, []))
 
 
 def test_the_volume_method_follows_from_the_record_and_its_warnings() -> None:
