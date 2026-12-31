@@ -4433,6 +4433,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <source>Results files (*.h5);;All files (*)</source>
         <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
     </message>
+    <message>
+        <source>R&amp;isers</source>
+        <translation>&amp;Nadlewy</translation>
+    </message>
+    <message>
+        <source>Enter the risers of the casting; the list is not saved in the project</source>
+        <translation>Wprowadź nadlewy odlewu; lista nie jest zapisywana w projekcie</translation>
+    </message>
 </context>
 <context>
     <name>ModelPanel</name>
@@ -4931,6 +4939,309 @@ wall [mm]</source>
     <message>
         <source>Closes the dock widget</source>
         <translation>Zamyka panel</translation>
+    </message>
+</context>
+<context>
+    <name>RiserPanel</name>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>kind</source>
+        <translation>rodzaj</translation>
+    </message>
+    <message>
+        <source>body diameter</source>
+        <translation>średnica korpusu</translation>
+    </message>
+    <message>
+        <source>body height</source>
+        <translation>wysokość korpusu</translation>
+    </message>
+    <message>
+        <source>neck diameter</source>
+        <translation>średnica szyjki</translation>
+    </message>
+    <message>
+        <source>neck height</source>
+        <translation>wysokość szyjki</translation>
+    </message>
+    <message>
+        <source>base point</source>
+        <translation>punkt podstawy</translation>
+    </message>
+    <message>
+        <source>axis</source>
+        <translation>oś</translation>
+    </message>
+    <message>
+        <source>The {field} is missing.</source>
+        <translation>Brakuje wartości: {field}.</translation>
+    </message>
+    <message>
+        <source>Missing from the {field}: {components}.</source>
+        <translation>Brakujące współrzędne ({field}): {components}.</translation>
+    </message>
+    <message>
+        <source>The id {id} must start with a lowercase letter and contain only lowercase letters, digits and underscores.</source>
+        <translation>Identyfikator {id} musi zaczynać się małą literą od a do z i zawierać tylko takie litery, cyfry i podkreślenia.</translation>
+    </message>
+    <message>
+        <source>The id {id} is also the id of riser {other}: every riser needs an id of its own.</source>
+        <translation>Identyfikator {id} ma już nadlew {other}: każdy nadlew musi mieć własny identyfikator.</translation>
+    </message>
+    <message>
+        <source>The kind {kind} must be &apos;open&apos; or &apos;blind&apos;.</source>
+        <translation>Rodzaj {kind} jest nieprawidłowy: dozwolone są „open” (otwarty) i „blind” (zakryty).</translation>
+    </message>
+    <message>
+        <source>The {field} must be a finite number of millimeters, got {value}.</source>
+        <translation>Wartość „{field}” musi być skończoną liczbą milimetrów, a jest: {value}.</translation>
+    </message>
+    <message>
+        <source>The {field} must be greater than 0 mm, got {value} mm.</source>
+        <translation>Wartość „{field}” musi być większa niż 0 mm, a wynosi {value} mm.</translation>
+    </message>
+    <message>
+        <source>The {field} is empty but the {filled} is not: fill both for a neck, or leave both empty for no neck.</source>
+        <translation>Pole „{field}” jest puste, a pole „{filled}” nie: wypełnij oba, jeśli nadlew ma szyjkę, albo zostaw oba puste, jeśli jej nie ma.</translation>
+    </message>
+    <message>
+        <source>{components} of the {field} must be a finite number.</source>
+        <translation>Współrzędne {components} ({field}) muszą być skończonymi liczbami.</translation>
+    </message>
+    <message>
+        <source>The riser axis must not be the zero vector.</source>
+        <translation>Oś nadlewu nie może być wektorem zerowym.</translation>
+    </message>
+    <message>
+        <source>The reason, in English: {reason}</source>
+        <translation>Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
+        <source>The axis is the mold top of the project: {direction}.</source>
+        <translation>Oś jest kierunkiem góry formy z projektu: {direction}.</translation>
+    </message>
+    <message>
+        <source>The axis was taken from the mold top {direction}, which the project no longer has. Check the axis.</source>
+        <translation>Oś przyjęto z góry formy {direction}, której projekt już nie ma. Sprawdź oś.</translation>
+    </message>
+    <message>
+        <source>The axis was taken from the mold top {direction}, but the mold top is now {now}. Check the axis.</source>
+        <translation>Oś przyjęto z góry formy {direction}, ale góra formy to teraz {now}. Sprawdź oś.</translation>
+    </message>
+    <message>
+        <source>The axis is empty because no mold top is chosen.</source>
+        <translation>Oś jest pusta, bo nie wybrano góry formy.</translation>
+    </message>
+    <message>
+        <source>Risers (*{suffix})</source>
+        <translation>Nadlewy (*{suffix})</translation>
+    </message>
+    <message>
+        <source>Open risers</source>
+        <translation>Otwórz nadlewy</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>{name} was not opened. The risers in the panel did not change.</source>
+        <translation>Plik {name} nie został otwarty. Nadlewy w panelu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>Cannot open risers</source>
+        <translation>Nie można otworzyć nadlewów</translation>
+    </message>
+    <message>
+        <source>Save risers</source>
+        <translation>Zapisz nadlewy</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>Cannot save risers</source>
+        <translation>Nie można zapisać nadlewów</translation>
+    </message>
+    <message>
+        <source>There is no riser to save.</source>
+        <translation>Nie ma nadlewu do zapisania.</translation>
+    </message>
+    <message>
+        <source>The list is saved only when every riser is complete.</source>
+        <translation>Listę można zapisać dopiero wtedy, gdy każdy nadlew jest kompletny.</translation>
+    </message>
+    <message>
+        <source>The first field to correct is: {field}</source>
+        <translation>Pierwsze pole do poprawienia: {field}</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>{name} cannot be read, so changes by another program may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program mogą zostać utracone. Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Another program changed {name} after it was opened or saved here. Saving replaces those changes with the risers in the panel.</source>
+        <translation>Inny program zmienił plik {name} po tym, jak został tu otwarty lub zapisany. Zapis zastąpi te zmiany nadlewami z panelu.</translation>
+    </message>
+    <message>
+        <source>Cancel writes nothing and keeps the risers in the panel.</source>
+        <translation>Anuluj niczego nie zapisuje i zostawia nadlewy w panelu.</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zastąp</translation>
+    </message>
+    <message>
+        <source>Choose another file...</source>
+        <translation>Wybierz inny plik...</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The risers have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Nadlewy mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
+    </message>
+    <message>
+        <source>The risers have unsaved changes. Save them?</source>
+        <translation>Nadlewy mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>{name} was not saved.</source>
+        <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: save the list to a file of its own. The sizes are yours to enter; the program does not size or check the risers.</source>
+        <translation>Lista nie jest zapisywana w projekcie: zapisz ją do osobnego pliku. Wymiary podajesz samodzielnie; program nie dobiera ani nie sprawdza nadlewów.</translation>
+    </message>
+    <message>
+        <source>Open...</source>
+        <translation>Otwórz...</translation>
+    </message>
+    <message>
+        <source>Save...</source>
+        <translation>Zapisz...</translation>
+    </message>
+    <message>
+        <source>Add a riser</source>
+        <translation>Dodaj nadlew</translation>
+    </message>
+    <message>
+        <source>open</source>
+        <translation>otwarty</translation>
+    </message>
+    <message>
+        <source>blind</source>
+        <translation>zakryty</translation>
+    </message>
+    <message>
+        <source>Riser {number}</source>
+        <translation>Nadlew {number}</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Delete riser {number}</source>
+        <translation>Usuń nadlew {number}</translation>
+    </message>
+    <message>
+        <source>Id</source>
+        <translation>Identyfikator</translation>
+    </message>
+    <message>
+        <source>Kind</source>
+        <translation>Rodzaj</translation>
+    </message>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>Body diameter (mm)</source>
+        <translation>Średnica korpusu (mm)</translation>
+    </message>
+    <message>
+        <source>Body height (mm)</source>
+        <translation>Wysokość korpusu (mm)</translation>
+    </message>
+    <message>
+        <source>Neck diameter (mm)</source>
+        <translation>Średnica szyjki (mm)</translation>
+    </message>
+    <message>
+        <source>Neck height (mm)</source>
+        <translation>Wysokość szyjki (mm)</translation>
+    </message>
+    <message>
+        <source>Neck: both values, or none for no neck</source>
+        <translation>Szyjka: obie wartości albo żadna, jeśli jej nie ma</translation>
+    </message>
+    <message>
+        <source>Base point on the casting (mm)</source>
+        <translation>Punkt podstawy na odlewie (mm)</translation>
+    </message>
+    <message>
+        <source>Axis from the casting into the riser</source>
+        <translation>Oś od odlewu w głąb nadlewu</translation>
+    </message>
+    <message>
+        <source>Sleeve, kept from the file: {sleeve}</source>
+        <translation>Otulina, zachowana z pliku: {sleeve}</translation>
+    </message>
+    <message>
+        <source>Sources, kept from the file also when you change a size: {keys}</source>
+        <translation>Źródła, zachowane z pliku także po zmianie wymiaru: {keys}</translation>
+    </message>
+    <message>
+        <source>File: none yet</source>
+        <translation>Plik: jeszcze żaden</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>There is no riser yet.</source>
+        <translation>Nie ma jeszcze żadnego nadlewu.</translation>
+    </message>
+    <message>
+        <source>Risers: {count}.</source>
+        <translation>Liczba nadlewów: {count}.</translation>
+    </message>
+    <message>
+        <source>No value is missing or wrong.</source>
+        <translation>Nie ma wartości brakujących ani błędnych.</translation>
+    </message>
+    <message>
+        <source>Risers with a missing or wrong value: {numbers}.</source>
+        <translation>Nadlewy z brakującą lub błędną wartością: {numbers}.</translation>
     </message>
 </context>
 <context>
