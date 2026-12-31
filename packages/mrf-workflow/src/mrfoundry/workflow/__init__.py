@@ -88,6 +88,7 @@ from mrfoundry.workflow.project_merge import (
 )
 
 if TYPE_CHECKING:
+    from mrfoundry.workflow.filling import FillPreview, preview_filling
     from mrfoundry.workflow.hot_spot_check import (
         Circumstance,
         HotSpotCheck,
@@ -180,6 +181,7 @@ __all__ = [
     "EstimatedObserver",
     "FeedingZone",
     "FeedingZoneAnalysis",
+    "FillPreview",
     "FilterInput",
     "GatingCalculation",
     "GatingInputs",
@@ -244,6 +246,7 @@ __all__ = [
     "merge_stored_analyses",
     "modulus_record",
     "prepare_solidification",
+    "preview_filling",
     "read_distance_field",
     "require_casting_model_file",
     "run_distance_analysis",
@@ -301,6 +304,7 @@ _LAZY_NAMES = {
         "prepare_solidification",
         "run_solidification",
     ),
+    "filling": ("FillPreview", "preview_filling"),
     "solidification_file": ("save_solidification_run",),
 }
 _LAZY_MODULE_OF_NAME = {name: module for module, names in _LAZY_NAMES.items() for name in names}

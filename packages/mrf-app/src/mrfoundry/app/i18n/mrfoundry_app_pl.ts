@@ -1631,6 +1631,34 @@
         <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
+        <source>No metal reaches {share} % of the casting in the preview of the filling: it is not joined to an ingate, or only over the edges of voxels. Give it an ingate, or use a finer voxel spacing if a thin wall leads to it.</source>
+        <translation>W podglądzie wypełniania metal nie dociera do {share} % odlewu: ta część nie łączy się z żadnym wlewem doprowadzającym albo styka się z resztą tylko krawędziami wokseli. Dodaj do niej wlew doprowadzający, a jeśli prowadzi do niej cienka ścianka, zmniejsz rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>In the preview of the filling, {share} % of the metal found no room: an ingate went on after everything joined to it was full. The split of the flow between the ingates does not fit the casting.</source>
+        <translation>W podglądzie wypełniania {share} % metalu nie znalazło miejsca: przez jeden z wlewów doprowadzających metal płynął dalej, gdy wszystko, co się z nim łączy, było już pełne. Podział przepływu między wlewy nie pasuje do odlewu.</translation>
+    </message>
+    <message>
+        <source>The preview of the filling divides the flow between {count} ingates by a simple rule. The real split depends on speed and losses, so do not rely on where their metal meets.</source>
+        <translation>Podgląd wypełniania dzieli przepływ między wlewy doprowadzające (liczba: {count}) według prostej reguły. Prawdziwy podział zależy od prędkości i strat, więc nie polegaj na miejscach, w których spotyka się ich metal.</translation>
+    </message>
+    <message>
+        <source>In the preview of the filling, metal falls or runs down by up to {height} mm from the point of an ingate or from a rim. The preview lets it arrive at once and without splashing.</source>
+        <translation>W podglądzie wypełniania metal spada lub spływa o nawet {height} mm od punktu wlewu doprowadzającego lub od krawędzi przelewu. Podgląd przyjmuje, że dociera na dół od razu i bez rozbryzgu.</translation>
+    </message>
+    <message>
+        <source>The casting is flat as it lies in the mold: its height is {ratio} of its width. Metal can shoot over the floor, which the preview of the filling does not show. The limit comes from our own study, without a source.</source>
+        <translation>Odlew leży w formie płasko: jego wysokość to {ratio} szerokości. Metal może wystrzelić strugą po dnie, czego podgląd wypełniania nie pokazuje. Granica pochodzi z naszego własnego badania i nie ma źródła.</translation>
+    </message>
+    <message>
+        <source>The ingates are fast for the height of the casting (S = {ratio}). The metal jets and splashes, and the real order of filling can be quite different from the preview. The limit comes from our own study, without a source.</source>
+        <translation>Metal we wlewach doprowadzających płynie zbyt szybko jak na wysokość odlewu (S = {ratio}). Metal tryska i się rozbryzguje, a prawdziwa kolejność wypełniania może być zupełnie inna niż w podglądzie. Granica pochodzi z naszego własnego badania i nie ma źródła.</translation>
+    </message>
+    <message>
+        <source>It was not checked whether the ingates are too fast for the preview of the filling. That needs the area of every ingate and the gravitational acceleration.</source>
+        <translation>Nie sprawdzono, czy metal we wlewach doprowadzających nie płynie zbyt szybko dla podglądu wypełniania. Do tego potrzebne są pole każdego wlewu i przyspieszenie ziemskie.</translation>
+    </message>
+    <message>
         <source>The modulus of a feeding zone, {modulus} mm, is larger than the radius of its largest sphere, at most {radius} mm. Where the zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, or the one for its thick part or its riser if another warning gives one, with those of the zones around it before you size a riser.</source>
         <translation>Moduł strefy zasilania, {modulus} mm, jest większy niż promień jej największej kuli wpisanej, najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj ten moduł, albo moduł grubej części lub moduł dla nadlewu, jeśli podaje go inne ostrzeżenie, z modułami sąsiednich stref.</translation>
     </message>
