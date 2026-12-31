@@ -9,7 +9,7 @@ from __future__ import annotations
 import itertools
 import math
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Final
@@ -17,7 +17,7 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 from OCP.Bnd import Bnd_Box
-from OCP.BRep import BRep_Tool
+from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve2d, BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
 from OCP.BRepBndLib import BRepBndLib
@@ -65,7 +65,14 @@ from OCP.TopAbs import (
     TopAbs_WIRE,
 )
 from OCP.TopExp import TopExp, TopExp_Explorer
-from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Shape, TopoDS_Solid
+from OCP.TopoDS import (
+    TopoDS,
+    TopoDS_Compound,
+    TopoDS_Edge,
+    TopoDS_Face,
+    TopoDS_Shape,
+    TopoDS_Solid,
+)
 
 from mrfoundry.core.validity import is_normal_positive
 
@@ -74,6 +81,7 @@ __all__ = [
     "Vector3",
     "area_m2",
     "center_and_inertia",
+    "compound_of",
     "fuse_solids",
     "fuse_with_casting",
     "is_closed_solid",
@@ -504,6 +512,23 @@ def fuse_with_casting(casting: TopoDS_Shape, riser: TopoDS_Shape) -> TopoDS_Soli
             and chained).
     """
     return _fuse(casting, riser, "casting with riser")
+
+
+def compound_of(shapes: Iterable[TopoDS_Shape]) -> TopoDS_Compound:
+    """Put every solid of ``shapes`` into one flat compound, in the order given.
+
+    Nothing is fused, cut or checked: solids that share a volume keep it, and the volume of the
+    compound counts it once for each of them.
+    """
+    compound = TopoDS_Compound()
+    builder = BRep_Builder()
+    builder.MakeCompound(compound)
+    for shape in shapes:
+        solids = TopExp_Explorer(shape, TopAbs_SOLID)
+        while solids.More():
+            builder.Add(compound, solids.Current())
+            solids.Next()
+    return compound
 
 
 def is_valid(shape: TopoDS_Shape) -> bool:

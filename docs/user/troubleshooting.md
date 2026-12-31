@@ -1286,10 +1286,12 @@ mrFOUNDRY may have stored it in the wrong size, or another program may have chan
 file. Create a new project from the STEP file, check the size of the model there and export the solid
 again. See the details." The English message of an `error:` row
 (without `error:`) is under **Show Details...** in the dialog and in the log file. **File > Export STEP...** is
-available only when the project holds a STEP solid or the panel "Risers" a complete riser. An export with
+available only when the project holds a STEP solid, the panel "Risers" a complete riser or the panel "Gating
+system" a complete part. An export with
 risers has further reasons: a riser that is not complete, that does not touch the casting or that could not
 be built, two risers that overlap, or a casting of several separate solids; see
-[List of risers](risers.md#export-the-casting-with-its-risers).
+[List of risers](risers.md#export-the-casting-with-its-risers). For the reasons of an export with a gating system
+see [Parts of the gating system](gating-parts.md#export-the-parts-as-step).
 
 | `mrf` text | Cause and what to do | Code |
 | --- | --- | --- |

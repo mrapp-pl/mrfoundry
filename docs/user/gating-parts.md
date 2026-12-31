@@ -9,8 +9,9 @@ Read this first:
   shows the areas of the [gating calculation](gating.md) beside the areas of your sizes, but gives no verdict
   and changes nothing.
 - **The parts are not stored in the project.** Save them to a file of their own.
-- **The panel only draws the parts.** It does not check whether they touch each other or the casting, and they
-  are not part of a STEP export. The filter is a box: nothing is cut out of the runner around it.
+- **The panel only draws the parts.** It does not check whether they touch each other or the casting. The filter
+  is a box: nothing is cut out of the runner around it.
+- **They can be [exported as STEP](#export-the-parts-as-step).** The export checks the contacts.
 - **A simulation of the solidification has them only when you ask for it,** with "Take the gating system" in the
   form of its inputs. The contacts are checked then, and the filter is left out: see
   [Taking the gating system](solidification.md#taking-the-gating-system).
@@ -118,6 +119,32 @@ The difference is a number, not a verdict.
 - **Not current:** when an input or the mold top has changed since, or the parting plane if the gate level is taken
   from it, the areas of the calculation disappear, and the panel says: "The gating calculation is outdated, so its areas are not shown.
   Calculate again."
+
+## Export the parts as STEP
+
+When the panel holds parts, **File > Export STEP...** first asks what the file should hold: "Gating system, each
+part as a separate solid", and also the [risers](risers.md) if the panel "Risers" holds any. The file gets the
+parts as they are in the panel when you choose the menu entry, saved or not. Nothing is stored in the project.
+
+![Question before the export, with a riser and five parts on a block](../images/step-export-gating.png)
+
+*All values in the picture are invented.*
+
+- **Each part is a separate solid.** It is not fused with the casting or with another part. Where two solids
+  overlap, such as an ingate inside the runner, both hold the common volume, so the sum of the volumes counts it
+  twice. Join the solids in your CAD program if you need one body. Risers are fused with the casting, as without
+  a gating system.
+- **The filter is a separate box**, and nothing is cut out of the runner around it.
+- **Every part must touch another part or the casting,** along a face or with a common volume, and the casting
+  must touch a part. A riser that goes into the file counts as part of the casting. If something touches nothing,
+  if a part is not complete or cannot be built, or if the casting consists of several solids, the message says
+  so and names the parts, and no file is written.
+- **A gap between two groups of parts is not refused.** For example, a sprue that touches only the filter, and a
+  runner that touches only the ingates, are written, although no metal can flow from one group to the other. The
+  message after the export then names the groups.
+- **Without the solid of the casting,** as in a project from an STL file, the file holds the added parts alone.
+  Then every part must touch another part of the gating system; a riser or the casting does not count, so a
+  single part is refused. Whether the parts touch the casting is not checked, and the window says so.
 
 ## Save and open the parts
 
