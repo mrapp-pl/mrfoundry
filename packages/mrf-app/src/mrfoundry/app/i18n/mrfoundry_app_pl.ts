@@ -1651,6 +1651,18 @@
         <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
+        <source>The filling was calculated without friction at the walls, without air and without freezing, and the method was not compared with a casting or an experiment. Do not trust a time to fill through a sprue or a thin channel.</source>
+        <translation>Wypełnianie obliczono bez tarcia o ścianki, bez powietrza i bez krzepnięcia, a metody nie porównano z odlewem ani z doświadczeniem. Nie polegaj na czasie wypełniania przez wlew główny lub cienki kanał.</translation>
+    </message>
+    <message>
+        <source>On the voxel grid the casting has {ratio} % of its volume, and the times of the calculated filling change with it. Use a voxel spacing that divides its walls, or a finer one.</source>
+        <translation>Na siatce wokselowej odlew ma {ratio} % swojej objętości i razem z nią zmieniają się czasy obliczonego wypełniania. Podaj rozmiar woksela, który dzieli grubość ścianek bez reszty, albo po prostu mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>On the voxel grid an ingate has {ratio} % of its area, so the speed and the split of the flow in the calculated filling are not those of the areas you gave. Give a finer voxel spacing.</source>
+        <translation>Na siatce wokselowej wlew doprowadzający ma {ratio} % swojego pola, więc prędkość i podział przepływu w obliczonym wypełnianiu nie odpowiadają podanym polom. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
         <source>No metal reaches {share} % of the casting in the preview of the filling: it is not joined to an ingate, or only over the edges of voxels. Give it an ingate, or use a finer voxel spacing if a thin wall leads to it.</source>
         <translation>W podglądzie wypełniania metal nie dociera do {share} % odlewu: ta część nie łączy się z żadnym wlewem doprowadzającym albo styka się z resztą tylko krawędziami wokseli. Dodaj do niej wlew doprowadzający, a jeśli prowadzi do niej cienka ścianka, zmniejsz rozmiar woksela.</translation>
     </message>

@@ -5,8 +5,10 @@ save it to a file, and use it in other parts of the program.
 
 Read this first:
 
-- **The program does not check whether a riser of this list feeds the casting.** You enter every size, or
-  take it from the [riser proposals](#let-the-program-propose-risers) of the program. Whether a riser touches the casting or overlaps another one is
+- **The program does not check whether a riser of this list feeds the casting.** You enter every size, take it
+  from the [riser proposals](#let-the-program-propose-risers) of the program, or open a file of
+  [`mrf propose-risers -o`](../cli.md#mrf-propose-risers) with sizes and places it proposes. Whether a riser
+  touches the casting or overlaps another one is
   checked only where this page says so.
 - **The list is not stored in the project.** Save it to a file of its own.
 - **The list changes no result by itself.** What you can use it for, and how, is described in the sections

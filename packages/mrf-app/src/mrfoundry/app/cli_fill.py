@@ -1,11 +1,11 @@
-"""``mrf fill``: the order in which the casting of a project fills, an approximate preview.
+"""``mrf fill``: how the casting of a project fills, as a quick preview or as a calculated flow.
 
 Usage::
 
     mrf fill <project.mrcast> --flow-cm3-per-s Q --ingate-mm X Y Z [--ingate-mm X Y Z ...]
              [--ingate-area-cm2 A ...] [--gravity-m-per-s2 G]
              [--spacing-mm X] [--thinnest-wall-mm T] [--results <results.h5>]
-             [-o <field.vti>] [--force]
+             [-o <field.vti>] [--force] [--method flow --flow-direction D]
 
 It runs :func:`mrfoundry.workflow.preview_filling` for the casting model and the mold top of the
 project. The method and its limits are in :mod:`mrfoundry.analysis.fill_order`. The command prints
@@ -14,6 +14,11 @@ poured by then. It prints no ingate velocity and no filling time, because both o
 flow. ``--results`` writes the results file (``docs/filling-results-format.md``), which holds
 everything. ``-o`` writes the fill time of every voxel for ParaView
 (:mod:`mrfoundry.app.fill_export`).
+
+``--method flow`` runs :func:`mrfoundry.workflow.simulate_filling` instead: a flow with a free
+surface, which takes minutes to hours and needs the areas, the gravitational acceleration and the
+direction in which the metal enters. It says before the start how large the grid is, shows its
+progress on a terminal and stops with Ctrl+C.
 
 ``--ingate-area-cm2`` is given once for every ``--ingate-mm``, in the same order, or not at all.
 Nothing is stored in the project. The result goes to stdout and the warnings to stderr. Exit codes:
@@ -25,6 +30,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
@@ -41,14 +47,21 @@ from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.app.wall_text import format_length_mm
 from mrfoundry.core.units import cm2_to_m2, cm3_to_m3, format_significant, m3_to_cm3, mm_to_m
-from mrfoundry.project import load_project
+from mrfoundry.project import AXIS_DIRECTIONS, load_project
 
 if TYPE_CHECKING:
     # Imported in the functions that use them: they load NumPy, trimesh and SciPy, which
     # ``mrf --help`` and the commands without a model do not need.
+    from mrfoundry.mesh import GeneratedVoxelGrid
     from mrfoundry.workflow import FillPreview
 
 __all__ = ["add_fill_parser", "fill_lines", "run_fill"]
+
+LEVEL_POOLS: Final = "level-pools"
+FLOW: Final = "flow"
+"""The two values of ``--method``."""
+
+PROGRESS_PERCENT: Final = 5
 
 MAX_PLACES: Final = 10
 """Last places that are printed; the number of the others is said."""
@@ -58,12 +71,14 @@ def add_fill_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
     """Register ``fill`` on the subparsers of the ``mrf`` parser."""
     parser = commands.add_parser(
         "fill",
-        help="preview the order in which the casting fills, approximate (nothing is stored)",
+        help="preview how the casting fills, approximate (nothing is stored)",
         description=(
             "Preview the order in which the casting model of the project fills: level pools that "
             "spill over their rims, without inertia. The result is approximate and was not "
             "compared with measured castings. The mold top is that of the project. The project "
-            "file is not changed."
+            "file is not changed. With --method flow it calculates the flow of the metal instead, "
+            "which takes minutes to hours and is not validated either: walls have no friction, so "
+            "a time to fill through a sprue cannot be trusted."
         ),
     )
     parser.add_argument("project", help="the .mrcast project file (not changed)")
@@ -82,8 +97,8 @@ def add_fill_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
         type=finite_length,
         metavar=("X", "Y", "Z"),
         help=(
-            "lowest point where an ingate meets the casting, in mm in model coordinates; once per "
-            "ingate"
+            "lowest point where an ingate meets the casting, in mm in model coordinates; its "
+            "middle with --method flow if the metal enters vertically; once per ingate"
         ),
     )
     parser.add_argument(
@@ -101,7 +116,28 @@ def add_fill_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
         "--gravity-m-per-s2",
         type=_positive,
         metavar="G",
-        help="gravitational acceleration in m/s2, only for the check of the ingate velocity",
+        help=(
+            "gravitational acceleration in m/s2, for the check of the ingate velocity and for "
+            "--method flow"
+        ),
+    )
+    parser.add_argument(
+        "--method",
+        choices=(LEVEL_POOLS, FLOW),
+        default=LEVEL_POOLS,
+        help=(
+            f"{LEVEL_POOLS}: the quick preview (default); {FLOW}: the calculated flow, which needs "
+            "--flow-direction, --ingate-area-cm2 and --gravity-m-per-s2 and whose voxels are cubes "
+            "that are not fitted to the model"
+        ),
+    )
+    parser.add_argument(
+        "--flow-direction",
+        choices=tuple(AXIS_DIRECTIONS),
+        help=(
+            "model axis along which the metal enters through all ingates, only for --method flow; "
+            "write a negative one as --flow-direction=-x"
+        ),
     )
     add_grid_options(parser)
     parser.add_argument(
@@ -114,6 +150,19 @@ def add_fill_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
         "--force", action="store_true", help="overwrite the .vti and the results file if they exist"
     )
     parser.set_defaults(handler=run_fill)
+
+
+def _missing_for(args: argparse.Namespace) -> str | None:
+    """What is wrong with the options of the method, or ``None``."""
+    if args.method != FLOW:
+        return None if args.flow_direction is None else f"--flow-direction needs --method {FLOW}"
+    needed = {
+        "--flow-direction": args.flow_direction,
+        "--ingate-area-cm2": args.ingate_area_cm2,
+        "--gravity-m-per-s2": args.gravity_m_per_s2,
+    }
+    missing = [name for name, value in needed.items() if value is None]
+    return f"--method {FLOW} needs {', '.join(missing)}" if missing else None
 
 
 def _positive(text: str) -> float:
@@ -139,6 +188,10 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             file=err,
         )
         return EXIT_USAGE
+    problem = _missing_for(args)
+    if problem is not None:
+        print(f"error: {problem}", file=err)
+        return EXIT_USAGE
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there).
     project = Path(args.project)
@@ -162,33 +215,60 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.analysis.fill_order import FillIngate
     from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_readers
     from mrfoundry.mesh.errors import CellLimitError
-    from mrfoundry.workflow import import_casting_model_from_project, preview_filling
+    from mrfoundry.workflow import (
+        import_casting_model_from_project,
+        preview_filling,
+        simulate_filling,
+    )
 
     print_progress("reading the casting model of the project...", err)
     imported = import_casting_model_from_project(loaded, build_reader_registry())
     close_idle_step_readers()
     for import_warning in imported.warnings:
         print(f"warning: {import_warning.message}", file=err)
-    print_progress("calculating the order of filling...", err)
     spacing_mm: float | None = args.spacing_mm
     wall_mm: float | None = args.thinnest_wall_mm
-    try:
-        preview = preview_filling(
-            imported.mesh,
-            reference.mold_orientation.up,
-            cm3_to_m3(args.flow_cm3_per_s),
-            [
-                FillIngate(
-                    (mm_to_m(x), mm_to_m(y), mm_to_m(z)),
-                    None if areas is None else cm2_to_m2(areas[i]),
-                )
-                for i, (x, y, z) in enumerate(points)
-            ],
-            gravity_m_per_s2=args.gravity_m_per_s2,
-            spacing_m=None if spacing_mm is None else mm_to_m(spacing_mm),
-            thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
-            parallel=analysis_threads(),
+    up = reference.mold_orientation.up
+    flow_m3_per_s = cm3_to_m3(args.flow_cm3_per_s)
+    ingates = [
+        FillIngate(
+            (mm_to_m(x), mm_to_m(y), mm_to_m(z)), None if areas is None else cm2_to_m2(areas[i])
         )
+        for i, (x, y, z) in enumerate(points)
+    ]
+    spacing_m = None if spacing_mm is None else mm_to_m(spacing_mm)
+    wall_m = None if wall_mm is None else mm_to_m(wall_mm)
+    try:
+        if args.method == FLOW:
+            print_progress("making the voxel grid...", err)
+            try:
+                preview = simulate_filling(
+                    imported.mesh,
+                    up,
+                    flow_m3_per_s,
+                    ingates,
+                    AXIS_DIRECTIONS[args.flow_direction],
+                    gravity_m_per_s2=args.gravity_m_per_s2,
+                    spacing_m=spacing_m,
+                    thinnest_wall_m=wall_m,
+                    parallel=analysis_threads(),
+                    on_grid=lambda generated: print(_start_line(generated), file=err, flush=True),
+                    on_progress=_progress_printer(err),
+                )
+            except RuntimeError as exc:
+                raise ValueError(f"the calculation of the flow broke down: {exc}") from exc
+        else:
+            print_progress("calculating the order of filling...", err)
+            preview = preview_filling(
+                imported.mesh,
+                up,
+                flow_m3_per_s,
+                ingates,
+                gravity_m_per_s2=args.gravity_m_per_s2,
+                spacing_m=spacing_m,
+                thinnest_wall_m=wall_m,
+                parallel=analysis_threads(),
+            )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
     for line in fill_lines(preview):
@@ -220,6 +300,29 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
+def _start_line(generated: GeneratedVoxelGrid) -> str:
+    grid = generated.grid
+    return (
+        f"calculating the flow on {' x '.join(str(n) for n in grid.shape)} voxels of "
+        f"{format_length_mm(grid.spacing_m[0])} mm, {grid.inside_count} of them metal; this can "
+        "take minutes to hours (Ctrl+C stops it)"
+    )
+
+
+def _progress_printer(err: TextIO) -> Callable[[float], None]:
+    """Prints a line for every :data:`PROGRESS_PERCENT` of the pour."""
+    said = 0
+
+    def report(share: float) -> None:
+        nonlocal said
+        percent = int(share * 100.0 + 1e-6) // PROGRESS_PERCENT * PROGRESS_PERCENT
+        if percent > said:
+            said = percent
+            print_progress(f"{percent} % of the metal poured", err)
+
+    return report
+
+
 def _require_h5py() -> None:
     """Stop before the calculation when its result could not be written."""
     from mrfoundry.workflow import filling_file
@@ -235,7 +338,7 @@ def _require_h5py() -> None:
 
 def fill_lines(preview: FillPreview) -> list[str]:
     """The printed lines of a preview, without its warnings (only counted)."""
-    from mrfoundry.analysis.fill_order import FILL_ORDER_METHOD, FILL_ORDER_VERSION
+    from mrfoundry.analysis.fill_order import FILL_ORDER_METHOD
 
     order, grid = preview.order, preview.order.grid
 
@@ -243,10 +346,17 @@ def fill_lines(preview: FillPreview) -> list[str]:
         texts = [format_position_mm(p, h) for p, h in zip(point_m, grid.spacing_m, strict=True)]
         return f"({', '.join(texts)}) mm"
 
+    if order.method == FILL_ORDER_METHOD:
+        limits = "no inertia, no friction, no air"
+    else:
+        limits = (
+            "no friction at the walls, no air, no freezing: a time to fill through a sprue or a "
+            "thin channel cannot be trusted"
+        )
     lines = [
-        "result: order of filling, preview (approximate)",
-        f"model: {FILL_ORDER_METHOD} v{FILL_ORDER_VERSION}, not compared with measured castings; "
-        "no inertia, no friction, no air",
+        f"result: {order.title} (approximate)",
+        f"model: {order.method} v{order.method_version}, not compared with measured castings; "
+        f"{limits}",
         "stored: nothing is stored in the project",
         f"grid: {' x '.join(str(n) for n in grid.shape)} voxels",
         f"spacing: {' x '.join(format_length_mm(h) for h in grid.spacing_m)} mm",

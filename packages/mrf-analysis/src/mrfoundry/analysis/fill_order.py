@@ -75,6 +75,9 @@ __all__ = [
     "FILL_ORDER_VERSION",
     "FILL_REFUSED_QUANTITY",
     "FILL_UNREACHED_QUANTITY",
+    "FLOW_INGATE_AREA_QUANTITY",
+    "FLOW_MODEL_QUANTITY",
+    "FLOW_VOLUME_QUANTITY",
     "LAST_SHARE",
     "MAX_JET_HEIGHT_RATIO",
     "MIN_HEIGHT_TO_WIDTH",
@@ -83,6 +86,7 @@ __all__ = [
     "LastPlace",
     "PlacedIngate",
     "fill_order",
+    "last_places",
 ]
 
 FILL_ORDER_METHOD: Final = "level_pools"
@@ -122,6 +126,19 @@ FILL_UNREACHED_QUANTITY: Final = "fill_order_unreached_share"
 FILL_REFUSED_QUANTITY: Final = "fill_order_refused_share"
 """Quantity of the warning about metal that found no room; its value is its share of the metal
 poured until the last voxel filled."""
+
+FLOW_MODEL_QUANTITY: Final = "fill_flow_model"
+"""Quantity of the warning of the calculated flow about what its model leaves out. This one and the
+two below are given by :func:`mrfoundry.workflow.simulate_filling`; they stand here so that a view
+can name them without loading the solver."""
+
+FLOW_INGATE_AREA_QUANTITY: Final = "fill_flow_ingate_area_ratio"
+"""Quantity of the warning about an ingate that is larger or smaller on the grid; its value is the
+area of its voxel faces over the given area."""
+
+FLOW_VOLUME_QUANTITY: Final = "fill_flow_volume_ratio"
+"""Quantity of the warning about a casting that is larger or smaller on the grid; its value is the
+volume of the voxels over that of the surface mesh."""
 
 _AXIS_TOLERANCE: Final = 1e-9
 """Largest part of the up direction across its axis: rounding only."""
@@ -176,7 +193,8 @@ class LastPlace:
         point_m: center of a voxel of the place that fills last in it, near their middle.
         volume_m3: volume of the place.
         poured_share: part of the metal that is poured when the level stands at the middle of its
-            last voxel, as in :attr:`FillOrder.fill_time_s`.
+            last voxel, as in :attr:`FillOrder.fill_time_s`; in a calculated flow, when that voxel
+            fills for good.
     """
 
     point_m: Point
@@ -187,6 +205,9 @@ class LastPlace:
 @dataclass(frozen=True, eq=False)
 class FillOrder:
     """The result of :func:`fill_order`: an approximate preview.
+
+    The filling simulation of ``mrf-workflow`` returns its result in the same form, with another
+    ``method``. The texts below are those of :func:`fill_order`.
 
     Attributes:
         grid: the voxel grid.
@@ -200,9 +221,11 @@ class FillOrder:
         poured_volume_m3: metal poured until every reached voxel is full, in voxels: it includes the
             metal that found no room.
         largest_fall_m: largest height that metal comes down between an ingate or a rim and the
-            surface it reaches, in whole voxels.
+            surface it reaches, in whole voxels; ``None`` if the method does not know it.
         last_places: where the last metal goes, the latest first; see :attr:`last_places_share`.
         warnings: what limits the result.
+        method: name of the method.
+        method_version: its version.
     """
 
     grid: VoxelGrid
@@ -212,9 +235,18 @@ class FillOrder:
     ingates: tuple[PlacedIngate, ...]
     fill_time_s: NDArray[np.float64]
     poured_volume_m3: float
-    largest_fall_m: float
+    largest_fall_m: float | None
     last_places: tuple[LastPlace, ...]
     warnings: tuple[RuleWarning, ...]
+    method: str = FILL_ORDER_METHOD
+    method_version: str = FILL_ORDER_VERSION
+
+    @property
+    def title(self) -> str:
+        """What the result is, in a few words."""
+        if self.method == FILL_ORDER_METHOD:
+            return "order of filling, preview"
+        return "calculated filling"
 
     @property
     def last_places_share(self) -> float:
@@ -229,9 +261,13 @@ class FillOrder:
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable inputs, method and warnings."""
+        limits = {
+            "max_jet_height_ratio": MAX_JET_HEIGHT_RATIO,
+            "min_height_to_width": MIN_HEIGHT_TO_WIDTH,
+        }
         return {
-            "method": FILL_ORDER_METHOD,
-            "method_version": FILL_ORDER_VERSION,
+            "method": self.method,
+            "method_version": self.method_version,
             "approximate": True,
             "grid": self.grid.to_provenance(),
             "up": list(self.up),
@@ -246,8 +282,7 @@ class FillOrder:
                 }
                 for ingate in self.ingates
             ],
-            "max_jet_height_ratio": MAX_JET_HEIGHT_RATIO,
-            "min_height_to_width": MIN_HEIGHT_TO_WIDTH,
+            **(limits if self.method == FILL_ORDER_METHOD else {}),
             "warnings": [warning_provenance(warning) for warning in self.warnings],
         }
 
@@ -307,7 +342,7 @@ def fill_order(
     total = float(np.count_nonzero(wet)) + refused
     if not math.isfinite(total * (grid.voxel_volume_m3 / flow)):
         raise ValueError(f"flow_m3_per_s is too small for this casting, got {flow!r}")
-    places = _last_places(grid, poured, wet, total)
+    places = last_places(grid, poured, wet, total)
     poured *= grid.voxel_volume_m3 / flow
     poured.flags.writeable = False
     fall_m = fall_layers * grid.spacing_m[axis]
@@ -404,10 +439,17 @@ def _nearest_metal(
     return nearest
 
 
-def _last_places(
+def last_places(
     grid: VoxelGrid, poured: NDArray[np.float64], wet: NDArray[np.bool_], total: float
 ) -> tuple[LastPlace, ...]:
-    """The connected voxels above the last share of the metal, the latest first."""
+    """The connected voxels above the last share of the metal, the latest first.
+
+    Args:
+        grid: the voxel grid.
+        poured: per voxel the metal poured when it fills, in voxels.
+        wet: the voxels that fill; ``poured`` counts only there.
+        total: all metal poured, in voxels.
+    """
     from scipy import ndimage  # heavy: keep it off the import path of the app and the CLI
 
     late = np.zeros(grid.shape, dtype=bool)
