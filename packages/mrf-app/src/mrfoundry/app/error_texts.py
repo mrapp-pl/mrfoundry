@@ -390,7 +390,7 @@ def _describe_gating_error(error: Any, step_export: ModuleType) -> str:
             "system touches it. It can be exported without the gating system.",
         )
     casting = step_export.CASTING_NAME
-    names = ", ".join(_gating_part_name(part) for part in error.parts if part != casting)
+    names = ", ".join(gating_part_name(part) for part in error.parts if part != casting)
     if not isinstance(error, step_export.GatingApartError):
         if not names:
             return QCoreApplication.translate(
@@ -434,8 +434,8 @@ def _describe_gating_error(error: Any, step_export: ModuleType) -> str:
     return " ".join(texts)
 
 
-def _gating_part_name(part: str) -> str:
-    """The name that the panel Gating system shows for the part ``part`` of an error."""
+def gating_part_name(part: str) -> str:
+    """The name that the panel Gating system shows for ``part``, a name of ``step_export``."""
     kind, _, number = part.partition("_")
     match kind:
         case "sprue":
@@ -444,6 +444,8 @@ def _gating_part_name(part: str) -> str:
             return QCoreApplication.translate("GatingPartsPanel", "Runner")
         case "filter":
             return QCoreApplication.translate("GatingPartsPanel", "Filter")
+        case "casting":
+            return QCoreApplication.translate("ErrorTexts", "casting")
     return QCoreApplication.translate("GatingPartsPanel", "Ingate {number}").format(number=number)
 
 

@@ -28,10 +28,11 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QDialog, QMessageBox
 
 from mrfoundry.app import background_jobs
-from mrfoundry.app.background_jobs import StepSchema
+from mrfoundry.app.background_jobs import StepSchema, StepWithGating
 from mrfoundry.app.error_texts import (
     describe_error,
     describe_write_error,
+    gating_part_name,
     log_error,
     show_error_dialog,
 )
@@ -371,21 +372,26 @@ def _on_step_written(
     risers: int,
     fused: bool,
     gating: GatingParts | None,
-    on_disk: object,
+    result: object,
 ) -> None:
     """Say that ``output`` is written, with how many ``risers`` and whether they are ``fused``.
 
     That is, whether the file has the casting. What it says about the parts ``gating`` is too long
-    for the status bar and stands in a message. ``on_disk`` is the project that the export has read.
+    for the status bar and stands in a message. ``result`` is what the job returned.
     """
-    assert isinstance(on_disk, LoadedProject)
+    groups: tuple[tuple[str, ...], ...] = ()
+    if isinstance(result, StepWithGating):
+        on_disk, groups = result.project, result.groups
+    else:
+        assert isinstance(result, LoadedProject)
+        on_disk = result
     note_file_read(window, on_disk)
     if gating is not None:
         window._job_done_message = QCoreApplication.translate(
             "MainWindow",
             "STEP file written: {file} (parts of the gating system: {count}, separate solids)",
         ).format(file=output.name, count=_part_count(gating))
-        _show_gating_written(window, output, risers, fused, gating)
+        _show_gating_written(window, output, risers, fused, gating, groups)
         return
     if not risers:
         text = QCoreApplication.translate("MainWindow", "STEP file written: {file}")
@@ -406,9 +412,17 @@ def _part_count(gating: GatingParts) -> int:
 
 
 def _show_gating_written(
-    window: "MainWindow", output: Path, risers: int, casting: bool, gating: GatingParts
+    window: "MainWindow",
+    output: Path,
+    risers: int,
+    casting: bool,
+    gating: GatingParts,
+    groups: tuple[tuple[str, ...], ...],
 ) -> None:
-    """Say what ``output`` holds: which bodies are fused, and what was not cut or not checked."""
+    """Say what ``output`` holds: which bodies are fused, and what was not cut or not checked.
+
+    Several ``groups`` of connected parts have a gap between them, which is a warning.
+    """
     if casting and risers:
         holds = QCoreApplication.translate(
             "MainWindow",
@@ -430,15 +444,26 @@ def _show_gating_written(
             "MainWindow",
             "{file} holds the gating system (parts: {count}), without the casting.",
         )
-    texts = [
-        holds.format(file=output.name, risers=risers, count=_part_count(gating)),
+    texts = [holds.format(file=output.name, risers=risers, count=_part_count(gating))]
+    has_gap = len(groups) > 1
+    if has_gap:
+        listed = "; ".join(f"({', '.join(map(gating_part_name, group))})" for group in groups)
+        texts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "Not all parts are connected. These groups do not touch each other, or only along "
+                "a line or at a point: {groups}. Check the points and the sizes in the panel "
+                "Gating system.",
+            ).format(groups=listed)
+        )
+    texts.append(
         QCoreApplication.translate(
             "MainWindow",
             "Each part of the gating system is a separate solid, not fused with anything. Where "
             "two solids overlap, both hold the common volume, so the sum of the volumes counts it "
             "twice.",
-        ),
-    ]
+        )
+    )
     if gating.filter is not None and gating.runner is not None:
         texts.append(
             QCoreApplication.translate(
@@ -455,7 +480,7 @@ def _show_gating_written(
             )
         )
     box = QMessageBox(window)
-    box.setIcon(QMessageBox.Icon.Information)
+    box.setIcon(QMessageBox.Icon.Warning if has_gap else QMessageBox.Icon.Information)
     box.setTextFormat(Qt.TextFormat.PlainText)
     box.setWindowTitle(QCoreApplication.translate("MainWindow", "Export STEP"))
     box.setText("\n\n".join(texts))

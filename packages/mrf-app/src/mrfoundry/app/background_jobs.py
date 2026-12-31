@@ -441,6 +441,16 @@ def render_report_pdf_source(
     return _render_report_of_open_project(project, held, output, "pdf", gating)
 
 
+@dataclass(frozen=True)
+class StepWithGating:
+    """What :func:`export_step` returns for a file with the parts of a gating system."""
+
+    project: LoadedProject
+    """The project as read from its file."""
+    groups: tuple[tuple[str, ...], ...]
+    """The names of the parts, and ``casting``, in connected groups; several mean a gap."""
+
+
 def export_step(
     project: Path,
     held: LoadedProject,
@@ -451,10 +461,11 @@ def export_step(
     risers: Sequence[RiserSpec] = (),
     casting: str | None = None,
     gating: GatingParts | None = None,
-) -> LoadedProject:
+) -> LoadedProject | StepWithGating:
     """Write the solid in the ``cad/`` folder of the project file ``project`` to ``output``.
 
-    Returns the project as read from its file, not as the window holds it.
+    Returns the project as read from its file, not as the window holds it; with ``gating`` in a
+    :class:`StepWithGating`.
 
     This is ``mrf export-step`` (``mrfoundry.app.step_export.export_loaded_solid``, schema
     ``schema``, ``AP214`` or ``AP242``); an existing ``output`` is replaced. ``held`` is the
@@ -484,8 +495,11 @@ def export_step(
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
     if gating is not None:
-        export_loaded_gating(loaded, output, gating, schema, risers=risers, casting=casting)
-    elif risers:
+        groups = export_loaded_gating(
+            loaded, output, gating, schema, risers=risers, casting=casting
+        )
+        return StepWithGating(loaded, groups)
+    if risers:
         export_loaded_risers(loaded, output, risers, schema, casting=casting)
     else:
         export_loaded_solid(loaded, output, schema)

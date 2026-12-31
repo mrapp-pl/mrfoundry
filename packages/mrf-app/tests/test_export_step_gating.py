@@ -236,6 +236,7 @@ def test_the_casting_and_every_part_are_separate_solids(session: _Session) -> No
     assert "is a separate solid, not fused with anything" in text
     assert "nothing is cut out of the runner" in text
     assert "It was not checked" not in text
+    assert "Not all parts are connected" not in text
     assert project.read_bytes() == before, "nothing is stored in the project"
 
 
@@ -383,6 +384,32 @@ def test_a_part_without_contact_is_named_and_no_file_is_written(
     assert ("touches the casting" in text) == any("touches the casting" in s for s in said)
     assert "no contact with any other part" in session.details[-1]
     assert session.output.read_bytes() == _OLD
+
+
+@pytest.mark.parametrize(
+    ("suffix", "solids"),
+    [(".step", 5), (".stl", 4)],
+)
+def test_groups_with_a_gap_between_them_are_written_and_named(
+    session: _Session, suffix: str, solids: int
+) -> None:
+    """The sprue stands on the runner, and 30 mm away the ingates touch the casting."""
+    session.open_block(suffix)
+    ingates = tuple(
+        _ingate(x_m).model_copy(update={"runner_point_m": (x_m, -0.12, 0.0)}) for x_m in (0.0, 0.02)
+    )
+    runner = _RUNNER.model_copy(update={"points_m": ((-0.1, -0.165, 0.0), (0.1, -0.165, 0.0))})
+    session.show_parts(GatingParts(sprue=_SPRUE, runner=runner, ingates=ingates))
+
+    session.export()
+
+    text = session.boxes[-1][1]
+    casting = "casting, " if suffix == ".step" else ""
+    first, second = "(Sprue, Runner)", f"({casting}Ingate 1, Ingate 2)"
+    groups = f"{second}; {first}" if casting else f"{first}; {second}"
+    assert "Not all parts are connected." in text
+    assert groups in text
+    assert shape_signature(read_step(session.output)).solids == solids
 
 
 def test_an_ingate_into_a_riser_touches_the_casting(session: _Session) -> None:

@@ -136,9 +136,9 @@ parts as they are in the panel when you choose the menu entry, saved or not. Not
   must touch a part. A riser that goes into the file counts as part of the casting. If something touches nothing,
   if a part is not complete or cannot be built, or if the casting consists of several solids, the message says
   so and names the parts, and no file is written.
-- **A gap between two groups of parts is not checked.** For example, a sprue that touches only the filter, and a
-  runner that touches only the ingates, pass the check although no metal can flow from one group to the other.
-  Look at the parts in the 3D view.
+- **A gap between two groups of parts is not refused.** For example, a sprue that touches only the filter, and a
+  runner that touches only the ingates, are written, although no metal can flow from one group to the other. The
+  message after the export then names the groups.
 - **Without the solid of the casting,** as in a project from an STL file, the file holds the added parts alone.
   Then every part must touch another part of the gating system; a riser or the casting does not count, so a
   single part is refused. Whether the parts touch the casting is not checked, and the window says so.

@@ -1462,8 +1462,8 @@ are any, and one for the gating system. Each part becomes a separate solid besid
 with it, and nothing is cut out of the runner around the filter. The suggested name ends in `-with-gating.step` or
 `-with-risers-and-gating.step`, or without the casting in `-gating.step` or `-risers-and-gating.step`. A part that
 is not complete, cannot be built or touches nothing, and a casting that no part touches, are refused with a
-message that names the part, and nothing is written. A gap between two groups of parts is not found. A message
-after the export says what the file holds, and for a project without a solid of the casting that the contact with
+message that names the part, and nothing is written. A gap between two groups of parts is not refused. A
+message after the export says what the file holds, names such groups, and for a project without a solid of the casting that the contact with
 the casting was not checked. The rules are in
 [user/gating-parts.md](user/gating-parts.md#export-the-parts-as-step).
 

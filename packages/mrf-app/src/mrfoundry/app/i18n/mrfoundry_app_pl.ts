@@ -388,6 +388,10 @@
         <source>Correct the points or the sizes in the panel Gating system, then export again.</source>
         <translation>Popraw punkty lub wymiary w panelu Układ wlewowy, a potem wyeksportuj ponownie.</translation>
     </message>
+    <message>
+        <source>casting</source>
+        <translation>odlew</translation>
+    </message>
 </context>
 <context>
     <name>FeedingZonePanel</name>
@@ -4400,6 +4404,10 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>{file} holds the gating system (parts: {count}), without the casting.</source>
         <translation>{file} zawiera układ wlewowy (elementy: {count}), bez odlewu.</translation>
+    </message>
+    <message>
+        <source>Not all parts are connected. These groups do not touch each other, or only along a line or at a point: {groups}. Check the points and the sizes in the panel Gating system.</source>
+        <translation>Nie wszystkie elementy są ze sobą połączone. Te grupy nie stykają się ze sobą albo stykają się tylko wzdłuż linii lub w punkcie: {groups}. Sprawdź punkty i wymiary w panelu Układ wlewowy.</translation>
     </message>
     <message>
         <source>Each part of the gating system is a separate solid, not fused with anything. Where two solids overlap, both hold the common volume, so the sum of the volumes counts it twice.</source>

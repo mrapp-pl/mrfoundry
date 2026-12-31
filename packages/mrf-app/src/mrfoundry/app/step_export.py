@@ -452,9 +452,23 @@ def _build_gating(parts: GatingParts) -> dict[str, Any]:
     return solids
 
 
-def _check_gating_contacts(solids: dict[str, Any]) -> None:
+def _connected_groups(
+    names: Sequence[str], pairs: Sequence[tuple[str, str]]
+) -> tuple[tuple[str, ...], ...]:
+    """The groups of ``names`` that ``pairs`` connect, in the order of ``names``."""
+    groups = [{name} for name in names]
+    for pair in pairs:
+        joined = [group for group in groups if group & set(pair)]
+        groups = [group for group in groups if group not in joined]
+        groups.append(set().union(*joined))
+    ordered = [tuple(name for name in names if name in group) for group in groups]
+    return tuple(sorted(ordered, key=lambda group: names.index(group[0])))
+
+
+def _check_gating_contacts(solids: dict[str, Any]) -> tuple[tuple[str, ...], ...]:
+    """Refuse a solid without contact; return the groups of solids that are connected."""
     try:
-        gating_contacts(solids)
+        return _connected_groups(list(solids), gating_contacts(solids))
     except ValueError as exc:
         alone = _ALONE.search(str(exc))
         if alone is None:
@@ -474,7 +488,7 @@ def export_loaded_gating(
     *,
     risers: Sequence[RiserSpec] = (),
     casting: str | None,
-) -> None:
+) -> tuple[tuple[str, ...], ...]:
     """Write ``parts`` to the STEP file ``output``, each as a solid of its own.
 
     ``casting`` names the solid of the casting in ``cad/``, which the file then holds too, fused
@@ -484,8 +498,11 @@ def export_loaded_gating(
 
     Every part must touch another part or the casting with its risers, and the casting must touch a
     part (:func:`mrfoundry.cad.gating_contacts`). Without ``casting`` only the parts are checked
-    against each other. A gap between two groups of parts is not found. The paths are not checked
-    here, see :func:`check_step_arguments`.
+    against each other. The paths are not checked here, see :func:`check_step_arguments`.
+
+    Returns:
+        The names of the parts, and :data:`CASTING_NAME`, in groups that are connected. More than
+        one group means a gap between them, which is not refused.
 
     Raises:
         GatingApartError, GatingPartError: a part, or the casting, has no contact, or a part cannot
@@ -504,12 +521,13 @@ def export_loaded_gating(
     elif name is not None:
         others.append(read_checked_solid(loaded, name))
     if name is None:
-        _check_gating_contacts(solids)
+        groups = _check_gating_contacts(solids)
     else:
         if shape_signature(others[0]).solids != 1:
             raise GatingCastingError("the casting must be one valid solid", CASTING_NAME)
-        _check_gating_contacts({CASTING_NAME: others[0], **solids})
+        groups = _check_gating_contacts({CASTING_NAME: others[0], **solids})
     write_step(compound_of([*others, *solids.values()]), output, schema, verify=True)
+    return groups
 
 
 def export_project_solid(
