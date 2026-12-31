@@ -141,6 +141,10 @@ Warnings (rule 11)
   casting, the analysis has to be repeated on the merged model.
 - A gap at a riser zone (:data:`FEEDING_RISER_GAP_QUANTITY`, the gap in meters), when no route
   and no unfed zone names it.
+- Each of these names a gap, and so does the next one where a riser does not touch. When the gap is
+  no wider than the error of the facets of the model, the modulus takes it for contact
+  (:mod:`mrfoundry.mesh.contact_gaps`). The message then says that no metal flows across it all the
+  same.
 - An isolated hot spot (:data:`FEEDING_HEUVERS_DEFICIT_QUANTITY`, the largest deficit of
   the necks of its route in meters; given whenever that deficit is larger than zero, which
   is every fed zone of a :func:`find_hot_spots` analysis, unless its route crosses a gap): the
@@ -197,7 +201,13 @@ from mrfoundry.analysis.hot_spots import (
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, WarningCode
-from mrfoundry.mesh.near_bodies import MAX_LISTED_PAIRS, near_bodies
+from mrfoundry.geometry.surface_mesh import contact_gap_m
+from mrfoundry.mesh.near_bodies import (
+    MAX_LISTED_PAIRS,
+    contact_note,
+    counts_as_contact,
+    near_bodies,
+)
 
 __all__ = [
     "FEEDING_ACROSS_GAP_QUANTITY",
@@ -217,7 +227,7 @@ __all__ = [
 FEEDING_METHOD: Final = "mrfoundry.analysis.feeding.widest_path_heuvers"
 """Name of the feeding-route method recorded in the provenance."""
 
-FEEDING_METHOD_VERSION: Final = "6"
+FEEDING_METHOD_VERSION: Final = "7"
 """Version of the method. Bump it whenever the same hot spot analysis and risers would give
 different routes, checks or warnings."""
 
@@ -457,6 +467,12 @@ class FeedingAnalysis:
     def has_warnings(self) -> bool:
         """Whether the analysis carries at least one warning."""
         return bool(self.warnings)
+
+    @property
+    def contact_gap_m(self) -> float:
+        """Width up to which the modulus takes a gap between two bodies for contact, 0 when it takes
+        none (:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`)."""
+        return _contact_gap_m(self.analysis)
 
     @property
     def unfed_zones(self) -> tuple[int, ...]:
@@ -800,32 +816,46 @@ def _place_text_mm(place_m: tuple[float, float, float]) -> str:
     return f"({x:.1f}, {y:.1f}, {z:.1f}) mm"
 
 
+def _contact_gap_m(analysis: HotSpotAnalysis) -> float:
+    """:attr:`FeedingAnalysis.contact_gap_m` of the routes of ``analysis``."""
+    mesh = analysis.field.surface_mesh
+    return 0.0 if mesh is None else contact_gap_m(mesh)
+
+
 def _gap_text_mm(gap_m: float) -> str:
     return f"{format_significant(m_to_mm(gap_m), _GAP_DIGITS)} mm"
 
 
-def _riser_apart_text(near: KeptApartBody) -> str:
+def _contact_text(gaps_m: Iterable[float], contact_gap_m: float) -> str:
+    """The part of a message about gaps that says that one of them counts as contact in the modulus,
+    or nothing. Without it the message seems to contradict the one about the modulus."""
+    if any(counts_as_contact(gap_m, contact_gap_m) for gap_m in gaps_m):
+        return f"; {contact_note(contact_gap_m)}"
+    return ""
+
+
+def _riser_apart_text(near: KeptApartBody, contact_gap_m: float) -> str:
     """Part of the message about an isolated hot spot next to a riser that does not touch."""
     return (
         f"; riser zone {near.zone} lies behind a gap of {_gap_text_mm(near.gap_m)} at "
         f"{_place_text_mm(near.place_m)} between two separate bodies, which the voxel grid keeps "
         "apart: if it is meant to feed this casting, merge them in CAD and repeat the analysis "
-        "before padding a neck; if the gap is meant"
+        f"before padding a neck{_contact_text([near.gap_m], contact_gap_m)}; if the gap is meant"
     )
 
 
-def _kept_apart_text(near: KeptApartBody) -> str:
+def _kept_apart_text(near: KeptApartBody, contact_gap_m: float) -> str:
     """End of the message about an unfed zone with a body kept apart from its own."""
     which = f"riser zone {near.zone}" if near.has_riser else f"zone {near.zone}, without a riser,"
     return (
         f"; {which} lies behind a gap of {_gap_text_mm(near.gap_m)} at "
         f"{_place_text_mm(near.place_m)} between two separate bodies, which the voxel grid keeps "
         "apart: if they form one casting, merge them in CAD and repeat the analysis; if the gap is "
-        "meant, the zone needs a riser of its own"
+        f"meant, the zone needs a riser of its own{_contact_text([near.gap_m], contact_gap_m)}"
     )
 
 
-def _riser_gap_text(gap: RiserGap) -> str:
+def _riser_gap_text(gap: RiserGap, contact_gap_m: float) -> str:
     """Message about a gap at a riser zone."""
     where = (
         f"riser zone {gap.zones[0]} runs across"
@@ -837,10 +867,13 @@ def _riser_gap_text(gap: RiserGap) -> str:
         f"{_place_text_mm(gap.place_m)}, which the voxel grid "
         f"{'joined' if gap.joined else 'keeps apart'}: if they form one casting, merge them in CAD "
         "and repeat the analysis; if the gap is meant, nothing feeds across it"
+        f"{_contact_text([gap.gap_m], contact_gap_m)}"
     )
 
 
-def _across_gap_text(path: tuple[int, ...], gaps: tuple[RouteGap, ...]) -> str:
+def _across_gap_text(
+    path: tuple[int, ...], gaps: tuple[RouteGap, ...], contact_gap_m: float
+) -> str:
     """Message about a route across gaps between bodies."""
     listed = [
         f"{_gap_text_mm(gap.gap_m)} at {_place_text_mm(gap.place_m)} "
@@ -859,6 +892,7 @@ def _across_gap_text(path: tuple[int, ...], gaps: tuple[RouteGap, ...]) -> str:
         f"bodies that the voxel grid joined ({'; '.join(listed)}): if the bodies form one casting, "
         "merge them in CAD and repeat the analysis; if a gap is meant, nothing feeds across "
         "it: give the part behind it its own riser or put a chill on it"
+        f"{_contact_text([gap.gap_m for gap in gaps], contact_gap_m)}"
     )
 
 
@@ -1037,6 +1071,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
         )
     geometry = _neck_geometry(analysis, parent, tree, voxels, sorted(paths))
     connections = {(c.zone_a, c.zone_b): c for c in analysis.connections}
+    contact_m = _contact_gap_m(analysis)
     after, kept_apart, at_risers, joined = _body_gaps(analysis, parent, geometry, paths, risers)
     # One check per neck and far peak, shared by all the routes through that neck that see
     # the same far peak (the checks are immutable).
@@ -1055,7 +1090,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                 message=(
                     f"zone {zone} (hot spot of inscribed radius {radius[zone] * 1e3:.2f} mm) "
                     "is in a body without a riser zone: it is not fed"
-                    + ("" if near is None else _kept_apart_text(near))
+                    + ("" if near is None else _kept_apart_text(near, contact_m))
                 ),
             )
             routes.append(
@@ -1120,7 +1155,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                     code=WarningCode.OUT_OF_RANGE,
                     quantity=FEEDING_ACROSS_GAP_QUANTITY,
                     value=max_deficit_m,
-                    message=_across_gap_text(path, gaps),
+                    message=_across_gap_text(path, gaps, contact_m),
                 )
             )
         elif max_deficit_m > 0.0:
@@ -1147,7 +1182,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                     f"thicker, padding the necks alone is not enough"
                 )
             near = kept_apart.get(zone)
-            message += ":" if near is None else f"{_riser_apart_text(near)},"
+            message += ":" if near is None else f"{_riser_apart_text(near, contact_m)},"
             message += (
                 " give the zone its own riser, pad the necks on its route by up to "
                 f"{_difference_text_mm(max_deficit_m)} mm of radius, or put a chill on it"
@@ -1185,7 +1220,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
             code=WarningCode.OUT_OF_RANGE,
             quantity=FEEDING_RISER_GAP_QUANTITY,
             value=gap.gap_m,
-            message=_riser_gap_text(gap),
+            message=_riser_gap_text(gap, contact_m),
         )
         for gap in at_risers
     )

@@ -207,7 +207,7 @@ line prints the reason itself after `error:`. The reason is one of:
 | `STEP file places a shape with a transformation OCCT does not apply correctly (N found, first: ...); the geometry would be wrong: <path>` | The file places a shape with a `MAPPED_ITEM` or an assembly placement (`REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`) that scales or mirrors it, or whose transformation is written in a form OCCT does not read (for example as a complex entity, with a 2D operator or a 2D origin, or as a relationship that is not exactly the kind OCCT expects). OCCT would build the shape with the wrong size, orientation or position, or leave a part of the assembly out, so the file is refused. The file itself need not be damaged. Export the model from CAD without a scaled or mirrored placement, or as one part instead of an assembly, or export it as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_damage.py` (`_reject_damaged_files`), `step_placements.py` (`_placement_operator_problems`, `_operator_problems`, `_mapped_shape_problems`, `_component_problems`) |
 | `STEP file has faces that OCCT reads on the wrong side of their edges (N found, first: ...); the shape and its volume would be wrong, so export the model as STL instead: <path>` | OCCT, the library that reads STEP files, confuses the two sides of an edge on a closed surface, mostly on a ball with a hole or a boss that crosses its seam (the line on a ball where its surface starts and ends). A hole could be read as filled. mrFOUNDRY compares each such face with the file and reads the file again with other settings, and then without the curves that the file gives in the parameters of each surface; this message means that no attempt gave a shape that agrees with the file. It is seen mostly with two or more holes or bosses on one seam. A file with several bodies can also be refused although each body can be read alone, because one attempt has to suit all of them. The file itself need not be damaged. In rare cases a face much narrower than a micrometer, left over from a boolean operation, causes the message too; remove it in CAD. The message names the kind of the first such face. Export the model from CAD as STL instead. An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_face_sides.py` (`transfer_on_right_side`) |
 | `STEP file could not be read within N s; the reader was stopped ...: <path>` | OCCT did not finish reading the file within the time limit (`STEP_READ_TIMEOUT_S`, 300 s). On some damaged files OCCT never finishes. The app and `mrf` cannot set a longer limit. Export the file again from CAD, or export the model as STL instead (the STL reader has no time limit). An STL file has no length unit, so choose it in "STL unit" or with `--unit`; see [The model is 1000 times too large or too small](#the-model-is-1000-times-too-large-or-too-small). | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
-| `the STEP reader stopped unexpectedly (exit code N); OCCT cannot read the file: <path>` | OCCT crashed while reading the file, which is usually damaged. The program itself keeps running. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
+| `the STEP reader stopped unexpectedly (exit code N); OCCT cannot read the file: <path>` or `the STEP reader process was ended before it finished (exit code N); a lack of memory is a possible cause, and the file need not be damaged: <path>` | mrFOUNDRY reads STEP files in a separate process, and that process ended during the read. The program itself keeps running. The first message means that OCCT crashed while reading the file, which is usually damaged: export the file again from CAD. In rare cases a lack of memory causes such a crash too. The second one means that the system or another program ended the process, or that it ran out of memory (Windows). Linux ends a process when memory runs out, but mrFOUNDRY cannot tell who ended it: close other programs and open the file again. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
 | `the STEP reader process could not start (exit code N), so the file was not read: <path>` (unless N is negative, followed by ``. In a Python script the usual cause is a missing `if __name__ == "__main__":` around the main code``) | mrFOUNDRY reads STEP files in a separate process, and that process ended before it opened the file. So the message says nothing about the file, which need not be damaged. A negative exit code (Linux and macOS) means that a signal ended the process, for example for lack of memory: close other programs and open the file again. If you call mrFOUNDRY from a Python script of your own, put the main code of the script under `if __name__ == "__main__":`. In the app and in `mrf` the sentence about a Python script does not apply. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_StepReader.read`) |
 | `OCCT cannot read the file (...): <path>` | OCCT reported an error of its own while it read the file, which is usually damaged. The parentheses hold the type and the text of that error. Export the file again from CAD. If the type is `Standard_OutOfMemory`, the computer ran out of memory: close other programs and open the file again. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_picklable`) |
 | `the shape read from the STEP file could not be restored (...); export the file again from CAD: <path>` or `the shape read from the STEP file could not be restored: <path>` | OCCT read the file, but the shape it made could not be passed on to the program, for example because a number in the file is damaged and extremely large. The parentheses hold the type and the text of the error of OCCT. Export the file again from CAD. | `mrf-cad/src/mrfoundry/cad/step_read_process.py` (`_shape_from_brep`) |
@@ -260,6 +260,16 @@ line prints the reason itself after `error:`. The reason is one of:
   `overlapping bodies were not checked: the surface has N separate shells, ...`. The wall of a
   closed cavity inside a body is a separate shell too, so N can be larger than the number of
   bodies.
+- **Faces that do not meet:** for a STEP file the text can go on: "Faces of the model do not meet
+  near the point x = ... mm, y = ... mm, z = ... mm: the gap between them is ... mm wide there.
+  Rebuild this joint in CAD." The file describes the body as closed, but two of its faces miss each
+  other there, for example where the bend of a pipe meets the straight part. A check of the body in
+  a CAD program can still call it closed. Look at the place in CAD and build the joint there again.
+  Only the widest gap is given, so import the repaired model again: there can be more. A gap up to
+  about twice the distance that the triangles may have from the exact surface (0.1 % of the diagonal
+  of the model) can go without this text, and so can a gap in a body that also lacks a face. The
+  command line and the tooltip give the place in the length unit of the file
+  (`mrf-cad/src/mrfoundry/cad/step_open_joints.py`, `widest_open_joint`).
 
 Separate bodies that only touch (a riser standing on a face of the casting, a sleeve around a riser)
 are checked for watertightness one by one, so they do not cause this warning. An STL file rounds its
@@ -425,7 +435,8 @@ the dialog is a short translated sentence, given under **The dialog shows** in e
 The English message quoted under **Details** is under **Show Details...** in the dialog (as
 `<ExceptionType>: <message>`), in the log file, and printed by `mrf` after `error:`. These
 messages come from `mrf-project/src/mrfoundry/project/archive.py` and `migrations.py`; the
-dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
+dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`,
+`describe_write_error`).
 
 ### The project is newer than the app
 
@@ -434,7 +445,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **Details:** `<file> uses project schema version N, but this version of mrFOUNDRY supports up
   to version M; update mrFOUNDRY to open it`
 - **Cause:** the file was written by a newer release (`NewerSchemaVersionError`).
-- **What to do:** install the newer release.
+- **What to do:** install the newer release. If the project is still open in the window, first use **File > Save as...**
+  with a new file name, as in [The project file is damaged](#the-project-file-is-damaged): it keeps
+  the analyses that the window lists.
 
 ### The project cannot be upgraded
 
@@ -536,8 +549,13 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
 - **What to do:** if the project is still open in the window, do not restore a copy yet. **File >
   Save** fails with this same reason, but **File > Save as...** with a new file name writes a
   complete project with all analyses that the window lists. "Analyses not merged" then says that the
-  damaged file could not be read; that is expected. If the project is not open, restore the file
-  from a copy; analyses made after that copy are lost.
+  damaged file could not be read; that is expected. If you close the window or open a project or a
+  model without that, and the window lists analyses, the app asks "Unsaved changes": "The project file
+  \<name> can no longer be read as a project, so perhaps only this window still holds the analyses it
+  lists. Save the project under another name to keep them?" **Save as...** saves them to a new file,
+  Discard drops them, and Cancel changes nothing. The app asks only after it has found the damage, for
+  example when you analyzed, saved, exported or estimated a simulation. If the project is not open,
+  restore the file from a copy; analyses made after that copy are lost.
 
 ### The project file cannot be read
 
@@ -563,6 +581,9 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   limit of M bytes (while reading '...')` (`ArchiveTooLargeError`).
 - **Cause:** the limit on the uncompressed size is 2 GiB (`DEFAULT_MAX_UNCOMPRESSED_BYTES` in
   `archive.py`); it protects against decompression bombs.
+- **What to do:** If the project is still open in the window, first use **File > Save as...**
+  with a new file name, as in [The project file is damaged](#the-project-file-is-damaged): it keeps
+  the analyses that the window lists.
 
 ### The analysis finished, but its result is too large to store
 
@@ -604,16 +625,22 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   If the file is gone or damaged and you do not save first, the next **Analyze** stops with
   "Analysis failed" and the same reason.
 - **If the dialog is "Cannot show analysis"** and says "The analysis finished and was stored in the
-  project \<name>, but the project could not be read back", the result is not lost. Do not run the
-  analysis again: open the project again to see it. If the window lists earlier analyses, the dialog
-  says to save the project first (**File > Save**): another program may have replaced the file by an
-  older one, and saving puts back the analyses that it lacks. If you do not save, the app asks
-  "Unsaved changes" before it opens a project or a model, creates a new project or closes: Save keeps
-  the earlier analyses, Discard drops the ones that the file lacks. **File > Export report...** asks
-  too, because the report is made from the file: "Save and export" gives a report with all analyses
-  listed in the window, "Export saved version" one without those that the file lacks. If the save
-  fails too, for example because the file is in use, choose Cancel when the app asks, remove the
-  cause and save again before you open the project.
+  project \<name>, but the project could not be read back", read what the dialog says next. If
+  it says that **File > Save** would be refused, the file can no longer be read as a project, for
+  example because it was damaged right after the save. Then use **File > Save as...** with a new file
+  name, as in [The project file is damaged](#the-project-file-is-damaged), and run the analysis again
+  there.
+
+  In all other cases the result is not lost. Do not run the analysis again: open the project again
+  to see it. If the window lists earlier analyses, the dialog says to save the project first (**File
+  > Save**): another program may have replaced the file by an older one, and saving puts back the
+  analyses that it lacks. If you do not save, the app asks "Unsaved changes" before it opens a
+  project or a model, creates a new project or closes: Save keeps the earlier analyses, Discard
+  drops the ones that the file lacks. **File > Export report...** asks too, because the report is
+  made from the file: "Save and export" gives a report with all analyses listed in the window,
+  "Export saved version" one without those that the file lacks. If the save fails too, for example
+  because the file is in use, choose Cancel when the app asks, remove the cause and save again
+  before you open the project.
 - **If the dialog is "Analysis may not be stored"** and says "The analysis finished, but the program
   failed while it stored the result in the project \<name>", the memory ran out (reason "Not enough
   memory. ...") or the calculation stopped unexpectedly during the save (reason "The computation
@@ -621,12 +648,12 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   Open the project again to see which, after saving it if the dialog says so, for the same reason as
   above; if the result is missing, close other programs and run the analysis again.
 
-### Analysis not run
+### No new analysis
 
-- **The dialog shows:** "Analysis not run": "The project file now holds another casting model than
-  the one shown, so the analysis was not stored. Reopen the project, then analyze again." If the
+- **The dialog shows:** "No new analysis": "The project file now holds another casting model than
+  the one shown, so there is no new analysis. Reopen the project, then analyze again." If the
   window lists analyses, it is: "The project file now holds another casting model than the one
-  shown, so the analysis was not stored. To keep the analyses listed in this window, first save the
+  shown, so there is no new analysis. To keep the analyses listed in this window, first save the
   project under another name (File > Save as), then analyze again. Opening the project again without
   that drops them."
 - **Cause:** another program replaced the project file by a project of another casting model while
@@ -636,14 +663,19 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   as...** with a new file name: the new file holds them, and the window goes on with it. Right after
   this save, "Analyses not merged" says that the analyses of the other casting model are not in the
   new file; that is expected. Then analyze again. **File > Save** does not help, see [the next
-  entry](#save-says-the-file-holds-another-casting-model). Opening the project again without **Save
-  as...** shows the other casting model and drops the analyses of the window without a question.
+  entry](#save-says-the-file-holds-another-casting-model). If you close the window or open a project or
+  a model without that, the app asks "Unsaved changes": "The project file \<name> now holds another
+  casting model, so only this window still holds the analyses it lists. Save the project under another
+  name to keep them?" **Save as...** saves them to a new file, Discard drops them, and Cancel changes
+  nothing.
   Without analyses in the window, open the project again to work with the other casting model.
 
 ### Save says the file holds another casting model
 
 - **The dialog shows:** "Cannot save project" after **File > Save**, with the reason "The file on
-  disk now holds another casting model, so it was not overwritten."
+  disk now holds another casting model, so it was not overwritten." If the window lists analyses, the
+  reason is "The file on disk now holds another casting model, so it was not overwritten. To keep the
+  analyses listed in this window, save the project under another name (File > Save as)."
 - **Details:** `the file holds another casting model than the open project '<name>'; its
   analyses cannot be merged` (`mrf-workflow/src/mrfoundry/workflow/project_merge.py`,
   `ProjectMismatchError`).
@@ -655,8 +687,21 @@ dialog texts from `mrf-app/src/mrfoundry/app/error_texts.py` (`describe_error`).
   \<old> now holds another casting model, so its analyses are not in \<new>.", because analyses
   another program added to the open file cannot be taken over. The English **Details** message
   above is under **Show Details...** of that warning and in the log file.
-- **What to do:** do not overwrite the other file. Restore it, and keep your work in a new
-  project.
+- **What to do:** do not overwrite the other file. Use **File > Save as...** with a new file name to
+  keep your work in a new project. If the window lists analyses, or a setting is not saved, the app
+  asks before it closes or opens something else, and offers **Save as...** there too.
+
+### The folder of the project is gone
+
+- **The dialog shows:** "Cannot save project" after **File > Save**, **File > Save as...** or
+  **File > New project from model...**, with the reason "The folder \<folder> was not found. Create
+  the folder or choose another file."
+- **Details:** `cannot save the project: its folder '<folder>' does not exist: '<file>'`
+  (`FileNotFoundError`).
+- **Cause:** the folder was deleted, moved or renamed after you opened the project or chose the
+  file. No project file is written.
+- **What to do:** create the folder again and repeat the command, or write the project to another
+  folder: after **File > Save**, use **File > Save as...**.
 
 ### Save says that another program changed the project file
 
@@ -716,10 +761,12 @@ again to get the modulus; the old entry stays in the list. In the report the sam
 saved before the mold top and parting plane existed shows them as "not set" (`mrf info`: `mold
 top: not set`).
 
-A warning sign (⚠) after a modulus in the Project panel means that the modulus should not be used.
-The tooltip of the modulus gives the reason, which is a model in another size, an older modulus method,
-triangles that face the wrong way, or more than one of them; the notes below explain them. It also says what to do: run the analysis
-again, or show the current analysis that the project already holds.
+A warning sign (⚠) after a modulus in the Project panel means that the modulus should not be used, or
+that a newer version of mrFOUNDRY computed it. For a newer version the tooltip of the modulus says to
+update mrFOUNDRY. The other reasons are a model in another size, an older modulus method and triangles
+that face the wrong way; the notes below explain them. For these the tooltip also says what to do: run
+the analysis again, or show the current analysis that the project already holds. It gives every reason
+that applies.
 
 The notes below ask for a new analysis only when the project holds no current one with a distance
 field. Otherwise they end differently and name it: "The analysis in row 1 of the Project panel
@@ -772,9 +819,12 @@ both. The Feeding zones panel and `mrf hot-spots` have no note about an older mo
 can show this one while the Distance field panel, `mrf info` and the report show the one about the
 modulus method.
 
-`mrf info`, `mrf hot-spots` or the report says that a result comes from a newer version of
-mrFOUNDRY: a later version of the program saved the project. Update mrFOUNDRY. To run the analysis
-again in the older program would only add a result of its older method.
+The Distance field panel, the Feeding zones panel, the tooltip of a modulus with a warning sign (⚠),
+`mrf info`, `mrf hot-spots` or the report says that a result comes from a newer version of mrFOUNDRY:
+a later version of the program saved the project. Update mrFOUNDRY. To run the analysis again in the
+older program would only add a result of its older method. The Feeding zones panel and `mrf hot-spots`
+say it only about the distance analysis, not about the modulus method; the tooltip says it only about
+the modulus method.
 
 ## Analysis
 
@@ -822,8 +872,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "The cell limit forces a coarser voxel spacing of X mm." The model is too large for the
   requested resolution (limit: 100 million cells). A noticeably finer spacing is then not possible,
   also not by hand, so the other warnings say "The cell limit does not allow a finer voxel spacing." instead of
-  advising one. A gap between bodies that is not meant can be the reason why the program looked for
-  such a fine grid: close it in CAD.
+  advising one. Only the text about separate bodies that nearly touch (below) has a sentence of its
+  own when the gap is too narrow for the limit. A gap between bodies that is not meant can be the
+  reason why the program looked for such a fine grid: close it in CAD.
 - "The thinnest-wall estimate is unreliable: it did not settle when the voxel grid was refined.
   Give the thinnest wall thickness or the voxel spacing explicitly." Tick one of them in
   "Analysis resolution". When the cell limit set the grid, the text is "The thinnest-wall estimate is
@@ -834,11 +885,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
   solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
-  helps; giving the thinnest wall does not. Next to a slot in one body the distances are measured to
-  the faces of the slot and are right. Bodies that touch on a curved face can give this warning too,
-  because their surface meshes leave narrow slits between them: merge them in CAD. A gap between two
-  separate bodies is not counted in N. It gives the warning "Separate bodies of the casting model
-  nearly touch ..." instead.
+  helps. If you give a voxel spacing, the thinnest wall does not change the grid. If you do not, the
+  thinnest wall sets the spacing, so another value can close or open the gap; still, enter only the
+  real thickness, and give a voxel spacing if the grid has to be finer. Next to a slot in
+  one body the distances are measured to the faces of the slot and are right. Bodies that touch on a
+  curved face can give this warning too, because their surface meshes leave narrow slits between
+  them: merge them in CAD. A gap between two separate bodies is not counted in N. It gives the
+  warning "Separate bodies of the casting model nearly touch ..." instead.
 - "Bodies of the model that touch or overlap meet in a sharp notch or leave slits between them,
   narrower than one voxel diagonal (D mm) ..." The distances of the whole casting, also far from the
   notch, are then measured to voxel centers outside it and not to its surface. They can be too large
@@ -864,13 +917,24 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
     A body so thin that no voxel center lies in it is missing from the grid and also counts as
     kept apart.
 
+  In a STEP model the text can add that the modulus takes a narrow gap for contact. The entry about
+  the error of the facets, below, explains it.
+
   Which of these it is depends on where the voxel centers lie, so it can change with the voxel
   spacing. When a gap is narrower than one voxel diagonal, the text also says that the distances of
   the whole casting can be too large. That is so when the bodies face each other across the gap, and
   not when they only come close at an edge or a corner. If the bodies belong together, close the gap
   and merge them in CAD. If the gap is meant, a voxel spacing smaller than the narrowest gap surely
-  keeps the bodies apart. Bodies that touch or overlap are one casting already and do not give this
-  warning.
+  keeps the bodies apart. For a very narrow gap in a large model, such a grid needs more cells than
+  the limit of 100 million. The text then says "If the gap is meant, no voxel spacing within the cell
+  limit is sure to keep the bodies apart: close the gap, or accept that the grid joins the bodies."
+  A coarser grid can keep them apart by chance. When the grid joins no bodies and only the distances
+  can be too large, a spacing that is just smaller than the gap does not help. The text then says
+  "If the gaps are meant, give a voxel spacing of at most \<spacing> mm: ...", with the spacing whose
+  voxel diagonal is smaller than the narrowest gap: a little less than the gap divided by 1.73. If
+  such a grid needs more cells than the limit, the text says that no voxel spacing within the limit
+  is sure to do it: close the gap, or accept that the distances can be too large. Bodies that touch
+  or overlap are one casting already and do not give this warning.
 - "The voxel volume was not checked against the model: the triangles of the surface mesh are not
   consistently oriented ..." The import could not repair the orientation, see
   [Other import warnings](#other-import-warnings). Fix it in CAD. A finer spacing does not fill
@@ -928,6 +992,12 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   most places there is no warning, so its absence does not prove that the bodies are joined. The
   modulus of a feeding zone next to such a gap is too small in the same way, without a warning of
   its own.
+- "An older modulus method warned of cooling area in closed gaps between bodies of this model. ..."
+  stands with the feeding zones of an analysis that an earlier version stored. The zones have the
+  modulus of today, so the values of the old warning do not fit them. Run the analysis again.
+  When the project already holds a current analysis, the warning names that one instead: show it (in
+  `mrf hot-spots` use `--analysis` with its number). Its own warnings say whether wider gaps are
+  left.
 - "N % of the surface lies in gaps between bodies that are no wider than the error of
   the facets of this model. ..." Only for STEP models. Two bodies that touch along a curved face get
   facets that do not fit exactly, with gaps up to a thousandth of the diagonal of the model between
@@ -935,12 +1005,13 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   real, the modulus shown is too large, and the warning gives the one with that surface. The
   warning comes when that surface is more than 1 % of the whole. The distance field and the
   feeding routes do not follow this rule: bodies that touch nowhere stay separate there, and the
-  warning that they nearly touch can appear as well. Join bodies that belong together into one in
-  the CAD program.
+  warning that they nearly touch can appear as well. That warning and those of the feeding routes
+  then say both: no metal flows across the gap, but the modulus takes it for contact. Join
+  bodies that belong together into one in the CAD program.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
   casting and above all those of its feeding zones are less certain. The warning gives the reason,
   for example voids that overlap: join them into one in the CAD program. In an analysis from before
-  modulus method version 16 the reason can be that the model is drawn as several bodies; run the
+  modulus method version 20 the reason can be that the model is drawn as several bodies; run the
   analysis again. See
   [How the volume is taken](hot-spots-and-feeding-zones.md#how-the-volume-is-taken).
 - "The solidification modulus is typically right within N %, not exact: ..." The model is drawn as
@@ -988,10 +1059,11 @@ bar of the main window then says "The solidification simulation is calculating i
 While a results file is read, it says "Reading a results file of a solidification simulation..."
 
 An analysis, Find hot spots and Check convergence (h/2) can be stopped with the button **Cancel** in
-the status bar ([Canceling a job](../desktop-app.md#canceling-a-job)), and a simulation in its own
-window; the other jobs cannot. Closing the main window meanwhile shows "Please wait until the current
+the status bar ([Canceling a job](../desktop-app.md#canceling-a-job)), and a simulation or its estimate in its
+own window; the other jobs cannot. Closing the main window meanwhile shows "Please wait until the current
 operation has finished, then close.", or during a simulation "A solidification simulation is running.
-Stop or cancel it in its window, then close." See
+Stop or cancel it in its window, then close.", or during its estimate "An estimate of the solidification
+simulation is running. Cancel it in its window, then close." See
 [Closing while the app works](../desktop-app.md#closing-while-the-app-works)
 (`mrf-app/src/mrfoundry/app/main_window_solidification.py`, `is_busy`).
 
@@ -1052,16 +1124,20 @@ again.
 - "The report \<name> could not be written:\n\<reason>" for every other error, for example when the
   report file cannot be written.
 
-The reason in the dialog is a short translated sentence (`error_texts.py`, `describe_error`). The
-English message (from `mrf-app/src/mrfoundry/app/report_export.py`, given here in parentheses after
-the dialog text where the command has the same case) is under **Show Details...** in the dialog and
+The reason in the dialog is a short translated sentence (`error_texts.py`, `describe_error`,
+`describe_write_error`). The English message (from `mrf-app/src/mrfoundry/app/report_export.py`,
+given here in parentheses after the dialog text where the command has the same case) is under **Show Details...** in the dialog and
 in the log file; `mrf report` prints it after `error:`.
 
 - "The output file must differ from the project file." (`the report file must differ from the
   project file: <path>`). Choose another name.
 - "The file was not found." after "The project \<name> could not be opened:" (`project file not
-  found: <path>`). The report is made from the saved file; save the project first. After "The report
-  \<name> could not be written:" the same reason means that the folder of the report does not exist.
+  found: <path>`). The report is made from the saved file; save the project first. If the window lists
+  analyses, the app asks "Unsaved changes" before it drops them.
+- "The folder \<folder> was not found. Create the folder or choose another file." after "The report
+  \<name> could not be written:" (under **Show Details...**: `cannot write the report: its
+  folder '<folder>' does not exist: '<report>'`; `mrf report` prints `output folder not found:
+  <folder>`). The folder was deleted, moved or renamed. Create it, or export to another folder.
 - "The file is damaged or is not a valid mrFOUNDRY project." after "The project \<name> could not be
   opened:". The window still holds the project: use **File > Save as...** to write it to a new file
   (see [Save as](../desktop-app.md#save-as)), then export again. See also [The project file is
@@ -1079,7 +1155,7 @@ in the log file; `mrf report` prints it after `error:`.
   If the window lists analyses, only the window still holds them, and the reason is: "The project
   file was replaced by another program. To keep the analyses listed in this window, first save the
   project under another name (File > Save as), then export again. Opening the project again without
-  that drops them." See also [Analysis not run](#analysis-not-run). "Cannot export STEP" gives the
+  that drops them." See also [No new analysis](#no-new-analysis). "Cannot export STEP" gives the
   same reasons.
 - "The PDF report needs fonts, and this Qt platform has none installed." (`PdfFontsMissingError`,
   `mrf-app/src/mrfoundry/app/report_pdf.py`).
@@ -1186,6 +1262,9 @@ number but not a zone label gives one `error:` line without the usage text, also
 
 ## STEP and the command line
 
+If Windows does not find `mrf` after the installation, see
+[how to call it in PowerShell](getting-started.md#call-mrf-in-powershell-on-windows).
+
 Errors of `mrf` are normally one line starting with `error:` and exit code 1; a wrong command line gives
 code 2, mostly with the usage text; success (warnings allowed) is 0 ([cli.md](../cli.md#exit-codes-and-errors);
 `mrf-app/src/mrfoundry/app/cli_args.py`: `EXIT_OK`, `EXIT_ERROR`, `EXIT_USAGE`). An unexpected error
@@ -1197,9 +1276,10 @@ opened:\n\<reason>" when the app cannot read the project file, for example becau
 ("The file was not found.") or damaged ("The file is damaged or is not a valid mrFOUNDRY project.")
 after you opened the project. For every other error it says "The STEP file \<name> could not be
 written:\n\<reason>". The reason is a short translated sentence (`error_texts.py`,
-`describe_error`), for example "The solid fails the geometry validity check." for an invalid
-solid, "The exported STEP file failed the read-back check, so it was discarded and an existing
-file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
+`describe_write_error`), for example "The folder \<folder> was not found. Create the folder or choose
+another file." when the folder of the STEP file is gone, "The solid fails the geometry validity
+check." for an invalid solid, "The exported STEP file failed the read-back check, so it was
+discarded and an existing file was kept." for the read-back check, "The model is not a closed solid (an open shell or a
 surface)." or "The STEP solid could not be read or written." For a stored solid of the wrong size it
 is "The solid stored in the project does not have the size of its STEP model. An earlier version of
 mrFOUNDRY may have stored it in the wrong size, or another program may have changed the project

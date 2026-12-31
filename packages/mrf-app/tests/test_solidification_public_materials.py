@@ -184,7 +184,7 @@ def test_the_estimate_and_the_run_use_the_folder(
     dialog._results = bench.results
     dialog.start_button.click()
     helpers.wait_until(qapp, lambda: not dialog.is_busy)
-    assert dialog.message_label.text() == "The results file out.h5 was written."
+    assert dialog.message_label.text().startswith("The results file out.h5 was written.\n")
     assert load_solidification_result(bench.results).end_time_s > 0.0
 
 
@@ -232,6 +232,9 @@ def test_the_window_and_the_command_agree(
         for line in shown.partition("Material values:\n")[2].splitlines()
     )
     in_command = {}
+    # The command writes the units with the characters of the material files.
+    for ascii_unit, unit in (("kg/m3", "kg/m³"), ("W/(m2*K)", "W/(m²*K)"), ("*K)", "·K)")):
+        printed = printed.replace(ascii_unit, unit)
     for line in printed.splitlines():
         if line.startswith("material "):
             name, (use, *values) = _values_of(line.removeprefix("material "))
@@ -265,7 +268,7 @@ def test_a_new_folder_drops_the_estimate_and_gives_its_own_values(
     assert dialog.details_text.toPlainText() == ""
     assert not dialog.start_button.isEnabled()
     _estimate(qapp, dialog)
-    assert "solid density 1250 kg/m3" in dialog.details_text.toPlainText()
+    assert "solid density 1250 kg/m³" in dialog.details_text.toPlainText()
 
 
 def test_the_choice_holds_while_the_main_window_goes_on(
@@ -526,7 +529,7 @@ def test_the_mnemonics_differ_and_the_keyboard_reaches_the_row(
     switcher.set_language(language)
     texts = [button.text() for button in dialog.findChildren(QPushButton) if button.text()]
     keys = [found[1].casefold() for text in texts if (found := re.search("&(.)", text))]
-    assert len(texts) == len(keys) == len(set(keys)) == 11
+    assert len(texts) == len(keys) == len(set(keys)) == 12
 
     order: list[object] = []
     widget: QWidget | None = dialog.profile_button

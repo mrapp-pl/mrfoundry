@@ -20,7 +20,7 @@ from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app.cli_gating import _same_file
 from mrfoundry.app.cli_project_edit import _mold_top_text
-from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.error_texts import describe_write_error, log_error, show_error_dialog
 from mrfoundry.app.file_suffix import file_stem
 from mrfoundry.app.main_window_report import REPORT_SUFFIX
 from mrfoundry.app.model_unit import model_import_warnings, unit_was_assumed
@@ -158,7 +158,7 @@ def _check_output(window: MainWindow, output: Path) -> None:
         )
 
 
-def _reason(error: BaseException) -> str:
+def _reason(output: Path, error: BaseException) -> str:
     if isinstance(error, _ProjectNameError):
         return QCoreApplication.translate(
             "MainWindow",
@@ -168,14 +168,14 @@ def _reason(error: BaseException) -> str:
         return QCoreApplication.translate(
             "MainWindow", "The output file must differ from the file of the gating inputs."
         )
-    return describe_error(error)
+    return describe_write_error(error, output)
 
 
 def _show_error(window: MainWindow, output: Path, error: BaseException) -> None:
     log_error(_log, f"gating calculation {output.name}", error)
     text = QCoreApplication.translate(
         "MainWindow", "The gating calculation {name} could not be written:\n{reason}"
-    ).format(name=output.name, reason=_reason(error))
+    ).format(name=output.name, reason=_reason(output, error))
     show_error_dialog(
         window,
         QCoreApplication.translate("MainWindow", "Cannot export gating calculation"),

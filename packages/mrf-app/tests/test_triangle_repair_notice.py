@@ -687,12 +687,16 @@ def test_the_project_panel_marks_the_modulus_of_the_old_analysis_only(
     assert panel.row_texts(0)[MODULUS_COLUMN].endswith(" ⚠")
     assert "⚠" not in panel.row_texts(1)[MODULUS_COLUMN]
     record = _record(old)
-    # Its modulus method is older too: one sign, two notices.
+    # Its modulus method is older too: one sign, two notices, and only the last asks for a new
+    # analysis (issue #3254).
     assert panel.modulus_cell_text(record).count("⚠") == 1
     method, triangles = panel.modulus_tool_tip(record).splitlines()[1:]
     assert method.startswith(OLDER_METHOD)
+    assert method.endswith(").")
     assert triangles == MODULUS_NOTE
-    assert panel.modulus_tool_tip(_record(sound)).splitlines()[1:] == [method]
+    assert panel.modulus_tool_tip(_record(sound)).splitlines()[1:] == [
+        f"{method[:-1]}; run the analysis again."
+    ]
 
     # Without a modulus there is nothing to mark.
     assert panel.modulus_notices(record.model_copy(update={"modulus": None})) == []
@@ -729,7 +733,8 @@ def test_a_screen_reader_gets_the_mark_at_the_cell_that_the_arrow_keys_reach(
     for column in (0, MODULUS_COLUMN):
         assert spoken(1, column) == ""
         assert spoken(2, column).startswith(OLDER_METHOD)
-        assert spoken(0, column) == f"{spoken(2, column)}\n{MODULUS_NOTE}"
+        method = spoken(2, column).removesuffix("; run the analysis again.")
+        assert spoken(0, column) == f"{method}.\n{MODULUS_NOTE}"
 
 
 @pytest.mark.gui

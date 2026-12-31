@@ -42,6 +42,8 @@ QUANTITIES_OF_VERSION = {
     "2": _FIRST,
     # Narrow places are searched on the surface mesh, too.
     "3": _FIRST | {"narrow_place_thickness_m"},
+    # The same quantities. Pins and ribs that are lower than wide are found, too (issue #3143).
+    "4": _FIRST | {"narrow_place_thickness_m"},
 }
 """What the checks of each version warn about. A new quantity here means a new version: add an
 entry and raise ``GRID_CHECKS_VERSION``, and leave the entries of the older versions alone."""

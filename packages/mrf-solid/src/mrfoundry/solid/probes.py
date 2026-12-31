@@ -46,6 +46,7 @@ from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import MaterialDomain
 from mrfoundry.mesh.alignment import coordinate_band_voxels
 from mrfoundry.mesh.material_domain import CATEGORY_PRIORITY
+from mrfoundry.solid.cell_box import CellBox
 from mrfoundry.solid.conditions import Thermocouple
 
 __all__ = [
@@ -86,6 +87,10 @@ class Probe:
     other_materials: tuple[str, ...]
     _cells: NDArray[np.intp]
     _weights: FloatArray
+
+    def is_in(self, box: CellBox, shape: tuple[int, int, int]) -> bool:
+        """Whether the value needs only cells of ``box``, in a grid of ``shape``."""
+        return bool(np.all(box.holds(self._cells, shape)))
 
     def temperature_k(self, temperature_k: FloatArray) -> float:
         """The value at the point for the temperatures of all cells."""

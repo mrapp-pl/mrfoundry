@@ -7,6 +7,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +29,7 @@ from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
+from mrfoundry.project import ProvenanceStep
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
     STAGE_ZONE_MODULI,
@@ -599,6 +601,37 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
     assert "The grid at h has warnings: 1." in text
 
 
+def test_a_warning_about_the_estimate_alone_is_listed_for_one_grid(window: MainWindow) -> None:
+    # Issue #3248: a block with a slot, so that 10 mm of metal are left below it. The command lists
+    # the same (test_cli_hot_spots.py).
+    slotted = (
+        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.01)),
+        ((0.0, 0.0, 0.01), (0.047, 0.06, 0.04)),
+        ((0.053, 0.0, 0.01), (0.1, 0.06, 0.04)),
+    )
+
+    def lines(spacing_mm: float) -> tuple[list[str], list[str]]:
+        panel = _zones_of(window, slotted, spacing_mm)
+        _wait_for_job(window, window.check_hot_spot_convergence())
+        text = panel.convergence_text().splitlines()
+        return (
+            [line for line in text if "The metal is only about 10 mm thick at" in line],
+            [line for line in text if line.startswith("The grid at h has warnings")],
+        )
+
+    (place,), counted = lines(2.0)
+    assert "Grid at h:" in place
+    assert "nothing has to be done for the grid" in place
+    assert counted == []
+
+    (coarse, fine), counted = lines(4.0)
+    assert "Grid at h:" in coarse
+    assert "If that place matters, give its thickness" in coarse
+    assert "Grid at h/2:" in fine
+    assert "nothing has to be done for the grid" in fine
+    assert counted == ["The grid at h has warnings: 2."]
+
+
 _GAP_BOXES = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0403, 0.0, 0.0), (0.0803, 0.04, 0.04)))
 """Issue #2950: two separate cubes of 40 mm, 0.3 mm apart."""
 
@@ -626,7 +659,7 @@ def test_the_finer_spacing_is_not_advised_when_it_joins_two_bodies(window: MainW
     assert "finer voxel spacing" not in text
     window.set_language("pl")
     text = panel.convergence_text()
-    assert "\nSiatka przy h/2 łączy osobne bryły, między którymi w modelu jest szczelina" in text
+    assert "\nSiatka przy h/2 łączy oddzielne bryły, między którymi w modelu jest szczelina" in text
     assert "Liczba gorących węzłów zmienia się" in text
     assert "Użyj mniejszego rozmiaru woksela" not in text
 
@@ -645,7 +678,7 @@ def test_an_agreement_on_joined_bodies_says_so_next_to_the_result(window: MainWi
     window.set_language("pl")
     text = panel.convergence_text()
     assert "\nWynik: nie znaleziono różnicy, ale nie jest to potwierdzone" in text
-    assert "\nObie siatki łączą osobne bryły, między którymi w modelu jest szczelina" in text
+    assert "\nObie siatki łączą oddzielne bryły, między którymi w modelu jest szczelina" in text
     window.set_language("en")
     # Joined at h only: the result is confirmed, and the note stands next to it all the same.
     fine = replace(
@@ -1051,30 +1084,30 @@ def test_tab_leaves_the_read_only_tables(analyzed: MainWindow) -> None:
     if sys.platform == "win32":
         return  # the window is not shown there (see the fixture), so it has no focus
     panel.zone_table.setCurrentCell(0, 0)
-    analyzed.activateWindow()
     panel.zone_table.setFocus(Qt.FocusReason.OtherFocusReason)
     QApplication.processEvents()
-    assert panel.zone_table.hasFocus()
+    # The focus inside the window, which does not change when another window becomes active.
+    assert analyzed.focusWidget() is panel.zone_table
 
     QTest.keyClick(panel.zone_table, Qt.Key.Key_Tab)
     QApplication.processEvents()
 
     # Focus leaves the zone table instead of moving to its next cell. It reaches the text of
     # the necks label first (Tab reaches the panel labels, #1246), then the neck table.
-    assert QApplication.focusWidget() is panel.necks_label
+    assert analyzed.focusWidget() is panel.necks_label
     assert (panel.zone_table.currentRow(), panel.zone_table.currentColumn()) == (0, 0)
     QTest.keyClick(panel.necks_label, Qt.Key.Key_Tab)
     QApplication.processEvents()
-    assert QApplication.focusWidget() is panel.neck_table
+    assert analyzed.focusWidget() is panel.neck_table
 
     # Further Tabs still reach the enabled buttons below the tables.
     reached = []
     for _ in range(len(panel.findChildren(QWidget))):
-        focused = QApplication.focusWidget()
+        focused = analyzed.focusWidget()
         assert focused is not None
         QTest.keyClick(focused, Qt.Key.Key_Tab)
         QApplication.processEvents()
-        reached.append(QApplication.focusWidget())
+        reached.append(analyzed.focusWidget())
     buttons = [b for b in (panel.convergence_button, panel.routes_button) if b.isEnabled()]
     assert buttons
     assert all(button in reached for button in buttons)
@@ -1264,6 +1297,64 @@ def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindo
     )
 
 
+def _import_with_facets_off_by(panel: FeedingZonePanel, error_m: float) -> None:
+    """Change the feeding routes of ``panel`` to those of a STEP model with facets of this error."""
+    routes = panel._routes
+    assert routes is not None
+    field = routes.analysis.field
+    assert field.surface_mesh is not None
+    step = ProvenanceStep(
+        name="import",
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        parameters={"reader_linear_deflection_m": error_m},
+    )
+    mesh = field.surface_mesh.with_import("mm", step)
+    panel._routes = replace(
+        routes, analysis=replace(routes.analysis, field=replace(field, surface_mesh=mesh))
+    )
+
+
+@pytest.mark.parametrize(
+    ("other", "risers"),
+    [
+        (((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)), 1),  # an unfed zone
+        (((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)), 2),  # a gap at a riser zone
+        (((0.0402, 0.028, 0.0), (0.0822, 0.068, 0.04)), 1),  # a route across a gap
+    ],
+)
+def test_a_gap_that_counts_as_contact_says_so(
+    window: MainWindow,
+    other: tuple[tuple[float, float, float], tuple[float, float, float]],
+    risers: int,
+) -> None:
+    """A gap no wider than the error of the facets of a STEP model: the modulus takes it for
+    contact, so the warning about feeding says that no metal flows across it all the same."""
+    panel = _zones_of(window, (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), other), 4.0)
+    if risers == 1:
+        panel.select_zone(1)
+    else:
+        panel.zone_table.selectAll()
+    _wait_for_job(window, window.find_feeding_routes())
+    note = "cooling surface, but no metal flows across it."
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert note not in item
+    _import_with_facets_off_by(panel, 0.006)
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.endswith(note)
+    assert "Where a gap is at most 6 mm wide" in item
+    window.set_language("pl")
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.endswith("ale metal przez nią nie przepływa.")
+    # One narrow gap of several is enough.
+    routes = panel._routes
+    assert routes is not None
+    for route in routes.routes:
+        for gap in route.gaps:
+            wide = replace(gap, gap_m=0.01)
+            assert panel._contact_text(routes, replace(route, gaps=(wide, gap)))
+            assert not panel._contact_text(routes, replace(route, gaps=(wide,)))
+
+
 def test_padding_comes_with_the_riser_that_does_not_touch(window: MainWindow) -> None:
     """A cube of 60 mm is fed by one of 100 mm through a bar. Its own riser stands 20 mm above."""
     boxes = (
@@ -1293,6 +1384,10 @@ def test_padding_comes_with_the_riser_that_does_not_touch(window: MainWindow) ->
         in item
     )
     assert "do not pad a neck: merge them in CAD and repeat the analysis." in item
+    assert "takes it for contact" not in item
+    _import_with_facets_off_by(panel, 0.021)
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert "takes it for contact" in item
     window.set_language("pl")
     assert f"Jednak strefa {riser}, na której stoi nadlew, leży za szczeliną" in (
         panel.routes_warnings_text()
@@ -1374,7 +1469,7 @@ def test_the_panel_says_the_same_about_an_inversion_as_the_command(
         "voxel grid to tell which is thicker (limit 3.36 mm). If it is thicker, padding the necks "
         "alone is not enough.",
         "Strefa 1, dalsza od nadlewu, jest w pomiarze grubsza o 2,00 mm niż strefa 2, a to za "
-        "mało, żeby ta siatka wokseli rozstrzygnęła, która jest grubsza (granica 3,36 mm). Jeśli "
+        "mało, żeby ta siatka wokselowa rozstrzygnęła, która jest grubsza (granica 3,36 mm). Jeśli "
         "jest grubsza, samo pogrubienie przewężeń nie wystarczy.",
     )
     # Zone 3 of the chain is fed through zone 1; the route of zone 4 has no inversion.
@@ -1410,10 +1505,10 @@ def test_the_panel_says_the_same_about_an_inversion_as_the_command(
                 assert "farther" not in en
                 assert "or put a chill on it. Because of the voxel grid" in en
                 assert "dalsza" not in pl
-                assert "albo zastosuj ochładzalnik. Z powodu siatki wokseli" in pl
+                assert "albo zastosuj ochładzalnik. Z powodu siatki wokselowej" in pl
             else:
                 assert f"or put a chill on it. {texts[0]} Because of the voxel grid" in en
-                assert f"albo zastosuj ochładzalnik. {texts[1]} Z powodu siatki wokseli" in pl
+                assert f"albo zastosuj ochładzalnik. {texts[1]} Z powodu siatki wokselowej" in pl
 
 
 def test_an_undecided_inversion_that_reads_zero_is_not_named(window: MainWindow) -> None:
@@ -1732,7 +1827,7 @@ def test_the_warning_about_a_closed_gap_is_shown_with_the_zones(window: MainWind
         ),
         (
             "pl",
-            "Osobne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
+            "Oddzielne bryły modelu odlewu prawie się stykają, ale jest między nimi szczelina "
             "(par brył: 1)",
             "1 mm",
         ),
@@ -2231,13 +2326,11 @@ def _type_height(window: MainWindow, text: str) -> None:
     """Type ``text`` into the height of the parting plane and leave it unconfirmed."""
     from PySide6.QtTest import QTest
 
-    # The window may no longer be active: spin.hasFocus() was once False here on Windows CI,
-    # probably because of another window. The focus and the shortcuts need the active window.
-    window.activateWindow()
-    assert QTest.qWaitForWindowActive(window), "the keys need an active window"
     spin = window.parting_plane_panel.offset_spin
     spin.setFocus()
-    assert spin.hasFocus()
+    # Not hasFocus(), which also needs the window to be active: it was once False here on Windows
+    # CI, probably because of another window.
+    assert window.focusWidget() is spin
     spin.selectAll()
     QTest.keyClicks(spin, text)
     assert window.parting_plane is not None
@@ -2261,6 +2354,10 @@ def _press_in_height_field(
 
     finished: list[str] = []
     window.job_finished.connect(lambda kind, _succeeded: finished.append(kind))
+    # Shortcuts work only in the active window. Another window can take its place, but Qt hears of
+    # that only when it processes events.
+    with pytest.deprecated_call():  # Qt has no other call that does not wait for the desktop
+        QApplication.setActiveWindow(window)
     QTest.keyClick(window.parting_plane_panel.offset_spin, key, modifier)
     # Qt keeps the modifier of the last key event as pressed, also for later tests: a row
     # selected with Shift "held" is not the same selection.
@@ -2389,6 +2486,31 @@ def test_many_zones_with_a_thick_part_share_one_line_and_keep_their_text(
         assert "<" not in spoken
 
 
+def test_many_zones_above_their_radius_share_one_line_and_keep_their_text(
+    window: MainWindow,
+) -> None:
+    """Five crosses of issue #3186 above each other: only their middles warn."""
+    boxes: list[Any] = []
+    for low in (0.15 * n for n in range(5)):
+        for x, y, half_x, half_y in (
+            (0.0, 0.0, 0.010, 0.049),
+            (0.0, 0.0, 0.049, 0.010),
+            (0.033, 0.0, 0.016, 0.016),
+            (-0.033, 0.0, 0.016, 0.016),
+            (0.0, 0.033, 0.016, 0.016),
+            (0.0, -0.033, 0.016, 0.016),
+        ):
+            boxes.append(((x - half_x, y - half_y, low), (x + half_x, y + half_y, low + 0.12)))
+    panel = _zones_of(window, tuple(boxes), 2.0)
+    lines = [i for i in _warning_items(panel.warnings_label.text()) if "largest sphere" in i]
+    (line,) = lines
+    assert re.match(r"Several zones \((\d+, ){4}\d+\): The moduli of many feeding zones are", line)
+    last = panel.zone_table.columnCount() - 1
+    items = [panel.zone_table.item(row, last) for row in range(panel.zone_table.rowCount())]
+    tips = [item.toolTip() for item in items if item is not None]
+    assert sum("The modulus of a feeding zone, " in tip for tip in tips) == 5
+
+
 def _own_warning(quantity: str, value: float) -> Any:
     from mrfoundry.core.validity import RuleWarning, WarningCode
 
@@ -2401,6 +2523,7 @@ def _own_warning(quantity: str, value: float) -> Any:
         ("hot_spot_undecided_volume", "hot_spot_undecided_zones"),
         ("zone_block_modulus", "zone_block_zones"),
         ("modulus_unresolved_walls", "modulus_unresolved_walls_zones"),
+        ("modulus_with_contact_gaps", "modulus_with_contact_gaps_zones"),
     ],
 )
 def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(
@@ -2535,27 +2658,32 @@ def test_the_convergence_part_names_the_hot_spots_of_each_grid(window: MainWindo
 
 
 @pytest.mark.parametrize(
-    ("language", "thick", "undecided", "walls"),
+    ("language", "thick", "undecided", "walls", "gaps"),
     [
         (
             "en",
             "a modulus up to 57 % higher",
             "Up to 24.3 % of the volume of many feeding zones",
             "it is up to 98 % higher than V/A",
+            "each is lower by its share, by up to 45.1 %.",
         ),
         (
             "pl",
             "moduł większy nawet o 57 %",
             "24,3 % objętości wielu stref",
             "jest on większy od V/A nawet o 98 %",
+            "każdy jest mniejszy o jej udział, nawet o 45,1 %.",
         ),
     ],
 )
 def test_the_texts_for_many_zones_have_the_largest_value(
-    window: MainWindow, language: str, thick: str, undecided: str, walls: str
+    window: MainWindow, language: str, thick: str, undecided: str, walls: str, gaps: str
 ) -> None:
     from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_ZONES_QUANTITY
-    from mrfoundry.analysis.modulus import MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY
+    from mrfoundry.analysis.modulus import (
+        MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+        MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY,
+    )
     from mrfoundry.analysis.zone_block import ZONE_BLOCK_ZONES_QUANTITY
     from mrfoundry.project import AnalysisWarning
 
@@ -2564,12 +2692,39 @@ def test_the_texts_for_many_zones_have_the_largest_value(
         (ZONE_BLOCK_ZONES_QUANTITY, 0.57, thick),
         (HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.243, undecided),
         (MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY, 0.98, walls),
+        (MODULUS_CONTACT_GAPS_ZONES_QUANTITY, 0.451, gaps),
     ):
         warning = AnalysisWarning(
             code="out_of_range", quantity=quantity, value=value, message="raw"
         )
         text = window.field_panel.warning_message(warning)
         assert expected in text
+
+
+@pytest.mark.parametrize(
+    ("language", "expected", "too_large"),
+    [
+        ("en", "so these zones have no cooling area and no modulus.", "too large"),
+        ("pl", "więc te strefy nie mają powierzchni oddawania ciepła ani modułu.", "za duże"),
+    ],
+)
+def test_zones_with_all_their_surface_in_gaps_have_no_modulus_that_is_too_large(
+    window: MainWindow, language: str, expected: str, too_large: str
+) -> None:
+    from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_ZONES_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    window.set_language(language)
+    warning = AnalysisWarning(
+        code="low_confidence",
+        quantity=MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+        value=1.0,
+        message="raw",
+    )
+    text = window.field_panel.warning_message(warning)
+    assert expected in text
+    assert too_large not in text
+    assert "%" not in text
 
 
 def test_two_necks_with_the_same_radius_are_listed_with_their_zones(window: MainWindow) -> None:

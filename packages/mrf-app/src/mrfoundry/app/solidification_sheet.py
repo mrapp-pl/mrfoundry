@@ -80,16 +80,22 @@ class _ReadModel:
 
 
 def make_solidification_sheet(
-    project: LoadedProject, inputs: SolidificationInputs, run: SolidificationRun
+    project: LoadedProject,
+    inputs: SolidificationInputs,
+    run: SolidificationRun,
+    *,
+    model_volume_m3: float | None,
 ) -> SolidificationSheet | SheetFailure:
     """The page of ``run``, which was made with ``project`` and ``inputs``.
 
     An error gives a :class:`SheetFailure` and is not raised: the run can have taken hours.
     ``run.warnings`` must have those of the models of the bodies, as the page shows them.
+    ``model_volume_m3`` is that of the prepared run, which the run does not keep.
     """
     try:
         versions = build_versions()
-        # The run records the path, the SHA-256, the unit and the scale of the model file.
+        # The run records the path, the SHA-256, the unit and the scale of the model file, but only
+        # the project has the name that the file had before it was imported.
         html, print_html = (
             render_solidification_page(
                 inputs,
@@ -97,7 +103,9 @@ def make_solidification_sheet(
                 project_name=project.project.name,
                 build_commit=versions[BUILD_COMMIT_KEY],
                 app_version=versions[APP_VERSION_KEY],
+                model_source_file=_source_file(project, run),
                 model_unit_assumed=_unit_was_assumed(project, run),
+                model_volume_m3=model_volume_m3,
                 for_print=for_print,
             )
             for for_print in (False, True)
@@ -106,6 +114,26 @@ def make_solidification_sheet(
         name, text = type(error).__name__, str(error)
         return SheetFailure(f"{name}: {text}" if text else name, traceback.format_exc())
     return SolidificationSheet(html, print_html)
+
+
+def _source_file(project: LoadedProject, run: SolidificationRun) -> str | None:
+    """The name of the model file of ``run`` before its import, or ``None`` when it is not known.
+
+    Only an import step of the same content (SHA-256) and of the same file in the project counts.
+    When such steps give different names, none is chosen.
+    """
+    from mrfoundry.workflow import IMPORT_STEP_NAME
+
+    model = run.provenance["model"]
+    names = {
+        step.parameters.get("source_file")
+        for step in project.provenance.steps
+        if step.name == IMPORT_STEP_NAME
+        and step.parameters.get("source_sha256") == model["sha256"]
+        and model["path"] in step.outputs
+    }
+    name = names.pop() if len(names) == 1 else None
+    return name if isinstance(name, str) and name else None
 
 
 def _unit_was_assumed(project: LoadedProject, run: SolidificationRun) -> bool:

@@ -13,14 +13,17 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 import re
 import sys
 import zipfile
+from pathlib import Path
 
 from PySide6 import QtGui
 from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox, QWidget
 
+from mrfoundry.app.path_checks import path_exists
 from mrfoundry.app.report_export import (
     OutputIsProjectFileError,
     PdfFontsMissingError,
@@ -41,6 +44,7 @@ from mrfoundry.workflow import ProjectMismatchError, StoredModelScaleError
 
 __all__ = [
     "describe_error",
+    "describe_write_error",
     "log_error",
     "plain_box_text",
     "show_error_dialog",
@@ -98,8 +102,8 @@ def describe_error(
     :data:`_REFUSED_WRONG_SHAPE` they may be wrong (#2792), and so they may be when the model is
     read with another scale than the project stores (#2820).
     ``window_holds_analyses`` tells that the window lists analyses of its project: after a
-    :class:`~mrfoundry.app.report_export.ProjectReplacedError` only the window has them, so the
-    text advises to save them in a new file instead of opening the project again (#3063).
+    :class:`~mrfoundry.app.report_export.ProjectReplacedError` or a ``ProjectMismatchError`` only
+    the window has them, so the text advises to save them in a new file (#3063, #3196).
     """
     if isinstance(error, MemoryError):
         return QCoreApplication.translate(
@@ -190,6 +194,13 @@ def describe_error(
         return QCoreApplication.translate(
             "ErrorTexts", "The casting model could not be imported. See the details."
         )
+    if isinstance(error, ProjectMismatchError) and window_holds_analyses:
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The file on disk now holds another casting model, so it was not overwritten. To keep "
+            "the analyses listed in this window, save the project under another name (File > Save "
+            "as).",
+        )
     if isinstance(error, ProjectMismatchError):
         return QCoreApplication.translate(
             "ErrorTexts",
@@ -263,6 +274,40 @@ def describe_error(
     if isinstance(error, RuntimeError):
         return QCoreApplication.translate("ErrorTexts", "An internal error occurred.")
     return QCoreApplication.translate("ErrorTexts", "An unexpected error occurred.")
+
+
+def describe_write_error(
+    error: BaseException, output: Path, *, window_holds_analyses: bool = False
+) -> str:
+    """Return a short description of ``error``, which stopped the writing of ``output``.
+
+    This is :func:`describe_error`, except when the folder of ``output`` is gone: ``output`` need
+    not exist, so the text names the folder, not the file (#3292). An error that names another
+    file, or none, keeps its text. ``window_holds_analyses`` is that of :func:`describe_error`.
+    """
+    if isinstance(error, FileNotFoundError) and str(error.filename) == str(output):
+        folder = _missing_folder(output)
+        if folder is not None:
+            return QCoreApplication.translate(
+                "ErrorTexts",
+                "The folder {folder} was not found. Create the folder or choose another file.",
+            ).format(folder=folder.name or str(folder))  # the root of a disk has no name
+    return describe_error(error, window_holds_analyses=window_holds_analyses)
+
+
+def _missing_folder(output: Path) -> Path | None:
+    """The folder ``output`` is written to when it does not exist, otherwise ``None``.
+
+    That is the folder of ``output`` or, when ``output`` is a link, that of the linked file.
+    ``None`` also when the system cannot tell: an error is being reported, so none is raised.
+    """
+    try:
+        for folder in (output.parent, Path(os.path.realpath(output)).parent):
+            if not path_exists(folder):
+                return folder
+    except OSError:
+        pass
+    return None
 
 
 def _describe_step_error(error: BaseException) -> str | None:

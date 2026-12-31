@@ -1,7 +1,9 @@
 """The longer texts of the window for a solidification run, in the language of the interface.
 
 :func:`preview_lines` tells what is known before a run, :func:`outcome_lines` what came out of it,
-:func:`error_message` why there is no result and :func:`error_detail` the English reason. They stand
+:func:`error_message` why there is no result and :func:`error_detail` the English reason.
+:func:`is_about_old_place` tells whether an error goes when another results file is chosen.
+:func:`sheet_error_reason` and :func:`sheet_failure_lines` are about the sheet of a run. They stand
 next to :mod:`mrfoundry.app.solidification_texts`, which has the lines with the numbers of the
 estimate, the progress and the summary, and need no widget.
 
@@ -14,20 +16,36 @@ only.
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication
 
-from mrfoundry.app.cli_solidify import _INPUT_DIGITS, _KELVIN, _in_file_words, _unique
+from mrfoundry.app.cli_solidify import (
+    _INPUT_DIGITS,
+    _KELVIN,
+    _RESULT_DIGITS,
+    _in_file_words,
+    _unique,
+)
 from mrfoundry.app.error_texts import describe_error, technical_detail
+from mrfoundry.app.mesh_numbers import format_quantity
+from mrfoundry.app.modulus_text import deviation_percent
 from mrfoundry.app.number_text import localize_number
+from mrfoundry.app.report_export import (
+    PdfFontsMissingError,
+    PdfQtMissingError,
+    ProjectReplacedError,
+)
 from mrfoundry.app.solidification_input_file import SolidificationInputFileError
 from mrfoundry.app.solidification_job import (
     InputsChangedError,
     ProjectMissingError,
     ResultsFolderMissingError,
+    ResultsFolderNotWritableError,
     ResultsNotSavedError,
     SolidificationOutcome,
 )
@@ -35,17 +53,19 @@ from mrfoundry.app.solidification_preview import (
     ALLOY,
     SAND,
     MaterialValues,
+    PreparedValues,
     PropertyValues,
     SolidificationPreview,
     StartTemperature,
     UpDirection,
 )
-from mrfoundry.app.solidification_rows import estimate_rows
-from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts
+from mrfoundry.app.solidification_rows import estimate_rows, time_cell
+from mrfoundry.app.solidification_sheet import SheetFailure
+from mrfoundry.app.solidification_texts import estimate_texts, stage_text, summary_texts, time_text
 from mrfoundry.core.constants import is_placeholder_key
 from mrfoundry.core.materials import UNLOADED_PATH_MESSAGE, MaterialLoadError
 from mrfoundry.core.profile import MATERIALS_DIR, ProfileLoadError, ProfileResolutionError
-from mrfoundry.core.units import format_significant, k_to_degc, m_to_mm
+from mrfoundry.core.units import format_significant, k_to_degc, m3_to_cm3, m_to_mm
 from mrfoundry.geometry.model_readers import ModelImportError
 from mrfoundry.mesh import CellLimitError, NegativeMaterialError, OpenSurfaceError
 from mrfoundry.project import AnalysisWarning
@@ -56,17 +76,35 @@ from mrfoundry.solid import (
     Side,
     SymmetryPlane,
 )
-from mrfoundry.workflow import STAGE_RESULTS_FILE, BodyRole, format_megabytes
+from mrfoundry.workflow import (
+    STAGE_RESULTS_FILE,
+    BodyRole,
+    TemporaryFolderError,
+    format_megabytes,
+)
 
 __all__ = [
     "error_detail",
     "error_message",
+    "is_about_old_place",
     "outcome_lines",
     "preview_lines",
     "run_stage_text",
+    "sheet_error_reason",
+    "sheet_failure_lines",
 ]
 
 _BULLET = "• "
+
+_UNIT_TEXTS = {
+    "kg/m3": "kg/m³",
+    "J/(kg*K)": "J/(kg·K)",
+    "W/(m*K)": "W/(m·K)",
+    "W/(m2*K)": "W/(m²·K)",
+    "Pa*s": "Pa·s",
+}
+"""The unit names of the material files that the window writes as its form does. ``mrf solidify``
+keeps the names of the files, because a terminal or a log may not show these characters."""
 
 _KNOWN_VALUE_ERRORS = (ModelImportError, OpenSurfaceError, NegativeMaterialError)
 """Kinds of ``ValueError`` about the casting model, for which ``describe_error`` has a text."""
@@ -76,10 +114,17 @@ _RESULTS_PLACE = "the results file "
 """Start of the message of every place that ``solidification_job`` refuses for the results file;
 the class of the error does not tell them from inputs that cannot be used."""
 
+_MODEL_OF_BODY = "differ from the model of "
+"""In the message of a file that is refused because it is the model of a body of the run."""
+
 
 _BETWEEN_LAYERS = ("in the loaded layers", "the public layer")
 """In the message of an error in a material of the profile that is about the public materials too:
 a contact names a material that neither has, or a value must agree with the public one."""
+
+
+_OUT_OF_SPACE_ERRNOS = frozenset({errno.ENOSPC, errno.EDQUOT})
+"""A full disk, and a used-up disk quota, which is common on a network folder."""
 
 
 def run_stage_text(stage: str) -> str:
@@ -146,6 +191,7 @@ def preview_lines(
                     may_end_earlier=estimate.stop_when_solid,
                 )
             ),
+            *(_BULLET + text for text in _preparation_texts(preview, decimal_point)),
             _BULLET
             + QCoreApplication.translate(
                 "SolidificationDialog", "Time steps up to the end of the run: {count} of {step} s"
@@ -154,7 +200,8 @@ def preview_lines(
             + QCoreApplication.translate(
                 "SolidificationDialog",
                 "The memory is that of the simulation only. The program needs several hundred MB "
-                "more.",
+                "more, and much more for a model with many triangles: more than 3 GB for 1.3 "
+                "million triangles in a measurement.",
             ),
             "",
         ]
@@ -178,6 +225,19 @@ def preview_lines(
             ),
         ]
     return lines
+
+
+def _preparation_texts(preview: SolidificationPreview, decimal_point: str) -> list[str]:
+    """The time before the simulation, which the duration of the estimate does not count."""
+    if preview.preparation_s is None:
+        return []
+    return [
+        QCoreApplication.translate(
+            "SolidificationDialog",
+            "Before the simulation, the model is prepared again. That comes on top of the "
+            "duration: about {duration}, as for this estimate.",
+        ).format(duration=time_text(time_cell(preview.preparation_s, decimal_point)))
+    ]
 
 
 def _folder_name(folder: Path) -> str:
@@ -236,8 +296,12 @@ def _input_lines(preview: SolidificationPreview, decimal_point: str) -> list[str
                 _size(prepared.casting_size_m, decimal_point),
             ),
             _labeled(
+                QCoreApplication.translate("SolidificationDialog", "Casting volume in voxels"),
+                _casting_volume(prepared, decimal_point),
+            ),
+            _labeled(
                 QCoreApplication.translate("SolidificationDialog", "Voxel size"),
-                _size(prepared.spacing_m, decimal_point),
+                _voxel_size(prepared, decimal_point),
             ),
             _labeled(
                 QCoreApplication.translate("SolidificationDialog", "Pouring temperature"),
@@ -380,11 +444,50 @@ def _size(size_m: Sequence[float], decimal_point: str) -> str:
     return f"{' x '.join(texts)} mm"
 
 
+def _casting_volume(prepared: PreparedValues, decimal_point: str) -> str:
+    """The volume of the voxels of the casting beside that of its model, as the command has it."""
+    volume_m3, model_m3 = prepared.casting_volume_m3, prepared.model_volume_m3
+    volume = localize_number(
+        format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS), decimal_point
+    )
+    if model_m3 is None or model_m3 <= 0.0:
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "{volume} cm³; the volume of the model is not known (see the warnings)",
+        ).format(volume=volume)
+    difference = deviation_percent((volume_m3 - model_m3) / model_m3, limit=None)
+    return QCoreApplication.translate(
+        "SolidificationDialog",
+        "{volume} cm³, {difference} % from the model volume of {model} cm³",
+    ).format(
+        volume=volume,
+        difference=localize_number(difference, decimal_point),
+        model=format_quantity(m3_to_cm3(model_m3), decimal_point),
+    )
+
+
+def _voxel_size(prepared: PreparedValues, decimal_point: str) -> str:
+    """The voxel size, and what set it when the input file does not give it."""
+    size = _size(prepared.spacing_m, decimal_point)
+    texts = {
+        "thinnest_wall": QCoreApplication.translate(
+            "SolidificationDialog", "{size} (from the thinnest wall)"
+        ),
+        "cell_budget": QCoreApplication.translate(
+            "SolidificationDialog", "{size} (from the cell budget)"
+        ),
+        "cell_limit": QCoreApplication.translate(
+            "SolidificationDialog", "{size} (from the cell limit)"
+        ),
+    }
+    return texts.get(prepared.spacing_source, "{size}").format(size=size)
+
+
 def _condition(condition: OuterCondition, decimal_point: str) -> str:
     if isinstance(condition, Convection):
         source = _sources(() if is_placeholder_key(condition.source) else (condition.source,))
         return QCoreApplication.translate(
-            "SolidificationDialog", "{coefficient} W/(m2*K), environment {temperature}, {source}"
+            "SolidificationDialog", "{coefficient} W/(m²·K), environment {temperature}, {source}"
         ).format(
             coefficient=_shown(condition.heat_transfer_coefficient_w_per_m2_k, decimal_point),
             temperature=_temperature(condition.environment_temperature_k, decimal_point),
@@ -451,11 +554,12 @@ def _material_text(material: MaterialValues, decimal_point: str) -> str:
 
 
 def _property_text(value: PropertyValues, decimal_point: str) -> str:
+    unit = _UNIT_TEXTS.get(value.unit, value.unit)
     if value.from_k is None or value.to_k is None:
         text = (
             _temperature(value.first, decimal_point)
             if value.unit == "K"
-            else f"{_shown(value.first, decimal_point)} {value.unit}"
+            else f"{_shown(value.first, decimal_point)} {unit}"
         )
     else:
         text = _shown(value.first, decimal_point)
@@ -464,7 +568,7 @@ def _property_text(value: PropertyValues, decimal_point: str) -> str:
                 low=text, high=_shown(value.last, decimal_point)
             )
         if value.basis is None:
-            text = f"{text} {value.unit}"
+            text = f"{text} {unit}"
         elif value.basis == "volume":
             text = QCoreApplication.translate("SolidificationDialog", "{range} by volume").format(
                 range=text
@@ -537,6 +641,7 @@ def error_message(
     unsure_file: Path | None = None,
     public_materials: Path | None = None,
     profile: Path | None = None,
+    holds_analyses: bool = False,
 ) -> str:
     """Why an estimate or a run gave no result, in the current language.
 
@@ -544,8 +649,11 @@ def error_message(
     failed: the save was allowed, and what became of it is not known. ``public_materials`` is the
     folder that was chosen for them and ``profile`` that of the foundry profile: a profile loads on
     top of the public materials, so only the error tells which of the two is wrong, or that they do
-    not fit together.
+    not fit together. ``holds_analyses`` tells that the main window lists analyses of the project:
+    when the file holds another casting model, only that window has them.
     """
+    if isinstance(error, ProjectReplacedError):
+        return _project_replaced_text(holds_analyses=holds_analyses)
     if public_materials is not None and isinstance(error, (MaterialLoadError, ProfileLoadError)):
         profile = None if profile is None else profile.absolute()
         if _is_about_public_materials(error, public_materials.absolute(), profile):
@@ -567,8 +675,8 @@ def error_message(
     if isinstance(error, ResultsNotSavedError):
         return QCoreApplication.translate(
             "SolidificationDialog",
-            "The simulation has ended, but its results file was not written, so only the summary "
-            "below is left. {reason}",
+            "The simulation has ended, but its results file was not written. The summary is below. "
+            "{reason}",
         ).format(reason=error_message(error.error, decimal_point))
     text = _reason(error, decimal_point)
     if unsure_file is not None:
@@ -586,6 +694,22 @@ def error_message(
     return text
 
 
+def _project_replaced_text(*, holds_analyses: bool) -> str:
+    if holds_analyses:
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The project file now holds another casting model than the one in the main window, so "
+            "nothing was calculated. To keep the analyses listed in the main window, first save "
+            "the project under another name there (File > Save as), then estimate again. Opening "
+            "the project again without that drops them.",
+        )
+    return QCoreApplication.translate(
+        "SolidificationDialog",
+        "The project file now holds another casting model than the one in the main window, so "
+        "nothing was calculated. Open the project again in the main window, then estimate again.",
+    )
+
+
 def _is_about_public_materials(
     error: MaterialLoadError | ProfileLoadError, public: Path, profile: Path | None
 ) -> bool:
@@ -601,6 +725,41 @@ def _is_about_public_materials(
         or profile == public
         or not (profile.is_relative_to(public) and path.is_relative_to(profile))
     )
+
+
+def is_about_old_place(error: BaseException, old: Path, new: Path) -> bool:
+    """Whether a run was refused for a place that no longer counts with ``new`` as results file.
+
+    ``old`` is the results file of that run. An error about its folder still counts when ``new`` is
+    in the same one. ``False`` for an error about the inputs, and for
+    :class:`ResultsNotSavedError`: that run has a result.
+    """
+    if new == old:
+        return False
+    if type(error) is ValueError:
+        return str(error).startswith(_RESULTS_PLACE)
+    if not isinstance(error, OSError) or error.filename is None:
+        return False
+    if isinstance(error, TemporaryFolderError):  # also when the results file is in that folder
+        return False
+    name = str(error.filename)
+    if isinstance(error, (ResultsFolderMissingError, ResultsFolderNotWritableError)):
+        return name not in _folders(new)
+    # The other errors about the place name the file, or its folder where a link is resolved.
+    return name == str(old) or (name in _folders(old) and name not in _folders(new))
+
+
+def _folders(results: Path) -> set[str]:
+    """The folder of ``results``, as it was chosen and with links resolved."""
+    folders = {str(results.parent)}
+    with contextlib.suppress(OSError):  # some network errors
+        folders.add(str(Path(os.path.realpath(results)).parent))
+    return folders
+
+
+def _is_out_of_space(error: BaseException) -> bool:
+    """Whether the disk is full, or the part of it that the user may fill (a quota)."""
+    return isinstance(error, OSError) and error.errno in _OUT_OF_SPACE_ERRNOS
 
 
 def _reason(error: BaseException, decimal_point: str) -> str:
@@ -621,6 +780,13 @@ def _reason(error: BaseException, decimal_point: str) -> str:
             "The folder {folder}, chosen for the results file, was not found. Create the folder "
             "or choose another results file, then start the simulation.",
         ).format(folder=_folder_name(Path(error.filename)))
+    if isinstance(error, ResultsFolderNotWritableError):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The results file cannot be written to the folder {folder}: there is no write "
+            "permission, or the disk is read-only. Choose another results file, then start the "
+            "simulation.",
+        ).format(folder=_folder_name(Path(error.filename)))
     if isinstance(error, SolidificationInputFileError):
         return QCoreApplication.translate(
             "SolidificationDialog", "The input file cannot be used. The reason is below."
@@ -640,7 +806,14 @@ def _reason(error: BaseException, decimal_point: str) -> str:
             "Give fewer output_times_s or thermocouples, a shorter end_time_s or a larger "
             "spacing_m in the input file.",
         ).format(size=size, limit=limit)
-    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+    if isinstance(error, TemporaryFolderError) and _is_out_of_space(error):
+        # The whole path: nobody chose this folder in the window, and its disk is what matters.
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "There is not enough free disk space in the folder for temporary files, {folder}. "
+            "Free some space on its disk, then try again.",
+        ).format(folder=error.filename)
+    if _is_out_of_space(error):
         return QCoreApplication.translate(
             "SolidificationDialog", "There is not enough free disk space for the results file."
         )
@@ -656,6 +829,12 @@ def _reason(error: BaseException, decimal_point: str) -> str:
             "casting, and spacing_m and sand_thickness_m, both in meters, in the input file.",
         )
     if type(error) is ValueError and str(error).startswith(_RESULTS_PLACE):
+        if _MODEL_OF_BODY in str(error):
+            return QCoreApplication.translate(
+                "SolidificationDialog",
+                "The results file must not replace the model of a body. Choose another results "
+                "file.",
+            )
         return QCoreApplication.translate(
             "SolidificationDialog",
             "The results file cannot be written there. Choose another one. The reason is below.",
@@ -692,3 +871,59 @@ def error_detail(error: BaseException) -> list[str]:
         QCoreApplication.translate("SolidificationDialog", "Details, in English:"),
         _BULLET + detail,
     ]
+
+
+# --- the sheet of a run ---------------------------------------------------------------------
+
+
+def sheet_failure_lines(failure: SheetFailure) -> list[str]:
+    """The English reason why a run has no sheet, under its heading."""
+    return [
+        QCoreApplication.translate("SolidificationDialog", "Why there is no sheet, in English:"),
+        _BULLET + failure.reason,
+    ]
+
+
+def sheet_error_reason(error: Exception) -> str:
+    """Why ``write_solidification_sheet`` did not write the sheet, in the current language."""
+    if isinstance(error, (PdfFontsMissingError, PdfQtMissingError)):
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "This installation cannot write a PDF, because a component or the fonts are missing. "
+            "Save the sheet as HTML.",
+        )
+    if isinstance(error, FileNotFoundError):  # the sheet itself need not exist
+        return QCoreApplication.translate(
+            "SolidificationDialog", "The folder was not found. Choose another one."
+        )
+    if _is_out_of_space(error):
+        return QCoreApplication.translate(
+            "SolidificationDialog", "There is not enough free disk space for the sheet."
+        )
+    if type(error) is not ValueError:
+        return describe_error(error)
+    # The class of the error does not tell these places apart, only its text does.
+    texts = {
+        "suffix of a project": QCoreApplication.translate(
+            "SolidificationDialog",
+            "The name ends in .mrcast, the suffix of a project, or is a link to such a file.",
+        ),
+        "from the input file": QCoreApplication.translate(
+            "SolidificationDialog", "The sheet must not replace the input file."
+        ),
+        "from the results file": QCoreApplication.translate(
+            "SolidificationDialog", "The sheet must not replace the results file."
+        ),
+        "folder with materials": QCoreApplication.translate(
+            "SolidificationDialog",
+            "The folder belongs to the foundry profile or to the public materials. Choose another "
+            "one.",
+        ),
+        "from the model of a body": QCoreApplication.translate(
+            "SolidificationDialog", "The sheet must not replace the model of a body."
+        ),
+    }
+    for part, text in texts.items():
+        if part in str(error):
+            return text
+    return describe_error(error)

@@ -162,7 +162,9 @@ Limits of the solver:
 - **No such warning is no proof of exact times.** It speaks for the last solidification time;
   regions that are solid earlier are less exact. A wall that is not a whole number of voxels becomes
   too thick or too thin on the grid, which the check does not see: a plate of 8.5 voxels came out 14.5
-  % too long without a warning. On curved or oblique walls the times can be too short (issue #2408).
+  % too long without a warning. On curved and oblique walls the run corrects the contact for the
+  larger area of the voxel faces when it gets the whole result of `generate_material_domain`. With
+  its `domain` alone it cannot, and the times are too short there (issue #2408).
   A run that ends before all metal is solid is not checked.
 - A heat transfer coefficient given as a table over temperature is refused: which temperature
   its axis means is not settled (`TODO(source)`, issue #720).

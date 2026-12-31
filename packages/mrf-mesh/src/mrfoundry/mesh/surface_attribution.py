@@ -1419,6 +1419,7 @@ def attribute_surface(
     *,
     deflection_m: float | None = None,
     contact_gap_m: float = 0.0,
+    closed_gaps_only: bool = False,
 ) -> SurfaceAttribution:
     """Split the casting surface among the labeled regions (module docstring).
 
@@ -1433,6 +1434,8 @@ def attribute_surface(
             what the import of the surface mesh recorded.
         contact_gap_m: Width up to which a gap between two bodies counts as contact (module
             docstring); by default none does.
+        closed_gaps_only: Whether such a gap counts only where the grid closes it
+            (:mod:`mrfoundry.mesh.contact_gaps`), for a comparison with the faces of the voxels.
     """
     return attribute_labels(
         grid,
@@ -1440,6 +1443,7 @@ def attribute_surface(
         surface,
         deflection_m=deflection_m,
         contact_gap_m=contact_gap_m,
+        closed_gaps_only=closed_gaps_only,
     )
 
 
@@ -1450,10 +1454,16 @@ def attribute_labels(
     *,
     deflection_m: float | None = None,
     contact_gap_m: float = 0.0,
+    closed_gaps_only: bool = False,
 ) -> SurfaceAttribution:
     """:func:`attribute_surface` of labels already validated."""
     return attribute_label_arrays(
-        grid, (label_array,), surface, deflection_m=deflection_m, contact_gap_m=contact_gap_m
+        grid,
+        (label_array,),
+        surface,
+        deflection_m=deflection_m,
+        contact_gap_m=contact_gap_m,
+        closed_gaps_only=closed_gaps_only,
     )[0]
 
 
@@ -1464,12 +1474,15 @@ def attribute_label_arrays(
     *,
     deflection_m: float | None = None,
     contact_gap_m: float = 0.0,
+    closed_gaps_only: bool = False,
 ) -> tuple[SurfaceAttribution, ...]:
     """:func:`attribute_labels` of each of ``label_arrays``, in their order.
 
     The results equal those of separate calls. The samples of the surface, the cut
     surface and the voxels around the samples do not depend on the labels and are found once (once
     per body and once for the whole casting when only some of the arrays divide it).
+
+    The arrays are not checked: a negative label gives a wrong result.
     """
     if deflection_m is None:
         # The meshes made from the surface have no record of its import.
@@ -1480,7 +1493,8 @@ def attribute_label_arrays(
     parts = () if joined is None else body_parts(grid, label_arrays, joined[0])
     # The gaps are those of the whole casting, also where every body is taken on its own: both
     # sides of a gap then stay with their own body.
-    gaps = None if joined is None else ContactGaps.of(joined[0], contact_gap_m)
+    closed_on = grid if closed_gaps_only else None
+    gaps = None if joined is None else ContactGaps.of(joined[0], contact_gap_m, closed_on)
     if not parts:
         return _attribute(grid, label_arrays, surface, deflection_m, gaps)
     is_divided = [divides_the_casting(grid, labels) for labels in label_arrays]
@@ -1828,28 +1842,34 @@ def _label_ranges_around(
     of ``label_arrays``.
 
     The highest is 0 when no voxel around the cell is labeled. The 27 neighbors are visited
-    one after the other, so the memory is a few arrays of the cells (see "Memory").
+    one after the other, so the memory is a few arrays of the cells (see "Memory"). The labels
+    must not be negative.
     """
-    ranges = [
-        (
-            np.zeros(len(cells), dtype=np.int64),
-            np.full(len(cells), np.iinfo(np.int64).max, dtype=np.int64),
-        )
-        for _ in label_arrays
-    ]
-    grid_shape = (int(shape[0]), int(shape[1]), int(shape[2]))
+    strides = np.array([shape[1] * shape[2], shape[2], 1])
+    linear = cells @ strides
+    # Only a cell on the border of the grid has neighbors beyond it.
+    border = np.flatnonzero(np.any((cells == 0) | (cells == shape - 1), axis=1))
     flat = [labels.ravel() for labels in label_arrays]
+    unsigned = [np.dtype(f"u{labels.itemsize}") for labels in flat]
+    highest = [np.zeros(len(cells), dtype=kind) for kind in unsigned]
+    # The lowest label minus one: a 0 wraps to the largest number and so never is the lowest.
+    lowest = [np.full(len(cells), np.iinfo(kind).max, dtype=kind) for kind in unsigned]
     for offset in _NEIGHBOR_OFFSETS:
-        neighbor = cells + offset
-        beyond = np.flatnonzero(np.any((neighbor < 0) | (neighbor >= shape), axis=1))
+        neighbor = linear + offset @ strides
+        at_border = cells[border] + offset
+        beyond = border[np.any((at_border < 0) | (at_border >= shape), axis=1)]
         neighbor[beyond] = 0
-        linear = np.ravel_multi_index((neighbor[:, 0], neighbor[:, 1], neighbor[:, 2]), grid_shape)
-        for labels, (highest, lowest) in zip(flat, ranges, strict=True):
-            label = labels[linear].astype(np.int64)
+        for labels, kind, high, low in zip(flat, unsigned, highest, lowest, strict=True):
+            label = labels[neighbor].astype(kind, copy=False)
             label[beyond] = 0
-            np.maximum(highest, label, out=highest)
-            np.minimum(lowest, label, out=lowest, where=label != 0)
-    return ranges
+            np.maximum(high, label, out=high)
+            label -= 1
+            np.minimum(low, label, out=low)
+    none = np.iinfo(np.int64).max
+    return [
+        (high.astype(np.int64), np.where(high == 0, none, low.astype(np.int64) + 1))
+        for high, low in zip(highest, lowest, strict=True)
+    ]
 
 
 def _nearest_label(

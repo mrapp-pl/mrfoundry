@@ -9,12 +9,22 @@ calculated here and nothing is stored in the project.
 focus goes there. The file is written anew as a whole, so the panel asks first when that would lose
 comments, and with them the layout, or what another program changed in the file since it was opened
 or saved here. The file of the open project, a name that ends in ``.mrcast`` and the model of a body
-are refused.
+are refused. The panel looks at its own file before such a question about it, and after every
+save that failed or was refused, whichever file that was for. When its file is gone, has another
+content or cannot be read, the inputs count as unsaved until a save works or a later look finds them
+in the file again. In that state the panel looks when a window of the app gets the focus, which is
+how a user comes back from another program, and before it asks about unsaved changes.
 
 **Unsaved changes** are asked about before another file is opened and before the panel closes. Qt
 does not ask a widget when its parent closes: the owner calls
 :meth:`SolidificationInputPanel.maybe_save_changes` or ``close()`` then. An owner that only hides
 the panel keeps the inputs.
+
+**The file of a calculation** can have been changed by another program while the form was open. The
+owner then calls :meth:`SolidificationInputPanel.follow_file` or, when it knows what was read,
+:meth:`SolidificationInputPanel.show_used`. Without unsaved changes the form shows those inputs. It
+says so when the file cannot be read or was changed again since. When it cannot be read, only the
+form has the inputs, so they count as unsaved, as after a failed save.
 
 **During a calculation** with the file the owner blocks the panel
 (:meth:`SolidificationInputPanel.set_blocked`). The inputs can then be read, but not changed, saved
@@ -23,14 +33,17 @@ or opened, and the panel closes only without unsaved changes.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import logging
+import tomllib
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QCloseEvent
+from PySide6.QtGui import QCloseEvent, QGuiApplication, QWindow
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -57,6 +70,7 @@ from mrfoundry.app.side_panel import SelectableLabel, WrapAnywhereLabel, fit_wid
 from mrfoundry.app.solidification_input_file import (
     SolidificationInputFile,
     SolidificationInputFileError,
+    _content,
     _file_text,
     read_solidification_input_file,
     write_solidification_input_file,
@@ -72,6 +86,30 @@ _WRAP_WIDTH_PX: Final = 260
 """A word wider than this, such as a file name, breaks at any character."""
 
 
+@dataclass(frozen=True)
+class _NewerFile:
+    """A file that has other inputs than the form; ``error`` says why they cannot be read."""
+
+    error: str | None
+
+
+def _state_of(present: bytes | _Unreadable | None) -> str | None:
+    """The SHA-256 of the content of a file; without a content, ``present`` itself."""
+    return hashlib.sha256(present).hexdigest() if isinstance(present, bytes) else present
+
+
+def _moved_to(content: SolidificationInputFile, path: Path) -> SolidificationInputFile:
+    """``content`` as read through ``path``: body files count from the folder of the input file."""
+    folder = content.path.parent
+    bodies = (
+        replace(body, path=path.parent / body.path.relative_to(folder))
+        if body.path.is_relative_to(folder)
+        else body
+        for body in content.bodies
+    )
+    return replace(content, path=path, bodies=tuple(bodies))
+
+
 class SolidificationInputPanel(QWidget):
     """The form with the buttons that open and save its file.
 
@@ -80,6 +118,11 @@ class SolidificationInputPanel(QWidget):
 
     saved = Signal(object)
     """The inputs were saved to the file with this :class:`~pathlib.Path`."""
+    unsaved_changed = Signal()
+    """:attr:`is_modified`, :attr:`path` or what is known of a newer file is not as before.
+
+    The last one tells an owner that compares paths: a link leads to no file while that is gone.
+    """
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -87,10 +130,15 @@ class SolidificationInputPanel(QWidget):
         self.project_path: Callable[[], Path | None] = lambda: None
         """The file of the open project (set by the owner), which a save must not replace."""
         self._path: Path | None = None
-        self._file_bytes: bytes | _Unreadable | None = None
-        """The content of the file when it was opened or saved last."""
+        self._file_state: str | None = None
+        """The :func:`_state_of` the file with the inputs that were opened, shown or saved last."""
+        self._newer_file: _NewerFile | None = None
+        """What is known of a file that another program changed since, or ``None``."""
         self._changed_outside = False
-        """Whether a save found the file changed by another program and has not replaced it."""
+        """Whether the inputs are not in the file any more, through another program.
+
+        Found by a save that wrote nothing, or by a calculation that could not read the file.
+        """
         self._is_blocked = False
         self._focus_before_block: QWidget | None = None
 
@@ -135,9 +183,15 @@ class SolidificationInputPanel(QWidget):
         self.save_as_button.clicked.connect(lambda: self.save_as_dialog())
         self.form.changed.connect(self._on_changed)
         self.form.rows_changed.connect(self._set_tab_order)
+        app = QGuiApplication.instance()
+        assert isinstance(app, QGuiApplication)  # else there are no widgets
+        app.focusWindowChanged.connect(self._on_focus_window_changed)
         self._saved_content: SolidificationInputFile = empty_content(Path())
         """What the form goes back to when its changes are discarded."""
         self._saved_state = self.form.state()
+        self._announced: tuple[Path | None, bool, _NewerFile | None]
+        self._announced = (self._path, self.is_modified, self._newer_file)
+        """What :attr:`unsaved_changed` has told last."""
         self._set_tab_order()
         self.retranslate_ui()
 
@@ -172,12 +226,13 @@ class SolidificationInputPanel(QWidget):
         if blocked:
             self._focus_before_block = None
             if focused in buttons or (focused is not None and self.form.isAncestorOf(focused)):
-                # Qt would move the focus through every field that it disables.
+                # Qt would move the focus on from a button that it disables.
                 self._focus_before_block = focused
                 self.status_label.setFocus(Qt.FocusReason.OtherFocusReason)
-        # Not the scroll area: the inputs can be read during a run of some hours.
-        for widget in (*buttons, self.form):
-            widget.setEnabled(not blocked)
+        for button in buttons:
+            button.setEnabled(not blocked)
+        # Not disabled as a whole: the inputs can be read during a run of some hours.
+        self.form.set_locked(blocked)
         if not blocked and self._focus_before_block is not None:
             if focused is self.status_label:
                 self._focus_before_block.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -196,6 +251,10 @@ class SolidificationInputPanel(QWidget):
         self.file_label.set_full_text(self.file_text())
         self.status_label.setText(self.status_text())
         self._width_timer.start()
+        now = (self._path, self.is_modified, self._newer_file)
+        if now != self._announced:
+            self._announced = now
+            self.unsaved_changed.emit()
 
     def _set_tab_order(self) -> None:
         """Let Tab follow the form down: Qt puts a new row after everything else."""
@@ -233,6 +292,7 @@ class SolidificationInputPanel(QWidget):
         self._saved_content = content
         self._saved_state = self.form.state()
         self._changed_outside = False
+        self._newer_file = None
         self._set_tab_order()
         self.scroll_area.verticalScrollBar().setValue(0)
         self._refresh()
@@ -246,7 +306,7 @@ class SolidificationInputPanel(QWidget):
         """
         if self._is_blocked or not self.maybe_save_changes():
             return False
-        self._path = self._file_bytes = None
+        self._path = self._file_state = None
         self._show(empty_content(Path()))
         return True
 
@@ -273,7 +333,7 @@ class SolidificationInputPanel(QWidget):
         if self._is_blocked or not self.maybe_save_changes():
             return False
         # Read before the inputs: a change in between leads to a question too many, not to a loss.
-        file_bytes = _present_bytes(path)
+        file_state = _state_of(_present_bytes(path))
         try:
             content = read_solidification_input_file(path)
         except SolidificationInputFileError as error:
@@ -285,9 +345,111 @@ class SolidificationInputPanel(QWidget):
             )
             return False
         self._path = path
-        self._file_bytes = file_bytes
+        self._file_state = file_state
         self._show(content)
         return True
+
+    def follow_file(self) -> None:
+        """Show what the file has now, if another program changed it, or say that it cannot be read.
+
+        The inputs count as unsaved when it cannot be read. Unsaved changes stay as they are: the
+        next save asks about them.
+        """
+        self._look_again()
+        if self._path is None or self.is_modified:
+            return
+        # Before the inputs, as in open_file(): a change in between is then found the next time.
+        file_state = _state_of(_present_bytes(self._path))
+        if file_state == self._file_state:
+            self._set_newer_file(None)
+            return
+        try:
+            content = read_solidification_input_file(self._path)
+        except SolidificationInputFileError as error:
+            self._set_newer_file(_NewerFile(error.message))
+            return
+        self._take(content, file_state)
+
+    def _on_focus_window_changed(self, window: QWindow | None) -> None:
+        if window is not None:
+            self._look_again()
+
+    def _look_again(self) -> None:
+        """End the state in which the file has not got the inputs, if it has them again.
+
+        Other inputs do not end it, and are not shown: those of the form may be in no other place.
+        After a save that wrote nothing, only the content from before ends it.
+        """
+        if self._path is None or not self._changed_outside:
+            return
+        present = _present_bytes(self._path)
+        file_state = _state_of(present)
+        newer_file = None
+        if file_state != self._file_state:
+            if self._newer_file is None:
+                return  # found by a save, which has told the user
+            try:
+                content = read_solidification_input_file(self._path)
+            except SolidificationInputFileError as error:
+                newer_file = _NewerFile(error.message)
+            else:
+                if not isinstance(present, bytes):
+                    return  # it came back just now: the next look knows its content
+                if content == self._saved_content:  # with another comment or layout
+                    self._file_state = file_state
+                else:
+                    newer_file = _NewerFile(None)
+        if newer_file is None:
+            self._changed_outside = False
+        self._newer_file = newer_file
+        self._refresh()
+
+    def show_used(self, used: SolidificationInputFile, sha256: str) -> None:
+        """Show the inputs that a calculation has read, and say so if the file is a newer one.
+
+        The inputs count as unsaved when the file cannot be read now. Unsaved changes stay as they
+        are: the next save asks about them.
+
+        Args:
+            used: the inputs, read from the file of the form, also through another path.
+            sha256: the hash of the content that they were read from.
+        """
+        self._look_again()
+        if self._path is None or self.is_modified:
+            return
+        present = _present_bytes(self._path)
+        is_newer = _state_of(present) != sha256
+        if self._file_state != sha256:
+            if used.path != self._path:
+                if isinstance(present, bytes) and not is_newer:
+                    # The calculation has read this very content, so it has no error.
+                    used = _content(self._path, tomllib.loads(present.decode("utf-8")))
+                else:
+                    used = _moved_to(used, self._path)
+            self._take(used, sha256)
+        self._set_newer_file(self._read_newer_file(self._path) if is_newer else None)
+
+    def _take(self, content: SolidificationInputFile, file_state: str | None) -> None:
+        """Show ``content`` of the file; the fields stay as they are when only a comment changed."""
+        self._file_state = file_state
+        if content == self._saved_content:
+            self._set_newer_file(None)
+        else:
+            self._show(content)
+
+    def _read_newer_file(self, path: Path) -> _NewerFile:
+        try:
+            read_solidification_input_file(path)
+        except SolidificationInputFileError as error:
+            return _NewerFile(error.message)
+        return _NewerFile(None)
+
+    def _set_newer_file(self, newer_file: _NewerFile | None) -> None:
+        """Say what is known of the file; if it cannot be read, the inputs are unsaved."""
+        if newer_file != self._newer_file:
+            self._newer_file = newer_file
+            self._changed_outside = newer_file is not None and newer_file.error is not None
+            self._refresh()
 
     # -- saving ------------------------------------------------------------------------
 
@@ -341,6 +503,8 @@ class SolidificationInputPanel(QWidget):
                     exists = self.tr("{name} already exists. Do you want to replace it?")
                     losses.insert(0, exists.format(name=path.name))
                 if losses:
+                    if self._path is not None and _is_same_file(path, self._path):
+                        self._note_lost_file()  # first: the user may answer that nothing is written
                     answer = self._ask_about_losses(losses)
                     if answer is _Replace.OTHER_FILE:
                         return self.save_as_dialog()
@@ -360,11 +524,12 @@ class SolidificationInputPanel(QWidget):
             self._show_not_saved(path, self._english_text(error.message))
             return False
         self._path = path
-        self._file_bytes = text.encode("utf-8")
+        self._file_state = _state_of(text.encode("utf-8"))
         self.form.input_path = path
         self._saved_content = content
         self._saved_state = self.form.state()
         self._changed_outside = False
+        self._newer_file = None
         self._refresh()
         self.saved.emit(path)
         return True
@@ -379,6 +544,7 @@ class SolidificationInputPanel(QWidget):
         problems = self.form.problems()
         if not problems:
             return True
+        self._note_lost_file()
         first, reason = next(iter(problems.items()))
         self._show_error(
             self.tr("Cannot save the inputs"),
@@ -439,11 +605,9 @@ class SolidificationInputPanel(QWidget):
         losses = []
         if (
             self._path is not None
-            and present != self._file_bytes
+            and _state_of(present) != self._file_state
             and _is_same_file(path, self._path)
         ):
-            self._changed_outside = True  # until a save, the inputs in the form are in no file
-            self._refresh()
             losses.append(
                 self.tr(
                     "Another program changed {name} after it was opened or saved here. Saving "
@@ -483,6 +647,7 @@ class SolidificationInputPanel(QWidget):
         the changes. ``False`` when the user cancels, or wants to save but nothing was saved, and
         without a question while the panel is blocked.
         """
+        self._look_again()
         if not self.is_modified:
             return True
         if self._is_blocked:
@@ -506,7 +671,8 @@ class SolidificationInputPanel(QWidget):
         )
         if answer == buttons.Save:
             return self.save()
-        return answer == buttons.Discard
+        # A calculation may have begun while the question was open.
+        return answer == buttons.Discard and not self._is_blocked
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Ask about unsaved changes; discarded ones are not there when the panel opens again."""
@@ -521,7 +687,16 @@ class SolidificationInputPanel(QWidget):
         """``message`` of the reader or the writer, which is not translated, with a word on that."""
         return self.tr("The reason, in English: {message}").format(message=message)
 
+    def _note_lost_file(self) -> None:
+        """Count the inputs as unsaved if, and only if, the file of the form has not got them."""
+        if self._path is not None:
+            self._changed_outside = _state_of(_present_bytes(self._path)) != self._file_state
+            if not self._changed_outside:
+                self._newer_file = None
+            self._refresh()
+
     def _show_not_saved(self, path: Path, reason: str) -> None:
+        self._note_lost_file()  # first: the message then stands beside "Unsaved changes"
         problem = self.tr("{name} was not saved.").format(name=path.name)
         self._show_error(self.tr("Cannot save the inputs"), f"{problem}\n\n{reason}")
 
@@ -570,6 +745,27 @@ class SolidificationInputPanel(QWidget):
         return "\n".join((name, self.tr("Unsaved changes"))) if self.is_modified else name
 
     def status_text(self) -> str:
+        """Return what keeps the inputs from being saved, after a word on a newer file."""
+        return "\n".join(text for text in (self._newer_file_text(), self._save_text()) if text)
+
+    def _newer_file_text(self) -> str:
+        """Say that the form does not show what the file has now; empty if it does."""
+        if self._newer_file is None or self._path is None:
+            return ""
+        if self._newer_file.error is None:
+            text = self.tr("Another program changed {name} after it was read here.").format(
+                name=self._path.name
+            )
+        else:
+            text = self.tr(
+                "Another program changed {name}, and the file cannot be read now. The reason, in "
+                "English: {reason}"
+            ).format(name=self._path.name, reason=self._newer_file.error)
+        if self.form.state() != self._saved_state:
+            return text
+        return "\n".join((text, self.tr("The form shows the inputs from before that change.")))
+
+    def _save_text(self) -> str:
         """Return what keeps the inputs from being saved: a calculation, or values."""
         if self._is_blocked:
             return self.tr(

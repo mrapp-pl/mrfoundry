@@ -15,3 +15,4 @@ The project plan and decisions (ADRs) live in the private repo `mrapp-pl/mrfound
 10. An architectural decision means a new ADR in `mrfoundry-internal/docs/adr/`.
 11. A result outside a rule's validity range produces a warning, never a silent result.
 12. Do not copy code from GPL-licensed projects (e.g. OpenFOAM) or text from standards and handbooks.
+13. **Refinement has limits:** follow [docs/LIMITS.md](docs/LIMITS.md) before you start a fix, a study or another review round.

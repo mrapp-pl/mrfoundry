@@ -78,7 +78,8 @@ plate, has 450 cm³ and 486 cm², of which 90 cm² are the cut face, so its modu
 too small. On a grid of 2 mm the inscribed radius at the hot spot falls from 29 mm to 17 mm.
 
 If you only have a half, mirror it in CAD and join the two halves into one body before the import;
-even a small gap between them makes both cut faces casting surface again. The same holds for a
+even a small gap between them makes both cut faces casting surface again. (In a STEP model, a gap no
+wider than the error of its facets counts as contact, with a warning.) The same holds for a
 quarter or any other sector: build the whole casting from it first.
 
 ## How to read the table
@@ -172,8 +173,8 @@ counted, and the modulus was too small. The import warns about such a body, beca
 wrong.
 
 Voids that overlap or touch, such as a cavity drawn from two shells, cool the metal around them only.
-Two voids that touch on a curved face whose facets do not match are an exception, as for bodies: the
-narrow slits between the facets count in part.
+Two voids that touch on a curved face whose facets do not match are an exception: the narrow slits
+between the facets count in part, as they do for two such bodies in an STL model.
 Before modulus method version 14 the surface of one void inside the other counted too: a void of 30 mm
 radius drawn twice in a cube of 100 mm, one copy turned by 90°, gave a cooling area that was 16 % too
 large and a modulus that was too small.
@@ -182,7 +183,7 @@ A wall thinner than a voxel can lie between the voxel centers. If it is part of 
 metal and its surface go to the zone of the nearest voxel, so the modulus counts the wall. Do not size
 a riser from that modulus: the thick part beside the wall freezes later than V/A says. The program
 warns when more than 1 % of the cooling surface lies on such walls, and a zone then gets a larger
-modulus for its riser (see [Warnings](#warnings)). Before modulus method version 16
+modulus for its riser (see [Warnings](#warnings)). Before modulus method version 21
 the surface of such a wall was missing from the cooling area, and the modulus was too large, in our
 test cases up to about eight times. With a volume counted in whole voxels (below) it is still missing.
 
@@ -195,7 +196,7 @@ larger the error can be. When the estimated error of a casting or a zone is larg
 warning gives it, and the panel, `mrf analyze`, `mrf hot-spots` and the report say that the volume is
 estimated in part; below that they call it exact. Join the bodies into one in the CAD program to get
 the exact volume.
-Before modulus method version 16 the volume of such a model was a count of whole voxels, in measured
+Before modulus method version 20 the volume of such a model was a count of whole voxels, in measured
 cases up to 13 % off.
 
 Bodies that only touch on a flat face keep the exact volume, from a STEP file as from an STL file. A
@@ -216,8 +217,9 @@ For the ideal solids `k` is exact: 1 for an infinite plate, 2 for an infinite cy
 for a sphere. A real zone is none of these, so read `k` as a rough hint of how compact the
 zone is, and only to compare zones with each other. Do not use it to classify a zone as a
 plate, a bar or a block: a finite cylinder has a larger `k` than an infinite one because its
-end faces add cooling area, and a cube has `k = 3` like a sphere. No threshold is applied to
-`k` anywhere in the code, and none is offered here.
+end faces add cooling area, and a cube has `k = 3` like a sphere. The program does not classify by
+`k` either. Its one comparison is a warning when a zone in contact with others has a modulus larger
+than the radius, so `k` below 1 (see [Warnings](#warnings)).
 
 `k` also carries the errors of the voxel grid. The inscribed radius `r` is the distance to the
 surface at a voxel center, so it is never above the true radius and at most half a voxel diagonal
@@ -307,7 +309,9 @@ the grid and of the modulus are explained in
 [troubleshooting.md](troubleshooting.md#analysis-warnings). After them come the warnings of the hot
 spot step, described below. The same text is listed once. [`mrf hot-spots`](../cli.md#mrf-hot-spots)
 prints the warnings of the analysis first too. When the distance field was stored by an older
-analysis version, a warning about that comes before all others. A stored warning about
+analysis version, a warning about that comes before all others. When a newer version of mrFOUNDRY
+stored it, one of the first warnings says so and asks you to update mrFOUNDRY; do not run the analysis again
+for it. A stored warning about
 the voxel volume is left out when an older modulus method gave it: it is about the stored modulus, and
 the hot spot step checks the volumes of its own moduli.
 
@@ -380,8 +384,15 @@ and modulus depend on the choice too, although only the zone that got the metal 
 calculate the modulus of the thick part by hand. No warning is no proof that the zones are shared
 out evenly: equal bosses on a common wall can still get zones that differ by nearly a factor of 2.
 
-**Many zones with the same warning.** When more than four zones have one of the last two warnings,
-or the one about [walls that the grid does not resolve](#warnings), the list shows it once for all
+**The modulus is larger than the radius of the largest sphere.** Where a zone joins other zones or
+bodies it has no cooling surface, so its modulus, and a riser sized from it, can get very large; when
+the modulus is above the radius by more than the error of the grid, the zone warns and asks you to
+compare it with the zones around it. If another warning gives a modulus for its thick part or its
+riser, compare that one.
+
+**Many zones with the same warning.** When more than four zones have one of the last three warnings,
+the one about [walls that the grid does not resolve](#warnings), or the one about surface in gaps
+between bodies that are no wider than the error of the facets, the list shows it once for all
 of them, with the zones in front ("Several zones (1, 2, 3, 4, 5, 6, 7, 8 and 375 more)") and the
 largest value in the text. Nothing is lost: every zone still counts its warning in the last column
 of the zone table, and the text for that zone appears when you point at the number.
@@ -413,7 +424,7 @@ the model is not known and the voxel volume has no reference volume. Repair the 
 **The volume is counted in whole voxels.** "The volume of the solidification modulus is counted in
 whole voxels, so the modulus of a feeding zone can be several percent too large or too small." The
 warning goes on with the reason and what to do; voids that overlap have to be joined in the CAD
-program. An analysis from before modulus method version 16 has this warning for overlapping bodies
+program. An analysis from before modulus method version 20 has this warning for overlapping bodies
 too; a new analysis is enough then. For an analysis from before the program turned triangles that face
 the wrong way, the reason can be "The triangles of the model were turned after the analysis was
 stored."; the new analysis that the first warning asks for is then enough. A finer voxel spacing
@@ -453,7 +464,7 @@ plane.
 surface has no voxel of the casting nearby and is not counted, so the modulus can be up to N % lower.
 Give a finer voxel spacing." It comes with a volume counted in whole voxels, for a separate body so
 thin that no voxel lies in it (its metal is then in no zone either), and from analyses stored
-before modulus method version 16. The program cannot tell to which zone such surface belongs, so N is
+before modulus method version 21. The program cannot tell to which zone such surface belongs, so N is
 calculated for every zone as if all of it belonged to that zone. A zone far from the thin wall can
 therefore get the warning too, and a small zone gets a larger N than a big one. The warning appears
 above 1 %. If the triangles of the model are not consistently oriented, the message is different:
@@ -544,7 +555,9 @@ puts `at h/2:` in front of those about the finer grid. Warnings only about the c
 the result as it is, because the finer grid resolves those places; their number is given with the
 result. A warning that the thinnest wall may be estimated too large does not count either when the
 finer grid has enough voxels across the thinner section or narrow place that it names, as is common with a riser that
-is sunk into a block.
+is sunk into a block. Nor does one about a low pin or rib that only the finer grid names, because the
+coarser grid cannot contain it. When both grids have enough voxels across the section or place, the
+warning is listed for the grid at h only, and it is not in the number given with the result.
 
 A converged result is no proof either. In a test with 55 made-up castings, each at two voxel
 spacings, the check called 59 of the 110 results converged, and for 6 of these 59 a grid twice as
@@ -612,6 +625,12 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   nearest body with a zone that has none; between other bodies the gap must be below two voxel
   edges. For a gap that the voxel grid keeps open, the zones named are those at
   the gap; the riser can be on another zone of the same part.
+
+  In a STEP model a gap no wider than the error of its facets counts as contact in the modulus. Where
+  one of the four warnings names such a gap, the app adds: "Where a gap is at most N mm wide, the
+  error of the facets of this model, the modulus takes it for contact: its surface does not count as
+  cooling surface, but no metal flows across it." If the gap is real, the modulus is too large. A
+  warning of its own gives the other value when that surface is more than 1 % of the whole.
 - **Isolated hot spot.** "A feeding zone without its own riser is an isolated hot spot: it can only
   be fed through necks thinner than the hot spot behind them, here by up to N mm of inscribed
   radius, so the inscribed spheres do not grow toward the riser (Heuvers criterion). Give the zone

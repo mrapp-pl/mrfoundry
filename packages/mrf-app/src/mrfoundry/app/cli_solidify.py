@@ -299,7 +299,9 @@ def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
         metavar="N",
         help=(
             "do not start a run that is estimated to need more memory, in MB (10^6 bytes); making "
-            "the voxel grid of thin walls can take nearly twice as much before the run is refused"
+            "the voxel grid of thin walls can take nearly twice as much before the run is refused, "
+            "and the memory for the triangles of the casting and the bodies is not counted: with "
+            "more than a million it can be gigabytes"
         ),
     )
     parser.add_argument(
@@ -961,7 +963,7 @@ class _ProgressLine:
         row = progress_row(progress)
         text = (
             f"{row.solid_percent} % solid at {row.time.seconds} s, "
-            f"at most {_time(row.remaining)} left (Ctrl-C stops)"
+            f"at most about {_time(row.remaining)} left (Ctrl-C stops)"
         )[: self._columns() - 1]  # a line that wraps could not be written again
         # The spaces cover the rest of a longer line before.
         self._write("\r" + text.ljust(self._width))
@@ -1005,7 +1007,10 @@ def _stage_text(stage: str) -> str:
 
 
 def _time(cell: TimeCell) -> str:
-    return f"{cell.seconds} s" + (f" ({cell.minutes} min)" if cell.minutes is not None else "")
+    for number, unit in ((cell.minutes, "min"), (cell.hours, "h"), (cell.days, "days")):
+        if number is not None:
+            return f"{cell.seconds} s ({number} {unit})"
+    return f"{cell.seconds} s"
 
 
 def _shown(value: float) -> str:

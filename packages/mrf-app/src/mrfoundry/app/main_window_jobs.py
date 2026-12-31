@@ -26,6 +26,7 @@ from mrfoundry.app.background_jobs import Job, JobWorker, ProgressJob, is_progre
 from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS
 from mrfoundry.app.main_window_project import JOB_SAVE_PROJECT
+from mrfoundry.app.main_window_save_as import JOB_SAVE_PROJECT_AS
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -99,7 +100,8 @@ def _take_focus_from_cancel_button(window: "MainWindow") -> None:
     Qt would give it to the next widget, where a second press of the space bar does something else.
     """
     view = window.centralWidget()
-    if view is not None and window.cancel_job_button.hasFocus():
+    # Not hasFocus(): a job can also end while the user is in another window.
+    if view is not None and window.focusWidget() is window.cancel_job_button:
         view.setFocus()
 
 
@@ -275,8 +277,9 @@ def on_worker_finished(window: "MainWindow") -> None:
 def finish_job(window: "MainWindow") -> None:
     """Enable the actions again and emit ``MainWindow.job_finished``; the job's thread ended.
 
-    When the failure handler left a second attempt in ``MainWindow._retry_job``, that starts
-    instead, and the signal is emitted once, when it has ended.
+    When the handler left another job in ``MainWindow._retry_job`` (a second attempt, or a save
+    before a project is opened again), that starts instead, and the signal is emitted once, when it
+    has ended.
     """
     worker, kind = window._worker, window._worker_kind
     window._worker = None
@@ -306,7 +309,8 @@ def finish_job(window: "MainWindow") -> None:
         window.analysis_finished.emit(window._job_succeeded)
     if kind is not None:
         window.job_finished.emit(kind, window._job_succeeded)
-    if then is not None and kind == JOB_SAVE_PROJECT and window._job_succeeded:
+    saved = kind in (JOB_SAVE_PROJECT, JOB_SAVE_PROJECT_AS) and window._job_succeeded
+    if then is not None and saved:
         then()
 
 

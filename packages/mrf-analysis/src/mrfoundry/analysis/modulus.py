@@ -288,6 +288,7 @@ __all__ = [
     "CASTING_REGION",
     "MAX_SURFACE_SAMPLES",
     "MODULUS_CONTACT_GAPS_QUANTITY",
+    "MODULUS_CONTACT_GAPS_ZONES_QUANTITY",
     "MODULUS_FOR_RISER_UNKNOWN_QUANTITY",
     "MODULUS_METHOD",
     "MODULUS_METHOD_VERSION",
@@ -330,7 +331,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "18"
+MODULUS_METHOD_VERSION: Final = "21"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -352,7 +353,10 @@ overlapping bodies where the overlap ends, so that each sample point stands for 
 wholly on a second copy or not at all; version 17 counts the shared curved surface of bodies near
 the origin once also where the facets of both do not line up; version 18 takes the exact volume of
 bodies that touch, also where the rounding of an STL file lets them cross, instead of counting
-voxels."""
+voxels; version 19 counts gaps between bodies that are no wider than the recorded error of the
+facets of a STEP import as contact; version 20 takes the volume of overlapping bodies from the
+volume fractions and sample lines (module docstring, "Volume"); version 21 gives the
+surface far from every voxel to the region that has its metal, instead of leaving it out."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
@@ -428,6 +432,12 @@ MODULUS_CONTACT_GAPS_QUANTITY: Final = "modulus_with_contact_gaps"
 gaps are no wider than the error of the tessellation. Its value is the modulus with that surface,
 which holds when the gaps are real, and the lower end of its range is the modulus of the result (no
 range where that is undefined, because the region has no other surface)."""
+
+MODULUS_CONTACT_GAPS_ZONES_QUANTITY: Final = "modulus_with_contact_gaps_zones"
+"""Quantity of the one warning about surface in such gaps for many feeding zones
+(:func:`mrfoundry.analysis.hot_spots.contact_gap_zones_warning`). Its value is the largest share of
+that surface in the surface of a zone without its necks, among the zones that have a modulus; 1 when
+none has one."""
 
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",

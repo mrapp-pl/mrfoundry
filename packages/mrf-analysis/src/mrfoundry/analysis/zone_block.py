@@ -77,15 +77,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Final
 
 import edt
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from mrfoundry.analysis.edt_field import DistanceField
+from mrfoundry.analysis.edt_field import (
+    EDT_ROUNDING_EPS_OFFSET,
+    EDT_ROUNDING_EPS_PER_VOXEL,
+    DistanceField,
+)
 from mrfoundry.analysis.hot_spots import (
-    _FLAT,
     _OFFSETS,
     _STRUCTURE_26,
     HotSpot,
@@ -114,6 +117,7 @@ from mrfoundry.mesh.fill_check import UNRESOLVED_SURFACE_TOLERANCE, VOLUME_DEVIA
 from mrfoundry.mesh.resolution import EDT_THREADS
 from mrfoundry.mesh.surface_attribution import SurfaceAttribution, attribute_label_arrays
 from mrfoundry.mesh.volume_attribution import VolumeAttribution, attribute_volumes
+from mrfoundry.native import climb_to_covered, cover_with_spheres
 
 __all__ = [
     "MAX_BLOCK_MODULUS_RATIO",
@@ -146,6 +150,10 @@ SPHERE_LEVELS: Final = 6
 """Radii at which the inscribed spheres of the core are taken. Each sphere is drawn with the
 next smaller one, so its radius is low by at most ``(1 - CORE_LEVEL) r / 5``, 10 % of ``r``.
 Step 3 adds what they miss: 12 radii changed the moduli by up to 0.2 %."""
+
+_IN_DOUBT: Final = 2
+_COVERED: Final = 3
+"""Values of :func:`~mrfoundry.native.cover_with_spheres`; 0 is outside."""
 
 MAX_BLOCK_MODULUS_RATIO: Final = 1.1
 """Largest modulus of the block, as a multiple of the modulus of the zone, without a warning.
@@ -180,8 +188,8 @@ def zone_blocks(analysis: HotSpotAnalysis) -> NDArray[np.int32]:
             necks_m[zone] = max(necks_m.get(zone, 0.0), neck.neck_radius_m)
 
     # The core of each zone with the cells around it that a sphere can reach.
-    cores: list[tuple[HotSpot, float, _Box, NDArray[np.bool_]]] = []
-    covered = np.zeros(grid.shape, dtype=bool)
+    cores: list[tuple[HotSpot, NDArray[np.float64], _Box, NDArray[np.uint8]]] = []
+    covered = np.zeros(grid.shape, dtype=np.uint8)
     boxes = ndimage.find_objects(analysis.zones)
     for spot in analysis.hot_spots:
         box = boxes[spot.zone - 1]
@@ -197,47 +205,130 @@ def zone_blocks(analysis: HotSpotAnalysis) -> NDArray[np.int32]:
         near = _widened(_bounds(core), radius + reach_m, spacing, core.shape)
         core = core[near]
         place = _inside(box, near)
-        cores.append((spot, level, place, core))
-        covered[place] |= _within(core, level + reach_m, grid.spacing_m) & (
-            analysis.zones[place] == spot.zone
-        )
+        levels_m = np.linspace(level, radius, SPHERE_LEVELS)
+        # The largest sphere of each voxel of the core. The last radius can be rounded above the
+        # peak, and then has no voxel.
+        largest = np.zeros(core.shape, dtype=np.uint8)
+        largest[core] = np.searchsorted(levels_m, field.values_m[place][core], side="right")
+        cores.append((spot, levels_m + reach_m, place, largest))
+        doubt = _distance_doubt(radius + reach_m, spacing)
+        inside = cover_with_spheres(largest, levels_m + reach_m, spacing, doubt).reshape(core.shape)
+        np.copyto(covered[place], inside, where=analysis.zones[place] == spot.zone)
 
-    # The other spheres matter only for the voxels that do not climb to the first ones: when all
-    # voxels of a zone do, its block is the whole zone. Every voxel on the way of such a voxel
-    # is one too, so the others need no second look.
     ascent = analysis.ascent
     if ascent is None:
         ascent = _steepest_ascent_codes(field, _body_grid(field))
-    solid = grid.mask.ravel()
-    cells = np.flatnonzero(solid & ~covered.ravel())
-    codes = ascent[~covered[grid.mask]]
-    out = _not_climbing(field, cells, codes, covered)
-    cells, codes = cells[out], codes[out]
-    left = np.zeros(grid.shape, dtype=bool)
-    left.ravel()[cells] = True
-    for spot, level, place, core in cores:
-        rest = left[place] & (analysis.zones[place] == spot.zone)
-        if not rest.any():
+    met = _climb(field, ascent, covered)
+    # Most voxels in doubt climb into the block anyway. Where the block depends on one, the distance
+    # transform decides, with the rounding it has always had.
+    in_question = (met == _IN_DOUBT) & (covered == _IN_DOUBT)
+    if in_question.any():
+        _decide(analysis, ascent, cores, in_question, covered)
+        met = _climb(field, ascent, covered)
+    blocks: NDArray[np.int32] = np.where(met == _COVERED, analysis.zones, 0).astype(np.int32)
+    return blocks
+
+
+def _distance_doubt(distance_m: float, spacing: NDArray[np.float64]) -> float:
+    """Measured bound on the relative rounding error of the square of a distance up to
+    ``distance_m`` that the distance transform gives: twice that of the distance.
+
+    The constant part is taken twice, because the edges of the voxels are rounded too: over very
+    short distances the error reached 96 % of the bound with it taken once.
+    """
+    voxels = distance_m / float(spacing.min())
+    eps = float(np.finfo(np.float32).eps)  # the type in which the transform computes
+    return 2.0 * eps * (2.0 * EDT_ROUNDING_EPS_OFFSET + EDT_ROUNDING_EPS_PER_VOXEL * voxels)
+
+
+def _decide(
+    analysis: HotSpotAnalysis,
+    ascent: NDArray[np.uint8],
+    cores: list[tuple[HotSpot, NDArray[np.float64], _Box, NDArray[np.uint8]]],
+    in_question: NDArray[np.bool_],
+    covered: NDArray[np.uint8],
+) -> None:
+    """Set ``covered`` of the voxels ``in_question`` by the distance transform.
+
+    The rounding of the transform depends on the box of cells that it gets. Every box here is
+    therefore the one that a search with transforms alone takes: first the spheres of the smallest
+    radius around the whole core, then each larger radius around the voxels that do not climb to
+    those.
+    """
+    grid = analysis.field.grid
+    spacing = np.asarray(grid.spacing_m, dtype=np.float64)
+    asked = [core for core in cores if in_question[core[2]].any()]
+    first = np.zeros(grid.shape, dtype=np.uint8)
+    for spot, reaches_m, place, largest in asked:
+        held = _within(largest > 0, float(reaches_m[0]), grid.spacing_m)
+        first[place][held & (analysis.zones[place] == spot.zone)] = _COVERED
+    left = grid.mask & (_climb(analysis.field, ascent, first) != _COVERED)
+    for spot, reaches_m, place, largest in asked:
+        here = in_question[place] & (analysis.zones[place] == spot.zone)
+        if not here.any():
             continue
-        radius = spot.inscribed_radius_m
-        values = field.values_m[place]
-        for sphere_m in np.linspace(level, radius, SPHERE_LEVELS)[1:]:
-            reach = sphere_m + reach_m
-            centers = core & (values >= sphere_m)
-            if not centers.any():  # the last radius, when it is rounded above the peak
-                continue
+        held = here & (first[place] == _COVERED)
+        rest = left[place] & (analysis.zones[place] == spot.zone)
+        for i in _radii_in_question(largest, reaches_m, here & rest, spacing):
+            reach = float(reaches_m[i])
+            centers = largest > i
             # Only the voxels that a sphere can reach, and only the centers that reach them.
-            near = _widened(_bounds(centers), reach, spacing, core.shape)
+            near = _widened(_bounds(centers), reach, spacing, largest.shape)
             if not rest[near].any():
                 continue
             near = _inside(near, _bounds(rest[near]))
-            wide = _widened(near, reach, spacing, core.shape)
-            covered[place][wide] |= rest[wide] & _within(centers[wide], reach, grid.spacing_m)
+            wide = _widened(near, reach, spacing, largest.shape)
+            held[wide] |= (here & rest)[wide] & _within(centers[wide], reach, grid.spacing_m)
+        covered[place][here] = np.where(held[here], _COVERED, 0)
 
-    out = _not_climbing(field, cells, codes, covered)
-    blocks = np.where(grid.mask, analysis.zones, 0).astype(np.int32)
-    blocks.ravel()[cells[out]] = 0
-    return blocks
+
+def _radii_in_question(
+    largest: NDArray[np.uint8],
+    reaches_m: NDArray[np.float64],
+    here: NDArray[np.bool_],
+    spacing: NDArray[np.float64],
+) -> list[int]:
+    """Which spheres above the smallest radius can hold a voxel of ``here``, by their number.
+
+    All of them when the search would look at more pairs of a voxel and a center than there are
+    cells: the distance transforms that it can save cost less then.
+    """
+    cells = np.argwhere(here)
+    if not len(cells):
+        return []
+    centers = np.argwhere(largest)
+    of_center = largest[tuple(centers.T)]
+    radii = range(1, int(of_center.max()))
+    if len(cells) * len(centers) > largest.size:
+        return list(radii)
+    limit_m2 = reaches_m**2 + _distance_doubt(float(reaches_m[-1]), spacing) * reaches_m[-1] ** 2
+    found: set[int] = set()
+    for cell in cells:
+        away_m2 = np.sum(((centers - cell) * spacing) ** 2, axis=1)
+        close = away_m2 <= limit_m2[-1]
+        found.update(
+            i for i in radii if np.any((of_center[close] > i) & (away_m2[close] <= limit_m2[i]))
+        )
+    return sorted(found)
+
+
+def _climb(
+    field: DistanceField, ascent: NDArray[np.uint8], covered: NDArray[np.uint8]
+) -> NDArray[np.uint8]:
+    """What every voxel of the solid meets on its steepest ascent before the middle of a wall:
+    the largest value of ``covered``, on the shape of the grid, and 0 outside the solid.
+
+    The way never leaves the zone: it stays in one basin of the watershed.
+    """
+    spacing = np.asarray(field.grid.spacing_m, dtype=np.float64)
+    return climb_to_covered(
+        np.ascontiguousarray(field.values_m, dtype=np.float64),
+        np.ascontiguousarray(field.grid.mask, dtype=bool),
+        ascent,
+        np.linalg.norm(np.array(_OFFSETS, dtype=np.float64) * spacing, axis=1),
+        WALL_SLOPE,
+        covered,
+    ).reshape(field.grid.shape)
 
 
 def _bounds(cells: NDArray[np.bool_]) -> _Box:
@@ -278,49 +369,6 @@ def _within(
     )
     within: NDArray[np.bool_] = np.asarray(distance <= np.float64(reach_m))
     return within
-
-
-def _not_climbing(
-    field: DistanceField,
-    cells: NDArray[np.int64],
-    codes: NDArray[np.uint8],
-    covered: NDArray[np.bool_],
-) -> NDArray[np.bool_]:
-    """Which of ``cells`` do not meet ``covered`` on their steepest ascent before the middle of
-    a wall.
-
-    ``cells`` are flat grid indices in ascending order with their ``codes`` of the ascent. The
-    way of each stays in ``cells`` until it meets ``covered`` or stops. It never leaves the
-    zone: it stays in one basin of the watershed.
-    """
-    shape = field.grid.shape
-    if not cells.size:
-        return np.zeros(0, dtype=bool)
-    index_dtype = np.int32 if covered.size < np.iinfo(np.int32).max else np.int64
-    offsets = np.array([*_OFFSETS, (0, 0, 0)], dtype=np.int64)
-    lengths = np.linalg.norm(offsets * np.asarray(field.grid.spacing_m), axis=1)
-    lengths[-1] = np.inf  # no higher neighbor: slope 0
-    steps = offsets @ np.array([shape[1] * shape[2], shape[2], 1], dtype=np.int64)
-    code = np.where(codes == _FLAT, len(_OFFSETS), codes)
-    values, taken = field.values_m.ravel(), covered.ravel()
-    hit = taken[cells]
-    target = cells + steps[code]
-    climbs = ~hit & ((values[target] - values[cells]) / lengths[code] >= WALL_SLOPE)
-    met = climbs & taken[target]
-    climbs &= ~met
-    hit |= met
-    # Positions in ``cells``; a voxel that stops or has met a sphere points to itself.
-    pointer: NDArray[np.integer[Any]] = np.arange(cells.size, dtype=index_dtype)
-    position = np.zeros(covered.size, dtype=index_dtype)
-    position[cells] = pointer
-    pointer[climbs] = position[target[climbs]]
-    del target, position
-    while True:
-        following = pointer[pointer]
-        if np.array_equal(following, pointer):
-            missed: NDArray[np.bool_] = ~hit[pointer]
-            return missed
-        pointer = following
 
 
 @dataclass(frozen=True)

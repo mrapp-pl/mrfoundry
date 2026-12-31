@@ -11,6 +11,7 @@ import importlib
 import sys
 from collections.abc import Iterator
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
@@ -20,11 +21,13 @@ from PySide6.QtWidgets import QApplication
 
 from mrfoundry.app import solidification_texts as texts
 from mrfoundry.app.cli_profile import public_layer
+from mrfoundry.app.cli_solidify import _time, estimate_lines, solidification_lines
 from mrfoundry.app.feeding_zone_rows import MISSING
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.solidification_rows import (
     TimeCell,
+    duration_cell,
     estimate_rows,
     pocket_rows,
     progress_row,
@@ -33,6 +36,7 @@ from mrfoundry.app.solidification_rows import (
 )
 from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.mesh import MaterialCategory
+from mrfoundry.project import AnalysisWarning
 from mrfoundry.solid import IsolationCause, RunSettings
 from mrfoundry.workflow import (
     STAGE_GRID_GENERATION,
@@ -48,11 +52,13 @@ from mrfoundry.workflow import (
     SourcedValue,
     run_solidification,
 )
+from mrfoundry.workflow.solidification import SEPARATE_CASTINGS_QUANTITY
 
 _TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
 if _TESTS_DIRECTORY not in sys.path:
     sys.path.append(_TESTS_DIRECTORY)
 fake = importlib.import_module("fictitious_solidification")
+helpers = importlib.import_module("solidification_dialog_helpers")
 
 
 def _run(folder: Path, end_time_s: float, *, stop: bool = False) -> SolidificationRun:
@@ -194,6 +200,77 @@ def test_a_time_has_minutes_from_one_minute_on() -> None:
     assert time_cell(90.0, ",") == TimeCell(90.0, "90", "1,5")
 
 
+@pytest.mark.parametrize(
+    ("duration_s", "text"),
+    [
+        (12.5, "12.5 s"),
+        (90.0, "90 s (1.5 min)"),
+        (7199.0, "7199 s (120 min)"),
+        (7200.0, "7200 s (2 h)"),
+        (172_700.0, "172700 s (47.98 h)"),
+        (172_799.0, "172800 s (48 h)"),
+        (172_800.0, "172800 s (2 days)"),
+        (65_180_000.0, "65180000 s (754.4 days)"),  # the example of issue #3250
+        # Rounded up: to the nearest, these would be 7200 s, 2.778 h and 11.57 days.
+        (7200.4, "7201 s (2.001 h)"),
+        (10_001.0, "10010 s (2.779 h)"),
+        (1_000_000.0, "1000000 s (11.58 days)"),
+        # Exactly 2.02 h, although the quotient of the floats is a little more.
+        (7272.0, "7272 s (2.02 h)"),
+    ],
+)
+def test_a_long_duration_is_in_hours_or_days_in_the_command_and_the_window(
+    duration_s: float, text: str, switcher: LanguageSwitcher
+) -> None:
+    switcher.set_language("en")
+    estimate = estimate_rows(
+        RunEstimate(
+            cells=10,
+            metal_cells=2,
+            memory_bytes=2_500_000,
+            time_step_s=0.5,
+            time_steps=4,
+            duration_s=duration_s,
+        )
+    )
+    assert estimate_lines(estimate, may_end_earlier=True)[-1] == (
+        f"estimate duration: at most about {text} on this computer"
+    )
+    assert texts.estimate_texts(estimate, may_end_earlier=True)[-1] == (
+        f"Duration on this computer: at most about {text}"
+    )
+    left = progress_row(RunProgress(1.0, 2.0, 1, 2, 0.5, duration_s))
+    assert _time(left.remaining) == text
+    assert texts.progress_text(left).endswith(f"Time left: at most about {text}.")
+
+
+@pytest.mark.parametrize("unit_s", [3600.0, 86_400.0])
+def test_a_long_duration_never_reads_less_than_it_is(unit_s: float) -> None:
+    for step in range(500):
+        duration_s = unit_s * (2.0 + step * 0.0437)
+        cell = duration_cell(duration_s)
+        shown = cell.hours if unit_s == 3600.0 else cell.days
+        assert shown is not None
+        assert Decimal(shown) * Decimal(unit_s) >= Decimal(duration_s)
+        assert Decimal(cell.seconds) >= Decimal(duration_s)
+
+
+def test_the_end_of_a_long_run_stays_in_minutes(unfinished: SolidificationRun) -> None:
+    result = replace(unfinished.result, end_time_s=180_000.0)
+    rows = solidification_rows(replace(unfinished, result=result))
+    assert rows.end == TimeCell(180_000.0, "180000", "3000")
+
+
+def test_simulated_times_stay_in_minutes(switcher: LanguageSwitcher) -> None:
+    assert time_cell(180_000.0) == TimeCell(180_000.0, "180000", "3000")
+    row = progress_row(RunProgress(180_000.0, 200_000.0, 1, 2, 0.5, 180_000.0), ",")
+    assert _time(row.time) == "180000 s (3000 min)"
+    switcher.set_language("pl")
+    assert texts.time_text(row.time) == "180000 s (3000 min)"
+    assert texts.time_text(row.remaining) == "180000 s (2,084 d)"
+    assert texts.time_text(duration_cell(9000.0, ",")) == "9000 s (2,5 h)"
+
+
 def test_the_estimate_of_a_refused_run_has_no_steps() -> None:
     rows = estimate_rows(RunEstimate(cells=10, metal_cells=2, memory_bytes=2_500_000), ",")
     assert (rows.cells, rows.metal_cells, rows.memory_mb) == ("10", "2", "2,5")
@@ -216,6 +293,8 @@ def test_the_summary_in_polish_has_decimal_commas(
         f"Nie cały metal zakrzepł: {rows.unfinished_percent} % nie zakrzepło do chwili 4,5 s.",
         f"Odlew: {casting.unfinished_percent} % niezakrzepłe na koniec symulacji, objętość 64 cm³",
         f"Nadlew (top): czas krzepnięcia {riser.solid_after.seconds} s, objętość 8 cm³",
+        f"Nadlew (top) zakrzepł po {riser.solid_after.seconds} s, przed odlewem (część odlewu nie "
+        "zakrzepła do końca symulacji, 4,5 s): od tej chwili niczego nie zasila.",
         f"Ostrzeżenia: {rows.warning_count}",
     ]
 
@@ -249,6 +328,54 @@ def test_a_body_without_a_voxel_has_no_time(
     assert texts.summary_texts(rows)[3].startswith("Nadlew (pin): brak wokseli")
 
 
+@pytest.mark.parametrize("separate", [False, True])
+@pytest.mark.parametrize(
+    ("riser_s", "casting_s", "early"),
+    [
+        (1000.01, None, True),  # the end of the run, 1000.02 s, is the same with four digits
+        (88.93, 96.09, True),
+        (1000.01, 1000.02, True),  # the same with four digits
+        (88.93, None, True),
+        (999.99, None, True),
+        (96.09, 96.09, False),
+        (96.09 * (1.0 - 1e-12), 96.09, False),  # differs by the rounding only
+        (120.0, 96.09, False),
+        (None, 96.09, False),
+        (None, None, False),
+    ],
+)
+def test_a_riser_that_was_solid_before_the_casting_has_the_note_of_the_command(
+    solid: SolidificationRun,
+    switcher: LanguageSwitcher,
+    riser_s: float | None,
+    casting_s: float | None,
+    early: bool,
+    separate: bool,
+) -> None:
+    casting, riser = solid.bodies
+    warning = AnalysisWarning(
+        code="fictitious", message="FICTITIOUS.", quantity=SEPARATE_CASTINGS_QUANTITY
+    )
+    run = replace(
+        solid,
+        bodies=(
+            replace(casting, last_solidification_time_s=casting_s),
+            replace(riser, last_solidification_time_s=riser_s),
+        ),
+        result=replace(solid.result, end_time_s=1000.02),
+        warnings=(*solid.warnings, *([warning] if separate else [])),
+    )
+    printed = solidification_lines(run, solidification_rows(run))
+    for language in ("en", "pl"):
+        switcher.set_language(language)
+        notes = helpers.notes_of(printed, language)
+        assert len(notes) == early
+        rows = solidification_rows(run, language_decimal_point(language))
+        lines = texts.summary_texts(rows)
+        assert lines[3 : 3 + len(notes)] == notes  # right after the lines of the two bodies
+        assert len(lines) == 5 + len(notes)
+
+
 def test_a_stopped_run_says_so_first(
     stopped: SolidificationRun, switcher: LanguageSwitcher
 ) -> None:
@@ -272,7 +399,8 @@ def test_the_progress_the_estimate_and_the_stages(switcher: LanguageSwitcher) ->
     )
     switcher.set_language("pl")
     assert texts.progress_text(progress) == (
-        "Czas symulowany: 90 s (1,5 min). Zakrzepły metal: 25,0 %. Pozostały czas: najwyżej 12,5 s."
+        "Czas symulowany: 90 s (1,5 min). Zakrzepły metal: 25,0 %. "
+        "Pozostały czas: najwyżej około 12,5 s."
     )
     assert texts.estimate_texts(estimate, may_end_earlier=True) == [
         "Woksele: 10, w tym metal: 2",

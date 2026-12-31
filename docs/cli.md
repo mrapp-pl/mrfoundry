@@ -143,8 +143,13 @@ the [Casting model panel](desktop-app.md) of the desktop app; the project stores
 The area counts every triangle of the surface. It is not printed when some of them lie inside the
 metal, or may do so, and the line then gives the reason, as the panel does:
 `surface area: not available (separate bodies touch or overlap)`, `... (the surface runs through
-itself)` or `... (could not check whether separate bodies touch)`. Bodies that overlap or touch are
-not looked for when the surface is not watertight, so its area may count such triangles.
+itself)` or `... (could not check whether separate bodies touch)`. The last one is also printed when
+a model of more than one closed surface has an inconsistent orientation or inverted normals and no
+overlap was found, unless the bodies are clearly apart: the area is printed when none of them is
+hollow and the bounding boxes of no two bodies touch or overlap. A single hollow body that is
+completely inside out keeps its area, and so does a single body with a flat sheet beside it that has
+consistent orientation. Bodies that overlap or touch are not looked for when the surface is not
+watertight, so its area may count such triangles.
 There is no volume line when the surface is not watertight, and the line reads
 `volume: not available (see the warnings)` when an import warning says that the volume
 enclosed by the surface is wrong: inconsistent orientation, inverted normals of the surface or
@@ -256,7 +261,7 @@ how the volume was taken
   volume with an estimated error of at most 0.1 %. If more than 1 % of the cooling surface is on
   walls that the grid does not resolve, the `modulus:` line ends with `not for a riser, see the
   warning`: a riser sized from it can be too small. `mrf hot-spots` gives a modulus for each riser
-  where the grid allows it. An analysis stored before modulus method version 16 has a
+  where the grid allows it. An analysis stored before modulus method version 21 has a
   `modulus interval:` line instead, with the two ends between which the modulus lies.
 - `from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)`.
   A warning gives the accuracy. Walls that the grid does not resolve are treated as above.
@@ -267,15 +272,17 @@ how the volume was taken
 The `flat walls along the grid axes:` line says how thick the grid makes the walls. Only the outer
 faces of the model lie on voxel faces, so an inner wall can be up to one voxel too thick or too
 thin, although enough voxels lie across it. The line names the wall with the largest relative error:
-where it is, its true thickness, the thickness on the grid and its area. There is no limit and no
-warning: a large error of a wall with a small area can be a step that does not matter. The line also
-says how much of the surface these walls make up. The rest is not compared: curved walls, walls
-oblique to the grid, and walls beside a gap that the grid closes. When a voxel spacing down to half
-of the present one gives a smaller error, the line names it, with the largest error it leaves on
-these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
+where it is, its true thickness, the thickness on the grid and its area. There is no warning: a
+large error of a wall with a small area can be a step that does not matter. The line also says how much of the surface these walls make up. The rest is not compared: curved walls, walls
+oblique to the grid, and walls beside a gap that the grid closes. When the largest error is 0.5 % or
+more and a voxel spacing down to half of the present one gives a smaller error, the line names that
+spacing, with the largest error it leaves on these walls and the size of its grid. A wall between two voxel centers is not on the grid at all: a
 line `flat walls missing on the grid:` then gives the number of such walls and the one with the
-largest area. The proposed voxel spacing does not take these into account. For a U profile with walls
-9 and 12 mm thick:
+largest area. The proposed voxel spacing does not take these into account. When a warning says that
+separate bodies nearly touch, the line names the spacing that fits the walls best only if it is below
+the narrowest gap, which surely keeps the bodies apart. Any other could join them, so the line then
+ends without a proposal, although a finer spacing below the gap may still fit the walls better.
+For a U profile with walls 9 and 12 mm thick:
 
 ```text
 $ mrf analyze u_profile.mrcast --spacing-mm 1.6
@@ -316,26 +323,35 @@ with `error:` (exit 1), leaves the file as it is, and the result is lost. There 
 change written between that second read and the end of the save is still lost.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. One `hint:`
-line that names the options to use follows them, for the first of these cases that applies:
+line that names the repair in CAD or the options to use follows them, for the first of these cases
+that applies:
 
+- the triangles of the surface are not consistently oriented (repair their orientation in CAD first;
+  the hint names no option, because no voxel spacing fills the overlap of bodies without the repair),
 - a gap narrower than a voxel within one body is closed on the grid (a finer `--spacing-mm` if
   it is real; if separate bodies touch there, join them in CAD),
 - part of the solid is missing from the grid (a finer `--spacing-mm` or a given
   `--thinnest-wall-mm`; a smaller one if it was given),
 - separate bodies nearly touch and the estimated thinnest wall could not be determined (close the
-  gap and merge them in CAD, or a `--spacing-mm` smaller than the narrowest gap),
+  gap and merge them in CAD, or a `--spacing-mm` smaller than the narrowest gap; when a grid that
+  fine needs more cells than the limit, neither the warning nor the hint advises it),
 - the *estimated* thinnest wall is unreliable, for example with too few voxels across it (a
   given `--thinnest-wall-mm` or `--spacing-mm`).
 
-When the cell limit set the spacing, the hints say that a finer one is not possible instead.
+When the cell limit set the spacing, the hints say that a finer one is not possible instead. The hint
+about the orientation of the triangles and the one about a gap too narrow for the limit stay as
+described above.
 
-With `--spacing-mm` the grid comes from that value alone. In the last two cases the hint then asks
-for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it, or not at
-all when both options were given. The exception is an estimate that is unreliable only because a
-section next to a thicker one is not counted as a wall, or because of a narrow place that has
-enough voxels across it, with no warning about too few voxels. A finer spacing often does not remove
-that warning, so the hint says to keep `--spacing-mm` and to add the thickness of the
-section or place with `--thinnest-wall-mm`, if it matters. Without `--spacing-mm` a section or
+With `--spacing-mm` the grid comes from that value alone. For a closed gap, and for separate bodies
+that nearly touch when the estimated thinnest wall could not be determined, the hint then does not
+offer `--thinnest-wall-mm`: only a repair in CAD helps, or a finer `--spacing-mm` where the cell
+limit allows it. When part of the solid is missing or the estimated thinnest wall is unreliable, the
+hint asks for a finer `--spacing-mm`, and offers `--thinnest-wall-mm` only as a replacement for it
+(for a missing part, not at all when both options were given). The exception is an estimate that is
+unreliable only because a section next to a thicker one is not counted as a wall, or because of a
+narrow place that has enough voxels across it, with no warning about too few voxels. A finer spacing
+often does not remove that warning, so the hint says to keep `--spacing-mm` and to add the thickness
+of the section or place with `--thinnest-wall-mm`, if it matters. Without `--spacing-mm` a section or
 place with enough voxels across it brings no hint: the warning then says that the grid resolves the
 section, or is fine enough at the place.
 
@@ -498,7 +514,7 @@ the voxel grid and, with `--surface-out`, writing the surface, before each of th
 Prints the project: name, schema version (the one stored in the file, also when it is older than
 the current one), units, dates, the casting model reference and its
 properties, one `cad file:` line for every file in the `cad/` folder, the provenance steps and
-every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `separate bodies:`, `flat walls along the grid axes:`, `timings:`
+every stored analysis (the lines of `mrf analyze`, indented, without `analyzed <file>`, `separate bodies:`, `flat walls along the grid axes:`, `flat walls missing on the grid:`, `timings:`
 and `total time:`), and last the state of the eleven workflow steps (see below).
 A `cad file:` line has the archive path, the size of the stored bytes and
 their SHA-256, for example
@@ -556,7 +572,7 @@ declares no length unit, without `--unit`, and when the desktop app made the pro
 STEP file. A project of an STL file created before the program recorded this shows the unit alone.
 If the model is not in millimeters, import it again with `--unit`.
 
-The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last ones, `separate bodies:`, `flat walls along the grid axes:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
+The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as an STL, nothing else set). `mold top:` and `parting plane:` read `not set` until they are chosen in the desktop app or with `mrf set-mold`; `alloy:` reads `not set` until it is chosen in the desktop app (**Material > Alloy...**) or with `mrf set-alloy`. After an analysis, each stored analysis follows as `analysis 1:` and so on, with the lines of `mrf analyze` from `analysis:` to `results file:` indented by two spaces. The first line `analyzed <file>` and the last ones, `separate bodies:`, `flat walls along the grid axes:`, `flat walls missing on the grid:`, `timings:` and `total time:`, are left out. The `warnings:` line is only a count here: `mrf info` does not list the texts of the warnings stored with an analysis. It reads the casting model again and prints the warnings of that reading on stderr as `warning: ...`; the same warning can also be one of those counted.
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
@@ -860,10 +876,15 @@ grid`. When the two grids agree but the one at h/2 has a warning, the line is `r
 found, but not confirmed, because of N warnings about the grid at h/2`: a hot spot that neither grid
 resolves is missing on both. A warning that some metal could belong to several zones does not count
 here, nor does one about a section or a narrow place thinner than the estimated thinnest wall when the
-grid at h/2 has at least 4 voxels across it. With warnings only about the grid at h the line stays
-`result: converged` and ends with `(the
-grid at h has N warnings)`: the grid at h/2 resolves that part. The warnings about the grid at h/2
-start with `at h/2:`, because its zones have numbers of their own. When a grid of the check joins
+grid at h/2 has at least 4 voxels across it. A low pin or rib that is named at h/2 but is too low
+for the grid at h (less than half a voxel edge tall) does not count either, when the grid at h can
+search for places of its width. With warnings only about the grid at h the line stays
+`result: converged` and ends with `(the grid at h has N warnings)`: the grid at h/2 resolves that
+part. A warning about such a section or place does not count there when the grid at h has enough
+voxels across it, because then only the estimate is concerned. The warnings about the grid at h/2
+start with `at h/2:`, because its zones have numbers of their own. One about such a section or place
+is left out when both grids have enough voxels there and the grid at h has a warning of the same
+kind: it would only repeat that nothing has to be done. When a grid of the check joins
 separate bodies that have a gap between them in the model, a `result note:` line after the result
 says which grid does and that the result is about the joined shape: close the gap or resolve it
 with the grid, because a finer spacing alone can join bodies that a coarser one keeps apart. For an
@@ -973,7 +994,10 @@ determined. `k = r / M` is a number for comparison only, not a classification of
 that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
 its riser. A zone with walls that the grid does not resolve has `M for a riser >= ... mm` instead:
 size the riser from that value and not from `M`. `M not for a riser (see the warning)`
-means that the grid is too coarse for any such value: use a finer voxel spacing. A zone that warns
+means that the grid is too coarse for any such value: use a finer voxel spacing. A zone of a STEP
+model that warns about surface in narrow gaps between bodies has `M with the gaps = ... mm` right
+after `M`: the modulus of the whole zone if the gaps are real. `M thick part` leaves such surface
+out too where it lies at the thick part, and is then also too large. A zone that warns
 about undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that
 could as well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
 `--convergence`, `undecided:` lines
@@ -1013,10 +1037,16 @@ on the grid or an unlikely length unit), then those of reading the model again, 
 hot spots and of the two checks. A warning with the same text is printed once. A stored import
 warning whose text is outdated is left out when reading the model again gives the same warning in
 today's words. A stored warning about the voxel volume is left out when an older modulus method gave
-it: the command checks the volumes of its own moduli with the current method. When more than four
+it: the command checks the volumes of its own moduli with the current method. A stored warning about
+cooling area in closed gaps loses its values when a modulus method before version 19 gave it and a
+zone now counts such gaps as contact; it then says that a new analysis tells whether wider gaps are
+left, or names the current analysis when the project holds one, as above. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
-undecided metal and for walls that the grid does not resolve. Too few voxels across the thinnest wall are also reported once: when the hot spot
+undecided metal, for surface in narrow gaps between bodies that counts as contact, for walls that
+the grid does not resolve, and for zones whose modulus is larger than the radius of their largest
+sphere ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). Too few voxels across the
+thinnest wall are also reported once: when the hot spot
 step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
 the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
 zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing
@@ -1555,7 +1585,9 @@ options:
   --max-memory-mb N     do not start a run that is estimated to need more
                         memory, in MB (10^6 bytes); making the voxel grid of
                         thin walls can take nearly twice as much before the
-                        run is refused
+                        run is refused, and the memory for the triangles of
+                        the casting and the bodies is not counted: with more
+                        than a million it can be gigabytes
   --threads N           processor threads of the run (default: 1); more do not
                         change the result and are faster only on an idle
                         computer
@@ -1636,7 +1668,9 @@ wrote cube.h5
   program already finds wrong or doubtful is a `warning:` at this point, for example a body outside the
   mold or without contact with the casting, or a mold too hot to freeze the metal. The time steps and the duration
   are upper limits, up to `end_time_s`; the run ends sooner when all metal is solid, unless the file
-  has `stop_when_solid = false`. `--estimate-only` stops after these lines.
+  has `stop_when_solid = false`. The duration, and the time left that is shown during the run, are in
+  seconds and minutes, from 2 h on in seconds and hours, and from 2 days on in seconds and days. From 2 h
+  on they are rounded up. `--estimate-only` stops after these lines.
 - **`material ...:` and `contact ...:`** show, before the run, the values of the foundry profile that the
   run calculates with: one line for the alloy, the sand and the material of every other body, then one
   for each of them that touches the metal. A table is shortened to its lowest and highest value and its
@@ -1652,8 +1686,22 @@ wrote cube.h5
   the run. On a terminal the command says how much before these steps. `--max-memory-mb` holds for
   the estimate too: the command stops before it fills a grid or tries steps that take more. The limit
   is not exact: while the grid of a casting with thin walls is made, the memory can reach nearly twice
-  the limit. Checks of the surface can add up to 0.3 GB, and the program itself up to about 0.4 GB, most of
-  it when the model is a STEP file.
+  the limit. With few triangles, checks of the surface can add up to 0.3 GB, and the program itself up to
+  about 0.4 GB, most of it when the model is a STEP file.
+  **Many triangles need much more**, in the casting or in the file of a body, and neither the limit nor
+  `estimate memory:` counts them. The command reads the models before it first compares anything with the
+  limit, and checks more of the surface before later comparisons, so a refused run can need most or all of
+  this memory. Measured with `--estimate-only` on two invented plates with bosses (STL files,
+  voxels of 5 mm), as the highest memory of the whole command:
+
+  | Triangles | `estimate memory:` | Whole command |
+  | ---: | ---: | ---: |
+  | 12 108 | 27.8 MB | 0.19 GB |
+  | 193 728 (the same plate, divided more finely) | 27.8 MB | 0.46 GB |
+  | 1 290 432 (a larger plate) | 102.3 MB | 2.2 GB |
+
+  These are examples, not upper limits: another shape or more triangles can need more. A riser file of
+  1 290 432 triangles beside the casting of 12 108 took about 2 GB, with `estimate memory: 104.4 MB`.
 - **`result:`** is the first line after the run. It says `INCOMPLETE` when not all metal was solid at
   `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed
