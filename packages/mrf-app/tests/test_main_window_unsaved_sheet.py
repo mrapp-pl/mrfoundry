@@ -1,7 +1,7 @@
 """The main window and a sheet that is all that is left of a simulation.
 
-The results file of the run could not be written. What the main window does next must not drop the
-sheet without a question. Every value is FICTITIOUS.
+The results file of the run could not be written, or it was changed or deleted since. What the main
+window does next must not drop the sheet without a question. Every value is FICTITIOUS.
 """
 
 from __future__ import annotations
@@ -466,6 +466,53 @@ def test_a_profile_that_drops_nothing_needs_no_question(
     assert unsaved._outcome is outcome
     assert unsaved.profile_edit.text() == str(bench.profile)
     assert answers.questions == []
+
+
+LOST = "The results file out.h5 was changed, moved or deleted after the last simulation"
+
+
+@pytest.mark.parametrize("how", ["deleted", "replaced"])
+def test_a_results_file_that_is_lost_after_the_run_is_asked_about_as_one_never_written(
+    qapp: QApplication, window: MainWindow, bench: Any, answers: Answers, how: str
+) -> None:
+    dialog = _run(qapp, window, bench, bench.results)
+    outcome = dialog._outcome
+    assert dialog.close()
+    if how == "deleted":
+        bench.results.unlink()
+    else:
+        bench.results.write_bytes(b"another file")
+
+    def choose_profile() -> None:
+        answers.chosen = bench.folder / "other profile"
+        window.choose_profile_action.trigger()
+
+    drops: tuple[Callable[[], object], ...] = (
+        lambda: _open_project(window, bench, answers),
+        choose_profile,
+        window.close,
+    )
+    for count, drop in enumerate(drops, start=1):
+        answers.replies = ["No"]
+        drop()
+        assert len(answers.questions) == count
+        assert LOST in answers.questions[-1]
+        assert SHEET in answers.questions[-1]
+        assert answers.sheet_window_was_shown == [True] * count
+        assert window.isVisible()
+        assert window.project_path == bench.project
+        assert load_profile_dir(window._settings) == bench.profile
+        assert dialog._outcome is outcome
+        assert dialog.save_sheet_button.isEnabled()
+        assert dialog.close()  # only hidden
+
+    answers.replies = ["Yes"]
+    _open_project(window, bench, answers)
+    _wait(qapp, window)
+    assert len(answers.questions) == len(drops) + 1
+    assert window.project_path == bench.folder / "other.mrcast"
+    assert dialog._outcome is None
+    assert dialog.isHidden()
 
 
 @pytest.mark.parametrize("record", ["results file", "sheet", "nothing has run"])

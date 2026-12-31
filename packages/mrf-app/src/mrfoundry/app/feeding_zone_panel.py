@@ -112,6 +112,10 @@ from mrfoundry.analysis.stored_analysis import (
     with_closed_gaps_of_today,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
+from mrfoundry.analysis.zone_radius import (
+    ZONE_ABOVE_RADIUS_QUANTITY,
+    ZONES_ABOVE_RADIUS_QUANTITY,
+)
 from mrfoundry.app.analysis_version_text import (
     OTHER_SIZE_QUANTITY,
     advises_padding,
@@ -199,6 +203,7 @@ _ONE_FOR_ALL_QUANTITIES: dict[str | None, str] = {
     HOT_SPOT_UNDECIDED_ZONES_QUANTITY: HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
     ZONE_BLOCK_ZONES_QUANTITY: ZONE_BLOCK_MODULUS_QUANTITY,
     MODULUS_UNRESOLVED_WALLS_ZONES_QUANTITY: MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    ZONES_ABOVE_RADIUS_QUANTITY: ZONE_ABOVE_RADIUS_QUANTITY,
     MODULUS_CONTACT_GAPS_ZONES_QUANTITY: MODULUS_CONTACT_GAPS_QUANTITY,
 }
 """The one warning for many zones, and the warning that each of these zones keeps."""

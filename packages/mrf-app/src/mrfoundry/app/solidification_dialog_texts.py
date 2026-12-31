@@ -96,6 +96,16 @@ __all__ = [
 
 _BULLET = "• "
 
+_UNIT_TEXTS = {
+    "kg/m3": "kg/m³",
+    "J/(kg*K)": "J/(kg·K)",
+    "W/(m*K)": "W/(m·K)",
+    "W/(m2*K)": "W/(m²·K)",
+    "Pa*s": "Pa·s",
+}
+"""The unit names of the material files that the window writes as its form does. ``mrf solidify``
+keeps the names of the files, because a terminal or a log may not show these characters."""
+
 _KNOWN_VALUE_ERRORS = (ModelImportError, OpenSurfaceError, NegativeMaterialError)
 """Kinds of ``ValueError`` about the casting model, for which ``describe_error`` has a text."""
 
@@ -477,7 +487,7 @@ def _condition(condition: OuterCondition, decimal_point: str) -> str:
     if isinstance(condition, Convection):
         source = _sources(() if is_placeholder_key(condition.source) else (condition.source,))
         return QCoreApplication.translate(
-            "SolidificationDialog", "{coefficient} W/(m2*K), environment {temperature}, {source}"
+            "SolidificationDialog", "{coefficient} W/(m²·K), environment {temperature}, {source}"
         ).format(
             coefficient=_shown(condition.heat_transfer_coefficient_w_per_m2_k, decimal_point),
             temperature=_temperature(condition.environment_temperature_k, decimal_point),
@@ -544,11 +554,12 @@ def _material_text(material: MaterialValues, decimal_point: str) -> str:
 
 
 def _property_text(value: PropertyValues, decimal_point: str) -> str:
+    unit = _UNIT_TEXTS.get(value.unit, value.unit)
     if value.from_k is None or value.to_k is None:
         text = (
             _temperature(value.first, decimal_point)
             if value.unit == "K"
-            else f"{_shown(value.first, decimal_point)} {value.unit}"
+            else f"{_shown(value.first, decimal_point)} {unit}"
         )
     else:
         text = _shown(value.first, decimal_point)
@@ -557,7 +568,7 @@ def _property_text(value: PropertyValues, decimal_point: str) -> str:
                 low=text, high=_shown(value.last, decimal_point)
             )
         if value.basis is None:
-            text = f"{text} {value.unit}"
+            text = f"{text} {unit}"
         elif value.basis == "volume":
             text = QCoreApplication.translate("SolidificationDialog", "{range} by volume").format(
                 range=text

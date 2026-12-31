@@ -468,7 +468,7 @@ prints the same zones (see [cli.md](cli.md)).
 **Analysis > Solidification simulation** opens a window that simulates how the casting of the open
 project freezes, as `mrf solidify` does. It needs a project and can stay open beside the main window.
 It says: "Simulation of the heat flow, not compared with measured castings. Nothing is stored in the
-project: the result is only in the results file." [Solidification simulation](user/solidification.md) explains the input file and the result.
+project: save the results file or the sheet to keep the result." [Solidification simulation](user/solidification.md) explains the input file and the result.
 
 - **Files.** "Choose input file..." takes the TOML file with the inputs. "New file..." and "Edit
   file..." open the [form](#the-form-of-the-input-file) that makes and changes such a file. No physical
@@ -494,7 +494,8 @@ project: the result is only in the results file." [Solidification simulation](us
 - **Start simulation** starts the run of this estimate. It asks for the results file if none is chosen,
   and before it replaces one, with its name and its folder. If the project, the input file, a model or the profile was changed since
   the estimate, the run does not start and the window says "\<file> was changed after the estimate.
-  Estimate again before you start."
+  Estimate again before you start." The input file is compared before any question, so the result and the
+  sheet of the run before stay then.
 - **Another casting model in the file.** If another program has replaced the project file by a project of
   another casting model, the estimate and the run are refused: "The project file now holds another casting
   model than the one in the main window, so nothing was calculated. Open the project again in the main
@@ -526,9 +527,15 @@ project: the result is only in the results file." [Solidification simulation](us
   window shows the result: "Save the sheet now if you need it: it cannot be made later from the results
   file." Closing this window and **File > Save as** keep the result; a new estimate or run, another input file,
   profile or project and the end of the app do not.
-  The app asks about an unsaved sheet only when the results file of the run was not written, because the
-  sheet is then all that is left: "The results file of the last simulation was not written, and its sheet is
-  not saved. The sheet cannot be made later. Go on without it?" After No, the window keeps the result and the
+  The app asks about an unsaved sheet only when the results file of the run was not written, or is no longer
+  there as the run wrote it, because the sheet is then all that is left: "The results file of the last
+  simulation was not written, and its sheet is not saved. The sheet cannot be made later. Go on without it?"
+  or "The results file \<file> was changed, moved or deleted after the last simulation, and its sheet is not
+  saved. The sheet cannot be made later. Go on without it?" The app looks at the file only when the sheet
+  would be dropped. Another size or modification time counts as a change, so the question can also come after
+  another program has only given the file a new time. It does not come when the system reports that the file
+  cannot be reached, for example without access to its folder or on a network drive that does not answer. A
+  disk that is no longer mounted can look like a deleted file, and then the app asks. After No, the window keeps the result and the
   input file that it had, also when the form has just saved another one. The app asks the same before it opens
   another project or a model, makes a new project, or changes the profile with **File > Foundry profile**. The
   question comes after you have chosen the file or folder and before the one about unsaved changes. After No,
@@ -557,6 +564,12 @@ file for the new project. If the casting model, the mold top or the alloy is ano
 the project as it was before." The sheet is still that of the simulation, too: "The sheet of this simulation
 does not show the change either." The warnings, the missing inputs and the reasons of errors are in English, as
 the command prints them.
+
+If another program changes the input file, the result stays, too, and the window says "The input file was changed
+after this simulation. The result is for the inputs as they were before." It looks at the file when you press
+"Edit file...", **Estimate** or **Start simulation**, not in between. If the estimate is of an older content, the
+window drops it and says so as above. When the file has the content of the simulation again, "Edit file..." takes
+the note about the result away. A new comment in the file counts as a change, too.
 
 The installed program has no public materials, on which a foundry profile builds. There the window has
 one more row, "Public materials:", and calculates only after you have chosen their folder with "Choose
@@ -596,7 +609,9 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   file was changed again since, the form keeps those inputs and says "Another program changed \<name> after it
   was read here." If the file cannot be read, it says "Another program changed \<name>, and the file cannot be
   read now. The reason, in English: \<reason>" In both cases it adds "The form shows the inputs from before
-  that change." until you change something in it. This also holds when the same file was chosen through
+  that change." until you change something in it. When the file cannot be read, also because it is gone,
+  only the form has the inputs. They then count as unsaved ("Unsaved changes") until the
+  [file has them again](#replacing-files) or a save works. This also holds when the same file was chosen through
   another path or a link. A form that shows another file does not change.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
   but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
@@ -619,6 +634,26 @@ second. A window does not follow its file: it keeps the run that it has read. It
 that cannot be read gives
 a message in that window. The 3D view of such a window has keys that move the camera, see
 [The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
+
+**A file of an older solver.** The solver is the part of the program that calculates the temperatures, and
+it has a version number of its own. When it changes, the same inputs can give other times. The window then
+says below the player: "An older version of the solver calculated this run. Its times and temperatures can
+differ from those of today. Run the simulation again." Do not compare runs of different solver versions:
+run the older one again with the same inputs. The note appears for
+
+- every file of solver version 1, 2 or 3, and every file that does not say its version;
+- a file of version 4 with round or inclined walls. Version 5 corrects the contact between metal and mold
+  there. Three castings with such walls were solid 2.1 to 3.4 % later with version 5; one with all walls along
+  the grid was solid at the same time. The program cannot see the shape of the walls in the file. It compares
+  the area of the voxel faces with that of the metal surface, so the note can also appear where the
+  times hardly change: when a step of the casting does not lie on the edge of a voxel, or when the voxels
+  close a narrow gap. A file of version 4 that does not give these areas has the note, too.
+
+It does not appear for a file of version 5: version 6 changed the times by less than 0.4 % in all cases that
+were measured. Runs of these two versions are the exception: they can be compared.
+
+An old warning in the list below, that the voxel faces have a larger area than the surface, was true for
+that run. It stays there. The sheet of a run names the version of the solver method.
 
 The window has three tabs above the player: "3D view", "Temperature curves" and "Curve values". The second
 plots the temperature of every thermocouple of the run over time, and the third lists the same values in a
@@ -1297,6 +1332,13 @@ inputs count as unsaved, even if you changed nothing: "Unsaved changes" appears,
 the inputs are dropped. This ends when a save works, to the same or to another file, or when a later
 save fails but the file has the inputs again.
 
+The form of the simulation inputs does the same when an estimate or a run finds that the file is gone or
+cannot be read. While its inputs count as unsaved for one of these reasons, it looks at the file again when you
+come back to the app from another program, when you go to another window of the app, and before it asks
+about unsaved changes. If the file has the inputs again, they no longer count as unsaved, and an estimate
+can start. Other comments or another layout do not matter then, except after a save that failed or that you
+canceled. If the file has other inputs, the form keeps its own until you save or discard them.
+
 ## Closing while the app works
 
 Opening, creating, saving and exporting, importing a model, the analysis, Find hot spots, Check
@@ -1336,6 +1378,8 @@ If you close the window with its close button during a job, the app does not clo
 bar says "Please wait until the current operation has finished, then close." This holds for
 every job, a save included: close the window again after it has finished. During a solidification
 simulation it says "A solidification simulation is running. Stop or cancel it in its window, then close."
+During an estimate, which can only be canceled, it says "An estimate of the solidification simulation is
+running. Cancel it in its window, then close."
 The window of the simulation does not close during its job either.
 
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved
@@ -1350,5 +1394,5 @@ the Gating inputs panel, which are saved to a file of their own, are asked about
 after the project if both have unsaved changes. If one of these inputs is missing or wrong, only
 Discard and Cancel are offered.
 The last questions are about the sheet of a
-[solidification simulation](#solidification-simulation) whose results file was not written, and
-about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).
+[solidification simulation](#solidification-simulation) whose results file was not written, or was
+changed, moved or deleted since, and about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).

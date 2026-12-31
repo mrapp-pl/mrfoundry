@@ -76,6 +76,15 @@ not resolve (:data:`~mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTIT
 that warning and a modulus for its riser has no warning about its thick part: one advice for one
 riser.
 
+Modulus above the radius
+------------------------
+
+A zone that borders on other zones or bodies has less cooling surface, and its modulus can be
+larger than the radius of its largest sphere (``k`` below 1). Then the zone warns with the quantity
+:data:`~mrfoundry.analysis.zone_radius.ZONE_ABOVE_RADIUS_QUANTITY`
+(:mod:`mrfoundry.analysis.zone_radius`), beyond the error of the radius on the grid. The modulus
+does not change, and many such zones share one warning like those with thin walls.
+
 Shape-factor descriptor
 -----------------------
 
@@ -88,7 +97,7 @@ height ``h`` has ``k = 2 (1 + r / h)``), and a compact solid that is not a spher
 the same value as one (a cube also has ``k = 3``). So ``k`` is a number for comparison
 only: it is not used to classify a zone. TODO(source): the plate and bar distinction per
 zone (width over thickness, ``lit_risers.md``) for the feeding-distance rules needs
-thresholds with a source; until then no threshold is applied to ``k``.
+thresholds with a source; until then no such threshold is applied to ``k``.
 
 Accuracy of ``k`` on the grid. The values above are those of the solids; the reported ``k``
 carries two grid errors, with no warning beyond those of the inscribed radius (too few
@@ -165,6 +174,12 @@ from mrfoundry.analysis.zone_block import (
     riser_modulus_unknown,
     unresolved_walls_zones_warning,
     with_riser_moduli,
+)
+from mrfoundry.analysis.zone_radius import (
+    ZONE_ABOVE_RADIUS_QUANTITY,
+    largest_radius_m,
+    moduli_above_radius_warning,
+    modulus_above_radius_warning,
 )
 from mrfoundry.core.limit_text import outside_limit_texts
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
@@ -435,6 +450,16 @@ def analyze_hot_spots(
             thick_parts[modulus.region] = warning
             thick_moduli_m[modulus.region] = (zone_m, block_m)
             sizing_parts[modulus.region] = block
+    above_radius: dict[int, RuleWarning] = {}
+    above_radius_m: dict[int, tuple[float, float]] = {}
+    for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True):
+        limit_m = largest_radius_m(spot.inscribed_radius_m, field.grid.spacing_m)
+        warning = modulus_above_radius_warning(
+            spot.zone, modulus.modulus_m, modulus.contact_area_m2, limit_m
+        )
+        if warning is not None and modulus.modulus_m is not None:
+            above_radius[spot.zone] = warning
+            above_radius_m[spot.zone] = (modulus.modulus_m, limit_m)
     moduli_s = time.perf_counter() - start
 
     zones = tuple(
@@ -442,7 +467,10 @@ def analyze_hot_spots(
             _feeding_zone(
                 spot,
                 modulus,
-                (*volume_warnings, *([thick_parts[spot.zone]] if spot.zone in thick_parts else [])),
+                (
+                    *volume_warnings,
+                    *(own[spot.zone] for own in (thick_parts, above_radius) if spot.zone in own),
+                ),
             ),
             thick_part=sizing_parts.get(spot.zone),
         )
@@ -469,6 +497,11 @@ def analyze_hot_spots(
                 thick_parts.values(),
                 ZONE_BLOCK_MODULUS_QUANTITY,
                 lambda: blocks_modulus_warning(thick_moduli_m),
+            ),
+            *with_one_for_all(
+                above_radius.values(),
+                ZONE_ABOVE_RADIUS_QUANTITY,
+                lambda: moduli_above_radius_warning(above_radius_m),
             ),
         )
     )

@@ -27,7 +27,12 @@ from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app import background_jobs
 from mrfoundry.app.background_jobs import StepSchema
-from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.error_texts import (
+    describe_error,
+    describe_write_error,
+    log_error,
+    show_error_dialog,
+)
 from mrfoundry.app.file_suffix import file_stem, file_suffix
 from mrfoundry.app.main_window_report import is_project_read_error
 from mrfoundry.app.main_window_unsaved import (
@@ -169,7 +174,9 @@ def _show_step_export_error(
             "MainWindow", "The STEP file {name} could not be written:\n{reason}"
         ).format(
             name=output.name,
-            reason=describe_error(error, window_holds_analyses=holds_earlier_analyses(window)),
+            reason=describe_write_error(
+                error, output, window_holds_analyses=holds_earlier_analyses(window)
+            ),
         )
     show_error_dialog(
         window, QCoreApplication.translate("MainWindow", "Cannot export STEP"), text, error
