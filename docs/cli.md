@@ -41,8 +41,8 @@ positional arguments:
                  (nothing is stored)
     solidify     simulate how the casting of a project freezes (nothing is
                  stored in the project)
-    fill         preview the order in which the casting fills, approximate
-                 (nothing is stored)
+    fill         preview how the casting fills, approximate (nothing is
+                 stored)
     report       write a report of a .mrcast project (HTML; PDF is a draft)
     export-step  write a solid stored in a .mrcast project to a STEP file
     profile      show or check a foundry profile directory

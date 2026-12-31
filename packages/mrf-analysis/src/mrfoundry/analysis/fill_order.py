@@ -75,6 +75,9 @@ __all__ = [
     "FILL_ORDER_VERSION",
     "FILL_REFUSED_QUANTITY",
     "FILL_UNREACHED_QUANTITY",
+    "FLOW_INGATE_AREA_QUANTITY",
+    "FLOW_MODEL_QUANTITY",
+    "FLOW_VOLUME_QUANTITY",
     "LAST_SHARE",
     "MAX_JET_HEIGHT_RATIO",
     "MIN_HEIGHT_TO_WIDTH",
@@ -123,6 +126,19 @@ FILL_UNREACHED_QUANTITY: Final = "fill_order_unreached_share"
 FILL_REFUSED_QUANTITY: Final = "fill_order_refused_share"
 """Quantity of the warning about metal that found no room; its value is its share of the metal
 poured until the last voxel filled."""
+
+FLOW_MODEL_QUANTITY: Final = "fill_flow_model"
+"""Quantity of the warning of the calculated flow about what its model leaves out. This one and the
+two below are given by :func:`mrfoundry.workflow.simulate_filling`; they stand here so that a view
+can name them without loading the solver."""
+
+FLOW_INGATE_AREA_QUANTITY: Final = "fill_flow_ingate_area_ratio"
+"""Quantity of the warning about an ingate that is larger or smaller on the grid; its value is the
+area of its voxel faces over the given area."""
+
+FLOW_VOLUME_QUANTITY: Final = "fill_flow_volume_ratio"
+"""Quantity of the warning about a casting that is larger or smaller on the grid; its value is the
+volume of the voxels over that of the surface mesh."""
 
 _AXIS_TOLERANCE: Final = 1e-9
 """Largest part of the up direction across its axis: rounding only."""

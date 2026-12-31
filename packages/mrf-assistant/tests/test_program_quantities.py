@@ -31,7 +31,6 @@ NOT_RETURNED = {
     "mrfoundry.mesh.material_domain": _SOLIDIFICATION,
     "mrfoundry.rules.riser": "no tool sizes a riser",
     "mrfoundry.solid": _SOLIDIFICATION,
-    "mrfoundry.workflow.filling_simulation": "no tool calculates the flow of the metal",
     "mrfoundry.workflow.hot_spot_check": _SOLIDIFICATION,
     "mrfoundry.workflow.solidification": _SOLIDIFICATION,
 }

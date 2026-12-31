@@ -83,7 +83,7 @@ def test_the_second_chamber_fills_over_the_rim(tmp_path: Any) -> None:
     assert 0.03 < order.last_places_share < 0.2
 
     limits = [w.message for w in preview.warnings if w.quantity == "fill_flow_model"]
-    assert limits == list(MODEL_LIMITS)
+    assert limits == [" ".join(MODEL_LIMITS)]
     assert "sprue" in limits[0]
 
     path = tmp_path / "fill.h5"

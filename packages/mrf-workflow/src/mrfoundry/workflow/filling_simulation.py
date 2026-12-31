@@ -20,6 +20,9 @@ from numpy.typing import NDArray
 from mrfoundry.analysis.fill_order import (
     FILL_REFUSED_QUANTITY,
     FILL_UNREACHED_QUANTITY,
+    FLOW_INGATE_AREA_QUANTITY,
+    FLOW_MODEL_QUANTITY,
+    FLOW_VOLUME_QUANTITY,
     FillIngate,
     FillOrder,
     PlacedIngate,
@@ -32,11 +35,8 @@ from mrfoundry.mesh import Alignment, GeneratedVoxelGrid, VoxelGrid, generate_vo
 from mrfoundry.workflow.filling import FillPreview
 
 __all__ = [
-    "FLOW_INGATE_AREA_QUANTITY",
     "FLOW_METHOD",
     "FLOW_METHOD_VERSION",
-    "FLOW_MODEL_QUANTITY",
-    "FLOW_VOLUME_QUANTITY",
     "simulate_filling",
 ]
 
@@ -45,17 +45,6 @@ FLOW_METHOD: Final = "free_surface_flow"
 
 FLOW_METHOD_VERSION: Final = "1"
 """Version of the method: raised whenever the same input gives another result."""
-
-FLOW_MODEL_QUANTITY: Final = "fill_flow_model"
-"""Quantity of the warnings about what the model leaves out."""
-
-FLOW_INGATE_AREA_QUANTITY: Final = "fill_flow_ingate_area_ratio"
-"""Quantity of the warning about an ingate that is larger or smaller on the grid; its value is the
-area of its voxel faces over the given area."""
-
-FLOW_VOLUME_QUANTITY: Final = "fill_flow_volume_ratio"
-"""Quantity of the warning about a casting that is larger or smaller on the grid; its value is the
-volume of the voxels over that of the surface mesh."""
 
 MAX_GRID_DEVIATION: Final = 0.1
 """Deviation of an area or of the volume on the grid above which there is a warning. A choice of
@@ -354,8 +343,11 @@ def _warnings(
     *, unreached: float, refused: float, volume_ratio: float | None, area_ratios: Sequence[float]
 ) -> tuple[RuleWarning, ...]:
     warnings: list[RuleWarning] = [
-        RuleWarning(code=WarningCode.LOW_CONFIDENCE, quantity=FLOW_MODEL_QUANTITY, message=limit)
-        for limit in MODEL_LIMITS
+        RuleWarning(
+            code=WarningCode.LOW_CONFIDENCE,
+            quantity=FLOW_MODEL_QUANTITY,
+            message=" ".join(MODEL_LIMITS),
+        )
     ]
     if unreached > 0.0:
         warnings.append(

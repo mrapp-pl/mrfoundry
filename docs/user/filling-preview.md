@@ -121,7 +121,7 @@ ingate 1: (1.5, 4.5, 1.5) mm, 2.598 mm from the given point, 100.0 % of the flow
 last to fill: 2 place(s) with the last 13.7 % of the metal
   1: (91.5, 1.5, 73.5) mm, 15.6 cm3, reached after 99.8 % of the metal
   2: (85.5, 7.5, 94.5) mm, 0.27 cm3, reached after 90.9 % of the metal
-warnings: 5
+warnings: 1
 ```
 
-The five warnings are the limits above. "Metal found no room" can come in addition, with the same meaning as in the table above. The method is described in [the theory of the filling solver](../theory/filling-solver.md).
+The warning lists the limits above. "Metal found no room" can come in addition, with the same meaning as in the table above. The method is described in [the theory of the filling solver](../theory/filling-solver.md).
