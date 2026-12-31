@@ -363,6 +363,10 @@ _RENDERED_BY_CALLER = {
     "delete_point; _move_point; the callers of remove",
     "ingate_picking.IngatePicker.remove": "MainWindow.show_surface, which removed the model; "
     "nothing in close_gating, because the window closes",
+    "last_places_page.LastPlaceMarkers.show": "SolidificationResultsWindow._show_last_places",
+    "last_places_page.LastPlaceMarkers.set_visible": "SolidificationResultsWindow._show_markers",
+    "last_places_page._disc": "the caller of LastPlaceMarkers.show",
+    "last_places_page._label": "the caller of LastPlaceMarkers.show",
     "main_window.MainWindow.__init__": "show_surface",
     "main_window.MainWindow.show_surface": "show_standard_view at its end",
     "main_window.MainWindow.reset_view": "reset_camera of pyvista, which renders by default",

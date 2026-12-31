@@ -353,6 +353,31 @@ with `--pdf`. Two things can differ: the line that says where the gate level com
 warnings of reading the casting model. After you create a project, the window has the warnings of the
 import, and the command has those of reading the model stored in the project.
 
+### Put the calculation into the project report
+
+The [project report](../report.md) shows what the project stores, and a gating calculation is not
+stored. To have it in the report too:
+
+1. Calculate, so that the panel "Gating calculation" shows the result.
+2. Choose **File > Export report with gating calculation...** and an HTML page or a PDF.
+
+The report then has one more section with the inputs, the result, the yield, the warnings and the limits
+of the model. It says that the calculation comes from the open window and is not stored in the project.
+**File > Export report...** still writes the report without it.
+
+The rest of the report comes from the project file. When you have changes that are not saved, the app
+asks as for every report, and says that the calculation is that of the window. If you then choose
+"Export saved version", the section says when the project stores another mold top, or another parting
+plane than the one the gate level was taken from.
+
+The entry is disabled without a result; point at it to see why. The export is refused, and no file is
+written, when the calculation does not belong to the project any more. The message says what to do:
+usually save, calculate again and export again.
+
+In a terminal, `mrf report block.mrcast -o block.html --gating gating.toml` makes the same section from
+the [file of the inputs](#save-the-inputs-to-a-file). The numbers are the same for the same project
+and inputs ([cli.md](../cli.md#mrf-report)).
+
 ### What removes a result
 
 A result never stands next to inputs that it does not belong to. It is removed as soon as one of
