@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import math
 import shlex
 import sys
 from pathlib import Path
@@ -26,7 +27,9 @@ from mrfoundry.app.cli_propose_risers import (
     _size_lines,
     _unfed_lines,
 )
+from mrfoundry.app.cli_risers import load_riser_specs
 from mrfoundry.app.model_readers import build_reader_registry
+from mrfoundry.app.riser_file import read_riser_file
 from mrfoundry.core.units import format_significant
 from mrfoundry.core.validity import WarningCode
 from mrfoundry.geometry.surface_mesh import ImportWarning, ImportWarningCode
@@ -403,17 +406,104 @@ def test_the_places(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert out.count("  no place: the riser stands on a neck, whose size is not known\n") == 2
 
 
-def test_no_places_without_a_mold_top(
+def test_the_file_holds_the_placed_risers(
     dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    path = tmp_path / "risers.json"
+    argv = _argv(dumbbell, VALUES, SOURCES, {"-o": str(path), "--kind": "blind"})
+    before = dumbbell.read_bytes()
+    assert _main(argv) == cli.EXIT_OK
+    printed = capsys.readouterr()
+    (spec,) = load_riser_specs(path)
+    assert read_riser_file(path) == (spec,)
+    assert (spec.id, spec.kind) == ("zone_2", "blind")
+    base = ", ".join(f"{value * 1e3:.1f}" for value in spec.placement.base_m)
+    assert f"  place: center of the base at ({base}) mm, " in printed.out
+    assert f"  riser diameter: {format_significant(spec.dimensions.body_d_m * 1e3)} mm" in (
+        printed.out
+    )
+    assert printed.out.endswith(f"risers written to {path}: 1\n")
+    missing = f"warning: not in {path}, because it has no place: the riser on zone 1\n"
+    assert printed.err.endswith(missing)
+    assert dumbbell.read_bytes() == before
+
+    assert _main(argv) == cli.EXIT_ERROR
+    assert "already exists" in capsys.readouterr().err
+    assert _main([*argv, "--force"]) == cli.EXIT_OK
+
+
+def test_no_file_without_a_placed_riser(
+    dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "risers.json"
+    options = {"-o": str(path), "--kind": "open"}
+    on_necks = _argv(dumbbell, VALUES, SOURCES, options, {"--cooling-faces": "both"})
+    assert _main(on_necks) == cli.EXIT_ERROR
+    printed = capsys.readouterr()
+    assert printed.out.count("  no place: ") == 2
+    assert printed.err.endswith(f"error: no riser has a place, so {path} was not written\n")
+    assert _main(_argv(_without_mold_top(dumbbell, tmp_path), VALUES, SOURCES, options)) == (
+        cli.EXIT_ERROR
+    )
+    assert "the project has no mold top" in capsys.readouterr().err
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("options", [{"-o": "risers.json"}, {"--kind": "open"}])
+def test_the_file_and_the_kind_go_together(
+    dumbbell: Path, options: dict[str, str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _main(_argv(dumbbell, VALUES, SOURCES, options)) == cli.EXIT_USAGE
+    assert "-o and --kind go together" in capsys.readouterr().err
+
+
+def test_the_file_goes_into_mrf_risers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from mrfoundry.cad import make_t0_solid, write_step
+    from mrfoundry.geometry.t0 import cube
+
+    write_step(make_t0_solid(cube(0.1)), tmp_path / "cube.step")
+    project, risers = tmp_path / "cube.mrcast", tmp_path / "risers.json"
+    assert cli.main(["import", str(tmp_path / "cube.step"), "-o", str(project)]) == cli.EXIT_OK
+    assert cli.main(["set-mold", str(project), "--top", "+z"]) == cli.EXIT_OK
+    assert cli.main(["analyze", str(project), "--spacing-mm", "4"]) == cli.EXIT_OK
+    # A margin of 1, so that the base has room on the cube.
+    options = {"--margin": "1.0", "-o": str(risers), "--kind": "open"}
+    assert _main(_argv(project, VALUES, SOURCES, options)) == cli.EXIT_OK
+    (spec,) = load_riser_specs(risers)
+    solid = tmp_path / "with_riser.step"
+    capsys.readouterr()
+    assert cli.main(["risers", str(project), str(risers), "-o", str(solid)]) == cli.EXIT_OK
+    size = spec.dimensions
+    volume_cm3 = 1e6 * (0.1**3 + math.pi * size.body_d_m**2 / 4.0 * size.body_h_m)
+    assert f"volume: {format_significant(volume_cm3, 4)} cm3" in capsys.readouterr().out
+
+
+def test_an_overlap_has_a_warning(
+    dumbbell: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(workflow, "overlapping_risers", lambda *_: ((1, 2),))
+    assert _main(_argv(dumbbell, VALUES, SOURCES)) == cli.EXIT_OK
+    assert "warning: the risers on zones 1 and 2 overlap at their places; " in (
+        capsys.readouterr().err
+    )
+
+
+def _without_mold_top(dumbbell: Path, folder: Path) -> Path:
     loaded = load_project(dumbbell)
     casting = loaded.project.casting_model
     assert casting is not None
     without = casting.model_copy(update={"mold_orientation": None})
-    path = tmp_path / "no_top.mrcast"
+    path = folder / "no_top.mrcast"
     save_project(
         loaded.project.model_copy(update={"casting_model": without}), path, files=loaded.files
     )
+    return path
+
+
+def test_no_places_without_a_mold_top(
+    dumbbell: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = _without_mold_top(dumbbell, tmp_path)
     assert _main(_argv(path, VALUES, SOURCES)) == cli.EXIT_OK
     out = capsys.readouterr().out
     assert out.count(f"{NO_MOLD_TOP}\n") == 1

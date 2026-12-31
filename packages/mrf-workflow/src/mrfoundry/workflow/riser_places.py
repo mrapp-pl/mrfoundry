@@ -9,7 +9,7 @@ to it, where
 * nothing of the casting is above the base, up to the mold top.
 
 Two risers therefore overlap by no more than the raster is coarse: no two zones share a part of a
-face.
+face. :func:`overlapping_risers` names such pairs.
 
 Of all such places the one whose base center is closest to the hot spot is taken. This is a choice
 of the program, not a rule from the literature. Neither the feeding distance is checked nor the
@@ -34,8 +34,9 @@ neck, whose size is not known, so it gets no place.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from itertools import combinations
 from typing import Final, Literal
 
 import numpy as np
@@ -47,7 +48,15 @@ from mrfoundry.project import MoldOrientation
 from mrfoundry.workflow.hot_spots import FeedingZoneAnalysis
 from mrfoundry.workflow.risers import ProposedRiser, RiserProposals
 
-__all__ = ["NoPlaceReason", "NoRiserPlace", "RiserPlace", "place_risers", "riser_spec"]
+__all__ = [
+    "NoPlaceReason",
+    "NoRiserPlace",
+    "RiserPlace",
+    "overlapping_risers",
+    "place_risers",
+    "riser_spec",
+    "riser_specs",
+]
 
 NoPlaceReason = Literal["no size", "on a neck", "no flat face", "too wide"]
 """Why a riser has no place: it has no size; its bottom cools; its zone has no flat face with free
@@ -190,6 +199,46 @@ def riser_spec(riser: ProposedRiser, place: RiserPlace, kind: RiserKind) -> Rise
         ),
         placement=place.placement,
     )
+
+
+def riser_specs(
+    proposals: RiserProposals, places: Mapping[int, RiserPlace | NoRiserPlace], kind: RiserKind
+) -> tuple[RiserSpec, ...]:
+    """:func:`riser_spec` of every riser of ``proposals`` that has a place in ``places``.
+
+    Args:
+        proposals: Result of :func:`mrfoundry.workflow.propose_risers`.
+        places: Result of :func:`place_risers` for them.
+        kind: Open or blind, the same for all of them.
+    """
+    return tuple(
+        riser_spec(riser, place, kind)
+        for riser in proposals.risers
+        if isinstance(place := places.get(riser.zone), RiserPlace)
+    )
+
+
+def overlapping_risers(
+    proposals: RiserProposals, places: Mapping[int, RiserPlace | NoRiserPlace]
+) -> tuple[tuple[int, int], ...]:
+    """The pairs of zones whose risers share a volume at their places."""
+    placed = [
+        (riser.zone, riser.riser, place.placement)
+        for riser in proposals.risers
+        if riser.riser is not None and isinstance(place := places.get(riser.zone), RiserPlace)
+    ]
+    pairs = []
+    for (zone, size, at), (other_zone, other_size, other_at) in combinations(placed, 2):
+        apart = np.subtract(other_at.base_m, at.base_m)
+        # All risers have the same axis.
+        rise_m = float(apart @ np.asarray(at.axis))
+        beside_m = math.sqrt(max(float(apart @ apart) - rise_m**2, 0.0))
+        if (
+            beside_m < 0.5 * (size.diameter_m + other_size.diameter_m)
+            and -other_size.height_m < rise_m < size.height_m
+        ):
+            pairs.append((zone, other_zone))
+    return tuple(pairs)
 
 
 def _closest(

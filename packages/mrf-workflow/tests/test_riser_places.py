@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.core.risers import RiserPlacement
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import generate_voxel_grid
@@ -23,9 +24,11 @@ from mrfoundry.workflow import (
     RiserProposals,
     SourcedValue,
     analyze_hot_spots,
+    overlapping_risers,
     place_risers,
     propose_risers,
     riser_spec,
+    riser_specs,
 )
 
 Box = tuple[tuple[float, float, float], tuple[float, float, float]]
@@ -364,3 +367,54 @@ def test_the_spec_of_a_placed_riser() -> None:
     assert spec.sources == ()
     with pytest.raises(ValueError, match="zone 1 has no size"):
         riser_spec(dataclasses.replace(riser, riser=None), place, "open")
+
+
+def test_the_specs_hold_the_placed_risers_only() -> None:
+    mesh = _casting(THIN_BAR)
+    zones = _zones(mesh, 0.0025)
+    proposals = _with(propose_risers(zones, INPUTS), {1: 0.2, 2: 0.04})
+    places = place_risers(zones, mesh, proposals, UP)
+    assert isinstance(places[1], NoRiserPlace)
+    assert isinstance(places[2], RiserPlace)
+    assert riser_specs(proposals, places, "open") == (
+        riser_spec(proposals.risers[1], places[2], "open"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("beside_m", "rise_m", "overlap"),
+    [
+        (0.049, 0.0, True),
+        (0.051, 0.0, False),  # radii of 20 mm and 30 mm
+        (0.01, 0.059, True),  # the first riser is 60 mm high
+        (0.01, 0.061, False),
+        (0.01, -0.089, True),  # the second one 90 mm
+        (0.01, -0.091, False),
+    ],
+)
+def test_risers_that_share_a_volume(beside_m: float, rise_m: float, overlap: bool) -> None:
+    mesh = _casting(THIN_BAR)
+    proposals = _with(propose_risers(_zones(mesh, 0.0025), INPUTS), {1: 0.04, 2: 0.06})
+    heights_m = {1: 0.06, 2: 0.09}
+
+    def with_height(riser: ProposedRiser) -> ProposedRiser:
+        assert riser.riser is not None
+        size = riser.riser.model_copy(update={"height_m": heights_m[riser.zone]})
+        return dataclasses.replace(riser, riser=size)
+
+    proposals = dataclasses.replace(
+        proposals, risers=tuple(with_height(riser) for riser in proposals.risers)
+    )
+    # The axis is oblique, so that the distances are not those along the coordinates.
+    axis = np.array([0.0, 0.6, 0.8])
+    across = np.array([0.0, 0.8, -0.6])
+    base = np.array([0.3, 0.2, 0.1])
+
+    def place(point: np.ndarray) -> RiserPlace:
+        x, y, z = (float(value) for value in point)
+        placement = RiserPlacement(base_m=(x, y, z), axis=(0.0, 0.6, 0.8))
+        return RiserPlace(placement, offset_m=0.0, height_m=0.0)
+
+    places = {1: place(base), 2: place(base + beside_m * across + rise_m * axis)}
+    assert overlapping_risers(proposals, places) == (((1, 2),) if overlap else ())
+    assert overlapping_risers(proposals, {1: places[1], 2: NoRiserPlace("no flat face")}) == ()

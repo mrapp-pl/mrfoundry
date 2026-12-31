@@ -2008,8 +2008,8 @@ error. The error says which case applies.
 Proposes the risers of a project: which feeding zones carry one, which zones each of them feeds, and
 its diameter and height. It finds the zones of a stored analysis as [`mrf hot-spots`](#mrf-hot-spots)
 does and sizes the risers with the rules of [`mrf size-riser`](#mrf-size-riser). Nothing is stored.
-This command proposes sizes and places; [`mrf risers`](#mrf-risers) builds risers whose dimensions and places you
-give in a file.
+This command proposes sizes and places, and with `-o` it writes them to a file; [`mrf risers`](#mrf-risers)
+builds the risers of such a file, whose dimensions and places you can also enter yourself.
 
 ```text
 $ mrf propose-risers --help
@@ -2023,7 +2023,8 @@ usage: mrf propose-risers [-h] [--analysis N] [--min-prominence-mm X]
                           [--chvorinov-exponent-source KEY]
                           [--height-to-diameter-source KEY]
                           [--feed-efficiency-source KEY]
-                          [--shrinkage-source KEY]
+                          [--shrinkage-source KEY] [-o PATH]
+                          [--kind {open,blind}] [--force]
                           project
 
 Propose a cylindrical riser for every group of feeding zones of a project and
@@ -2033,7 +2034,8 @@ solidifies before the metal behind it. When the project has a mold top, each
 riser gets a place on a flat face of its zone, if one has room for it. No
 value has a default: enter the ones of your alloy, riser type and foundry
 practice, with the BibTeX keys of their sources. The feeding distance is not
-checked. Nothing is written to the project.
+checked. Nothing is written to the project; -o writes the risers that have a
+place to a file for 'mrf risers'.
 
 positional arguments:
   project               the .mrcast project file
@@ -2083,6 +2085,11 @@ options:
   --shrinkage-source KEY
                         BibTeX key of the source of --shrinkage; repeat for
                         several
+  -o, --output PATH     also write the risers that have a place to this .json
+                        file, for 'mrf risers'
+  --kind {open,blind}   whether the risers are open or blind; required with
+                        -o, and only there
+  --force               overwrite the file of -o if it exists
 ```
 
 - **When a riser feeds a zone.** Every neck between the zone and the riser must solidify after the metal
@@ -2144,6 +2151,13 @@ options:
   zone has no such face. The size above it is then only a result of the calculation. A curved or inclined
   face gives no place, although a riser can be fitted to it by hand. With `--cooling-faces bottom` or
   `both` the riser stands on a neck, whose size the command does not know, so it gives no place.
+- **`-o PATH`** writes the risers that have a place to a `.json` file, as the list of records that
+  [`mrf risers`](#mrf-risers) and the panel **Risers** of the window read. Each riser has the id
+  `zone_N`. `--kind` says whether the risers are open or blind; it does not change the size. The file has
+  no source keys. A riser without a place is not in the file, and a `warning:` names it; when none has a
+  place, no file is written and the exit code is 1.
+- **Overlap.** A `warning:` names two risers that overlap at their places. `mrf risers` does not build
+  them together: move one of them in the file.
 - **Limits of the correction.** It holds for a base that lies on the zone as a whole. **The size does
   not depend on the room on the face**: on a cube of 40 mm the command proposes a diameter of 44.6 mm. A base
   wider than the face covers only the face, less than calculated. In compact parts such as cubes and
