@@ -48,6 +48,9 @@ from mrfoundry.analysis.fill_order import (
     FILL_JET_UNKNOWN_QUANTITY,
     FILL_REFUSED_QUANTITY,
     FILL_UNREACHED_QUANTITY,
+    FLOW_INGATE_AREA_QUANTITY,
+    FLOW_MODEL_QUANTITY,
+    FLOW_VOLUME_QUANTITY,
 )
 from mrfoundry.analysis.fill_profile import FILL_HEAD_ERROR_QUANTITY, FILL_VOLUME_QUANTITY
 from mrfoundry.analysis.gating_inputs import CASTING_HEIGHT_ABOVE_GATE_QUANTITY
@@ -274,6 +277,8 @@ _FINER_SPACING_QUANTITIES = frozenset(
         METAL_ADDED_QUANTITY,
         METAL_UNDECIDED_QUANTITY,
         METAL_WITHOUT_CELL_QUANTITY,
+        FLOW_INGATE_AREA_QUANTITY,
+        FLOW_VOLUME_QUANTITY,
     }
 )
 """Quantities of the warnings whose text ends, in every language, in one sentence with the advice to
@@ -1931,6 +1936,24 @@ class FieldPanel(QDockWidget):
                 "total volume of the zones they join. The last "
                 "column of the zone table shows the text for each zone when you point at it."
             ).format(percent=self.number(f"{warning.value * 100.0:.0f}"))
+        if warning.quantity == FLOW_MODEL_QUANTITY:
+            return self.tr(
+                "The filling was calculated without friction at the walls, without air and "
+                "without freezing, and the method was not compared with a casting or an "
+                "experiment. Do not trust a time to fill through a sprue or a thin channel."
+            )
+        if warning.quantity == FLOW_VOLUME_QUANTITY and warning.value is not None:
+            return self.tr(
+                "On the voxel grid the casting has {ratio} % of its volume, and the times of "
+                "the calculated filling change with it. Use a voxel spacing that divides its "
+                "walls, or a finer one."
+            ).format(ratio=self.number(f"{warning.value * 100.0:.3g}"))
+        if warning.quantity == FLOW_INGATE_AREA_QUANTITY and warning.value is not None:
+            return self.tr(
+                "On the voxel grid an ingate has {ratio} % of its area, so the speed and the "
+                "split of the flow in the calculated filling are not those of the areas you "
+                "gave. Give a finer voxel spacing."
+            ).format(ratio=self.number(f"{warning.value * 100.0:.3g}"))
         if warning.quantity == FILL_UNREACHED_QUANTITY and warning.value is not None:
             return self.tr(
                 "No metal reaches {share} % of the casting in the preview of the filling: it is "

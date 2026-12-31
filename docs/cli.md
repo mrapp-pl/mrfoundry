@@ -42,8 +42,8 @@ positional arguments:
                     file (nothing is stored)
     solidify        simulate how the casting of a project freezes (nothing is
                     stored in the project)
-    fill            preview the order in which the casting fills, approximate
-                    (nothing is stored)
+    fill            preview how the casting fills, approximate (nothing is
+                    stored)
     report          write a report of a .mrcast project (HTML; PDF is a draft)
     export-step     write a solid stored in a .mrcast project to a STEP file
     propose-risers  propose risers for the feeding zones of a stored analysis
@@ -1781,17 +1781,28 @@ every warning. The method and its limits are in the module docstring of
 [`mrfoundry.analysis.fill_order`](../packages/mrf-analysis/src/mrfoundry/analysis/fill_order.py).
 Nothing is stored in the project.
 
+`--method flow` calculates the flow of the metal instead, which is slow and **not validated** either:
+walls have no friction, so a time to fill through a sprue cannot be trusted. It is in
+[`mrfoundry.workflow.filling_simulation`](../packages/mrf-workflow/src/mrfoundry/workflow/filling_simulation.py),
+and [The calculated flow](user/filling-preview.md#the-calculated-flow) explains its options and limits.
+Before the calculation it says on stderr how large the grid is; progress is shown on a terminal, and
+Ctrl+C stops it. An ingate that finds no flat surface of its size at its point on the voxel grid is an error (exit code 1).
+
 ```text
 $ mrf fill --help
 usage: mrf fill [-h] --flow-cm3-per-s Q --ingate-mm X Y Z
-                [--ingate-area-cm2 A] [--gravity-m-per-s2 G] [--spacing-mm X]
+                [--ingate-area-cm2 A] [--gravity-m-per-s2 G]
+                [--method {level-pools,flow}]
+                [--flow-direction {+x,-x,+y,-y,+z,-z}] [--spacing-mm X]
                 [--thinnest-wall-mm T] [-o PATH] [--results PATH] [--force]
                 project
 
 Preview the order in which the casting model of the project fills: level pools
 that spill over their rims, without inertia. The result is approximate and was
 not compared with measured castings. The mold top is that of the project. The
-project file is not changed.
+project file is not changed. With --method flow it calculates the flow of the
+metal instead, which takes minutes to hours and is not validated either: walls
+have no friction, so a time to fill through a sprue cannot be trusted.
 
 positional arguments:
   project               the .mrcast project file (not changed)
@@ -1801,13 +1812,23 @@ options:
   --flow-cm3-per-s Q    volume flow of all ingates together, in cm3/s; the
                         largest one if it changes
   --ingate-mm X Y Z     lowest point where an ingate meets the casting, in mm
-                        in model coordinates; once per ingate
+                        in model coordinates; its middle with --method flow if
+                        the metal enters vertically; once per ingate
   --ingate-area-cm2 A   area of an ingate in cm2; once for every --ingate-mm,
                         in the same order. The areas divide the flow, which is
                         equal without them, and are needed for the check of
                         the ingate velocity
-  --gravity-m-per-s2 G  gravitational acceleration in m/s2, only for the check
-                        of the ingate velocity
+  --gravity-m-per-s2 G  gravitational acceleration in m/s2, for the check of
+                        the ingate velocity and for --method flow
+  --method {level-pools,flow}
+                        level-pools: the quick preview (default); flow: the
+                        calculated flow, which needs --flow-direction,
+                        --ingate-area-cm2 and --gravity-m-per-s2 and whose
+                        voxels are cubes that are not fitted to the model
+  --flow-direction {+x,-x,+y,-y,+z,-z}
+                        model axis along which the metal enters through all
+                        ingates, only for --method flow; write a negative one
+                        as --flow-direction=-x
   --spacing-mm X        largest voxel edge length in mm, fitted to the model
                         per axis (default: chosen from the thinnest wall)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
@@ -1826,10 +1847,10 @@ outside the metal and where no metal arrives:
 
 | Array | Unit | Content |
 |---|---|---|
-| `fill_time_s` | s | When the metal level stands at the middle of the voxel, for the given flow. |
+| `fill_time_s` | s | When the metal level stands at the middle of the voxel, for the given flow; with `--method flow`, when the voxel is first more than half full. |
 | `poured_share` | 1 | The part of the metal that is poured by then, 0 to 1. |
 
-The field data holds `result` (says that it is an approximate preview), `method` with its version,
+The field data holds `result` (says which kind of result it is, and that it is approximate), `method` with its version,
 `flow_m3_per_s` and the length unit.
 
 ### `mrf report`

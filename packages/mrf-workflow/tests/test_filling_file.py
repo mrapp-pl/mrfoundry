@@ -90,6 +90,7 @@ def test_everything_comes_back(preview: FillPreview, path: Path) -> None:
         "last_places": tuple(asdict(place) for place in order.last_places),
     }
     assert summary.ingates[0].center_m != summary.ingates[0].point_m
+    assert summary.largest_fall_m is not None
     assert summary.largest_fall_m > 0
     # The flat casting has a limit without an upper bound, which must come back as infinity.
     assert summary.warnings == preview.warnings

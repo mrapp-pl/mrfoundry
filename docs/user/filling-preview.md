@@ -1,6 +1,6 @@
 # Order of filling, preview (approximate)
 
-`mrf fill` shows in which order a casting fills, and which places fill last. You give the project, the ingates and the volume flow. **The result is approximate.** It helps to compare gate positions and to find places that fill late. It is not a filling simulation, and it has not been compared with measured castings.
+`mrf fill` shows in which order a casting fills, and which places fill last. You give the project, the ingates and the volume flow. **The result is approximate.** It helps to compare gate positions and to find places that fill late. It is not a filling simulation, and it has not been compared with measured castings. A second, slow method calculates the flow of the metal: see [The calculated flow](#the-calculated-flow). The rest of this page is about the preview.
 
 Read this first:
 
@@ -84,3 +84,44 @@ A **last place** is a connected region that fills with about the last 10 % of th
 - two chambers joined above a rim, as in the example: 6 to 9 % from the main solver and 8 to 13 % from the second one. Sorting by height alone was 14 to 17 % from the main solver.
 
 A casting without any warning can still fill differently in reality.
+
+## The calculated flow
+
+`--method flow` calculates how the metal moves: with inertia, jets and waves. It takes minutes to hours instead of seconds. **It is approximate too, and it has not been compared with a casting, a water model or an experiment.** Read these limits first; the program prints them with every result:
+
+- **Do not trust a time to fill through a sprue or a thin channel.** The walls have no friction and the metal has no viscosity.
+- Air is missing. Empty space behaves as if every place had a perfect vent, and enclosed air is not shown.
+- Metal that fills a space up to a closed top can hang there and does not drain as it should.
+- The metal does not cool and does not freeze, so a thin wall always fills.
+
+```text
+mrf fill part.mrcast --method flow --flow-direction=+x --flow-cm3-per-s 72 --ingate-mm 0 6 0 --ingate-area-cm2 1.44 --gravity-m-per-s2 9.81 --spacing-mm 3 -o flow.vti --results flow.h5
+```
+
+What is different from the preview:
+
+- `--flow-direction` is the direction in which the metal enters, along an axis of the model and the same for all ingates. Write it with `=`, because a direction such as `-x` looks like an option otherwise.
+- `--ingate-area-cm2` and `--gravity-m-per-s2` are needed. The metal enters through whole voxel faces with one speed: the flow over the area of all these faces. An ingate therefore needs a flat surface of its size on the voxel grid, across the direction and within two voxels of its point; if there is none, the program stops with an error. The ingate is made of the voxels nearest to its point, so it is a half disc above the point (a disc if the metal enters from above or below), also when the real one is wide and flat. Two ingates close to each other can overlap that way, which is an error too. A fine grid gives the area more exactly, but on a sloped or curved wall it can leave no flat surface that is large enough; then use a coarser one.
+- `--ingate-mm` is the lowest point of the ingate, as above, or its middle if the metal enters from above or below.
+- The voxels are cubes and are not fitted to the model, so the casting can come out larger or smaller than it is: with 5 mm voxels, a plate of 12 mm is only 10 mm thick. There is a warning when the volume of the casting or the area of an ingate is off by more than 10 %. That limit is a choice of ours.
+- Before it starts, the program says how large the grid is. On a terminal it then shows how much metal is poured. **Ctrl+C** stops it, and nothing is written.
+
+Halving the voxel size takes about 16 times as long, so start with a coarse grid. The files have the same form as those of the preview. A voxel counts as filled when it is first more than half full, and stays so in the file even if the metal leaves it again. So where the metal jets, the picture shows more metal than was poured: by up to 23 % of the casting in the example below. The program looks at the metal 200 times during the pour, so a short splash can be missed. The last places go by the time at which a voxel fills for good.
+
+This is the output for the part above:
+
+```text
+calculating the flow on 38 x 6 x 34 voxels of 3 mm, 4288 of them metal; this can take minutes to hours (Ctrl+C stops it)
+result: calculated filling (approximate)
+model: free_surface_flow v1, not compared with measured castings; no friction at the walls, no air, no freezing: a time to fill through a sprue or a thin channel cannot be trusted
+stored: nothing is stored in the project
+grid: 38 x 6 x 34 voxels
+spacing: 3 x 3 x 3 mm
+ingate 1: (1.5, 4.5, 1.5) mm, 2.598 mm from the given point, 100.0 % of the flow
+last to fill: 2 place(s) with the last 13.7 % of the metal
+  1: (91.5, 1.5, 73.5) mm, 15.6 cm3, reached after 99.8 % of the metal
+  2: (85.5, 7.5, 94.5) mm, 0.27 cm3, reached after 90.9 % of the metal
+warnings: 1
+```
+
+The warning lists the limits above. "Metal found no room" can come in addition, with the same meaning as in the table above. The method is described in [the theory of the filling solver](../theory/filling-solver.md).

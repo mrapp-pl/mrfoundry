@@ -13,8 +13,19 @@ import pytest
 from mrfoundry import workflow
 
 SUBPROCESS_TIMEOUT_S = 120
-LAZY_MODULES = ("filling_file", "hot_spot_check", "solidification", "solidification_file")
-SOLVER_MODULES = ("mrfoundry.solid", "h5py", *(f"mrfoundry.workflow.{m}" for m in LAZY_MODULES))
+LAZY_MODULES = (
+    "filling_file",
+    "filling_simulation",
+    "hot_spot_check",
+    "solidification",
+    "solidification_file",
+)
+SOLVER_MODULES = (
+    "mrfoundry.solid",
+    "mrfoundry.flow",
+    "h5py",
+    *(f"mrfoundry.workflow.{m}" for m in LAZY_MODULES),
+)
 
 
 def _run(code: str) -> str:
