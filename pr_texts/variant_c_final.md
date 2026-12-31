@@ -51,11 +51,12 @@ The automatic grid of `mrf analyze`, `mrf run` and the app is finer, so that few
 
 ## Step of the plan
 
-@@STEP@@
+Reasons of `docs/LIMITS.md`: `main` gives a wrong number of hot spots without a warning on castings with maxima of up to 5 mm of prominence, and a largest radius that is up to half a voxel diagonal too low. It was started before the limits; the main session of partner A named it as work to finish.
 
 ## How it was tested
 
-@@TESTS@@
+- @@HEAD@@
+- Before the last merge (c934e45fd, `main` with #3366 and #3352): 27,557 passed, 79 skipped, 6 expected failures, none failed.
 
 - Comparison on 32 public castings, by another agent on an earlier state (3b070f8e against d622bc25): none is worse than on `main` without a warning. The number of hot spots differs in 8; finer grids confirm the new number in 6, and the other 2 have overlapping bodies, cannot be settled, and warn in both versions. Longest `mrf analyze` 124 s (`main` 122 s), highest memory 4.1 GB (4.0 GB).
 - The figures above were measured before the last merges of `main` and were not repeated after them. Data: `docs/measurements/data/thinnest-wall-2026-12-29`, `docs/measurements/largest-sphere.md`.
@@ -77,6 +78,7 @@ None from the literature. The cell counts, the work limit and the 0.05 voxel are
 - A thinner blunt end or neck beside a parallel section can be missed without a warning, as on `main`: 7 of 1,111 long tapered bars, 13 of 1,069 other parts.
 - One housing keeps 23 hot spots without a warning where grids of 0.14 to 0.17 mm give 25; `main` misses the same two.
 - Slits between the facets of a neck and its hole: the warning that the wall estimate is unreliable names 3.62 mm where the wall is 17.5 mm (`main`: 32.7 mm). Grid and modulus are as on `main`; none of the 480 runs has it.
+- `error_decreased` in the convergence study can be false although the error fell, when it lies near the allowance for sampled volumes (seen only with a reference that was wrong by 0.1 %).
 - A closed gap of 0.05 to 0.2 mm between two bodies sends the grid to the cell limit, as on `main` (#3156). The next PR changes that.
 
 ## Written by
@@ -87,7 +89,7 @@ Claude (helper session A16, for partner A).
 
 Agents that did not write the change tried to break each part. What they found and what is fixed: a lack of memory late in the second pass lost the first result; the new warning turned the hot-spot check from "converged" to "not confirmed"; a plate of 1.5 x 1.2 m took 54 s (now 4 s); a false "did not decrease" for models 10 m or more from the origin; a low pin in the finer grid was not named.
 
-@@REVIEW@@
+Last check, by a fresh agent, of the latest fixes, the adapted tests and the merges with `main` (c934e45fd). Verdict: ready. No wrong number, no lost line; it broke each feature that the adapted tests guard, and the tests failed as they should. One test passed without the allowance it was written for; it fails without it now (ea521bbda). Not checked by it: a real STEP file, a full solidification run, and the window by hand.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
