@@ -47,7 +47,7 @@ _needs_opengl = pytest.mark.skipif(
     reason="the Windows CI runners cannot create a VTK OpenGL context",
 )
 
-_VIEW, _CURVES, _VALUES = range(3)
+_VIEW, _CURVES, _VALUES, _PLACES = range(4)
 _ZERO_CELSIUS_K = 273.15
 _POINTS = (
     Thermocouple("middle of the block", (0.0225, 0.0125, 0.0125)),
@@ -464,11 +464,16 @@ def test_the_tabs_show_one_part_at_a_time(
     assert window.tabs.isEnabled()
     qapp.processEvents()  # the layout shows a new player
     assert [window.tabs.tabText(tab) for tab in range(window.tabs.count())] == [
-        *("3D view", "Temperature curves", "Curve values")
+        *("3D view", "Temperature curves", "Curve values", "Last to freeze")
     ]
     assert window.plotter is not None
-    parts = {_VIEW: window.plotter, _CURVES: window.curves_page, _VALUES: window.values_table}
-    for current in (_VIEW, _CURVES, _VALUES, _VIEW):
+    parts = {
+        _VIEW: window.plotter,
+        _CURVES: window.curves_page,
+        _VALUES: window.values_table,
+        _PLACES: window.places_page,
+    }
+    for current in (_VIEW, _CURVES, _VALUES, _PLACES, _VIEW):
         window.tabs.setCurrentIndex(current)
         assert [tab for tab, part in parts.items() if not part.isHidden()] == [current]
         assert window.no_curves_label.isHidden()

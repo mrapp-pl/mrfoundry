@@ -51,6 +51,7 @@ meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts i
 - :mod:`mrfoundry.app.main_window_zones`: Find hot spots, the convergence check of the hot
   spots, and the feeding routes;
 - :mod:`mrfoundry.app.main_window_gating`: the gating calculation;
+- :mod:`mrfoundry.app.main_window_risers`: the list of the risers;
 - :mod:`mrfoundry.app.main_window_report`: the report export;
 - :mod:`mrfoundry.app.main_window_step`: the STEP export.
 
@@ -118,6 +119,7 @@ from mrfoundry.app import (
     main_window_project,
     main_window_recent,
     main_window_report,
+    main_window_risers,
     main_window_save_as,
     main_window_solidification,
     main_window_step,
@@ -193,6 +195,7 @@ from mrfoundry.app.profile_setting import ProfileSettingCheck
 from mrfoundry.app.project_file_name import PROJECT_SUFFIX as PROJECT_SUFFIX
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.app.project_panel import MOLD_TOP_LABELS, ProjectPanel
+from mrfoundry.app.riser_panel import RiserPanel
 from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
 from mrfoundry.app.version import app_version as app_version
 from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
@@ -345,9 +348,13 @@ class MainWindow(QMainWindow):
     gating_inputs_action: QAction
     calculate_gating_action: QAction
     export_gating_action: QAction
+    # Created by main_window_risers.add_riser_panel.
+    riser_panel: RiserPanel
+    risers_action: QAction
     # Created by main_window_solidification.add_actions.
     solidification_action: QAction
     open_solidification_results_action: QAction
+    compare_solidification_results_action: QAction
     # Created by main_window_menus.build_menus, in the order of the menus.
     file_menu: QMenu
     new_project_action: QAction
@@ -358,6 +365,7 @@ class MainWindow(QMainWindow):
     save_project_action: QAction
     save_project_as_action: QAction
     export_report_action: QAction
+    export_report_with_gating_action: QAction
     export_step_action: QAction
     open_model_action: QAction
     profile_menu: QMenu
@@ -496,6 +504,7 @@ class MainWindow(QMainWindow):
         self.feeding_zone_panel.routes_requested.connect(self.find_feeding_routes)
         self._zone_markers: ZoneMarkerView | None = None
         self._gating = main_window_gating.GatingState()
+        main_window_risers.add_riser_panel(self)
         main_window_gating.add_gating_panels(self)
         self._solidification = main_window_solidification.SolidificationWindows()
         main_window_solidification.add_actions(self)
@@ -661,6 +670,9 @@ class MainWindow(QMainWindow):
         self.export_report_action.setStatusTip(
             self.tr("Write an HTML or PDF report of the open project as saved in its file")
         )
+        self.export_report_with_gating_action.setText(
+            self.tr("Export report with &gating calculation...")
+        )
         self.export_step_action.setText(self.tr("Export S&TEP..."))
         self.export_step_action.setStatusTip(
             self.tr(
@@ -705,6 +717,7 @@ class MainWindow(QMainWindow):
         self.cancel_job_action.setStatusTip(cancel_tip)
         self.cancel_job_action.setToolTip(cancel_tip)
         main_window_gating.retranslate_gating_actions(self)
+        main_window_risers.retranslate_riser_action(self)
         main_window_solidification.retranslate_actions(self)
         self.compute_settings_action.setText(self.tr("&Computation settings..."))
         self.compute_settings_action.setStatusTip(
@@ -1160,13 +1173,16 @@ class MainWindow(QMainWindow):
         casting model or cannot be read as a project, the save is File > Save as; cancelling its
         file dialog cancels here too.
 
-        Unsaved gating inputs, which are in no project, are offered for saving before that. The
-        first question is about the sheet of a simulation whose results file was not written: a user
-        who goes back to save it must not have saved or discarded anything yet.
+        Unsaved gating inputs and risers, which are in no project, are offered for saving before
+        that. The first question is about the sheet of a simulation whose results file was not
+        written, or was changed, moved or deleted since: a user who goes back to save it must not
+        have saved or discarded anything yet.
         """
         if not main_window_solidification.may_drop_result(self):
             return False
         if not self.gating_input_panel.maybe_save_changes():
+            return False
+        if not self.riser_panel.maybe_save_changes():
             return False
         self.parting_plane_panel.commit_pending_input()
         if not self._could_lose_changes or self._project_path is None:
@@ -1174,7 +1190,7 @@ class MainWindow(QMainWindow):
             return True
         answer = self._ask_save_changes(self._project_path)
         if answer == QMessageBox.StandardButton.Save:
-            return self._save_to_go_on(then)
+            return self._save_to_go_on(main_window_risers.unless_inputs_changed(self, then))
         if answer == QMessageBox.StandardButton.Discard:
             then()
             return True
@@ -1252,6 +1268,10 @@ class MainWindow(QMainWindow):
         """Ask for an HTML or PDF file and write the report of the open project to it."""
         return main_window_report.export_report_dialog(self)
 
+    def export_report_with_gating_dialog(self) -> bool:
+        """Do the same with the gating calculation that the window shows in the report."""
+        return main_window_report.export_report_with_gating_dialog(self)
+
     def _ask_save_path(
         self,
         title: str,
@@ -1319,9 +1339,14 @@ class MainWindow(QMainWindow):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def export_report(self, output: Path) -> bool:
-        """Write the report of the open project to ``output`` in a background job."""
-        return main_window_report.export_report(self, output)
+    def export_report(
+        self, output: Path, *, gating: main_window_gating.GatingRequest | None = None
+    ) -> bool:
+        """Write the report of the open project to ``output`` in a background job.
+
+        ``gating`` is the request of the shown gating calculation, to have it in the report too.
+        """
+        return main_window_report.export_report(self, output, gating=gating)
 
     def step_file_filters(self) -> list[str]:
         """Return the file dialog filters of exported STEP files: AP214 (the default), AP242."""
@@ -1383,6 +1408,7 @@ class MainWindow(QMainWindow):
             self._update_parting_plane_panel()
             self._left_panel_heights.panels_shown()
         main_window_gating.model_replaced(self, result)
+        main_window_risers.model_replaced(self, result)
         self.show_surface(result.mesh)
         self._import_result = result
         main_window_analysis.update_current_analysis(self)  # compares the sizes with the model
@@ -1490,7 +1516,7 @@ class MainWindow(QMainWindow):
         """Whether a background job (analysis, import, open, save or export) is running.
 
         Also while a solidification simulation is estimated or run in its own window, and while
-        a results window reads a file.
+        a results window or the comparison reads a file.
         """
         return self._worker is not None or main_window_solidification.is_busy(self)
 
@@ -1597,6 +1623,7 @@ class MainWindow(QMainWindow):
 
     def _update_gating(self) -> None:
         main_window_gating.update_gating(self)
+        main_window_risers.update_risers(self)  # the panel depends on the same state
 
     def _place_ingates(self, on: bool) -> None:
         main_window_gating.place_ingates(self, on)
@@ -1788,7 +1815,7 @@ class MainWindow(QMainWindow):
             return self._shown is not None
         if panel is self.feeding_zone_panel:
             return self.feeding_zone_panel.analysis is not None
-        if panel is self.gating_input_panel:
+        if panel in (self.gating_input_panel, self.riser_panel):
             return self._import_result is not None
         if panel is self.gating_result_panel:
             return self.gating_result_panel.result is not None
@@ -1871,9 +1898,10 @@ class MainWindow(QMainWindow):
 
         Without a job, unsaved changes of the project (or earlier analyses that its file may
         lack) are offered for saving first. When the user saves, the window closes once the save
-        has succeeded; when it fails, the window stays open. Unsaved gating inputs, the sheet of a
-        solidification simulation whose results file was not written, and unsaved inputs of the
-        simulation are asked about last, so that closing again after the save does not ask twice.
+        has succeeded; when it fails, the window stays open. Unsaved gating inputs and risers, the
+        sheet of a solidification simulation whose results file was not written, or was changed,
+        moved or deleted since, and unsaved inputs of the simulation are asked about last, so that
+        closing again after the save does not ask twice.
 
         The windows of the solidification simulation are children of this one. Qt does not ask
         them when their parent closes, so a job of theirs is asked about here.
@@ -1898,6 +1926,9 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         if not self.gating_input_panel.maybe_save_changes():
+            event.ignore()
+            return
+        if not self.riser_panel.maybe_save_changes():
             event.ignore()
             return
         if not main_window_solidification.close_input_form(self):

@@ -1,0 +1,73 @@
+# List of risers
+
+This page explains the panel "Risers": how to keep a list of the risers of a casting in the window and
+save it to a file.
+
+Read this first:
+
+- **The program does not size or check the risers of this list.** Every size is yours to enter. It
+  does not check whether a riser feeds the casting, touches it or overlaps another riser.
+- **The list is not stored in the project.** Save it to a file of its own.
+- **The list is not used anywhere else in the window yet.** The risers are not drawn in the 3D view and
+  not part of a simulation. The volumes in the section "Risers" of the panel "Gating inputs" are
+  separate values: the two panels do not exchange anything.
+
+Terms follow the [glossary](../GLOSSARY.md).
+
+## Enter a riser
+
+**Analysis > Risers** opens the panel "Risers" on the right, as a tab beside the "Casting model" panel.
+It needs an opened model. In a narrow window the "Workflow steps" panel is closed to make room for the
+3D view; the **View** menu shows it again.
+
+"Add a riser" adds one riser with these fields. Lengths are in mm.
+
+| Field | What to enter |
+| --- | --- |
+| "Id" | A name that no other riser of the list has: lowercase letters without accents, digits and underscores, starting with a letter. A new riser gets a free one, such as `riser_1`, which you can change. |
+| "Kind" | "open" for a riser that reaches the top of the mold, "blind" for one that is closed inside the mold. |
+| "Body diameter (mm)", "Body height (mm)" | The size of the cylindrical body. |
+| "Neck diameter (mm)", "Neck height (mm)" | The size of a cylindrical neck between the casting and the body. Fill both, or leave both empty for a riser without a neck. |
+| "Base point on the casting (mm)" | The center of the base of the neck, or of the body without a neck, in the coordinates of the model. |
+| "Axis from the casting into the riser" | The direction of the riser axis. Its length does not matter. |
+
+The size fields, the kind and the base point of a new riser are empty. What is missing or wrong is named
+below the fields, the labels of these fields are bold, and a line at the top of the panel says which
+risers are concerned. "Delete" removes a riser.
+
+A comma and a dot are both the decimal separator. A number such as `1,200` is 1.2, and a note below the
+field says so.
+
+### The axis
+
+The axis of a new riser is the mold top of the project, and a note below it says so. Without a mold top
+the axis is empty. When you choose another mold top later, the axis does not change; the note then names
+both directions, so that you can check the axis.
+
+The length of the vector does not matter, but it cannot be zero. When you leave the three fields, or press
+Enter in one of them, the panel shows the same direction with length 1: `1`, `0`, `1` becomes
+`0.707106781186547`, `0`, `0.707106781186547`. The file holds this unit vector.
+
+## Save and open the list
+
+"Save..." writes the list to a JSON file, "Open..." shows the list of such a file instead of the present
+one. The panel shows the name of the file and "Unsaved changes" while the file does not hold what the
+panel shows.
+
+- **Only a complete list is saved.** If a value is missing or wrong, nothing is written, and the message
+  names the riser and the field. A list without a riser is not saved either.
+- The file is a JSON list with one record for each riser. Its lengths are in **meters**, not in mm.
+- A riser in a file can also have a sleeve and sources. The panel shows them, keeps them and writes them
+  back, but you cannot change them there.
+- A file with an error is not opened, and the list in the panel stays as it is. The dialog gives the
+  reason in English, with the number of the riser and the name of the value in the file. If two risers of
+  a file have the same id, the file is opened, and you can correct the id in the panel.
+- The list never replaces the open project or a file whose name ends in `.mrcast`.
+
+The program asks about unsaved risers before they are lost: when you close the window, open another
+project or model, or open another list. If the list cannot be saved as it is, only Discard and Cancel are
+offered. Another project or model empties the list, because the base points belong to the casting.
+
+If another program changed the file that the panel shows, "Save..." asks in the dialog "Replace file"
+before it replaces those changes. "Choose another file..." opens the save dialog again, and Cancel writes
+nothing.

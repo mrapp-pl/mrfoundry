@@ -12,6 +12,7 @@ dependencies = [
     "mrf-mesh",
     "mrf-analysis",
     "mrf-solid",
+    "mrf-flow",
     "mrf-rules",
     "mrf-cad",
     "mrf-workflow",
@@ -53,6 +54,7 @@ mrf-geometry = { workspace = true }
 mrf-mesh = { workspace = true }
 mrf-analysis = { workspace = true }
 mrf-solid = { workspace = true }
+mrf-flow = { workspace = true }
 mrf-native = { workspace = true }
 mrf-rules = { workspace = true }
 mrf-cad = { workspace = true }
@@ -100,6 +102,7 @@ mypy_path = [
     "packages/mrf-mesh/src",
     "packages/mrf-analysis/src",
     "packages/mrf-solid/src",
+    "packages/mrf-flow/src",
     "packages/mrf-rules/src",
     "packages/mrf-cad/src",
     "packages/mrf-workflow/src",
@@ -113,6 +116,7 @@ mypy_path = [
     "packages/mrf-mesh/tests",
     "packages/mrf-analysis/tests",
     "packages/mrf-solid/tests",
+    "packages/mrf-flow/tests",
     "packages/mrf-rules/tests",
     "packages/mrf-cad/tests",
     "packages/mrf-workflow/tests",
@@ -184,6 +188,7 @@ root_packages = [
     "mrfoundry.mesh",
     "mrfoundry.analysis",
     "mrfoundry.solid",
+    "mrfoundry.flow",
     "mrfoundry.rules",
     "mrfoundry.cad",
     "mrfoundry.workflow",
@@ -195,13 +200,13 @@ root_packages = [
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Layers: core -> project -> geometry -> mesh -> analysis/solid/rules -> workflow -> cad/report/assistant -> app"
+name = "Layers: core -> project -> geometry -> mesh -> analysis/solid/flow/rules -> workflow -> cad/report/assistant -> app"
 type = "layers"
 layers = [
     "mrfoundry.app",
     "mrfoundry.cad : mrfoundry.report : mrfoundry.assistant",
     "mrfoundry.workflow",
-    "mrfoundry.analysis | mrfoundry.solid | mrfoundry.rules",
+    "mrfoundry.analysis | mrfoundry.solid | mrfoundry.flow | mrfoundry.rules",
     "mrfoundry.mesh",
     "mrfoundry.geometry",
     "mrfoundry.project",
@@ -218,6 +223,7 @@ forbidden_modules = [
     "mrfoundry.mesh",
     "mrfoundry.analysis",
     "mrfoundry.solid",
+    "mrfoundry.flow",
     "mrfoundry.cad",
     "mrfoundry.workflow",
     "mrfoundry.report",
@@ -239,6 +245,7 @@ forbidden_modules = [
     "mrfoundry.mesh",
     "mrfoundry.analysis",
     "mrfoundry.solid",
+    "mrfoundry.flow",
     "mrfoundry.rules",
     "mrfoundry.cad",
     "mrfoundry.workflow",
@@ -261,6 +268,7 @@ source_modules = [
     "mrfoundry.mesh",
     "mrfoundry.analysis",
     "mrfoundry.solid",
+    "mrfoundry.flow",
     "mrfoundry.rules",
     "mrfoundry.workflow",
     "mrfoundry.report",
@@ -277,4 +285,6 @@ ignore_imports = [
     "mrfoundry.app.smoke_test -> mrfoundry.cad",
     # STEP export of a project solid (mrf export-step); the CLI imports only this module.
     "mrfoundry.app.step_export -> mrfoundry.cad",
+    # Risers from RiserSpec JSON (mrf risers); it imports mrf-cad lazily, like the CLI does.
+    "mrfoundry.app.cli_risers -> mrfoundry.cad",
 ]

@@ -71,7 +71,13 @@ _FROM_BEFORE = {
     "en": "The form shows the inputs from before that change.",
     "pl": "Formularz pokazuje dane sprzed tej zmiany.",
 }
-_BLOCKED = {"en": "The simulation is calculating.", "pl": "Trwają obliczenia symulacji."}
+_BLOCKED = {
+    "en": "A calculation is running. Until it has finished, the inputs cannot be changed, and this "
+    "window does not close with unsaved changes.",
+    "pl": "Trwają obliczenia. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi "
+    "zmianami nie można zamknąć.",
+}
+"""True for an estimate, which simulates nothing, and for a run."""
 _UNREADABLE = {
     "en": "in.toml cannot be read, so the form does not show it.",
     "pl": "Nie można odczytać pliku in.toml, więc formularz go nie pokazuje.",
@@ -1529,7 +1535,7 @@ def test_during_an_estimate_no_input_file_can_be_chosen_or_changed(
     assert field.isReadOnly()
     assert field.isEnabled()  # what is calculated can be read
     assert form.scroll_area.isEnabled()
-    assert _BLOCKED[language] in form.status_label.text()
+    assert form.status_label.text() == _BLOCKED[language]
     assert form.focusWidget() is form.status_label
     dialog.new_inputs()
     dialog.edit_inputs()
@@ -1558,6 +1564,7 @@ def test_during_a_run_the_form_is_blocked_and_closes_without_changes(
     dialog: SolidificationDialog,
     bench: Any,
     monkeypatch: pytest.MonkeyPatch,
+    language: str,
 ) -> None:
     from mrfoundry.app import solidification_dialog
 
@@ -1569,6 +1576,7 @@ def test_during_a_run_the_form_is_blocked_and_closes_without_changes(
     dialog.start_button.click()
     helpers.wait_until(qapp, lambda: dialog._stage == helpers.job_helpers.HELD)
 
+    assert form.status_label.text() == _BLOCKED[language]
     assert not form.save_button.isEnabled()
     assert form.form.end_time.edit.isReadOnly()
     assert not form.new_file()

@@ -2918,6 +2918,77 @@ prędkości</translation>
     </message>
 </context>
 <context>
+    <name>LastPlacesPage</name>
+    <message>
+        <source>All metal</source>
+        <translation>Cały metal</translation>
+    </message>
+    <message>
+        <source>Not solid at the end of the run, so there is no last place.</source>
+        <translation>Niezakrzepły na końcu symulacji, więc nie ma ostatniego miejsca.</translation>
+    </message>
+    <message>
+        <source>No voxel, so there is no last place.</source>
+        <translation>Brak wokseli, więc nie ma ostatniego miejsca.</translation>
+    </message>
+    <message>
+        <source>No voxel in the file has this time, so the place is not known.</source>
+        <translation>Żaden woksel w pliku nie ma tego czasu, więc miejsce nie jest znane.</translation>
+    </message>
+    <message>
+        <source>Not certain: another body of its kind froze last at the same time in the same place, so the marked voxel can belong to either.</source>
+        <translation>Niepewne: inna bryła tego samego rodzaju zakrzepła ostatnia w tej samej chwili i w tym samym miejscu, więc zaznaczony woksel może należeć do każdej z nich.</translation>
+    </message>
+    <message>
+        <source>Not certain: {count} places have this time, and the file does not say which of them belong to this body and which to another one of its kind. One is marked.</source>
+        <translation>Niepewne: miejsc z tym czasem jest {count}, a plik nie mówi, które z nich należą do tej bryły, a które do innej tego samego rodzaju. Zaznaczono jedno.</translation>
+    </message>
+    <message>
+        <source>{count} places froze last at the same time, for example in a symmetric body. One is marked.</source>
+        <translation>Liczba miejsc, które zakrzepły ostatnie w tej samej chwili: {count}, na przykład w bryle symetrycznej. Zaznaczono jedno.</translation>
+    </message>
+    <message>
+        <source>The voxel of each body that froze last in the simulation. This is not a prediction of porosity.</source>
+        <translation>Woksel każdej bryły, który w symulacji zakrzepł ostatni. To nie jest prognoza porowatości.</translation>
+    </message>
+    <message>
+        <source>The file does not say when each body froze, as files of older versions do not, so there is one row for all metal. Run the simulation again to see the bodies.</source>
+        <translation>Plik nie mówi, kiedy zakrzepła każda bryła (nie mówią tego pliki starszych wersji), więc jest jeden wiersz dla całego metalu. Uruchom symulację ponownie, aby zobaczyć bryły.</translation>
+    </message>
+    <message>
+        <source>Click a row to move the section to that place.</source>
+        <translation>Kliknij wiersz, aby przesunąć przekrój do tego miejsca.</translation>
+    </message>
+    <message>
+        <source>Show the &amp;markers in the 3D view</source>
+        <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Last place to freeze in each body</source>
+        <translation>Miejsce, które zakrzepło ostatnie, w każdej bryle</translation>
+    </message>
+    <message>
+        <source>No.</source>
+        <translation>Nr</translation>
+    </message>
+    <message>
+        <source>Body</source>
+        <translation>Bryła</translation>
+    </message>
+    <message>
+        <source>Solid after</source>
+        <translation>Zakrzepła po</translation>
+    </message>
+    <message>
+        <source>Position x; y; z (mm)</source>
+        <translation>Położenie x; y; z (mm)</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>Uwaga</translation>
+    </message>
+</context>
+<context>
     <name>MainWindow</name>
     <message>
         <source>&amp;File</source>
@@ -3228,6 +3299,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Write an HTML or PDF report of the open project as saved in its file</source>
         <translation>Zapisz raport HTML lub PDF otwartego projektu w stanie zapisanym w pliku</translation>
+    </message>
+    <message>
+        <source>Export report with &amp;gating calculation...</source>
+        <translation>Eksportuj raport z obliczeniem układu &amp;wlewowego...</translation>
     </message>
     <message>
         <source>Export S&amp;TEP...</source>
@@ -3650,6 +3725,18 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>The project file {name} may no longer hold all earlier analyses listed in this window. The report would not show the missing ones. Save the project before exporting?</source>
         <translation>W pliku projektu {name} może już nie być wszystkich wcześniejszych analiz wymienionych w tym oknie. Raport nie pokaże brakujących. Czy zapisać projekt przed eksportem?</translation>
+    </message>
+    <message>
+        <source>The report will also show the gating calculation of this window. It was made with the mold top and the parting plane of this window, also when the project file has others.</source>
+        <translation>Raport pokaże też obliczenie układu wlewowego z tego okna. Wykonano je z górą formy i płaszczyzną podziału z tego okna, także wtedy, gdy plik projektu ma inne.</translation>
+    </message>
+    <message>
+        <source>The gating calculation does not belong to the project any more: an input, the model, the mold top or the parting plane has changed since. No report was written. Calculate the gating system again, then export again.</source>
+        <translation>Obliczenie układu wlewowego nie należy już do projektu: od tego czasu zmieniły się dane, model, góra formy albo płaszczyzna podziału. Raport nie został zapisany. Oblicz układ wlewowy ponownie, a potem wyeksportuj jeszcze raz.</translation>
+    </message>
+    <message>
+        <source>Another program changed the mold top or the parting plane in the project file, so the gating calculation of this window does not belong to it any more. Use File &gt; Save, which takes over the change or asks about it, calculate the gating system again, then export again.</source>
+        <translation>Inny program zmienił górę formy albo płaszczyznę podziału w pliku projektu, więc obliczenie układu wlewowego z tego okna już do niego nie należy. Użyj polecenia Plik &gt; Zapisz, które przejmie tę zmianę albo o nią zapyta, oblicz układ wlewowy ponownie, a potem wyeksportuj jeszcze raz.</translation>
     </message>
     <message>
         <source>Save and export</source>
@@ -4202,6 +4289,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Zapisuje pokazane obliczenie układu wlewowego do pliku HTML lub PDF (dostępne, gdy w panelu Obliczenie układu wlewowego jest wynik)</translation>
     </message>
     <message>
+        <source>Write an HTML or PDF report of the open project as saved in its file, with the shown gating calculation</source>
+        <translation>Zapisz raport HTML lub PDF otwartego projektu w stanie zapisanym w pliku, z pokazanym obliczeniem układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Not available: the panel Gating calculation has no result. Use Analysis &gt; Calculate gating system first.</source>
+        <translation>Niedostępne: panel Obliczenie układu wlewowego nie ma wyniku. Najpierw użyj polecenia Analiza &gt; Oblicz układ wlewowy.</translation>
+    </message>
+    <message>
         <source>The panel Workflow steps was closed to make room for the 3D view. The View menu shows it again.</source>
         <translation>Panel Kroki pracy został zamknięty, aby zrobić miejsce na widok 3D. Można go pokazać ponownie w menu Widok.</translation>
     </message>
@@ -4338,6 +4433,22 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
     </message>
     <message>
+        <source>The main window has no 3D view on this computer, so type the coordinates.</source>
+        <translation>Okno główne nie ma na tym komputerze widoku 3D, więc wpisz współrzędne.</translation>
+    </message>
+    <message>
+        <source>To place a thermocouple in the 3D view, open the project of the simulation in the main window.</source>
+        <translation>Aby wskazać termoparę w widoku 3D, otwórz projekt symulacji w oknie głównym.</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the project file that the simulation reads, so no thermocouple can be placed in the 3D view.</source>
+        <translation>Okno główne pokazuje inny model odlewu niż plik projektu, który czyta symulacja, dlatego termopar nie można wskazać w widoku 3D.</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the one for which these inputs were opened, so no thermocouple can be placed in the 3D view.</source>
+        <translation>Okno główne pokazuje inny model odlewu niż ten, dla którego otwarto te dane, dlatego termopar nie można wskazać w widoku 3D.</translation>
+    </message>
+    <message>
         <source>Too late to cancel: the result is being saved or is ready.</source>
         <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
     </message>
@@ -4370,6 +4481,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Odtwórz plik wyników symulacji krzepnięcia w osobnym oknie; projekt nie jest potrzebny</translation>
     </message>
     <message>
+        <source>Co&amp;mpare solidification results...</source>
+        <translation>Po&amp;równaj wyniki symulacji krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Show the times of two results files of the simulation side by side, and the inputs that differ; no project is needed</source>
+        <translation>Pokaż obok siebie czasy z dwóch plików wyników symulacji i różniące się dane wejściowe; projekt nie jest potrzebny</translation>
+    </message>
+    <message>
         <source>Reading a results file of a solidification simulation...</source>
         <translation>Wczytywanie pliku wyników symulacji krzepnięcia...</translation>
     </message>
@@ -4384,6 +4503,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Results files (*.h5);;All files (*)</source>
         <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>R&amp;isers</source>
+        <translation>&amp;Nadlewy</translation>
+    </message>
+    <message>
+        <source>Enter the risers of the casting; the list is not saved in the project</source>
+        <translation>Wprowadź nadlewy odlewu; lista nie jest zapisywana w projekcie</translation>
     </message>
 </context>
 <context>
@@ -4886,6 +5013,309 @@ wall [mm]</source>
     </message>
 </context>
 <context>
+    <name>RiserPanel</name>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>kind</source>
+        <translation>rodzaj</translation>
+    </message>
+    <message>
+        <source>body diameter</source>
+        <translation>średnica korpusu</translation>
+    </message>
+    <message>
+        <source>body height</source>
+        <translation>wysokość korpusu</translation>
+    </message>
+    <message>
+        <source>neck diameter</source>
+        <translation>średnica szyjki</translation>
+    </message>
+    <message>
+        <source>neck height</source>
+        <translation>wysokość szyjki</translation>
+    </message>
+    <message>
+        <source>base point</source>
+        <translation>punkt podstawy</translation>
+    </message>
+    <message>
+        <source>axis</source>
+        <translation>oś</translation>
+    </message>
+    <message>
+        <source>The {field} is missing.</source>
+        <translation>Brakuje wartości: {field}.</translation>
+    </message>
+    <message>
+        <source>Missing from the {field}: {components}.</source>
+        <translation>Brakujące współrzędne ({field}): {components}.</translation>
+    </message>
+    <message>
+        <source>The id {id} must start with a lowercase letter and contain only lowercase letters, digits and underscores.</source>
+        <translation>Identyfikator {id} musi zaczynać się małą literą od a do z i zawierać tylko takie litery, cyfry i podkreślenia.</translation>
+    </message>
+    <message>
+        <source>The id {id} is also the id of riser {other}: every riser needs an id of its own.</source>
+        <translation>Identyfikator {id} ma już nadlew {other}: każdy nadlew musi mieć własny identyfikator.</translation>
+    </message>
+    <message>
+        <source>The kind {kind} must be &apos;open&apos; or &apos;blind&apos;.</source>
+        <translation>Rodzaj {kind} jest nieprawidłowy: dozwolone są „open” (otwarty) i „blind” (zakryty).</translation>
+    </message>
+    <message>
+        <source>The {field} must be a finite number of millimeters, got {value}.</source>
+        <translation>Wartość „{field}” musi być skończoną liczbą milimetrów, a jest: {value}.</translation>
+    </message>
+    <message>
+        <source>The {field} must be greater than 0 mm, got {value} mm.</source>
+        <translation>Wartość „{field}” musi być większa niż 0 mm, a wynosi {value} mm.</translation>
+    </message>
+    <message>
+        <source>The {field} is empty but the {filled} is not: fill both for a neck, or leave both empty for no neck.</source>
+        <translation>Pole „{field}” jest puste, a pole „{filled}” nie: wypełnij oba, jeśli nadlew ma szyjkę, albo zostaw oba puste, jeśli jej nie ma.</translation>
+    </message>
+    <message>
+        <source>{components} of the {field} must be a finite number.</source>
+        <translation>Współrzędne {components} ({field}) muszą być skończonymi liczbami.</translation>
+    </message>
+    <message>
+        <source>The riser axis must not be the zero vector.</source>
+        <translation>Oś nadlewu nie może być wektorem zerowym.</translation>
+    </message>
+    <message>
+        <source>The reason, in English: {reason}</source>
+        <translation>Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
+        <source>The axis is the mold top of the project: {direction}.</source>
+        <translation>Oś jest kierunkiem góry formy z projektu: {direction}.</translation>
+    </message>
+    <message>
+        <source>The axis was taken from the mold top {direction}, which the project no longer has. Check the axis.</source>
+        <translation>Oś przyjęto z góry formy {direction}, której projekt już nie ma. Sprawdź oś.</translation>
+    </message>
+    <message>
+        <source>The axis was taken from the mold top {direction}, but the mold top is now {now}. Check the axis.</source>
+        <translation>Oś przyjęto z góry formy {direction}, ale góra formy to teraz {now}. Sprawdź oś.</translation>
+    </message>
+    <message>
+        <source>The axis is empty because no mold top is chosen.</source>
+        <translation>Oś jest pusta, bo nie wybrano góry formy.</translation>
+    </message>
+    <message>
+        <source>Risers (*{suffix})</source>
+        <translation>Nadlewy (*{suffix})</translation>
+    </message>
+    <message>
+        <source>Open risers</source>
+        <translation>Otwórz nadlewy</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>{name} was not opened. The risers in the panel did not change.</source>
+        <translation>Plik {name} nie został otwarty. Nadlewy w panelu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>Cannot open risers</source>
+        <translation>Nie można otworzyć nadlewów</translation>
+    </message>
+    <message>
+        <source>Save risers</source>
+        <translation>Zapisz nadlewy</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>Cannot save risers</source>
+        <translation>Nie można zapisać nadlewów</translation>
+    </message>
+    <message>
+        <source>There is no riser to save.</source>
+        <translation>Nie ma nadlewu do zapisania.</translation>
+    </message>
+    <message>
+        <source>The list is saved only when every riser is complete.</source>
+        <translation>Listę można zapisać dopiero wtedy, gdy każdy nadlew jest kompletny.</translation>
+    </message>
+    <message>
+        <source>The first field to correct is: {field}</source>
+        <translation>Pierwsze pole do poprawienia: {field}</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>{name} cannot be read, so changes by another program may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program mogą zostać utracone. Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Another program changed {name} after it was opened or saved here. Saving replaces those changes with the risers in the panel.</source>
+        <translation>Inny program zmienił plik {name} po tym, jak został tu otwarty lub zapisany. Zapis zastąpi te zmiany nadlewami z panelu.</translation>
+    </message>
+    <message>
+        <source>Cancel writes nothing and keeps the risers in the panel.</source>
+        <translation>Anuluj niczego nie zapisuje i zostawia nadlewy w panelu.</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zastąp</translation>
+    </message>
+    <message>
+        <source>Choose another file...</source>
+        <translation>Wybierz inny plik...</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The risers have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Nadlewy mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
+    </message>
+    <message>
+        <source>The risers have unsaved changes. Save them?</source>
+        <translation>Nadlewy mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>{name} was not saved.</source>
+        <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>Risers</source>
+        <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: save the list to a file of its own. The sizes are yours to enter; the program does not size or check the risers.</source>
+        <translation>Lista nie jest zapisywana w projekcie: zapisz ją do osobnego pliku. Wymiary podajesz samodzielnie; program nie dobiera ani nie sprawdza nadlewów.</translation>
+    </message>
+    <message>
+        <source>Open...</source>
+        <translation>Otwórz...</translation>
+    </message>
+    <message>
+        <source>Save...</source>
+        <translation>Zapisz...</translation>
+    </message>
+    <message>
+        <source>Add a riser</source>
+        <translation>Dodaj nadlew</translation>
+    </message>
+    <message>
+        <source>open</source>
+        <translation>otwarty</translation>
+    </message>
+    <message>
+        <source>blind</source>
+        <translation>zakryty</translation>
+    </message>
+    <message>
+        <source>Riser {number}</source>
+        <translation>Nadlew {number}</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Delete riser {number}</source>
+        <translation>Usuń nadlew {number}</translation>
+    </message>
+    <message>
+        <source>Id</source>
+        <translation>Identyfikator</translation>
+    </message>
+    <message>
+        <source>Kind</source>
+        <translation>Rodzaj</translation>
+    </message>
+    <message>
+        <source>(not chosen)</source>
+        <translation>(nie wybrano)</translation>
+    </message>
+    <message>
+        <source>Body diameter (mm)</source>
+        <translation>Średnica korpusu (mm)</translation>
+    </message>
+    <message>
+        <source>Body height (mm)</source>
+        <translation>Wysokość korpusu (mm)</translation>
+    </message>
+    <message>
+        <source>Neck diameter (mm)</source>
+        <translation>Średnica szyjki (mm)</translation>
+    </message>
+    <message>
+        <source>Neck height (mm)</source>
+        <translation>Wysokość szyjki (mm)</translation>
+    </message>
+    <message>
+        <source>Neck: both values, or none for no neck</source>
+        <translation>Szyjka: obie wartości albo żadna, jeśli jej nie ma</translation>
+    </message>
+    <message>
+        <source>Base point on the casting (mm)</source>
+        <translation>Punkt podstawy na odlewie (mm)</translation>
+    </message>
+    <message>
+        <source>Axis from the casting into the riser</source>
+        <translation>Oś od odlewu w głąb nadlewu</translation>
+    </message>
+    <message>
+        <source>Sleeve, kept from the file: {sleeve}</source>
+        <translation>Otulina, zachowana z pliku: {sleeve}</translation>
+    </message>
+    <message>
+        <source>Sources, kept from the file also when you change a size: {keys}</source>
+        <translation>Źródła, zachowane z pliku także po zmianie wymiaru: {keys}</translation>
+    </message>
+    <message>
+        <source>File: none yet</source>
+        <translation>Plik: jeszcze żaden</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>There is no riser yet.</source>
+        <translation>Nie ma jeszcze żadnego nadlewu.</translation>
+    </message>
+    <message>
+        <source>Risers: {count}.</source>
+        <translation>Liczba nadlewów: {count}.</translation>
+    </message>
+    <message>
+        <source>No value is missing or wrong.</source>
+        <translation>Nie ma wartości brakujących ani błędnych.</translation>
+    </message>
+    <message>
+        <source>Risers with a missing or wrong value: {numbers}.</source>
+        <translation>Nadlewy z brakującą lub błędną wartością: {numbers}.</translation>
+    </message>
+</context>
+<context>
     <name>ShortcutsDialog</name>
     <message>
         <source>Keyboard shortcuts</source>
@@ -4910,6 +5340,381 @@ wall [mm]</source>
     <message>
         <source>Only while the 3D view has the focus</source>
         <translation>Tylko gdy widok 3D ma fokus</translation>
+    </message>
+</context>
+<context>
+    <name>SolidificationComparisonWindow</name>
+    <message>
+        <source>Open results file {run}</source>
+        <translation>Otwórz plik wyników {run}</translation>
+    </message>
+    <message>
+        <source>Compare solidification results</source>
+        <translation>Porównanie wyników symulacji krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Open file &amp;A...</source>
+        <translation>Otwórz plik &amp;A...</translation>
+    </message>
+    <message>
+        <source>Open file &amp;B...</source>
+        <translation>Otwórz plik &amp;B...</translation>
+    </message>
+    <message>
+        <source>Comparison</source>
+        <translation>Porównanie</translation>
+    </message>
+    <message>
+        <source>Warnings</source>
+        <translation>Ostrzeżenia</translation>
+    </message>
+    <message>
+        <source>Results of both runs</source>
+        <translation>Wyniki obu symulacji</translation>
+    </message>
+    <message>
+        <source>Inputs that differ</source>
+        <translation>Różniące się dane wejściowe</translation>
+    </message>
+    <message>
+        <source>Result</source>
+        <translation>Wynik</translation>
+    </message>
+    <message>
+        <source>B minus A [s]</source>
+        <translation>B minus A [s]</translation>
+    </message>
+    <message>
+        <source>B minus A [% of A]</source>
+        <translation>B minus A [% A]</translation>
+    </message>
+    <message>
+        <source>Input</source>
+        <translation>Dana wejściowa</translation>
+    </message>
+    <message>
+        <source>File {run} was changed or removed after it was read. The window shows the run that it has read. Open the file again to compare the new one.</source>
+        <translation>Plik {run} został zmieniony lub usunięty po wczytaniu. Okno pokazuje symulację, którą wczytało. Otwórz plik ponownie, aby porównać nową.</translation>
+    </message>
+    <message>
+        <source>It was changed while it was being read. Open it again.</source>
+        <translation>Został zmieniony podczas wczytywania. Otwórz go ponownie.</translation>
+    </message>
+    <message>
+        <source>No results file is open.</source>
+        <translation>Nie otwarto pliku wyników.</translation>
+    </message>
+    <message>
+        <source>{file}, written {time}</source>
+        <translation>{file}, zapisany {time}</translation>
+    </message>
+    <message>
+        <source>{run}: no file is open.</source>
+        <translation>{run}: nie otwarto pliku.</translation>
+    </message>
+    <message>
+        <source>{run}: warnings in the file, in English ({count}):</source>
+        <translation>{run}: ostrzeżenia w pliku, po angielsku ({count}):</translation>
+    </message>
+    <message>
+        <source>{run}: the file holds no warnings.</source>
+        <translation>{run}: plik nie zawiera ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>Open two results files to compare them.</source>
+        <translation>Otwórz dwa pliki wyników, aby je porównać.</translation>
+    </message>
+    <message>
+        <source>The casting is not the same in both runs.</source>
+        <translation>Odlew nie jest taki sam w obu symulacjach.</translation>
+    </message>
+    <message>
+        <source>Neither file says which casting it is for: it may not be the same.</source>
+        <translation>Żaden z plików nie podaje, którego odlewu dotyczy: odlewy mogą się różnić.</translation>
+    </message>
+    <message>
+        <source>File {run} does not say which casting it is for: it may not be the same.</source>
+        <translation>Plik {run} nie podaje, którego odlewu dotyczy: odlewy mogą się różnić.</translation>
+    </message>
+    <message>
+        <source>The voxel size differs (A: {first}, B: {second}). That alone changes the times.</source>
+        <translation>Rozmiar woksela jest różny (A: {first}, B: {second}). Już to zmienia czasy.</translation>
+    </message>
+    <message>
+        <source>Different versions of the solver calculated the runs (A: {first}, B: {second}). That alone can change the times.</source>
+        <translation>Symulacje obliczono różnymi wersjami solvera (A: {first}, B: {second}). Już to może zmienić czasy.</translation>
+    </message>
+    <message>
+        <source>Neither file says which version of the solver calculated it.</source>
+        <translation>Żaden z plików nie podaje, która wersja solvera go obliczyła.</translation>
+    </message>
+    <message>
+        <source>File {run} does not say which version of the solver calculated it.</source>
+        <translation>Plik {run} nie podaje, która wersja solvera go obliczyła.</translation>
+    </message>
+    <message>
+        <source>Run {run} was stopped by the user at {time}.</source>
+        <translation>Symulacja {run} została zatrzymana przez użytkownika w chwili {time}.</translation>
+    </message>
+    <message>
+        <source>Run {run} ended at {time}, before all metal was solid.</source>
+        <translation>Symulacja {run} zakończyła się w chwili {time}, zanim cały metal zakrzepł.</translation>
+    </message>
+    <message>
+        <source>The runs calculated different times although no input that the files hold differs. A results file does not hold everything, for example not the exact shape of the risers.</source>
+        <translation>Symulacje dały różne czasy, choć dane wejściowe zapisane w plikach nie różnią się. Plik wyników nie zawiera wszystkiego, na przykład dokładnego kształtu nadlewów.</translation>
+    </message>
+    <message>
+        <source>Neither file holds the times of the single bodies.</source>
+        <translation>Żaden z plików nie zawiera czasów poszczególnych brył.</translation>
+    </message>
+    <message>
+        <source>File {run} does not hold the times of the single bodies.</source>
+        <translation>Plik {run} nie zawiera czasów poszczególnych brył.</translation>
+    </message>
+    <message>
+        <source>Neither file says how its run was prepared, so warnings of the runs can be missing.</source>
+        <translation>Żaden z plików nie podaje, jak przygotowano symulację, więc może brakować jej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>File {run} does not say how its run was prepared, so warnings of the run can be missing.</source>
+        <translation>Plik {run} nie podaje, jak przygotowano symulację, więc może brakować jej ostrzeżeń.</translation>
+    </message>
+    <message>
+        <source>No input that the files hold differs.</source>
+        <translation>Dane wejściowe zapisane w plikach nie różnią się.</translation>
+    </message>
+    <message>
+        <source>Inputs that differ or are not known ({count}). The other inputs that are compared are equal; sources, notes and labels of the values are not compared.</source>
+        <translation>Dane wejściowe, które się różnią lub nie są znane ({count}). Pozostałe porównywane dane są równe; źródła, uwagi i opisy wartości nie są porównywane.</translation>
+    </message>
+    <message>
+        <source>All metal solid after</source>
+        <translation>Cały metal zakrzepł po</translation>
+    </message>
+    <message>
+        <source>Metal not solid at the end</source>
+        <translation>Metal niezakrzepły na końcu</translation>
+    </message>
+    <message>
+        <source>End of the run</source>
+        <translation>Koniec symulacji</translation>
+    </message>
+    <message>
+        <source>Voxel size</source>
+        <translation>Rozmiar woksela</translation>
+    </message>
+    <message>
+        <source>Version of the solver</source>
+        <translation>Wersja solvera</translation>
+    </message>
+    <message>
+        <source>{body} solid after</source>
+        <translation>{body}: zakrzepnięcie po</translation>
+    </message>
+    <message>
+        <source>Surface of the casting</source>
+        <translation>Powierzchnia odlewu</translation>
+    </message>
+    <message>
+        <source>Bodies</source>
+        <translation>Bryły</translation>
+    </message>
+    <message>
+        <source>Body: {subject}</source>
+        <translation>Bryła: {subject}</translation>
+    </message>
+    <message>
+        <source>Shape and place of the body: {subject}</source>
+        <translation>Kształt i położenie bryły: {subject}</translation>
+    </message>
+    <message>
+        <source>Bodies with an open top</source>
+        <translation>Bryły z otwartym wierzchem</translation>
+    </message>
+    <message>
+        <source>Bodies cut at a side without sand</source>
+        <translation>Bryły przecięte po stronie bez masy</translation>
+    </message>
+    <message>
+        <source>Alloy</source>
+        <translation>Stop</translation>
+    </message>
+    <message>
+        <source>Sand</source>
+        <translation>Masa formierska</translation>
+    </message>
+    <message>
+        <source>Material data</source>
+        <translation>Dane materiałowe</translation>
+    </message>
+    <message>
+        <source>{subject}: thermal model</source>
+        <translation>{subject}: model cieplny</translation>
+    </message>
+    <message>
+        <source>{subject}: {property}</source>
+        <translation>{subject}: {property}</translation>
+    </message>
+    <message>
+        <source>Contact {subject}: {property}</source>
+        <translation>Styk {subject}: {property}</translation>
+    </message>
+    <message>
+        <source>Pouring temperature</source>
+        <translation>Temperatura zalewania</translation>
+    </message>
+    <message>
+        <source>Mold temperature</source>
+        <translation>Temperatura formy</translation>
+    </message>
+    <message>
+        <source>Sand thickness (x min; x max; y min; ...)</source>
+        <translation>Grubość masy (x min; x max; y min; ...)</translation>
+    </message>
+    <message>
+        <source>Sand thickness in whole voxels (x min; x max; y min; ...)</source>
+        <translation>Grubość masy w całych wokselach (x min; x max; y min; ...)</translation>
+    </message>
+    <message>
+        <source>Mold above the open top</source>
+        <translation>Forma ponad otwartym wierzchem</translation>
+    </message>
+    <message>
+        <source>Outer side of the mold {subject}</source>
+        <translation>Zewnętrzna strona formy {subject}</translation>
+    </message>
+    <message>
+        <source>Open metal surface</source>
+        <translation>Otwarta powierzchnia metalu</translation>
+    </message>
+    <message>
+        <source>Latest end of the run</source>
+        <translation>Najpóźniejszy koniec symulacji</translation>
+    </message>
+    <message>
+        <source>Times of stored states</source>
+        <translation>Czasy zapisanych stanów</translation>
+    </message>
+    <message>
+        <source>End when all metal is solid</source>
+        <translation>Koniec, gdy cały metal zakrzepnie</translation>
+    </message>
+    <message>
+        <source>Longer time steps in the mold</source>
+        <translation>Dłuższe kroki czasowe w formie</translation>
+    </message>
+    <message>
+        <source>Time step (share of the largest possible)</source>
+        <translation>Krok czasowy (ułamek największego możliwego)</translation>
+    </message>
+    <message>
+        <source>Setting {subject}</source>
+        <translation>Ustawienie {subject}</translation>
+    </message>
+    <message>
+        <source>Placement of the voxel grid</source>
+        <translation>Położenie siatki wokselowej</translation>
+    </message>
+    <message>
+        <source>Limit of the number of voxels</source>
+        <translation>Limit liczby wokseli</translation>
+    </message>
+    <message>
+        <source>Thermocouple {subject} (x; y; z)</source>
+        <translation>Termopara {subject} (x; y; z)</translation>
+    </message>
+    <message>
+        <source>Additional evaluations</source>
+        <translation>Dodatkowe analizy</translation>
+    </message>
+    <message>
+        <source>Calculation step of the solver</source>
+        <translation>Krok obliczeniowy solvera</translation>
+    </message>
+    <message>
+        <source>Version of the voxel grid generator</source>
+        <translation>Wersja generatora siatki wokselowej</translation>
+    </message>
+    <message>
+        <source>Correction of the contact area (version)</source>
+        <translation>Korekta powierzchni styku (wersja)</translation>
+    </message>
+    <message>
+        <source>Version of the preparation of the run</source>
+        <translation>Wersja przygotowania symulacji</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>nieznane</translation>
+    </message>
+    <message>
+        <source>not in this run</source>
+        <translation>brak w tej symulacji</translation>
+    </message>
+    <message>
+        <source>not given</source>
+        <translation>nie podano</translation>
+    </message>
+    <message>
+        <source>{volume} cm³ ({percent} %) not solid at the end</source>
+        <translation>{volume} cm³ ({percent} %) niezakrzepłe na końcu</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>brak</translation>
+    </message>
+    <message>
+        <source>no voxel, so no time</source>
+        <translation>brak wokseli, więc brak czasu</translation>
+    </message>
+    <message>
+        <source>yes</source>
+        <translation>tak</translation>
+    </message>
+    <message>
+        <source>no</source>
+        <translation>nie</translation>
+    </message>
+    <message>
+        <source>volume unknown</source>
+        <translation>objętość nieznana</translation>
+    </message>
+    <message>
+        <source>{low} to {high} ({count} points)</source>
+        <translation>od {low} do {high} (liczba punktów: {count})</translation>
+    </message>
+    <message>
+        <source>{value} (point {number}, the first that differs)</source>
+        <translation>{value} (punkt {number}, pierwszy różny)</translation>
+    </message>
+    <message>
+        <source>no heat passes</source>
+        <translation>ciepło nie przepływa</translation>
+    </message>
+    <message>
+        <source>plane of symmetry</source>
+        <translation>płaszczyzna symetrii</translation>
+    </message>
+    <message>
+        <source>held at {temperature}</source>
+        <translation>stała temperatura {temperature}</translation>
+    </message>
+    <message>
+        <source>kind unknown</source>
+        <translation>rodzaj nieznany</translation>
+    </message>
+    <message>
+        <source>Core</source>
+        <translation>Rdzeń</translation>
+    </message>
+    <message>
+        <source>Chill</source>
+        <translation>Ochładzalnik</translation>
+    </message>
+    <message>
+        <source>Sleeve</source>
+        <translation>Otulina</translation>
     </message>
 </context>
 <context>
@@ -6091,6 +6896,26 @@ Powód, po angielsku: {reason}</translation>
         <source>{axis} (mm)</source>
         <translation>{axis} (mm)</translation>
     </message>
+    <message>
+        <source>{row}: this depth leaves the metal again. Straight below the clicked place the metal is {thickness} mm thick. Enter a smaller depth; until then the point is on the surface.</source>
+        <translation>{row}: ta głębokość wychodzi z powrotem poza metal. Prosto pod klikniętym miejscem metal ma grubość {thickness} mm. Wpisz mniejszą głębokość; do tego czasu punkt leży na powierzchni.</translation>
+    </message>
+    <message>
+        <source>Counts from the place that you click next in the 3D view.</source>
+        <translation>Liczy się od miejsca, które klikniesz jako następne w widoku 3D.</translation>
+    </message>
+    <message>
+        <source>Click the place on the casting in the main window. A click beside the casting changes nothing, and another click on it moves the point. Esc in the 3D view ends the placing.</source>
+        <translation>Kliknij miejsce na odlewie w oknie głównym. Kliknięcie obok odlewu niczego nie zmienia, a kolejne kliknięcie na nim przesuwa punkt. Esc w widoku 3D kończy wskazywanie.</translation>
+    </message>
+    <message>
+        <source>Place in the 3D view</source>
+        <translation>Wskaż w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Depth below the surface (mm, optional)</source>
+        <translation>Głębokość pod powierzchnią (mm, opcjonalnie)</translation>
+    </message>
 </context>
 <context>
     <name>SolidificationInputPanel</name>
@@ -6219,8 +7044,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Plik: {name}</translation>
     </message>
     <message>
-        <source>The simulation is calculating. Until it has finished, the inputs cannot be changed, and this window does not close with unsaved changes.</source>
-        <translation>Trwają obliczenia symulacji. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi zmianami nie można zamknąć.</translation>
+        <source>A calculation is running. Until it has finished, the inputs cannot be changed, and this window does not close with unsaved changes.</source>
+        <translation>Trwają obliczenia. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi zmianami nie można zamknąć.</translation>
     </message>
     <message>
         <source>Another program changed {name} after it was read here.</source>
@@ -6356,6 +7181,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Curve values</source>
         <translation>Wartości krzywych</translation>
+    </message>
+    <message>
+        <source>Last to freeze</source>
+        <translation>Ostatnie miejsca</translation>
     </message>
     <message>
         <source>Views of the result</source>
@@ -6601,6 +7430,34 @@ Powód, po angielsku: {reason}</translation>
         <translation>{count} kl./s</translation>
     </message>
     <message>
+        <source>S&amp;ection:</source>
+        <translation>&amp;Przekrój:</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Brak</translation>
+    </message>
+    <message>
+        <source>Cut the casting open across this axis and hide the part in front of the cut</source>
+        <translation>Przetnij odlew w poprzek tej osi i ukryj część przed przekrojem</translation>
+    </message>
+    <message>
+        <source>Move the section through the casting</source>
+        <translation>Przesuń przekrój przez odlew</translation>
+    </message>
+    <message>
+        <source>Section layer</source>
+        <translation>Warstwa przekroju</translation>
+    </message>
+    <message>
+        <source>Out&amp;line</source>
+        <translation>O&amp;brys</translation>
+    </message>
+    <message>
+        <source>Draw the outline of the whole casting as well</source>
+        <translation>Rysuj też obrys całego odlewu</translation>
+    </message>
+    <message>
         <source>&amp;Pause</source>
         <translation>&amp;Wstrzymaj</translation>
     </message>
@@ -6625,12 +7482,24 @@ Powód, po angielsku: {reason}</translation>
         <translation>Klatka {index} z {count}, t = {time} s</translation>
     </message>
     <message>
+        <source>{axis} = {position} mm</source>
+        <translation>{axis} = {position} mm</translation>
+    </message>
+    <message>
         <source>Metal voxels in this frame: no values.</source>
         <translation>Woksele metalu w tej klatce: brak wartości.</translation>
     </message>
     <message>
         <source>Metal voxels in this frame: lowest {low} {unit}, highest {high} {unit}</source>
         <translation>Woksele metalu w tej klatce: od {low} {unit} do {high} {unit}</translation>
+    </message>
+    <message>
+        <source>Whole metal in this frame, not only the section: lowest {low} {unit}, highest {high} {unit}</source>
+        <translation>Cały metal w tej klatce, nie tylko przekrój: od {low} {unit} do {high} {unit}</translation>
+    </message>
+    <message>
+        <source>Whole metal, not only the section: lowest {low} {unit}, highest {high} {unit}.</source>
+        <translation>Cały metal, nie tylko przekrój: od {low} {unit} do {high} {unit}.</translation>
     </message>
     <message>
         <source>Metal voxels: no values.</source>
