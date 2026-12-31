@@ -1,15 +1,15 @@
 # List of risers
 
-This page explains the panel "Risers": how to keep a list of the risers of a casting in the window and
-save it to a file.
+This page explains the panel "Risers": how to keep a list of the risers of a casting in the window,
+place them on the casting with the mouse, and save the list to a file.
 
 Read this first:
 
 - **The program does not size or check the risers of this list.** Every size is yours to enter. It
   does not check whether a riser feeds the casting, touches it or overlaps another riser.
 - **The list is not stored in the project.** Save it to a file of its own.
-- **The list is not used anywhere else in the window yet.** The risers are not drawn in the 3D view and
-  not part of a simulation. The volumes in the section "Risers" of the panel "Gating inputs" are
+- **The list is only drawn in the 3D view.** The drawing calculates nothing, and the risers are not part
+  of a simulation. The volumes in the section "Risers" of the panel "Gating inputs" are
   separate values: the two panels do not exchange anything.
 
 Terms follow the [glossary](../GLOSSARY.md).
@@ -47,6 +47,48 @@ both directions, so that you can check the axis.
 The length of the vector does not matter, but it cannot be zero. When you leave the three fields, or press
 Enter in one of them, the panel shows the same direction with length 1: `1`, `0`, `1` becomes
 `0.707106781186547`, `0`, `0.707106781186547`. The file holds this unit vector.
+
+## Risers in the 3D view
+
+The 3D view shows the risers of the list with the numbers of the panel, and follows every change of the
+fields:
+
+- A riser without a missing or wrong value is drawn with its body and neck.
+- Any other riser gets only a mark at its base point, if it has one.
+- The selected riser is red, the others are blue. In the panel, the heading of the selected riser is
+  highlighted.
+- A base point far away from the casting is not shown, and a riser many times larger than the casting
+  gets only the mark. Both are usually typing errors.
+
+You can type the base point, or place the riser with the mouse:
+
+1. Press "Place in the 3D view" below the base point of the riser. This selects the riser.
+2. **Place:** click on the casting. The click sets the base point of the selected riser; another click
+   moves it there. A click beside the casting changes nothing. The axis stays as it is: turn it in the
+   fields if the riser stands on a side of the casting.
+3. **Move:** drag a riser over the casting. The three coordinates in the panel follow. Beside the casting
+   the riser stays at the last place on it.
+4. **Choose another riser:** click it in the 3D view, or press its button in the panel. The next click on
+   the casting is then for that one.
+5. Press Esc, or the button again, to end the placing. The risers stay. After Esc in the 3D view, the
+   keyboard focus is on the button again if you can see the panel.
+
+You can still turn the view while you place risers: drag anywhere but on a riser. Where the casting hides
+the base point of a riser, a drag on that riser turns the view too.
+
+A riser that was placed or moved counts as an unsaved change. The program does not propose a size and does
+not check whether the riser touches the casting along its whole base.
+
+What else ends the placing:
+
+- **You delete the selected riser, or open another list.** Deleting another riser does not end it. The
+  Delete key deletes no riser: use "Delete" in the panel.
+- **You open another model or project, or create a new project.** The list is emptied, and its risers go
+  from the 3D view.
+- **You close the panel.** The risers stay in the 3D view.
+- **You start to place ingates.** Only one of the two can be placed at a time.
+
+Placing and moving need the mouse. With the keyboard, type the coordinates in the panel.
 
 ## Save and open the list
 

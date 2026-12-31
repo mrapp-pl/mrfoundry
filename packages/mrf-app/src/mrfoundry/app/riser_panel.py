@@ -32,6 +32,15 @@ A number is entered and shown as in the panel "Gating inputs": a comma and a dot
 decimal separator, a note says how a number was read that could have a thousands separator, and a
 loaded value that is shown rounded keeps its exact value until its text is changed.
 
+The 3D view
+-----------
+
+The window draws the risers from :attr:`RiserPanel.base_points_m` and
+:attr:`RiserPanel.specs_by_riser` whenever :attr:`RiserPanel.drawing_changed` says so. Each riser
+has a button that asks to place it with the mouse (:attr:`RiserPanel.placing_requested`); the window
+answers with :meth:`RiserPanel.set_base_point`. The riser whose button was pressed or that was
+clicked in the view last is the selected one: its heading is highlighted.
+
 Saving
 ------
 
@@ -44,11 +53,13 @@ from __future__ import annotations
 
 import itertools
 import logging
+import math
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Final, get_args
 
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QDockWidget,
     QFileDialog,
@@ -105,6 +116,7 @@ from mrfoundry.app.side_panel import (
 )
 from mrfoundry.core.constants import SourceRef
 from mrfoundry.core.risers import RiserKind, RiserSpec
+from mrfoundry.core.units import m_to_mm, mm_to_m
 from mrfoundry.project import MoldOrientation
 
 __all__ = ["RiserPanel"]
@@ -117,6 +129,8 @@ _WRAP_WIDTH_PX = 260
 _FILE_SUFFIX = ".json"
 _COMPONENTS: Final = ("x", "y", "z")
 _NEW_ID = "riser_{number}"
+
+type _Point = tuple[float, float, float]
 
 
 def _breakable(text: str, label: QLabel) -> str:
@@ -214,6 +228,10 @@ class _RiserForm(QWidget):
             self.base_line,
             self.axis_line,
         )
+        self.place_button = QPushButton(self)
+        self.place_button.setCheckable(True)
+        self.place_button.hide()
+        self.place_note = self._note()
         self.axis_note = self._note()
         self.kept_note = self._note()
         """What the file holds about the riser that has no field."""
@@ -222,6 +240,9 @@ class _RiserForm(QWidget):
         layout.addLayout(top)
         for line in self.lines:
             layout.addWidget(line)
+            if line is self.base_line:
+                layout.addWidget(self.place_button)
+                layout.addWidget(self.place_note)
         layout.addWidget(self.axis_note)
         layout.addWidget(self.kept_note)
         self.entries = tuple(entry for line in self.lines for entry in line.entries)
@@ -290,6 +311,28 @@ class _RiserForm(QWidget):
         for entry, value in zip((*self.base, *self.axis), (*row.base_mm, *row.axis), strict=True):
             entry.set_value(value, decimal_point)
 
+    def base_point_m(self) -> _Point | None:
+        """The base point in meters, or ``None`` while a coordinate is missing or wrong."""
+        x, y, z = (entry.value for entry in self.base)
+        if x is None or y is None or z is None or not all(map(math.isfinite, (x, y, z))):
+            return None
+        return mm_to_m(x), mm_to_m(y), mm_to_m(z)
+
+    def show_selected(self, selected: bool) -> None:
+        """Highlight the heading of the selected riser."""
+        role = QPalette.ColorRole
+        self.heading.setAutoFillBackground(selected)
+        self.heading.setBackgroundRole(role.Highlight if selected else role.NoRole)
+        self.heading.setForegroundRole(role.HighlightedText if selected else role.NoRole)
+
+    def show_placing(self, *, available: bool, active: bool) -> None:
+        """Show whether the riser can be placed in the 3D view, and whether that is going on."""
+        self.place_button.setVisible(available)
+        self.place_button.setChecked(active)
+        self.place_note.setVisible(available and active)
+        # A screen reader gets the note with the button.
+        self.place_button.setAccessibleDescription(self.place_note.text() if active else "")
+
     def take_axis(self, mold_top: MoldOrientation, decimal_point: str) -> None:
         """Fill the axis with the direction of the mold top."""
         self.axis_from = mold_top
@@ -325,6 +368,10 @@ class RiserPanel(QDockWidget):
 
     risers_changed = Signal()
     """:meth:`riser_specs` gives other risers than before."""
+    drawing_changed = Signal()
+    """What the 3D view shows of the risers is not the same as before."""
+    placing_requested = Signal(int, bool)
+    """The user wants to start or to stop placing the riser with this index in the 3D view."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -340,6 +387,11 @@ class RiserPanel(QDockWidget):
         self._loading = False
         self._mold_top: MoldOrientation | None = None
         self._specs: tuple[RiserSpec, ...] = ()
+        self._specs_by_riser: tuple[RiserSpec | None, ...] = ()
+        self._drawing: object = ((), (), None)
+        self._selected: _RiserForm | None = None
+        self._can_place = False
+        self._placing = False
         self._wrong: dict[int, list[Entry]] = {}
         """The fields that are missing or wrong, by the index of their riser."""
         self.forms: list[_RiserForm] = []
@@ -407,6 +459,19 @@ class RiserPanel(QDockWidget):
         return self._specs
 
     @property
+    def specs_by_riser(self) -> tuple[RiserSpec | None, ...]:
+        """As :meth:`riser_specs`, with ``None`` in the place of every riser that is left out."""
+        return self._specs_by_riser
+
+    @property
+    def base_points_m(self) -> tuple[_Point | None, ...]:
+        """The base point of every riser, also of one that is not valid, or ``None``."""
+        return tuple(
+            form.base_point_m() if spec is None else spec.placement.base_m
+            for form, spec in zip(self.forms, self._specs_by_riser, strict=True)
+        )
+
+    @property
     def is_complete(self) -> bool:
         """Whether every riser of the panel is valid."""
         return not self._wrong
@@ -449,6 +514,50 @@ class RiserPanel(QDockWidget):
         self._remove_form(form)
         self._on_forms_changed()
 
+    # -- the risers in the 3D view -------------------------------------------------------
+
+    @property
+    def selected_index(self) -> int | None:
+        """Index of the selected riser, or ``None``."""
+        return None if self._selected is None else self.forms.index(self._selected)
+
+    def select_riser(self, index: int) -> None:
+        """Select the riser at ``index`` and scroll to its heading; the focus stays."""
+        form = self.forms[index]
+        if form is not self._selected:
+            self._selected = form
+            self._show_placing()
+            self._tell_drawing()
+            self.scroll_area.ensureWidgetVisible(form.heading)
+
+    def set_base_point(self, index: int, point_m: _Point) -> None:
+        """Enter ``point_m``, in meters, as the base point of the riser at ``index``."""
+        self._loading = True
+        try:
+            for entry, value_m in zip(self.forms[index].base, point_m, strict=True):
+                entry.set_value(m_to_mm(value_m), self.decimal_point())
+        finally:
+            self._loading = False
+        self._refresh()
+
+    def set_placing_state(self, *, available: bool, active: bool) -> None:
+        """Show whether risers can be placed in the 3D view, and whether the selected one is."""
+        self._can_place, self._placing = available, active
+        self._show_placing()
+
+    def _show_placing(self) -> None:
+        for form in self.forms:
+            selected = form is self._selected
+            form.show_selected(selected)
+            form.show_placing(available=self._can_place, active=self._placing and selected)
+
+    def _tell_drawing(self) -> None:
+        """Tell when the 3D view has to show something else."""
+        drawing = self.base_points_m, self._specs_by_riser, self.selected_index
+        if drawing != self._drawing:
+            self._drawing = drawing
+            self.drawing_changed.emit()
+
     def set_mold_top(self, mold_top: MoldOrientation | None) -> None:
         """Take the mold top of the project for new risers; no axis that is there changes."""
         if mold_top != self._mold_top:
@@ -480,10 +589,16 @@ class RiserPanel(QDockWidget):
             entry.edit.editingFinished.connect(self._axis_timer.start)
             entry.edit.returnPressed.connect(self._show_unit_axes)
         form.delete_button.clicked.connect(lambda: self.delete_riser(self.forms.index(form)))
+        form.place_button.clicked.connect(
+            lambda on: self.placing_requested.emit(self.forms.index(form), on)
+        )
+        form.show_placing(available=self._can_place, active=False)
         return form
 
     def _remove_form(self, form: _RiserForm) -> None:
         self.forms.remove(form)
+        if form is self._selected:
+            self._selected = None
         self._forms_layout.removeWidget(form)
         form.hide()
         form.deleteLater()
@@ -571,7 +686,7 @@ class RiserPanel(QDockWidget):
     def _refresh(self) -> None:
         """Check the risers, show what is wrong with them, and tell when the valid ones changed."""
         duplicates = duplicate_id_messages([form.id.edit.text().strip() for form in self.forms])
-        specs: list[RiserSpec] = []
+        specs: list[RiserSpec | None] = []
         self._wrong = {}
         for index, form in enumerate(self.forms):
             checked = spec_from_row(form.row(), form.original)
@@ -582,8 +697,7 @@ class RiserPanel(QDockWidget):
             problems = self._problems(form, messages)
             if problems:
                 self._wrong[index] = [entry for entry in form.entries if entry in problems]
-            elif isinstance(checked, RiserSpec):
-                specs.append(checked)
+            specs.append(checked if isinstance(checked, RiserSpec) and not problems else None)
             axis_note = self._axis_note(form)
             form.axis_note.setText(axis_note)
             form.axis_note.setVisible(bool(axis_note))
@@ -595,9 +709,12 @@ class RiserPanel(QDockWidget):
         self.file_label.set_full_text(self.file_text())
         self.status_label.setText(self.status_text())
         self._width_timer.start()
-        if tuple(specs) != self._specs:
-            self._specs = tuple(specs)
+        self._specs_by_riser = tuple(specs)
+        valid = tuple(spec for spec in specs if spec is not None)
+        if valid != self._specs:
+            self._specs = valid
             self.risers_changed.emit()
+        self._tell_drawing()
 
     def _problems(self, form: _RiserForm, messages: Sequence[RiserRowMessage]) -> dict[Entry, str]:
         """The fields of ``form`` that are missing or wrong, each with a sentence that says why."""
@@ -1009,6 +1126,7 @@ class RiserPanel(QDockWidget):
         self.save_button.setText(self.tr("Save..."))
         self.add_button.setText(self.tr("Add a riser"))
         self._retranslate_forms()
+        self._show_placing()
         # The separator follows the language; the values do not change with it.
         self._loading = True
         try:
@@ -1027,6 +1145,16 @@ class RiserPanel(QDockWidget):
             form.delete_button.setText(self.tr("Delete"))
             form.delete_button.setAccessibleName(
                 self.tr("Delete riser {number}").format(number=number)
+            )
+            form.place_button.setText(self.tr("Place in the 3D view"))
+            form.place_button.setAccessibleName(
+                self.tr("Place riser {number} in the 3D view").format(number=number)
+            )
+            form.place_note.setText(
+                self.tr(
+                    "Click on the casting to set the base point of this riser. Drag a riser to "
+                    "move it, or click another one to place that. Esc ends the placing."
+                )
             )
             form.id.set_label(self.tr("Id"), riser)
             form.kind.set_label(self.tr("Kind"), riser)

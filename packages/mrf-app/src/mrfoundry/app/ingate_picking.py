@@ -26,8 +26,8 @@ not turn the camera at all. A press with Shift, Ctrl or Alt goes to the camera a
 A picker belongs to one drawn model. When the actor of that model leaves the 3D view, also
 because the view closes, the picker removes its markers and everything it listens with
 (:meth:`IngatePicker.remove`). Only one picker of a view may be in the mode at a time: two
-would both answer Esc, and then Qt gives it to neither. The points are never stored, and
-nothing is calculated here.
+would both answer Esc, and then Qt gives it to neither. So a picker that starts stops the others of
+its view. The points are never stored, and nothing is calculated here.
 """
 
 from __future__ import annotations
@@ -338,7 +338,7 @@ class IngatePicker(QObject):
         return self._active
 
     def start(self) -> None:
-        """Switch the pick mode on and focus the 3D view.
+        """Switch the pick mode on, and that of any other picker of the view off; focus the view.
 
         Raises:
             RuntimeError: The model of this picker is no longer shown.
@@ -347,6 +347,8 @@ class IngatePicker(QObject):
             raise RuntimeError("the model of this ingate picker is no longer shown")
         if self._active:
             return
+        for other in self._plotter.findChildren(IngatePicker):
+            other.stop()
         self._active = True
         self._plotter.installEventFilter(self)
         self._plotter.setCursor(Qt.CursorShape.CrossCursor)
