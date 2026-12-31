@@ -162,6 +162,7 @@ from mrfoundry.app.field_analysis import (
 from mrfoundry.app.field_panel import FieldPanel
 from mrfoundry.app.file_suffix import file_stem
 from mrfoundry.app.gating_input_panel import GatingInputPanel
+from mrfoundry.app.gating_part_record import GatingParts
 from mrfoundry.app.gating_part_view import GatingPartsView
 from mrfoundry.app.gating_parts_panel import GatingPartsPanel
 from mrfoundry.app.gating_result_panel import GatingResultPanel
@@ -526,6 +527,7 @@ class MainWindow(QMainWindow):
         self._riser_proposals = main_window_riser_proposals.RiserProposalState()
         main_window_riser_proposals.add_riser_proposal_panel(self)
         self.riser_panel.risers_changed.connect(self._update_step_action)
+        self.gating_parts_panel.parts_changed.connect(self._update_step_action)
         self._solidification = main_window_solidification.SolidificationWindows()
         main_window_solidification.add_actions(self)
         self.find_hot_spots_action = QAction(self)
@@ -697,8 +699,9 @@ class MainWindow(QMainWindow):
         self.export_step_action.setText(self.tr("Export S&TEP..."))
         self.export_step_action.setStatusTip(
             self.tr(
-                "Write the solid stored in the open project, the risers of the panel Risers, or "
-                "both to a STEP file (available when there is a solid or a complete riser)"
+                "Write the solid stored in the open project, the risers of the panel Risers and "
+                "the parts of the panel Gating system to a STEP file (available when there is one "
+                "of them)"
             )
         )
         self.open_model_action.setText(self.tr("Open &model..."))
@@ -1402,13 +1405,18 @@ class MainWindow(QMainWindow):
         return main_window_step.step_output_path(target)
 
     def export_step(
-        self, output: Path, schema: StepSchema = "AP214", risers: Sequence[RiserSpec] = ()
+        self,
+        output: Path,
+        schema: StepSchema = "AP214",
+        risers: Sequence[RiserSpec] = (),
+        gating: GatingParts | None = None,
     ) -> bool:
         """Write the solid of the open project to the STEP file ``output`` in a background job.
 
         With ``risers`` they are fused with the solid, or written alone when there is none.
+        The parts ``gating`` of a gating system are written as separate solids.
         """
-        return main_window_step.export_step(self, output, schema, risers)
+        return main_window_step.export_step(self, output, schema, risers, gating)
 
     def _update_step_action(self) -> None:
         main_window_step.update_step_action(self)

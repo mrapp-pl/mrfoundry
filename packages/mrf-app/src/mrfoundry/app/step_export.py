@@ -16,6 +16,10 @@ STEP file of mrFOUNDRY.
 the one way to do so for ``mrf risers`` and for the export of the window
 (:func:`export_loaded_risers`).
 
+:func:`export_loaded_gating` writes the parts of a gating system
+(:mod:`mrfoundry.app.gating_part_record`), each as a solid of its own, beside the casting. The
+solids and the check of their contact are those of :mod:`mrfoundry.cad.gating_parts`.
+
 Besides :mod:`mrfoundry.app.model_readers`, the bundle smoke test and
 :mod:`mrfoundry.app.cli_risers` (``mrf risers``), this is the only module of ``mrf-app`` that
 imports ``mrfoundry.cad`` (an allowed edge of the contract "Only mrfoundry.cad imports OCP"
@@ -34,19 +38,34 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from mrfoundry.app.file_suffix import file_suffix
+from mrfoundry.app.gating_part_record import (
+    FilterPart,
+    GatingPart,
+    GatingParts,
+    IngatePart,
+    SpruePart,
+)
 from mrfoundry.app.path_checks import path_exists, path_is_file
 from mrfoundry.app.project_file_name import writes_to_project_name
 from mrfoundry.cad import (
     STEP_SUFFIXES,
     STEP_VERIFY_RTOL,
+    FilterGeometry,
+    GatingPartGeometry,
+    IngateGeometry,
     InvalidShapeError,
     NotClosedSolidError,
+    RunnerGeometry,
     ShapeSignature,
+    SprueGeometry,
     StepError,
     StepSchema,
     StepVerificationError,
     build_risers,
     casting_model_to_cad,
+    compound_of,
+    gating_contacts,
+    gating_solids,
     is_valid,
     read_cad_solid,
     riser_solids_from_specs,
@@ -62,6 +81,10 @@ from mrfoundry.project import CAD_DIR, LoadedProject, load_project, save_project
 __all__ = [
     "CastingNotOneSolidError",
     "ExportedSolid",
+    "GatingApartError",
+    "GatingCastingError",
+    "GatingPartError",
+    "GatingUncheckedApartError",
     "InvalidShapeError",
     "NotClosedSolidError",
     "RiserApartError",
@@ -72,6 +95,7 @@ __all__ = [
     "StoredSolidSizeError",
     "build_checked_risers",
     "check_step_arguments",
+    "export_loaded_gating",
     "export_loaded_risers",
     "export_loaded_solid",
     "export_project_solid",
@@ -112,6 +136,37 @@ class RisersOverlapError(RiserBuildError):
         self.first = first
         self.second = second
 
+
+class GatingPartError(ValueError):
+    """The parts of a gating system cannot be written, because of the parts :attr:`parts`.
+
+    Their names are ``sprue``, ``runner``, ``ingate_1`` and on, and ``filter``, and
+    :data:`CASTING_NAME` for the casting.
+    """
+
+    def __init__(self, message: str, *parts: str) -> None:
+        super().__init__(message)
+        self.parts = parts
+
+
+class GatingApartError(GatingPartError):
+    """The parts :attr:`parts`, among them maybe the casting, touch nothing else."""
+
+
+class GatingUncheckedApartError(GatingApartError):
+    """The parts :attr:`parts` touch no other part, and there is no casting to check them with."""
+
+
+class GatingCastingError(GatingPartError):
+    """The casting has several solids, so its contact with the parts cannot be checked."""
+
+
+CASTING_NAME: Final = "casting"
+"""The name of the casting among the parts of a gating system."""
+_ALONE: Final = re.compile(r"no contact with any other part \(.*\): (.+)$")
+_PART: Final = rf"({CASTING_NAME}|sprue|runner|ingate_\d+|filter)"
+_TWO_PARTS: Final = re.compile(rf"\b{_PART} and {_PART}\b")
+"""Messages of :func:`mrfoundry.cad.gating_contacts`, which raises plain errors."""
 
 _APART: Final = re.compile(r"riser '(\w+)' does not touch the casting: ")
 _ONE_RISER: Final = re.compile(r"(?:fusing )?riser '(\w+)'")
@@ -369,6 +424,110 @@ def export_loaded_risers(
     """
     name = None if casting is None else select_project_solid(loaded, casting)
     write_step(build_checked_risers(loaded, specs, name), output, schema, verify=True)
+
+
+def _part_geometry(part: GatingPart) -> GatingPartGeometry:
+    if isinstance(part, SpruePart):
+        return SprueGeometry(**dict(part))
+    if isinstance(part, IngatePart):
+        return IngateGeometry(**dict(part))
+    if isinstance(part, FilterPart):
+        return FilterGeometry(**dict(part))
+    return RunnerGeometry(**dict(part))
+
+
+def _build_gating(parts: GatingParts) -> dict[str, Any]:
+    """The solid of every part, by the names of :class:`GatingPartError`."""
+    named: dict[str, GatingPart | None] = {"sprue": parts.sprue, "runner": parts.runner}
+    named |= {f"ingate_{number}": part for number, part in enumerate(parts.ingates, start=1)}
+    named["filter"] = parts.filter
+    solids: dict[str, Any] = {}
+    for name, part in named.items():
+        if part is None:
+            continue
+        try:
+            solids |= gating_solids({name: _part_geometry(part)})
+        except (ValueError, RuntimeError) as exc:
+            raise GatingPartError(str(exc), name) from exc
+    return solids
+
+
+def _connected_groups(
+    names: Sequence[str], pairs: Sequence[tuple[str, str]]
+) -> tuple[tuple[str, ...], ...]:
+    """The groups of ``names`` that ``pairs`` connect, in the order of ``names``."""
+    groups = [{name} for name in names]
+    for pair in pairs:
+        joined = [group for group in groups if group & set(pair)]
+        groups = [group for group in groups if group not in joined]
+        groups.append(set().union(*joined))
+    ordered = [tuple(name for name in names if name in group) for group in groups]
+    return tuple(sorted(ordered, key=lambda group: names.index(group[0])))
+
+
+def _check_gating_contacts(solids: dict[str, Any]) -> tuple[tuple[str, ...], ...]:
+    """Refuse a solid without contact; return the groups of solids that are connected."""
+    try:
+        return _connected_groups(list(solids), gating_contacts(solids))
+    except ValueError as exc:
+        alone = _ALONE.search(str(exc))
+        if alone is None:
+            raise GatingPartError(str(exc)) from exc
+        apart = GatingApartError if CASTING_NAME in solids else GatingUncheckedApartError
+        raise apart(str(exc), *alone[1].split(", ")) from exc
+    except RuntimeError as exc:
+        both = _TWO_PARTS.search(str(exc))
+        raise GatingPartError(str(exc), *(both.groups() if both else ())) from exc
+
+
+def export_loaded_gating(
+    loaded: LoadedProject,
+    output: Path,
+    parts: GatingParts,
+    schema: StepSchema = "AP214",
+    *,
+    risers: Sequence[RiserSpec] = (),
+    casting: str | None,
+) -> tuple[tuple[str, ...], ...]:
+    """Write ``parts`` to the STEP file ``output``, each as a solid of its own.
+
+    ``casting`` names the solid of the casting in ``cad/``, which the file then holds too, fused
+    with ``risers`` as in :func:`build_checked_risers`. With ``None`` the file has the parts and the
+    risers alone. The parts are neither fused with anything nor cut, so solids that share a volume
+    both hold it.
+
+    Every part must touch another part or the casting with its risers, and the casting must touch a
+    part (:func:`mrfoundry.cad.gating_contacts`). Without ``casting`` only the parts are checked
+    against each other. The paths are not checked here, see :func:`check_step_arguments`.
+
+    Returns:
+        The names of the parts, and :data:`CASTING_NAME`, in groups that are connected. More than
+        one group means a gap between them, which is not refused.
+
+    Raises:
+        GatingApartError, GatingPartError: a part, or the casting, has no contact, or a part cannot
+            be built or checked; without ``casting`` a :class:`GatingUncheckedApartError`. Nothing
+            is written.
+        GatingCastingError: the casting is not a single solid. Nothing is written.
+        ValueError: as in :func:`export_loaded_risers`.
+        InvalidShapeError, StoredSolidSizeError, StepError, OSError: as in
+            :func:`export_project_solid`.
+    """
+    solids = _build_gating(parts)
+    name = None if casting is None else select_project_solid(loaded, casting)
+    others: list[Any] = []
+    if risers:
+        others.append(build_checked_risers(loaded, risers, name))
+    elif name is not None:
+        others.append(read_checked_solid(loaded, name))
+    if name is None:
+        groups = _check_gating_contacts(solids)
+    else:
+        if shape_signature(others[0]).solids != 1:
+            raise GatingCastingError("the casting must be one valid solid", CASTING_NAME)
+        groups = _check_gating_contacts({CASTING_NAME: others[0], **solids})
+    write_step(compound_of([*others, *solids.values()]), output, schema, verify=True)
+    return groups
 
 
 def export_project_solid(

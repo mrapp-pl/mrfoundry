@@ -192,7 +192,9 @@ button again. [The riser volumes](gating.md#the-riser-volumes) has the details.
 ## Export the casting with its risers
 
 **File > Export STEP...** writes the casting and the risers of the panel to one STEP file. The list need
-not be saved first, and nothing is stored in the project.
+not be saved first, and nothing is stored in the project. When the panel "Gating system" holds parts, another
+question offers both, and the file can hold more solids: see
+[Parts of the gating system](gating-parts.md#export-the-parts-as-step). Otherwise:
 
 1. When the list holds risers, the app asks whether to export the casting "With risers" or "Without
    risers". Cancel writes nothing.
@@ -207,7 +209,8 @@ being written, the file still gets the risers from the moment you chose the expo
 
 **A project without a solid**, for example from an STL file, gives a file with the risers alone, each as a
 solid of its own. The app says why before it asks for the file, whose suggested name ends in `-risers`.
-For such a project the menu entry needs at least one complete riser in the list.
+For such a project the menu entry needs at least one complete riser in the list, or a complete part of a
+[gating system](gating-parts.md).
 
 Nothing is written, and an existing file stays as it was, when:
 
