@@ -15,7 +15,8 @@ By default the risers are fused with the B-rep casting stored in the ``cad/`` fo
 project (:func:`mrfoundry.cad.build_risers`; the casting is chosen as ``mrf export-step
 --solid`` chooses it, :func:`mrfoundry.app.step_export.select_project_solid`, and passes the
 same checks, :func:`mrfoundry.app.step_export.read_checked_solid`: a casting that ``mrf
-export-step`` refuses gets no risers).
+export-step`` refuses gets no risers). File > Export STEP of the window builds them with the same
+function, :func:`mrfoundry.app.step_export.build_checked_risers`.
 ``--risers-only`` builds only the riser solids (:func:`mrfoundry.cad.riser_solids_from_specs`)
 and does not read the casting, for a project that has no B-rep casting (an STL import).
 
@@ -260,12 +261,11 @@ def run_risers(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
     # Imported here: mrf-cad loads OCP (about a second) and mesh_numbers loads the workflow
     # package, which the other commands do not need.
     from mrfoundry.app.mesh_numbers import format_quantity
-    from mrfoundry.app.step_export import read_checked_solid, select_project_solid
+    from mrfoundry.app.step_export import build_checked_risers, select_project_solid
     from mrfoundry.cad import (
         STEP_SUFFIXES,
         StepError,
         add_cad_solid,
-        build_risers,
         riser_solids_from_specs,
         volume_m3,
         write_step,
@@ -273,7 +273,6 @@ def run_risers(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
 
     loaded = load_project(project)
     casting_name: str | None = None
-    casting = None
     if not args.risers_only:
         try:
             casting_name = select_project_solid(loaded, args.solid)
@@ -283,10 +282,6 @@ def run_risers(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
             ):
                 raise
             raise ValueError(f"{exc}; --risers-only builds the risers without it") from exc
-        try:
-            casting = read_checked_solid(loaded, casting_name)
-        except StepError as exc:
-            raise ValueError(str(exc)) from exc  # reported like any other error, see cli.main()
     names = (
         []
         if output is not None
@@ -294,16 +289,16 @@ def run_risers(args: argparse.Namespace, out: TextIO, _err: TextIO) -> int:
     )
 
     try:
-        shape = riser_solids_from_specs(specs) if casting is None else build_risers(casting, specs)
-    except RuntimeError as exc:  # an OCCT boolean operation failed
-        raise ValueError(str(exc)) from exc
+        shape = build_checked_risers(loaded, specs, casting_name)
+    except StepError as exc:
+        raise ValueError(str(exc)) from exc  # reported like any other error, see cli.main()
 
     try:
         if output is not None:
             write_step(shape, output, args.schema, verify=True)
         else:
             solids = [riser_solids_from_specs([spec]) for spec in specs]
-            if casting is not None:
+            if casting_name is not None:
                 solids.append(shape)
             new_files: dict[str, bytes] = {}
             for name, solid in zip(names, solids, strict=True):

@@ -70,7 +70,7 @@ Starting a job and handling its progress, its result and its end is in
 import logging
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -204,6 +204,7 @@ from mrfoundry.app.shortcuts_dialog import ShortcutsDialog
 from mrfoundry.app.version import app_version as app_version
 from mrfoundry.app.window_geometry import restore_window_layout, save_window_layout
 from mrfoundry.app.workflow_steps_panel import WorkflowStepsPanel
+from mrfoundry.core.risers import RiserSpec
 from mrfoundry.core.units import LENGTH_UNITS
 from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
@@ -516,6 +517,7 @@ class MainWindow(QMainWindow):
         main_window_risers.add_riser_panel(self)
         main_window_gating_parts.add_gating_parts_panel(self)
         main_window_gating.add_gating_panels(self)
+        self.riser_panel.risers_changed.connect(self._update_step_action)
         self._solidification = main_window_solidification.SolidificationWindows()
         main_window_solidification.add_actions(self)
         self.find_hot_spots_action = QAction(self)
@@ -686,8 +688,8 @@ class MainWindow(QMainWindow):
         self.export_step_action.setText(self.tr("Export S&TEP..."))
         self.export_step_action.setStatusTip(
             self.tr(
-                "Write the solid stored in the open project to a STEP file "
-                "(available when the project holds a solid)"
+                "Write the solid stored in the open project, the risers of the panel Risers, or "
+                "both to a STEP file (available when there is a solid or a complete riser)"
             )
         )
         self.open_model_action.setText(self.tr("Open &model..."))
@@ -1376,7 +1378,7 @@ class MainWindow(QMainWindow):
         return main_window_step.has_step_solid(self)
 
     def export_step_dialog(self) -> bool:
-        """Ask for a STEP file and write the solid of the open project to it."""
+        """Ask for a STEP file and write the solid of the open project or its risers, or both."""
         return main_window_step.export_step_dialog(self)
 
     @staticmethod
@@ -1389,9 +1391,17 @@ class MainWindow(QMainWindow):
         """Return ``target`` with ``.step`` added unless it has one of the STEP suffixes."""
         return main_window_step.step_output_path(target)
 
-    def export_step(self, output: Path, schema: StepSchema = "AP214") -> bool:
-        """Write the solid of the open project to the STEP file ``output`` in a background job."""
-        return main_window_step.export_step(self, output, schema)
+    def export_step(
+        self, output: Path, schema: StepSchema = "AP214", risers: Sequence[RiserSpec] = ()
+    ) -> bool:
+        """Write the solid of the open project to the STEP file ``output`` in a background job.
+
+        With ``risers`` they are fused with the solid, or written alone when there is none.
+        """
+        return main_window_step.export_step(self, output, schema, risers)
+
+    def _update_step_action(self) -> None:
+        main_window_step.update_step_action(self)
 
     def _set_project(self, path: Path | None, loaded: LoadedProject | None) -> None:
         self._project_path = path
@@ -1779,7 +1789,7 @@ class MainWindow(QMainWindow):
         self.save_project_as_action.setEnabled(idle and main_window_save_as.can_save_as(self))
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
         self.choose_alloy_action.setEnabled(idle and self._loaded_project is not None)
-        self.export_step_action.setEnabled(idle and self.has_step_solid)
+        self._update_step_action()
         self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
         self.profile_menu.menuAction().setEnabled(idle)
         # Only the camera moves, so these actions stay available while a job runs.

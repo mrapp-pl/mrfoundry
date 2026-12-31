@@ -115,6 +115,12 @@ If another program changed the file that the panel shows, "Save..." asks in the 
 before it replaces those changes. "Choose another file..." opens the save dialog again, and Cancel writes
 nothing.
 
+## Take the risers into a simulation
+
+A simulation of the solidification gets the risers only when you say so, with the button "Take the risers of
+the list" in the form of its inputs. The app then checks that every riser touches the casting and that no two
+of them overlap. [Taking the risers of the list](solidification.md#taking-the-risers-of-the-list) explains it.
+
 ## Use the volumes in the gating calculation
 
 The yield of the [gating calculation](gating.md) counts the metal of the risers. In the section "Risers" of
@@ -125,3 +131,39 @@ The volume is that of the body and the neck, both full cylinders. The metal is c
 full, and an overlap with the casting is not taken off. The volumes do not follow the list: after a change
 that gives other volumes, a note in the panel "Gating inputs" says so, and they stay until you press the
 button again. [The riser volumes](gating.md#the-riser-volumes) has the details.
+
+## Export the casting with its risers
+
+**File > Export STEP...** writes the casting and the risers of the panel to one STEP file. The list need
+not be saved first, and nothing is stored in the project.
+
+1. When the list holds risers, the app asks whether to export the casting "With risers" or "Without
+   risers". Cancel writes nothing.
+2. Choose the file. The suggested name is the name of the project plus `-with-risers`, for example
+   `part-with-risers.step`. The file type sets the STEP schema, as for the
+   [casting alone](getting-started.md#8-export-the-casting-as-a-step-file).
+3. The status bar says how many risers are in the file, for example "STEP file written:
+   part-with-risers.step (risers: 2, fused with the casting)".
+
+The file holds one solid: every riser is fused with the casting. If you change the list while the file is
+being written, the file still gets the risers from the moment you chose the export.
+
+**A project without a solid**, for example from an STL file, gives a file with the risers alone, each as a
+solid of its own. The app says why before it asks for the file, whose suggested name ends in `-risers`.
+For such a project the menu entry needs at least one complete riser in the list.
+
+Nothing is written, and an existing file stays as it was, when:
+
+- a riser has a missing or wrong value: the message gives its number in the panel;
+- a riser does not touch the casting: the message gives its id. It must touch the casting itself, not only
+  another riser, and with a face: a line or a point is not enough;
+- the casting has several separate solids, so it cannot become one solid with the risers;
+- two risers overlap: the message gives both ids. Risers that only touch each other do not overlap;
+- the disk is full, or another program holds the file.
+
+![The question of File > Export STEP for a casting with two risers](../images/export-step-risers.png)
+
+From a terminal, [`mrf risers`](../cli.md#mrf-risers) writes the same file from the saved list:
+`mrf risers part.mrcast risers.json -o part-with-risers.step`, with `--risers-only` for a project without
+a solid. A project can also hold solids that are not the casting, for example the risers that `mrf risers`
+stores without `-o`. The app never fuses risers with those; for the command, `--solid` chooses the casting.

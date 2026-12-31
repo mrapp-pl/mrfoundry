@@ -34,6 +34,7 @@ mrf fill part.mrcast --flow-cm3-per-s 72 --ingate-mm 0 6 0 --ingate-area-cm2 1.4
 - `--gravity-m-per-s2`: used only to check whether the ingates are too fast for this preview.
 - `--spacing-mm`: the size of the voxels. Without it the program chooses one from the thinnest wall.
 - `-o fill.vti`: the fill time of every voxel, for the free program ParaView (paraview.org).
+- `--results fill.h5`: a file with the whole result, to keep it or to read it with another program. [Its format](../filling-results-format.md) is documented.
 
 The mold top must lie along the x, y or z axis of the model.
 

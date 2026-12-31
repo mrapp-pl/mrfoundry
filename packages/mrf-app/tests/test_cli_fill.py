@@ -3,7 +3,9 @@
 The model has two chambers joined above a rim, as in the user guide. All flows are fictitious.
 """
 
+import hashlib
 import io
+import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -101,6 +103,55 @@ def test_the_vti_file_holds_the_fill_times(project: Path, tmp_path: Path) -> Non
     assert _run("fill", project, *GIVEN, "-o", output, "--force")[0] == 0
 
 
+def test_the_results_file_holds_the_same_result(project: Path, tmp_path: Path) -> None:
+    from mrfoundry.workflow import load_fill_results
+
+    output, vti = tmp_path / "fill.h5", tmp_path / "fill.vti"
+    code, out, err = _run("fill", project, *GIVEN, "--results", output, "-o", vti)
+    assert code == 0, err
+    assert out.splitlines()[-1] == f"results: {output}"
+    results = load_fill_results(output)
+    times = np.asarray(pyvista.read(vti).cell_data["fill_time_s"])
+    np.testing.assert_array_equal(results.fill_time_s.ravel(order="F"), times)
+    with zipfile.ZipFile(project) as archive:
+        model = archive.read("input/part.stl")
+    assert results.summary.model_sha256 == hashlib.sha256(model).hexdigest()
+    assert [f"warning: {w.message}" for w in results.summary.warnings] == err.splitlines()
+
+    before = output.read_bytes()
+    code, _, err = _run("fill", project, *GIVEN, "--results", output)
+    assert code == cli.EXIT_ERROR
+    assert "--force" in err
+    assert _run("fill", project, *GIVEN, "--results", output, "--force")[0] == 0
+    assert output.read_bytes() == before
+
+
+def test_a_missing_h5py_is_said_before_the_calculation(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mrfoundry.workflow import filling_file
+
+    monkeypatch.setattr(filling_file, "h5py", None)
+    code, out, err = _run("fill", project, *GIVEN, "--results", tmp_path / "fill.h5")
+    assert (code, out) == (cli.EXIT_ERROR, "")
+    assert "has no h5py" in err
+    assert "unexpected" not in err
+
+
+def test_a_link_to_another_kind_of_file_is_not_followed(project: Path, tmp_path: Path) -> None:
+    model = tmp_path / "part.stl"
+    model.write_bytes(b"model")
+    link = tmp_path / "fill.h5"
+    try:
+        link.symlink_to(model)
+    except OSError:
+        pytest.skip("this user may not make links")
+    code, _, err = _run("fill", project, *GIVEN, "--results", link, "--force")
+    assert code == cli.EXIT_ERROR
+    assert "target of a link" in err
+    assert model.read_bytes() == b"model"
+
+
 def test_more_places_than_are_printed_are_counted(project: Path) -> None:
     from dataclasses import replace
 
@@ -124,6 +175,7 @@ def test_more_places_than_are_printed_are_counted(project: Path) -> None:
         (INGATE, cli.EXIT_USAGE, "--flow-cm3-per-s"),
         ((*GIVEN, *INGATE, "--ingate-area-cm2", "1"), cli.EXIT_USAGE, "every ingate or none"),
         ((*GIVEN, "-o", "x.stl"), cli.EXIT_ERROR, "must end in .vti"),
+        ((*GIVEN, "--results", "x.vti"), cli.EXIT_ERROR, "must end in .h5 or .hdf5"),
         (
             ("--flow-cm3-per-s", "72", *INGATE, "--spacing-mm", "0.01"),
             cli.EXIT_ERROR,
