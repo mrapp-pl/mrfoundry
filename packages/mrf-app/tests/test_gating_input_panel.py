@@ -1882,6 +1882,7 @@ def _texts(panel: GatingInputPanel) -> list[str]:
         panel.save_button.text(),
         panel.ingates.add_button.text(),
         panel.risers.add_button.text(),
+        panel.fill_risers_button.text(),
         panel.chart_points.add_button.text(),
         panel.ingates.rows[0].remove_button.text(),
         panel.filters_check.text(),
@@ -2463,3 +2464,103 @@ def test_the_buttons_only_ask_the_window(panel: GatingInputPanel) -> None:
     assert not panel.place_note.isHidden()
     panel.set_calculation_state(False, "a reason")
     assert panel.calculate_label.text() == "a reason"
+
+
+# -- volumes of the list of risers -----------------------------------------------------
+
+
+def _volumes(panel: GatingInputPanel) -> list[float | None]:
+    return [row.volume.value for row in panel.risers.rows]
+
+
+def test_the_volumes_of_the_list_count_as_typed(
+    panel: GatingInputPanel, dialogs: _Dialogs, tmp_path: Path
+) -> None:
+    path = _write(tmp_path / "in.toml", _SMALL)
+    panel.load_file(path)
+    changes: list[None] = []
+    panel.inputs_changed.connect(lambda: changes.append(None))
+    volumes_m3 = (1 / 3e3, 0.0002)  # the first one is shown rounded
+    panel.take_riser_volumes(volumes_m3)
+    assert changes == [None]
+    assert [row.heading.text() for row in panel.risers.rows] == ["Riser 1", "Riser 2"]
+    assert panel.risers.rows[1].volume.edit.text() == "200"
+    assert panel.is_modified
+    inputs = panel.inputs()
+    assert inputs is not None
+    assert inputs.riser_volumes_m3 == volumes_m3
+
+    assert not panel.maybe_save_changes()  # the answer is Cancel
+    assert dialogs.questions == ["The gating inputs have unsaved changes. Save them?"]
+    assert panel.save_file(path)
+    assert not panel.is_modified
+    assert read_gating_input_file(path).riser_volumes_m3 == volumes_m3
+
+
+def test_volumes_are_replaced_only_after_a_question(
+    panel: GatingInputPanel, dialogs: _Dialogs
+) -> None:
+    buttons = QMessageBox.StandardButton
+    assert panel.may_replace_riser_volumes((0.0003,))
+    panel.risers.add_button.click()  # an empty field holds nothing to lose
+    assert panel.may_replace_riser_volumes((0.0003,))
+    panel.risers.rows[0].volume.edit.setText("300")
+    assert panel.may_replace_riser_volumes((0.0003,))  # the same volume
+    assert dialogs.questions == []
+
+    dialogs.answer = buttons.No
+    assert not panel.may_replace_riser_volumes((0.0004,))
+    assert not panel.may_replace_riser_volumes((0.0003, 0.0003))
+    dialogs.answer = buttons.Yes
+    assert panel.may_replace_riser_volumes((0.0004,))
+    panel.risers.rows[0].volume.edit.setText("3oo")  # no number, but typed
+    assert panel.may_replace_riser_volumes((0.0004,))
+    assert len(dialogs.questions) == 4
+    assert dialogs.buttons == [(buttons.Yes | buttons.No, buttons.No)] * 4
+
+
+def test_the_note_about_an_earlier_list_belongs_to_the_volumes_from_it(
+    panel: GatingInputPanel, tmp_path: Path
+) -> None:
+    def shows_note() -> bool:
+        assert panel.riser_list_label.isHidden() == (not panel.riser_list_label.text())
+        return not panel.riser_list_label.isHidden()
+
+    path = _write(tmp_path / "in.toml", _FULL)
+    panel.load_file(path)
+    panel.set_listed_riser_volumes((0.0005,))
+    assert not shows_note()  # the volumes of the file never came from a list
+
+    panel.take_riser_volumes((0.0005, 0.0006))
+    assert not shows_note()
+    panel.set_listed_riser_volumes((0.0005, 0.0007))
+    assert shows_note()
+    note = panel.riser_list_label.text()
+    assert _volumes(panel) == [0.0005, 0.0006]
+    first, second = panel.risers.rows
+    assert note in panel.fill_risers_button.accessibleDescription()
+    assert first.volume.editor.accessibleDescription() == note
+    panel.set_listed_riser_volumes((0.0005, 0.0006))  # the change was taken back
+    assert not shows_note()
+
+    panel.set_listed_riser_volumes(())
+    first.volume.edit.setText("1")
+    assert shows_note()  # the second one is still from the list
+    assert first.volume.editor.accessibleDescription() == ""
+    second.volume.edit.setText("2")
+    assert not shows_note()
+
+    panel.take_riser_volumes((0.0005, 0.0006))
+    panel.set_listed_riser_volumes((0.0005,))
+    assert shows_note()
+    panel.risers.rows[1].remove_button.click()
+    panel.risers.rows[0].remove_button.click()
+    assert not shows_note()
+
+    for empty in (panel.clear, lambda: panel._show_content(read_gating_input_file(path))):
+        panel.take_riser_volumes(_FULL.riser_volumes_m3)
+        panel.set_listed_riser_volumes((0.0005,))
+        assert shows_note()
+        empty()
+        panel.set_listed_riser_volumes((0.0008,))
+        assert not shows_note()

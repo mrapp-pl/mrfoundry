@@ -9,10 +9,15 @@ simulation has not been compared with measured castings, whether an older versio
 calculated it, and whether the run ended before all metal was solid or the user stopped it. It
 calculates nothing and changes no file.
 
-**Tabs.** The 3D view, the plot of the thermocouples and the table of their values
-(:mod:`mrfoundry.app.thermocouple_curves`) share one place, so the window is no higher than with the
-view alone. The player below them belongs to all three: the marker of the plot and the marked row of
-the table follow it. A computer that cannot show the 3D view has the other two.
+**Tabs.** The 3D view, the plot of the thermocouples, the table of their values
+(:mod:`mrfoundry.app.thermocouple_curves`) and the last places to freeze share one place, so the
+window is no higher than with the view alone. The player below them belongs to all of them: the
+marker of the plot and the marked row of the table follow it. A computer that cannot show the 3D
+view has the others.
+
+**Last places.** :mod:`mrfoundry.app.last_places_page` lists where each body froze last and marks
+these places in the 3D view, for every quantity. A click on a row moves the section there and shows
+the view.
 
 **Solidification time.** It has nothing to play, so the controls of the player are off. Metal that
 was not solid at the end of the run has no time and gets a color of its own. The marker of the plot
@@ -44,7 +49,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -69,6 +74,8 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.background_jobs import JobWorker
 from mrfoundry.app.error_texts import describe_error, log_error
+from mrfoundry.app.last_places import Cell
+from mrfoundry.app.last_places_page import LastPlaceMarkers, LastPlacesPage
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, format_analysis_time
@@ -119,7 +126,7 @@ _WRAP_WIDTH_PX: Final = 160
 _PERCENT: Final = 100.0
 _NS_PER_S: Final = 1e9
 
-_VIEW_TAB, _CURVES_TAB, _VALUES_TAB = range(3)
+_VIEW_TAB, _CURVES_TAB, _VALUES_TAB, _PLACES_TAB = range(4)
 """The tabs, from left to right."""
 
 _UNITS: Final = {TEMPERATURE: "°C", SOLID_FRACTION: "%", SOLIDIFICATION_TIME: "s"}
@@ -241,6 +248,7 @@ class SolidificationResultsWindow(QWidget):
         self._closed = False
         self.player: TimeSeriesView | None = None
         self.plotter: QtInteractor | None = None
+        self.last_place_markers: LastPlaceMarkers | None = None
 
         layout = QVBoxLayout(self)
         layout.addStrut(_MIN_WIDTH_PX)
@@ -271,7 +279,7 @@ class SolidificationResultsWindow(QWidget):
         self.tabs.setUsesScrollButtons(False)
         self.tabs.setElideMode(Qt.TextElideMode.ElideRight)
         self.tabs.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        for _tab in (_VIEW_TAB, _CURVES_TAB, _VALUES_TAB):
+        for _tab in (_VIEW_TAB, _CURVES_TAB, _VALUES_TAB, _PLACES_TAB):
             self.tabs.addTab("")
         layout.addWidget(self.tabs)
         self.view_unavailable_label: QLabel | None = None
@@ -287,6 +295,7 @@ class SolidificationResultsWindow(QWidget):
             self.plotter.renderer.add_axes()
             self.plotter.render()
             layout.addWidget(self.plotter, 1)
+            self.last_place_markers = LastPlaceMarkers(self.plotter)
             add_view_keys(self, self.plotter)
         else:
             self.view_unavailable_label = self._text_label()
@@ -299,6 +308,9 @@ class SolidificationResultsWindow(QWidget):
         self.values_table = ThermocoupleTable(self)
         self.values_table.decimal_point = decimal_point
         layout.addWidget(self.values_table, 1)
+        self.places_page = LastPlacesPage(self, has_view=self.plotter is not None)
+        self.places_page.decimal_point = decimal_point
+        layout.addWidget(self.places_page, 1)
         self.no_curves_label = self._text_label()
         self.no_curves_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.no_curves_label.setMinimumHeight(_VIEW_MIN_HEIGHT_PX)
@@ -321,6 +333,8 @@ class SolidificationResultsWindow(QWidget):
         self.open_button.clicked.connect(self.choose_file)
         self.quantity_combo.currentIndexChanged.connect(self._on_quantity_changed)
         self.tabs.currentChanged.connect(self._show_tab)
+        self.places_page.place_chosen.connect(self._go_to_place)
+        self.places_page.markers_toggled.connect(self._show_markers)
         self._show_tab()
         fit_to_screen(self, _DEFAULT_SIZE_PX)
         self.retranslate_ui()
@@ -349,7 +363,8 @@ class SolidificationResultsWindow(QWidget):
             view: tab == _VIEW_TAB,
             self.curves_page: tab == _CURVES_TAB and has_curves,
             self.values_table: tab == _VALUES_TAB and has_curves,
-            self.no_curves_label: tab != _VIEW_TAB and not has_curves,
+            self.places_page: tab == _PLACES_TAB,
+            self.no_curves_label: tab in (_CURVES_TAB, _VALUES_TAB) and not has_curves,
         }
         # First hide, then show, so that the window never needs the height of two of them.
         for visible in (False, True):
@@ -481,6 +496,7 @@ class SolidificationResultsWindow(QWidget):
         before = (self._path, self._playback, self._written_at)
         quantity = self.quantity_combo.currentIndex()
         frame = self._shown_series_frame()
+        section = None if self.player is None else self.player.section
         try:
             self._show(path, read.playback, read.written_at)
         except Exception:
@@ -488,11 +504,14 @@ class SolidificationResultsWindow(QWidget):
             self._path, self._playback, self._written_at = None, None, None
             self.quantity_combo.clear()
             self._show_curves()
+            self._show_last_places()
             self._update_result_texts()
             if old_path is not None and old_playback is not None:
                 self._show(old_path, old_playback, old_written_at)
                 self.quantity_combo.setCurrentIndex(quantity)
                 self._series_frame = frame
+                if self.player is not None and section is not None:
+                    self.player.set_section(section)
                 if self.player is not None and not self.player.is_still:
                     self.player.set_frame(frame)
             raise
@@ -516,6 +535,7 @@ class SolidificationResultsWindow(QWidget):
         self.quantity_combo.setCurrentIndex(quantities.index(chosen) if chosen in quantities else 0)
         self.quantity_combo.blockSignals(False)
         self._show_curves()
+        self._show_last_places()
         self._add_player()
         if self.plotter is not None:
             self.plotter.renderer.view_isometric()
@@ -528,6 +548,31 @@ class SolidificationResultsWindow(QWidget):
         self.curves_page.set_curves(curves)
         self.values_table.set_curves(curves)
         self._show_tab()
+
+    def _show_last_places(self) -> None:
+        """Give the last places to freeze of the shown result to their page and the 3D view."""
+        playback = self._playback
+        places = () if playback is None else playback.last_places
+        grid = None if playback is None else playback.solidification_time.grid
+        self.places_page.show_places(places, grid)
+        if self.last_place_markers is not None and self.plotter is not None:
+            self.last_place_markers.show(places, grid)
+            self.plotter.render()
+
+    def _show_markers(self, visible: bool) -> None:
+        if self.last_place_markers is not None and self.plotter is not None:
+            self.last_place_markers.set_visible(visible)
+            self.plotter.render()
+
+    def _go_to_place(self, cell: Cell) -> None:
+        """Move the section to ``cell``, across X if there is none, and show the 3D view."""
+        if self.player is None or self.plotter is None:
+            return
+        section = self.player.section
+        axis = 0 if section.axis is None else section.axis
+        self.player.set_section(replace(section, axis=axis, layer=cell[axis]))
+        self.tabs.setCurrentIndex(_VIEW_TAB)
+        self.plotter.setFocus()  # the table that had it is hidden now
 
     def _follow_player(self, _frame: int = 0) -> None:
         """Mark the time of the shown frame in the plot and in the table."""
@@ -582,7 +627,7 @@ class SolidificationResultsWindow(QWidget):
         self.player = None
 
     def _on_quantity_changed(self, _index: int) -> None:
-        """Show the chosen quantity at the same time, speed and camera; go on if playing.
+        """Show the chosen quantity; the time, speed, section, camera and playing stay.
 
         The still picture ends the playing. After it the frame before it is shown again.
         """
@@ -594,11 +639,13 @@ class SolidificationResultsWindow(QWidget):
             before.speed_combo.currentIndex(),
             before.is_playing,
         )
+        section = before.section
         self._series_frame = frame
         self._remove_player()
         self._add_player()
         assert self.player is not None
         self.player.speed_combo.setCurrentIndex(speed)
+        self.player.set_section(section)  # first, because a section draws a frame faster
         if self.player.is_still:
             return
         self.player.set_frame(frame)
@@ -618,9 +665,10 @@ class SolidificationResultsWindow(QWidget):
         self._remove_player()
         self._playback = None
         self._show_curves()
+        self._show_last_places()
         if self.plotter is not None:
             self.plotter.close()
-            self.plotter = None
+            self.plotter = self.last_place_markers = None
         super().closeEvent(event)
 
     # -- texts -------------------------------------------------------------------------
@@ -752,6 +800,7 @@ class SolidificationResultsWindow(QWidget):
             _VIEW_TAB: view_name,
             _CURVES_TAB: self.tr("Temperature curves"),
             _VALUES_TAB: self.tr("Curve values"),
+            _PLACES_TAB: self.tr("Last to freeze"),
         }.items():
             self.tabs.setTabText(tab, text)
         self.tabs.setAccessibleName(self.tr("Views of the result"))

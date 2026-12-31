@@ -51,7 +51,7 @@ Lengths are entered in mm, areas in cm² and volumes in cm³. The sections of th
 | "Gating ratio" | The relative areas of the sprue bottom, of the runner and of all ingates in total, and the system type. |
 | "Ingate velocity" | The velocity limit, and whether its source is verified for this alloy family. |
 | "Ingates" | One point per ingate, and optionally its area and its fraction of the flow. |
-| "Risers" | The volume of each riser, if there are any. |
+| "Risers" | The volume of each riser, if there are any, typed or taken from the list of risers. See [The riser volumes](#the-riser-volumes). |
 | "Filters" | The filter data, if the gating system has a filter. |
 
 A value that is missing or wrong is named below its field, and a line of the panel counts them. A
@@ -118,6 +118,27 @@ Without a profile the panel says so, and you enter every value yourself.
 
 Take the mass from the source of the coefficient or of the chart. The other one gives another pour
 time, and so other areas, and no warning says that the choice is wrong.
+
+### The riser volumes
+
+The risers are part of the poured mass, so their volumes change the yield. Type the volume of each one, or
+take them from the [list of risers](risers.md): "Fill in from the panel Risers" puts one volume for each
+riser of the panel "Risers" into the section "Risers", in the same order. Nothing is filled in before that.
+
+- **How the volume is counted.** It is the volume of the body and of the neck, both as full cylinders. The
+  metal is counted as if the riser were full: a shrinkage cavity or a riser that is not filled to its top is
+  not taken off. Where the riser reaches into the casting, or into another riser, the metal of the overlap is
+  counted twice.
+- **Volumes that are there already** are replaced only after a question, also those that you typed.
+- **An incomplete list** fills in nothing. If a riser has a missing or wrong value, a message gives its
+  number. An empty list gives a message too.
+- **When the list changes later,** the volumes stay as they are. If it now gives other volumes, a note says:
+  "The volumes were taken from an earlier list: the panel Risers has changed since. They stay as they are
+  until you fill them in again." A riser that is only moved or renamed keeps its volume, so there is no note.
+  A new riser counts as a change once it is complete.
+- **The note is not saved.** Filled in, the volumes are inputs like typed ones: the file of the gating inputs
+  holds them, and you are asked about unsaved changes. The file does not say that they came from the list, so
+  after loading it the program does not compare them with the list.
 
 ### The gating ratio and the system type
 
@@ -352,6 +373,31 @@ replace a project or the file of the inputs.
 with `--pdf`. Two things can differ: the line that says where the gate level comes from, and the
 warnings of reading the casting model. After you create a project, the window has the warnings of the
 import, and the command has those of reading the model stored in the project.
+
+### Put the calculation into the project report
+
+The [project report](../report.md) shows what the project stores, and a gating calculation is not
+stored. To have it in the report too:
+
+1. Calculate, so that the panel "Gating calculation" shows the result.
+2. Choose **File > Export report with gating calculation...** and an HTML page or a PDF.
+
+The report then has one more section with the inputs, the result, the yield, the warnings and the limits
+of the model. It says that the calculation comes from the open window and is not stored in the project.
+**File > Export report...** still writes the report without it.
+
+The rest of the report comes from the project file. When you have changes that are not saved, the app
+asks as for every report, and says that the calculation is that of the window. If you then choose
+"Export saved version", the section says when the project stores another mold top, or another parting
+plane than the one the gate level was taken from.
+
+The entry is disabled without a result; point at it to see why. The export is refused, and no file is
+written, when the calculation does not belong to the project any more. The message says what to do:
+usually save, calculate again and export again.
+
+In a terminal, `mrf report block.mrcast -o block.html --gating gating.toml` makes the same section from
+the [file of the inputs](#save-the-inputs-to-a-file). The numbers are the same for the same project
+and inputs ([cli.md](../cli.md#mrf-report)).
 
 ### What removes a result
 
