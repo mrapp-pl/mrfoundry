@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import trimesh
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox
 
@@ -21,6 +22,7 @@ from mrfoundry.app.gating_parts_panel import GatingPartsPanel
 from mrfoundry.app.input_file_replacement import Replace
 from mrfoundry.app.languages import LanguageSwitcher, language_decimal_point
 from mrfoundry.core.units import m_to_mm, mm_to_m
+from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import MoldOrientation
 
 pytestmark = pytest.mark.gui
@@ -314,7 +316,8 @@ def test_a_later_ingate_keeps_its_number(panel: GatingPartsPanel) -> None:
 
 
 def test_a_part_far_from_the_casting_is_given_but_not_drawn(panel: GatingPartsPanel) -> None:
-    panel.set_casting(((0.1, 0.05, 0.05), 0.25))
+    box = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [0.2, 0.1, 0.1]])
+    panel.set_casting(SurfaceMesh(vertices_m=box.vertices, faces=box.faces))
     form = _add(panel, PartKind.SPRUE)
     assert set(panel.shapes()) == {"sprue"}
     assert form.part_note.isHidden()

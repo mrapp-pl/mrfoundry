@@ -82,11 +82,7 @@ def update_gating_parts(window: MainWindow) -> None:
         return
     panel, surface = window.gating_parts_panel, window._surface_mesh
     panel.set_mold_top(window.mold_orientation)
-    if surface is None:
-        panel.set_casting(None)
-    else:
-        x_m, y_m, z_m = (float(value) for value in surface.bounds_m.mean(axis=0))
-        panel.set_casting(((x_m, y_m, z_m), float(surface.diagonal_m)))
+    panel.set_casting(surface)
     panel.set_ingate_points(window.gating_input_panel.ingate_points_m)
     panel.set_calculation(_calculation(window))
     panel.set_editable(not main_window_gating.is_loading(window))

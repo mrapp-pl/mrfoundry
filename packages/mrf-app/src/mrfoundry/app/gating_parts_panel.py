@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Final
 
 import numpy as np
+from numpy.typing import NDArray
 from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QDockWidget,
@@ -98,6 +99,7 @@ from mrfoundry.app.side_panel import (
     set_scrollable_body,
 )
 from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm
+from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import MoldOrientation
 from mrfoundry.workflow import GatingCalculation
 
@@ -157,7 +159,9 @@ class GatingPartsPanel(QDockWidget):
         """Whether the file was found to have another content than the panel knows."""
         self._loading = False
         self._mold_top: MoldOrientation | None = None
-        self._casting: tuple[Vector3, float] | None = None
+        self._surface: SurfaceMesh | None = None
+        self._casting: tuple[NDArray[np.float64], float] | None = None
+        """The center and the diagonal of the casting, in meters."""
         self._calculation = CalculationState()
         self._ingate_points_m: tuple[Vector3 | None, ...] = ()
         self._parts = GatingParts()
@@ -302,11 +306,15 @@ class GatingPartsPanel(QDockWidget):
             self._mold_top = mold_top
             self._refresh()
 
-    def set_casting(self, casting: tuple[Vector3, float] | None) -> None:
-        """Take the center and the diagonal of the shown casting, in meters."""
-        if casting != self._casting:
-            self._casting = casting
-            self._refresh()
+    def set_casting(self, surface: SurfaceMesh | None) -> None:
+        """Take the surface of the shown casting; it is measured only when it is another one."""
+        if surface is self._surface:
+            return
+        self._surface = surface
+        self._casting = (
+            None if surface is None else (surface.bounds_m.mean(axis=0), surface.diagonal_m)
+        )
+        self._refresh()
 
     def set_calculation(self, state: CalculationState) -> None:
         """Take the gating calculation whose areas are shown."""
@@ -465,7 +473,7 @@ class GatingPartsPanel(QDockWidget):
         if self._casting is None:
             return False
         center_m, diagonal_m = self._casting
-        distances_m = np.linalg.norm(shape.points_m - np.array(center_m), axis=1)
+        distances_m = np.linalg.norm(shape.points_m - center_m, axis=1)
         return float(distances_m.max()) > _FARTHEST_DIAGONALS * diagonal_m
 
     def _show_messages(self, form: PartForm, problems: dict[Entry, str], *, is_far: bool) -> None:
