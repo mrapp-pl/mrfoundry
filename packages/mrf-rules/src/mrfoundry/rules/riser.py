@@ -2,7 +2,7 @@
 
 The modulus method sizes a riser so that it solidifies after the zone it feeds, and then
 checks that it holds enough liquid metal for the shrinkage of that zone. This module splits
-it into four pure rules on scalars (rule 5 in AGENTS.md), all in SI units:
+it into six pure rules on scalars (rule 5 in AGENTS.md), all in SI units:
 
 1. :func:`cylinder_modulus_m`: the solidification modulus ``V/A`` of a cylinder, with or
    without its end faces in the cooling surface. Exact geometry, no constants.
@@ -12,6 +12,10 @@ it into four pure rules on scalars (rule 5 in AGENTS.md), all in SI units:
    height-to-diameter ratio whose modulus reaches the required modulus.
 4. :func:`riser_feed_volume_check`: whether the riser holds enough liquid metal for the
    shrinkage of the fed zone and of the riser itself.
+5. :func:`modulus_under_riser_m`: the modulus of a zone when a riser covers a part of its
+   cooling surface. Exact geometry, no constants.
+6. :func:`riser_diameters_on_zone`: the diameters for which a riser that stands on the zone
+   with its whole base still has the required modulus over it.
 
 No literature number is built in. The modulus margin, the height-to-diameter ratio, the
 riser feed efficiency, the volumetric shrinkage of the alloy and, for a margin on the
@@ -72,8 +76,11 @@ __all__ = [
     "CylindricalRiser",
     "FeedVolumeCheck",
     "MarginBasis",
+    "RiserDiameterRange",
     "cylinder_modulus_m",
+    "modulus_under_riser_m",
     "required_riser_modulus_m",
+    "riser_diameters_on_zone",
     "riser_feed_volume_check",
     "size_cylindrical_riser",
 ]
@@ -322,7 +329,8 @@ def required_riser_modulus_m(
         zone_modulus_m: Modulus ``M_C`` of the fed zone (hot spot or feeding zone). It is
             used as given. The contact with the riser takes cooling surface from the zone,
             so with the riser on it the zone has a higher modulus than the casting alone;
-            this function does not correct for that, so the result is then too low.
+            this function does not correct for that, so the result is then too low
+            (:func:`riser_diameters_on_zone` does).
         margin: Safety margin, dimensionless; 1 means no margin.
         basis: ``"modulus"`` or ``"time"``, see above.
         source_keys: BibTeX keys of the source of ``margin``; ``()`` when it has none.
@@ -692,4 +700,138 @@ def riser_feed_volume_check(
         unit="m3",
         warnings=tuple(warnings),
         source_keys=tuple(dict.fromkeys((*efficiency_keys, *shrinkage_keys))),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 5. Modulus of a zone under a riser
+# ---------------------------------------------------------------------------
+
+
+def modulus_under_riser_m(
+    volume_m3: float, cooling_area_m2: float, *, riser_diameter_m: float
+) -> Result[float]:
+    """Return the modulus of a zone that carries a cylindrical riser with its whole base on it.
+
+    The base ``pi D^2 / 4`` of the riser is no longer cooling surface of the zone::
+
+        M = V / (A - pi D^2 / 4)
+
+    Args:
+        volume_m3: Volume ``V`` of the zone.
+        cooling_area_m2: Cooling surface ``A`` of the zone without the riser.
+        riser_diameter_m: Diameter ``D`` of the riser.
+
+    Returns:
+        The modulus in ``"m"``. Pure geometry: no warnings and no source keys.
+
+    Raises:
+        ValueError: if an input is not a positive finite number, the base of the riser is not
+            smaller than the cooling surface, or the result overflows or underflows.
+        TypeError: if an input is not a number.
+    """
+    volume = _positive(volume_m3, name="volume_m3")
+    area = _positive(cooling_area_m2, name="cooling_area_m2")
+    diameter = _positive(riser_diameter_m, name="riser_diameter_m")
+    base = _computed(math.pi * diameter * diameter / 4.0, name="pi D^2 / 4")
+    if base >= area:
+        raise ValueError(
+            f"the base of the riser, {base} m2, is not smaller than the cooling surface of the "
+            f"zone, {area} m2"
+        )
+    return Result[float](value=_computed(volume / (area - base), name="modulus_m"), unit="m")
+
+
+# ---------------------------------------------------------------------------
+# 6. Diameters of a riser that stands on the zone
+# ---------------------------------------------------------------------------
+
+
+class RiserDiameterRange(BaseModel):
+    """The diameters that :func:`riser_diameters_on_zone` allows, in SI units.
+
+    Attributes:
+        smallest_m: Smallest diameter that satisfies the condition.
+        largest_m: Largest one; a wider base takes too much cooling surface from the zone.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    smallest_m: float
+    largest_m: float
+
+
+def riser_diameters_on_zone(
+    required_modulus_m: float,
+    *,
+    cooling_area_m2: float,
+    height_to_diameter: float,
+    height_to_diameter_source_keys: SourceKeys,
+    top_cools: bool,
+) -> Result[RiserDiameterRange | None]:
+    """Return the diameters for which a riser outlasts the zone it stands on, or ``None``.
+
+    The whole base of the riser is on the zone, so it does not cool, and it takes its area from
+    the cooling surface of the zone (:func:`modulus_under_riser_m`). The required modulus is
+    proportional to the modulus of the zone on both bases of :func:`required_riser_modulus_m`, so
+    under the riser it grows from ``M`` to ``M / (1 - pi D^2 / (4 A))``. With ``H = r D``, ``n``
+    = 1 or 0 for a top that cools or not, and the modulus ``r D / (4 r + n)`` of the riser
+    (:func:`size_cylindrical_riser`)::
+
+        r D / (4 r + n) >= M / (1 - pi D^2 / (4 A))
+
+    With ``L = sqrt(4 A / pi)``, the diameter of a circle of the area ``A``, ``x = D / L`` and
+    ``m = M (4 r + n) / (r L)`` this is ``x - x^3 >= m``. The left side is largest at
+    ``x = 1 / sqrt(3)``, a base of a third of ``A``, where it is ``2 / (3 sqrt(3))``. For a larger
+    ``m`` no diameter is enough. Otherwise ``x = 2 / sqrt(3) sin(t)`` turns ``x - x^3 = m`` into
+    ``sin(3 t) = 3 sqrt(3) / 2 m``, and with ``t`` the smallest solution, the two diameters are
+    ``2 / sqrt(3) sin(t) L`` and ``2 / sqrt(3) sin(pi / 3 - t) L``.
+
+    Only areas are compared. Whether a face of the zone has room for the base is not checked: a
+    base that hangs over the edge takes less surface from the zone than calculated here, so the
+    result, ``None`` included, does not hold for it.
+
+    Args:
+        required_modulus_m: Modulus ``M`` the riser needs over the zone **without** the riser on
+            it (:func:`required_riser_modulus_m`).
+        cooling_area_m2: Cooling surface ``A`` of the zone without the riser.
+        height_to_diameter: Ratio ``r = H / D``, dimensionless.
+        height_to_diameter_source_keys: BibTeX keys of the source of the ratio; ``()`` when it has
+            none.
+        top_cools: Whether the top face of the riser is part of its cooling surface.
+
+    Returns:
+        A :class:`RiserDiameterRange` in ``"m"``, exact but for rounding, or ``None`` when no
+        diameter satisfies the condition. It carries the ratio's source keys and a
+        ``missing_source`` warning on :data:`HEIGHT_TO_DIAMETER_QUANTITY` when there are none.
+
+    Raises:
+        ValueError: if an input is not a positive finite number, a source key is invalid, or a
+            result overflows or underflows.
+        TypeError: if an input is not a number, the source keys are a string, or ``top_cools`` is
+            not a bool.
+    """
+    modulus = _positive(required_modulus_m, name="required_modulus_m")
+    area = _positive(cooling_area_m2, name="cooling_area_m2")
+    ratio = _positive(height_to_diameter, name="height_to_diameter")
+    keys = check_source_keys(height_to_diameter_source_keys, parameter="height_to_diameter")
+    end_faces = _cooling_end_faces(top_cools=top_cools, bottom_cools=False)
+
+    circle = _computed(math.sqrt(4.0 * area / math.pi), name="sqrt(4 A / pi)")
+    alone = _computed(modulus * (4.0 * ratio + end_faces), name="height_m")
+    alone = _computed(alone / ratio, name="diameter_m")
+    sine = _computed(1.5 * math.sqrt(3.0) * (alone / circle), name="sin(3 t)")
+    diameters: RiserDiameterRange | None = None
+    if sine <= 1.0:
+        angle = math.asin(sine) / 3.0
+        scale = 2.0 / math.sqrt(3.0) * circle
+        diameters = RiserDiameterRange(
+            smallest_m=_computed(scale * math.sin(angle), name="smallest_m"),
+            largest_m=_computed(scale * math.sin(math.pi / 3.0 - angle), name="largest_m"),
+        )
+    warnings: tuple[RuleWarning, ...] = ()
+    if not keys:
+        warnings = (missing_source_warning(quantity=HEIGHT_TO_DIAMETER_QUANTITY, value=ratio),)
+    return Result[RiserDiameterRange | None](
+        value=diameters, unit="m", warnings=warnings, source_keys=keys
     )

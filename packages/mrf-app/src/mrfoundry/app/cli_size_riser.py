@@ -61,9 +61,27 @@ from mrfoundry.rules.riser import (
 )
 from mrfoundry.rules.sources import without_placeholder_keys
 
-__all__ = ["add_size_riser_parser", "run_size_riser"]
+__all__ = [
+    "COOLING_FACES",
+    "SOURCE_OPTIONS",
+    "SOURCE_REMEDY",
+    "add_feed_options",
+    "add_riser_options",
+    "add_size_riser_parser",
+    "add_source_options",
+    "check_lines",
+    "cm3_text",
+    "exponent_problem",
+    "exponent_source_problem",
+    "feed_input_texts",
+    "mm_text",
+    "riser_input_texts",
+    "riser_lines",
+    "run_size_riser",
+    "source_keys_text",
+]
 
-_COOLING_FACES: Final[dict[str, tuple[bool, bool]]] = {
+COOLING_FACES: Final[dict[str, tuple[bool, bool]]] = {
     "none": (False, False),
     "top": (True, False),
     "bottom": (False, True),
@@ -74,7 +92,7 @@ _COOLING_FACES: Final[dict[str, tuple[bool, bool]]] = {
 _CHECK_OPTIONS: Final = ("--fed-volume-cm3", "--feed-efficiency", "--shrinkage")
 """The inputs of the feed volume check: all of them or none."""
 
-_SOURCE_OPTIONS: Final[dict[str, tuple[str, str]]] = {
+SOURCE_OPTIONS: Final[dict[str, tuple[str, str]]] = {
     MODULUS_MARGIN_QUANTITY: ("margin", "--margin-source"),
     TIME_MARGIN_QUANTITY: ("margin", "--margin-source"),
     CHVORINOV_EXPONENT_QUANTITY: ("Chvorinov exponent", "--chvorinov-exponent-source"),
@@ -85,7 +103,7 @@ _SOURCE_OPTIONS: Final[dict[str, tuple[str, str]]] = {
 """For the quantity of a warning about a missing source: the name of the value on its ``input`` line
 and the option for the source."""
 
-_SOURCE_REMEDY: Final = "give the BibTeX key of the source with the option in parentheses"
+SOURCE_REMEDY: Final = "give the BibTeX key of the source with the option in parentheses"
 
 _RESULT_DIGITS: Final = 6
 """Significant digits of a result."""
@@ -117,6 +135,20 @@ def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.Argument
         metavar="M",
         help="solidification modulus of the fed zone, in mm",
     )
+    add_riser_options(parser)
+    parser.add_argument(
+        "--fed-volume-cm3",
+        type=positive_length,
+        metavar="V",
+        help="volume of the fed zone, in cm3 (feed volume check)",
+    )
+    add_feed_options(parser, required=False)
+    add_source_options(parser)
+    parser.set_defaults(handler=run_size_riser)
+
+
+def add_riser_options(parser: argparse.ArgumentParser) -> None:
+    """The options for the margin and the shape of the riser, without those for the sources."""
     parser.add_argument(
         "--margin",
         type=positive_length,
@@ -145,22 +177,21 @@ def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.Argument
     )
     parser.add_argument(
         "--cooling-faces",
-        choices=tuple(_COOLING_FACES),
+        choices=tuple(COOLING_FACES),
         required=True,
         help=(
             "end faces of the riser that give off heat (the side always does); the bottom of a "
             "riser with its whole base on the casting does not, the ring around a neck does"
         ),
     )
-    parser.add_argument(
-        "--fed-volume-cm3",
-        type=positive_length,
-        metavar="V",
-        help="volume of the fed zone, in cm3 (feed volume check)",
-    )
+
+
+def add_feed_options(parser: argparse.ArgumentParser, *, required: bool) -> None:
+    """The feed efficiency and the shrinkage, without the options for the sources."""
     parser.add_argument(
         "--feed-efficiency",
         type=positive_length,
+        required=required,
         metavar="E",
         help=(
             "largest fraction of the riser volume the shrinkage cavity may take up, the riser's "
@@ -170,12 +201,17 @@ def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.Argument
     parser.add_argument(
         "--shrinkage",
         type=_non_negative_number,
+        required=required,
         metavar="B",
         help=(
             "volumetric shrinkage of the alloy on solidification, as a fraction from 0 to below "
             "1 (feed volume check)"
         ),
     )
+
+
+def add_source_options(parser: argparse.ArgumentParser) -> None:
+    """A repeatable ``--...-source`` option for every value that can have a source."""
     for option in (
         "--margin",
         "--chvorinov-exponent",
@@ -190,7 +226,6 @@ def add_size_riser_parser(commands: argparse._SubParsersAction[argparse.Argument
             metavar="KEY",
             help=f"BibTeX key of the source of {option}; repeat for several",
         )
-    parser.set_defaults(handler=run_size_riser)
 
 
 def _non_negative_number(text: str) -> float:
@@ -221,7 +256,7 @@ def run_size_riser(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         chvorinov_exponent=args.chvorinov_exponent,
         chvorinov_exponent_source_keys=tuple(args.chvorinov_exponent_source),
     )
-    top_cools, bottom_cools = _COOLING_FACES[args.cooling_faces]
+    top_cools, bottom_cools = COOLING_FACES[args.cooling_faces]
     sized = size_cylindrical_riser(
         required.value,
         height_to_diameter=args.height_to_diameter,
@@ -230,19 +265,8 @@ def run_size_riser(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         bottom_cools=bottom_cools,
     )
     inputs = [
-        f"zone modulus: {_mm(zone_modulus_m, _INPUT_DIGITS)}",
-        _sourced("margin", args.margin, args.margin_source),
-        f"margin basis: {args.margin_basis}",
-    ]
-    if args.chvorinov_exponent is not None:
-        inputs.append(
-            _sourced("Chvorinov exponent", args.chvorinov_exponent, args.chvorinov_exponent_source)
-        )
-    inputs += [
-        _sourced(
-            "height-to-diameter ratio", args.height_to_diameter, args.height_to_diameter_source
-        ),
-        f"cooling end faces: {args.cooling_faces}",
+        f"zone modulus: {mm_text(zone_modulus_m, _INPUT_DIGITS)}",
+        *riser_input_texts(args),
     ]
     check: Result[FeedVolumeCheck] | None = None
     if args.fed_volume_cm3 is not None:  # then the other two are given, see _usage_problem
@@ -256,41 +280,82 @@ def run_size_riser(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             shrinkage_source_keys=tuple(args.shrinkage_source),
         )
         inputs += [
-            f"fed volume: {_cm3(fed_volume_m3, _INPUT_DIGITS)}",
-            _sourced("feed efficiency", args.feed_efficiency, args.feed_efficiency_source),
-            _sourced("shrinkage", args.shrinkage, args.shrinkage_source),
+            f"fed volume: {cm3_text(fed_volume_m3, _INPUT_DIGITS)}",
+            *feed_input_texts(args),
         ]
 
     # Every text is made before the first one is printed, so an error leaves no partial output.
     lines = [
         *(f"input {text}" for text in inputs),
-        f"required riser modulus: {_mm(required.value)}",
-        *_riser_lines(sized.value),
+        f"required riser modulus: {mm_text(required.value)}",
+        *riser_lines(sized.value),
     ]
     warnings = [*required.warnings, *sized.warnings]
     keys = [*required.source_keys, *sized.source_keys]
     if check is None:
         lines.append(f"feed volume check: not run (needs {', '.join(_CHECK_OPTIONS)})")
     else:
-        lines.extend(_check_lines(check.value))
+        lines.extend(check_lines(check.value))
         warnings.extend(check.warnings)
         keys.extend(check.source_keys)
-    lines.append(_source_keys(keys))
+    lines.append(source_keys_text(keys))
     for line in lines:
         print(line, file=out)
     for _, text in warning_texts_with_one_source_line(
-        warnings, _SOURCE_OPTIONS, remedy=_SOURCE_REMEDY
+        warnings, SOURCE_OPTIONS, remedy=SOURCE_REMEDY
     ):
         print(f"warning: {text}", file=err)
     return EXIT_OK
 
 
-def _usage_problem(args: argparse.Namespace) -> str | None:
-    """Return what is wrong with the combination of options, or ``None``."""
+def riser_input_texts(args: argparse.Namespace) -> list[str]:
+    """The values of :func:`add_riser_options` as they are printed after ``input``."""
+    texts = [
+        _sourced("margin", args.margin, args.margin_source),
+        f"margin basis: {args.margin_basis}",
+    ]
+    if args.chvorinov_exponent is not None:
+        texts.append(
+            _sourced("Chvorinov exponent", args.chvorinov_exponent, args.chvorinov_exponent_source)
+        )
+    return [
+        *texts,
+        _sourced(
+            "height-to-diameter ratio", args.height_to_diameter, args.height_to_diameter_source
+        ),
+        f"cooling end faces: {args.cooling_faces}",
+    ]
+
+
+def feed_input_texts(args: argparse.Namespace) -> list[str]:
+    """The values of :func:`add_feed_options` as they are printed after ``input``."""
+    return [
+        _sourced("feed efficiency", args.feed_efficiency, args.feed_efficiency_source),
+        _sourced("shrinkage", args.shrinkage, args.shrinkage_source),
+    ]
+
+
+def exponent_problem(args: argparse.Namespace) -> str | None:
+    """What is wrong with the exponent of Chvorinov's rule, or ``None``."""
     if args.margin_basis == "time" and args.chvorinov_exponent is None:
         return "--margin-basis time needs --chvorinov-exponent"
     if args.margin_basis != "time" and args.chvorinov_exponent is not None:
         return "--chvorinov-exponent is used only with --margin-basis time"
+    return None
+
+
+def exponent_source_problem(args: argparse.Namespace) -> str | None:
+    """What is wrong with the source of that exponent, or ``None``."""
+    if args.chvorinov_exponent_source and args.chvorinov_exponent is None:
+        return "--chvorinov-exponent-source is given without --chvorinov-exponent"
+    return None
+
+
+def _usage_problem(args: argparse.Namespace) -> str | None:
+    """Return what is wrong with the combination of options, or ``None``."""
+    problem = exponent_problem(args)
+    if problem is not None:
+        return problem
     values = (args.fed_volume_cm3, args.feed_efficiency, args.shrinkage)
     missing = [
         option for option, value in zip(_CHECK_OPTIONS, values, strict=True) if value is None
@@ -300,8 +365,10 @@ def _usage_problem(args: argparse.Namespace) -> str | None:
             f"the feed volume check needs {', '.join(_CHECK_OPTIONS)} together; "
             f"missing: {', '.join(missing)}"
         )
+    problem = exponent_source_problem(args)
+    if problem is not None:
+        return problem
     for option, value, keys in (
-        ("--chvorinov-exponent", args.chvorinov_exponent, args.chvorinov_exponent_source),
         ("--feed-efficiency", args.feed_efficiency, args.feed_efficiency_source),
         ("--shrinkage", args.shrinkage, args.shrinkage_source),
     ):
@@ -310,43 +377,43 @@ def _usage_problem(args: argparse.Namespace) -> str | None:
     return None
 
 
-def _riser_lines(riser: CylindricalRiser) -> list[str]:
+def riser_lines(riser: CylindricalRiser) -> list[str]:
     return [
-        f"riser diameter: {_mm(riser.diameter_m)}",
-        f"riser height: {_mm(riser.height_m)}",
-        f"riser modulus: {_mm(riser.modulus_m)}",
-        f"riser volume: {_cm3(riser.volume_m3)}",
+        f"riser diameter: {mm_text(riser.diameter_m)}",
+        f"riser height: {mm_text(riser.height_m)}",
+        f"riser modulus: {mm_text(riser.modulus_m)}",
+        f"riser volume: {cm3_text(riser.volume_m3)}",
     ]
 
 
-def _check_lines(check: FeedVolumeCheck) -> list[str]:
+def check_lines(check: FeedVolumeCheck) -> list[str]:
     minimum = check.minimum_riser_volume_m3
     return [
         f"feed volume check: {'sufficient' if check.sufficient else 'not sufficient'}",
-        f"feed volume available: {_cm3(check.available_m3)}",
-        f"feed volume required: {_cm3(check.required_m3)}",
+        f"feed volume available: {cm3_text(check.available_m3)}",
+        f"feed volume required: {cm3_text(check.required_m3)}",
         "minimum riser volume: "
-        + ("none (no riser volume is enough)" if minimum is None else _cm3(minimum)),
+        + ("none (no riser volume is enough)" if minimum is None else cm3_text(minimum)),
     ]
 
 
 def _sourced(label: str, value: float, keys: Iterable[str]) -> str:
     """A dimensionless input with the source keys of that input alone."""
-    return f"{label}: {_shown(value, _INPUT_DIGITS)}, {_source_keys(keys)}"
+    return f"{label}: {_shown(value, _INPUT_DIGITS)}, {source_keys_text(keys)}"
 
 
-def _source_keys(keys: Iterable[str]) -> str:
+def source_keys_text(keys: Iterable[str]) -> str:
     # The text for no key is not a valid BibTeX key; "none" is one. A key such as "TODO" is left
     # out, as the rules do.
     named = dict.fromkeys(without_placeholder_keys(keys))
     return f"source keys: {', '.join(named) or '(no key given)'}"
 
 
-def _mm(length_m: float, digits: int = _RESULT_DIGITS) -> str:
+def mm_text(length_m: float, digits: int = _RESULT_DIGITS) -> str:
     return f"{_shown(m_to_mm(length_m), digits)} mm"
 
 
-def _cm3(volume_m3: float, digits: int = _RESULT_DIGITS) -> str:
+def cm3_text(volume_m3: float, digits: int = _RESULT_DIGITS) -> str:
     return f"{_shown(m3_to_cm3(volume_m3), digits)} cm3"
 
 

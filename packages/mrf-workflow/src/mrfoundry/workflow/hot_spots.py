@@ -248,6 +248,10 @@ class FeedingZone:
             the casting (rule 11).
         undecided_with: Labels of the zones that a part of this zone could as well belong to, when
             it warns about it (:attr:`mrfoundry.analysis.hot_spots.HotSpot.undecided_with`).
+        thick_part: Volume, cooling surface and modulus of the thick part of the zone, when the
+            zone warns that it has a clearly higher modulus, or names a modulus for a riser beside
+            walls that the grid does not resolve; else ``None``. In the second case the warning can
+            name a higher modulus than this one.
     """
 
     zone: int
@@ -262,6 +266,7 @@ class FeedingZone:
     shape_factor: float | None
     warnings: tuple[AnalysisWarning, ...] = ()
     undecided_with: tuple[int, ...] = ()
+    thick_part: RegionModulus | None = None
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable record of the zone."""
@@ -430,16 +435,21 @@ def analyze_hot_spots(
     moduli = with_riser_moduli(hot_spots, moduli, blocks)
     thick_parts: dict[int, RuleWarning] = {}
     thick_moduli_m: dict[int, tuple[float, float]] = {}
+    sizing_parts: dict[int, RegionModulus] = {}
     for modulus, block in zip(moduli, blocks, strict=True):
         zone_m, block_m = modulus.modulus_m, block.modulus_m
         # One number for a riser per zone: none on a grid that cannot tell it, else that of
         # the warning about unresolved walls, which is not below that of the thick part.
-        if riser_modulus_unknown(hot_spots, modulus) or names_riser_modulus(modulus):
+        if riser_modulus_unknown(hot_spots, modulus):
+            continue
+        if names_riser_modulus(modulus):
+            sizing_parts[modulus.region] = block
             continue
         warning = block_modulus_warning(modulus.region, zone_m, block_m)
         if warning is not None and zone_m is not None and block_m is not None:
             thick_parts[modulus.region] = warning
             thick_moduli_m[modulus.region] = (zone_m, block_m)
+            sizing_parts[modulus.region] = block
     above_radius: dict[int, RuleWarning] = {}
     above_radius_m: dict[int, tuple[float, float]] = {}
     for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True):
@@ -453,13 +463,16 @@ def analyze_hot_spots(
     moduli_s = time.perf_counter() - start
 
     zones = tuple(
-        _feeding_zone(
-            spot,
-            modulus,
-            (
-                *volume_warnings,
-                *(own[spot.zone] for own in (thick_parts, above_radius) if spot.zone in own),
+        replace(
+            _feeding_zone(
+                spot,
+                modulus,
+                (
+                    *volume_warnings,
+                    *(own[spot.zone] for own in (thick_parts, above_radius) if spot.zone in own),
+                ),
             ),
+            thick_part=sizing_parts.get(spot.zone),
         )
         for spot, modulus in zip(hot_spots.hot_spots, moduli, strict=True)
     )

@@ -24,6 +24,9 @@ Commands::
     mrf report <project.mrcast> -o <report.html|report.pdf> [--format html|pdf]
                [--gating FILE] [--force]
     mrf export-step <project.mrcast> -o <out.step> [--schema AP214|AP242] [--solid NAME] [--force]
+    mrf propose-risers <project.mrcast> [--analysis N] [--riser-zone N ...] --margin X
+                   --margin-basis modulus|time --height-to-diameter R
+                   --cooling-faces none|top|bottom|both --feed-efficiency E --shrinkage B [...]
     mrf risers <project.mrcast> <risers.json> [-o <out.step>] [--risers-only] [--solid NAME]
                [--schema AP214|AP242] [--force]
     mrf profile show|check <profile-dir> [...]
@@ -65,7 +68,8 @@ project; :mod:`mrfoundry.app.cli_project_edit` implements them and documents the
 
 ``mrf size-riser`` sizes a cylindrical riser for an entered zone modulus with the rules of
 :mod:`mrfoundry.rules.riser`; :mod:`mrfoundry.app.cli_size_riser` implements it and documents
-its options.
+its options. ``mrf propose-risers`` proposes such risers for the feeding zones of a project;
+:mod:`mrfoundry.app.cli_propose_risers` implements it.
 
 ``mrf gating`` calculates the gating system of a project with the inputs of a TOML file (ADR 0016);
 :mod:`mrfoundry.app.cli_gating` implements it and documents its options.
@@ -155,6 +159,7 @@ from mrfoundry.app.cli_project_edit import (
     _parting_plane_text,
     add_project_edit_parsers,
 )
+from mrfoundry.app.cli_propose_risers import add_propose_risers_parser
 from mrfoundry.app.cli_risers import add_risers_parser
 from mrfoundry.app.cli_size_riser import add_size_riser_parser
 from mrfoundry.app.cli_solidify import add_solidify_parser
@@ -608,6 +613,7 @@ def _parser() -> argparse.ArgumentParser:
     report.set_defaults(handler=_report_command)
 
     add_step_parser(commands)
+    add_propose_risers_parser(commands)
     add_risers_parser(commands)
     add_profile_parser(commands)
     add_hardware_parser(commands)

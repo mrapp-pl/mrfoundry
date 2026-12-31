@@ -21,41 +21,44 @@ mrFOUNDRY Cast Design
 
 positional arguments:
   COMMAND
-    import       import a casting model (STL or STEP) into a new .mrcast
-                 project
-    analyze      run the distance-field analysis and store it in the project
-    run          run the project's whole pipeline and store the results in the
-                 project
-    mesh         generate the voxel grid of a project and print its figures
-                 (nothing is stored)
-    info         show the content of a .mrcast project
-    set-mold     set the mold top and the flat parting plane of a .mrcast
-                 project
-    set-alloy    set the alloy of a .mrcast project from the alloys of a
-                 profile or materials
-    hot-spots    list the hot spots and feeding zones of a stored analysis
-                 (nothing is stored)
-    size-riser   size a cylindrical riser for an entered zone modulus (nothing
-                 is stored)
-    gating       calculate the gating system of a project from an input file
-                 (nothing is stored)
-    solidify     simulate how the casting of a project freezes (nothing is
-                 stored in the project)
-    fill         preview how the casting fills, approximate (nothing is
-                 stored)
-    report       write a report of a .mrcast project (HTML; PDF is a draft)
-    export-step  write a solid stored in a .mrcast project to a STEP file
-    risers       build risers from a RiserSpec JSON file and write them as
-                 STEP
-    profile      show or check a foundry profile directory
-    hardware     show the processor, memory and OpenCL devices this computer
-                 reports
+    import          import a casting model (STL or STEP) into a new .mrcast
+                    project
+    analyze         run the distance-field analysis and store it in the
+                    project
+    run             run the project's whole pipeline and store the results in
+                    the project
+    mesh            generate the voxel grid of a project and print its figures
+                    (nothing is stored)
+    info            show the content of a .mrcast project
+    set-mold        set the mold top and the flat parting plane of a .mrcast
+                    project
+    set-alloy       set the alloy of a .mrcast project from the alloys of a
+                    profile or materials
+    hot-spots       list the hot spots and feeding zones of a stored analysis
+                    (nothing is stored)
+    size-riser      size a cylindrical riser for an entered zone modulus
+                    (nothing is stored)
+    gating          calculate the gating system of a project from an input
+                    file (nothing is stored)
+    solidify        simulate how the casting of a project freezes (nothing is
+                    stored in the project)
+    fill            preview how the casting fills, approximate (nothing is
+                    stored)
+    report          write a report of a .mrcast project (HTML; PDF is a draft)
+    export-step     write a solid stored in a .mrcast project to a STEP file
+    propose-risers  propose risers for the feeding zones of a stored analysis
+                    (nothing is stored)
+    risers          build risers from a RiserSpec JSON file and write them as
+                    STEP
+    profile         show or check a foundry profile directory
+    hardware        show the processor, memory and OpenCL devices this
+                    computer reports
 
 options:
-  -h, --help     show this help message and exit
-  --verbose      show the traceback of an unexpected error on stderr (give it
-                 before the command)
-  --version      show program's version number and exit
+  -h, --help        show this help message and exit
+  --verbose         show the traceback of an unexpected error on stderr (give
+                    it before the command)
+  --version         show program's version number and exit
 ```
 
 `mrf --version` prints `mrf` and the version of the installed `mrf-app` (the version the About
@@ -619,10 +622,11 @@ reason. The words are fixed identifiers, not translated:
 - `<state>`: `done` (the project stores the result of the step), `not_set` (the program can
   do the step, but the project does not hold its result yet), `not_available_yet` (the
   program cannot do the step in a project yet) or `not_tracked` (the project file does not store
-  the step, so its state is unknown). Step 7 is always `not_available_yet`: `mrf size-riser`
-  calculates a riser from the numbers you enter, but the program does not size the risers of a
-  project yet. Steps 5, 8, 9 and 11 are always `not_tracked`: the program can make a mesh, a
-  gating calculation with its yield, and a report, but the project file stores none of them.
+  the step, so its state is unknown). Step 7 is always `not_available_yet`:
+  `mrf propose-risers` proposes risers for a project and `mrf size-riser` calculates one from the
+  numbers you enter, but the project file has no place for a riser yet. Steps 5, 8, 9 and 11 are
+  always `not_tracked`: the program can make a mesh, a gating calculation with its yield, and a
+  report, but the project file stores none of them.
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
@@ -2019,6 +2023,207 @@ one (see above); a project imported from an STL file, a STEP import whose solid 
 stored (`mrf import` printed a warning, for example because the model is not a closed solid),
 or a STEP project made by an app version that did not store a solid yet has none and is an
 error. The error says which case applies.
+
+### `mrf propose-risers`
+
+Proposes the risers of a project: which feeding zones carry one, which zones each of them feeds, and
+its diameter and height. It finds the zones of a stored analysis as [`mrf hot-spots`](#mrf-hot-spots)
+does and sizes the risers with the rules of [`mrf size-riser`](#mrf-size-riser). Nothing is stored.
+This command proposes sizes; [`mrf risers`](#mrf-risers) builds risers whose dimensions and places you
+give in a file.
+
+```text
+$ mrf propose-risers --help
+usage: mrf propose-risers [-h] [--analysis N] [--min-prominence-mm X]
+                          [--riser-zone N] --margin X
+                          --margin-basis {modulus,time}
+                          [--chvorinov-exponent N] --height-to-diameter R
+                          --cooling-faces {none,top,bottom,both}
+                          --feed-efficiency E --shrinkage B
+                          [--margin-source KEY]
+                          [--chvorinov-exponent-source KEY]
+                          [--height-to-diameter-source KEY]
+                          [--feed-efficiency-source KEY]
+                          [--shrinkage-source KEY]
+                          project
+
+Propose a cylindrical riser for every group of feeding zones of a project and
+print the zones it feeds and its size by the modulus method, enlarged when it
+holds too little metal. A riser feeds a zone when no neck between them
+solidifies before the metal behind it. No value has a default: enter the ones
+of your alloy, riser type and foundry practice, with the BibTeX keys of their
+sources. The feeding distance is not checked. Nothing is written to the
+project.
+
+positional arguments:
+  project               the .mrcast project file
+
+options:
+  -h, --help            show this help message and exit
+  --analysis N          number of the stored analysis as 'mrf info' lists it
+                        (default: the last current one that stored a distance
+                        field)
+  --min-prominence-mm X
+                        prominence a maximum needs to be a hot spot, in mm
+                        (default: one voxel diagonal)
+  --riser-zone N        zone that carries a riser, as numbered by 'mrf hot-
+                        spots'; repeat for several (default: the program
+                        chooses the zones)
+  --margin X            safety margin of the riser over the zone,
+                        dimensionless; 1 means no margin
+  --margin-basis {modulus,time}
+                        what the margin multiplies: the modulus or the
+                        solidification time
+  --chvorinov-exponent N
+                        exponent of Chvorinov's rule; required with --margin-
+                        basis time, and only there
+  --height-to-diameter R
+                        height of the riser divided by its diameter
+  --cooling-faces {none,top,bottom,both}
+                        end faces of the riser that give off heat (the side
+                        always does); the bottom of a riser with its whole
+                        base on the casting does not, the ring around a neck
+                        does
+  --feed-efficiency E   largest fraction of the riser volume the shrinkage
+                        cavity may take up, the riser's own shrinkage
+                        included; above 0, at most 1 (feed volume check)
+  --shrinkage B         volumetric shrinkage of the alloy on solidification,
+                        as a fraction from 0 to below 1 (feed volume check)
+  --margin-source KEY   BibTeX key of the source of --margin; repeat for
+                        several
+  --chvorinov-exponent-source KEY
+                        BibTeX key of the source of --chvorinov-exponent;
+                        repeat for several
+  --height-to-diameter-source KEY
+                        BibTeX key of the source of --height-to-diameter;
+                        repeat for several
+  --feed-efficiency-source KEY
+                        BibTeX key of the source of --feed-efficiency; repeat
+                        for several
+  --shrinkage-source KEY
+                        BibTeX key of the source of --shrinkage; repeat for
+                        several
+```
+
+- **When a riser feeds a zone.** Every neck between the zone and the riser must solidify after the metal
+  behind it: the modulus of the neck has to be at least the largest modulus of the zones behind it. The
+  neck counts as a long round bar, whose modulus is half its radius, with the smallest radius that the
+  voxel grid allows. **This compares moduli with an assumption about the shape of the neck; it is not a
+  rule from the literature.** A flat neck has up to twice that modulus, so the command can propose a riser
+  that is not needed. `needed because of:` names the neck that caused a further riser, and
+  `is fed through:` the neck that comes closest to blocking a fed zone, each with the two moduli that were
+  compared. When such a neck is flat, judge it yourself and give the zones with `--riser-zone`. **No riser
+  is sized for the zones after `zones without feed:`**: when you decide that a riser does feed one of them,
+  size it with [`mrf size-riser`](#mrf-size-riser), with the largest modulus and the sum of the volumes. When
+  the grid joins bodies that nearly touch, the error of the neck radii is not known, and no neck counts as
+  thick enough. In a row of
+  compact blocks nearly every block between two others gets its own riser, because the necks on both sides
+  take cooling surface from it. Only the route with the widest necks is compared: with `--riser-zone`, a
+  zone can be listed as not fed although a shorter way with a narrower neck would pass.
+- **Gaps between bodies.** A riser does not feed another zone across a gap. When a gap runs through one
+  zone, that zone still counts as one piece of metal: its modulus and volume are then those of both
+  bodies together, and **the riser can be too small**. A `warning:` names the gap; do not use the size of
+  that riser. A further riser without a `needed because of:` line is the first of its body or stands behind
+  a gap or a zone without a modulus.
+- **Which zones get a riser.** The zone with the largest modulus gets the first one. Then the thickest zone
+  that no riser feeds gets one, until every zone is fed. `--riser-zone` gives the zones instead; the
+  command then lists what they do not feed after `zones without feed:`. A zone without a modulus is
+  listed there too, and so is a zone on a grid too coarse to give a modulus for its riser. The command then
+  asks for a new analysis with a finer voxel spacing, or without a spacing, so that the program
+  chooses it from the thinnest wall.
+- **Size.** `zone modulus:` is the largest modulus of the zones that the riser feeds, counting the zone
+  under the riser with the riser on it. When a zone warns
+  about its thick part, it is the modulus of the thick part. When a zone warns about walls that the voxel
+  grid does not resolve, it is the modulus for a riser that this warning names. On such a coarse grid that
+  value can still be too small; a finer voxel spacing gives a better one. `fed volume:` is the sum of the volumes of
+  the zones. The riser gets the modulus with the margin; when it then holds too little metal, it is
+  enlarged at the same height-to-diameter ratio to the minimum volume. `size decided by:` says which of
+  the two it was. When no riser volume is enough, a `warning:` says so and the riser has the size that the
+  modulus asks for.
+- **Contact with the casting.** With `--cooling-faces top` or `none` the riser stands on its zone with the
+  whole base. The zone then loses that area of cooling surface, so its modulus rises from `V / A` to
+  `V / (A - pi D^2 / 4)`; for a thick part, `V` and `A` are its own, and with the modulus of a warning, `A` is `V` divided by
+  that modulus. The riser gets the smallest diameter
+  that keeps the margin over this modulus, and both moduli of the zone are printed. The other zones keep
+  theirs. When the bottom cools, as on a neck, nothing is corrected and the output says so.
+- **`no size:`** A wider riser also takes more cooling surface from the zone. So there can be no diameter
+  that keeps the margin, or the diameter that another zone or the feed volume asks for can be too wide.
+  The riser then has no size, the line says why, and the line `risers:` names the zone. The zones after
+  `feeds zones:` have no feed then. Possible ways out are a riser on a neck, a sleeve or a smaller margin.
+- **Limits of the correction.** It holds for a base that lies on the zone as a whole. **Whether a face has
+  room for the base is not checked**: on a cube of 40 mm the command proposes a diameter of 44.6 mm. A base
+  wider than the face covers only the face, less than calculated. In compact parts such as cubes and
+  bosses `no size:` can therefore appear although a riser wider than the face would keep the margin. In a
+  wide, thin zone the opposite holds: the covered area is compared with the cooling surface of the whole
+  zone, so the modulus can be too low for the metal right under the riser. The result can also jump where
+  a zone starts to warn about its thick part, because the correction then uses the thick part alone.
+- **Not checked or not included.** The feeding distance: there are no data with a source for it, and a
+  `note:` repeats this with every result. The command gives no riser necks, no sleeves and no place on the
+  surface: the position is the hot spot inside the metal. Check a proposal with
+  [`mrf solidify`](#mrf-solidify).
+- **Warnings** go to stderr: those of the analysis, of the zones, of the feeding routes and of the rules.
+  A zone that is fed still has the warning of its route about the Heuvers criterion. That criterion
+  compares the radius of the neck with that of the hot spot, which is stricter. Look at such a neck before
+  you accept the proposal.
+- **Only a current analysis is used.** When the model or the version of the method has changed since the
+  analysis, or it stored no distance field, the command ends with an error (exit code 1) and asks for a new
+  one.
+
+Example: cubes of 100 mm and 60 mm joined by a bar of 20 x 20 x 100 mm, analyzed with
+`--spacing-mm 2.5`. The bar has a modulus of 5 mm (less on the grid) and cannot feed either cube, so there are two
+risers. The numbers and the keys are made up; do not copy them.
+
+```text
+$ mrf propose-risers dumbbell.mrcast --margin 1.2 --margin-basis modulus \
+    --height-to-diameter 1.5 --cooling-faces top --feed-efficiency 0.2 --shrinkage 0.05 \
+    --margin-source FakeMargin2000 --height-to-diameter-source FakeRatio2000 \
+    --feed-efficiency-source FakeRiser2000 --shrinkage-source FakeAlloy2000
+risers for dumbbell.mrcast (analysis 1, geometric method)
+input margin: 1.2, source keys: FakeMargin2000
+input margin basis: modulus
+input height-to-diameter ratio: 1.5, source keys: FakeRatio2000
+input cooling end faces: top
+input feed efficiency: 0.2, source keys: FakeRiser2000
+input shrinkage: 0.05, source keys: FakeAlloy2000
+zones: 2
+risers: 2 (zones chosen by the program)
+riser on zone 1: hot spot at (51.25, 48.75, 48.75) mm
+  feeds zones: 1
+  modulus of zone 1 without the riser: 16.0377 mm
+  modulus of zone 1 with the riser on it: 18.483 mm
+  zone modulus: 18.483 mm (zone 1)
+  fed volume: 1020 cm3
+  required riser modulus: 22.1796 mm
+  riser diameter: 103.505 mm
+  riser height: 155.257 mm
+  riser modulus: 22.1796 mm
+  riser volume: 1306.36 cm3
+  size decided by: modulus
+  feed volume check: sufficient
+  feed volume available: 261.272 cm3
+  feed volume required: 116.318 cm3
+  minimum riser volume: 340 cm3
+riser on zone 2: hot spot at (228.7, 48.75, 48.75) mm
+  needed because of: neck between zones 1 and 2, modulus as a round bar 4.23896 mm, less than the 9.36508 mm of zone 2
+  feeds zones: 2
+  modulus of zone 2 without the riser: 9.36508 mm
+  modulus of zone 2 with the riser on it: 10.4949 mm
+  zone modulus: 10.4949 mm (zone 2)
+  fed volume: 236 cm3
+  required riser modulus: 12.5938 mm
+  riser diameter: 58.7713 mm
+  riser height: 88.1569 mm
+  riser modulus: 12.5938 mm
+  riser volume: 239.153 cm3
+  size decided by: modulus
+  feed volume check: sufficient
+  feed volume available: 47.8306 cm3
+  feed volume required: 23.7577 cm3
+  minimum riser volume: 78.6667 cm3
+zones without feed: none
+source keys: FakeMargin2000, FakeRatio2000, FakeRiser2000, FakeAlloy2000
+note: the feeding distance is not checked, because the program has no data with a source for it: a zone that is listed as fed can be too far from its riser
+```
 
 ### `mrf risers`
 

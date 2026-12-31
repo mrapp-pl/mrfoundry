@@ -561,3 +561,11 @@ def test_docs_examples_print_what_the_command_prints(capsys: pytest.CaptureFixtu
         if code != cli.EXIT_OK:
             expected += f"(exit {code})\n"
         assert shown == expected
+
+
+def test_a_missing_input_of_the_check_is_named_before_a_source_without_its_value(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    more = {"--chvorinov-exponent-source": "key", "--fed-volume-cm3": "500"}
+    assert _main(_argv(SIZING, more)) == cli.EXIT_USAGE
+    assert "missing: --feed-efficiency, --shrinkage" in capsys.readouterr().err
