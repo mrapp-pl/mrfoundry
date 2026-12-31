@@ -22,14 +22,16 @@ opened and saved again as it is. The notes are no full check: the estimate of th
 Fields that are not in use, such as those of a convection where none is chosen, are hidden and not
 saved.
 
-Bodies from the list of risers
-------------------------------
+Bodies from the list of risers and from the gating system
+---------------------------------------------------------
 
-:attr:`SolidificationInputForm.risers_requested` asks the owner to build the models of the risers of
-the list; it answers with :meth:`SolidificationInputForm.put_risers`. Such a body is known as one of
-the list until the user changes it or the inputs of a file are shown, because the file does not say
-where a body comes from. :attr:`SolidificationInputForm.uncertain_risers` then finds those that the
-name of their model file makes look like one.
+:attr:`SolidificationInputForm.bodies_requested` asks the owner to build the models of the risers of
+the list, or of the parts of the gating system; it answers with
+:meth:`SolidificationInputForm.put_bodies`. Their role tells the two sources apart
+(:data:`TAKEN_ROLES`). Such a body is known as one of its source until the user changes it or the
+inputs of a file are shown, because the file does not say where a body comes from.
+:meth:`SolidificationInputForm.uncertain_bodies` then finds those that the name of their model file
+makes look like one.
 
 Thermocouples in the 3D view
 ----------------------------
@@ -50,8 +52,16 @@ from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtWidgets import QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
+from mrfoundry.app.gating_bodies import is_gating_file_name
 from mrfoundry.app.input_entries import Allowed as _Allowed
 from mrfoundry.app.input_entries import ChoiceEntry as _ChoiceEntry
 from mrfoundry.app.input_entries import Entry as _Entry
@@ -91,7 +101,16 @@ from mrfoundry.solid import OuterConditions, Side, Thermocouple
 from mrfoundry.workflow import BodyRole
 from mrfoundry.workflow.solidification import CASTING_BODY_NAME
 
-__all__ = ["SolidificationInputForm", "empty_content"]
+__all__ = ["TAKEN_ROLES", "SolidificationInputForm", "empty_content"]
+
+TAKEN_ROLES: Final = (BodyRole.RISER, BodyRole.GATING)
+"""The roles of the bodies that a button takes from a panel of the main window: the risers from the
+list of risers, the gating from the parts of the gating system."""
+_IS_FILE_NAME: Final = {
+    BodyRole.RISER: is_riser_file_name,
+    BodyRole.GATING: is_gating_file_name,
+}
+"""Whether a file name looks like that of a model which the program wrote for such a body."""
 
 _BOX_SIDES: Final = tuple(side for side in Side if side is not Side.OUTSIDE)
 """The sides of the mold box, in the order of the pairs of ``sand_thickness_m``."""
@@ -187,39 +206,40 @@ class BodyRow(ItemRow):
         self.material = TextEntry(self)
         self.open_top = CheckEntry(self)
         self._set_entries(self.name, self.role, self.file, self.unit, self.material, self.open_top)
-        self._from_list: object = None
-        """The :meth:`_entered` of the body as it came from the list of risers, or ``None``."""
+        self._source: BodyRole | None = None
+        """Which of :data:`TAKEN_ROLES` the body was taken as, or ``None``."""
+        self._as_taken: object = None
+        """The :meth:`_entered` of the body as it was taken."""
         self._is_read = False
         """Whether the body was read from a file, which does not say where it comes from."""
 
     def _entered(self) -> object:
         return tuple(entry.state() for entry in self.entries)
 
-    def show_body(self, body: BodyFile, *, from_list: bool) -> None:
-        """Put ``body`` into the fields; ``from_list`` tells that it is a riser of the list."""
+    def show_body(self, body: BodyFile, *, is_taken: bool) -> None:
+        """Put ``body`` into the fields; ``is_taken`` tells that it comes from a panel."""
         self.name.set_value(body.name)
         self.role.set_choice(body.role.value)
         self.file.set_path(body.path)
         self.unit.set_choice(body.unit)
         self.material.set_value(body.material)
         self.open_top.box.setChecked(body.open_top)
-        self._from_list = self._entered() if from_list else None
-        self._is_read = not from_list
+        self._source = body.role if is_taken else None
+        self._as_taken = self._entered() if is_taken else None
+        self._is_read = not is_taken
 
-    @property
-    def is_from_list(self) -> bool:
-        """Whether this is certainly a riser of the list, which the user has not changed since."""
-        return self._from_list is not None and self._from_list == self._entered()
+    def is_taken(self, role: BodyRole) -> bool:
+        """Whether this was certainly taken as ``role``, and the user has not changed it since."""
+        return self._source is role and self._as_taken == self._entered()
 
-    @property
-    def may_be_from_list(self) -> bool:
-        """Whether this can be a riser of the list: by what is known, or by the name of its file."""
+    def may_be_taken(self, role: BodyRole) -> bool:
+        """Whether this can be one taken as ``role``: by what is known, or by its file name."""
         path = self.file.path
-        return self._from_list is not None or (
+        return self._source is role or (
             self._is_read
-            and self.role.choice == BodyRole.RISER.value
+            and self.role.choice == role.value
             and path is not None
-            and is_riser_file_name(path.name)
+            and _IS_FILE_NAME[role](path.name)
         )
 
 
@@ -323,8 +343,8 @@ class SolidificationInputForm(QWidget):
     """The user wants to place this :class:`ThermocoupleRow` in the 3D view; ``None`` to stop."""
     thermocouples_changed = Signal()
     """:meth:`thermocouple_points` gives something else than before."""
-    risers_requested = Signal()
-    """The user wants the risers of the list as bodies."""
+    bodies_requested = Signal(object)
+    """The user wants the bodies of this role, one of :data:`TAKEN_ROLES`, from their panel."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -335,7 +355,7 @@ class SolidificationInputForm(QWidget):
         self._is_locked = False
         self._has_empty_outer = False
         """Whether the loaded file has an ``outer`` table with nothing in it."""
-        self._risers_obstacle = ""
+        self._take_obstacles = dict.fromkeys(TAKEN_ROLES, "")
         self._placing_obstacle = ""
         self._placed_row: ThermocoupleRow | None = None
         self._shown_points: tuple[tuple[str, tuple[float, float, float] | None], ...] = ()
@@ -395,10 +415,23 @@ class SolidificationInputForm(QWidget):
 
         self.bodies_heading = self._section()
         self.take_risers_button = QPushButton(self)
-        self.take_risers_button.clicked.connect(lambda: self.risers_requested.emit())
-        self._layout.addWidget(self.take_risers_button)
+        self.take_gating_button = QPushButton(self)
+        self._take_buttons = {
+            BodyRole.RISER: self.take_risers_button,
+            BodyRole.GATING: self.take_gating_button,
+        }
+        taking = QHBoxLayout()
+        for role, button in self._take_buttons.items():
+            taking.addWidget(button)
+            button.clicked.connect(
+                lambda _checked=False, role=role: self.bodies_requested.emit(role)
+            )
+        self._layout.addLayout(taking)
         self.risers_note = self._text()
-        self.risers_note.hide()
+        self.gating_note = self._text()
+        self._take_notes = {BodyRole.RISER: self.risers_note, BodyRole.GATING: self.gating_note}
+        for note in self._take_notes.values():
+            note.hide()
         self.bodies = ItemList(self, self._new_body_row)
         self._layout.addWidget(self.bodies)
 
@@ -519,7 +552,7 @@ class SolidificationInputForm(QWidget):
             entry.set_locked(locked)
         for rows in (self.bodies, self.thermocouples):
             rows.set_locked(locked)
-        self._enable_take_risers()
+        self._enable_taking()
 
     # -- content -----------------------------------------------------------------------
 
@@ -623,7 +656,7 @@ class SolidificationInputForm(QWidget):
             self.mold_above.set_value(content.mold_above_open_top_m, point)
             self.bodies.set_count(len(content.bodies))
             for row, body in zip(self.bodies.rows, content.bodies, strict=True):
-                row.show_body(body, from_list=False)
+                row.show_body(body, is_taken=False)
             outer = content.outer
             given = OuterConditions() if outer is None else outer
             self._has_empty_outer = outer is not None and not (outer.sides or outer.open_metal)
@@ -1118,50 +1151,51 @@ class SolidificationInputForm(QWidget):
                 description=self._placing_obstacle or (how if row is placed else ""),
             )
 
-    # -- risers of the list ------------------------------------------------------------
+    # -- bodies from a panel -----------------------------------------------------------
 
-    @property
-    def list_risers(self) -> tuple[BodyRow, ...]:
-        """The bodies that are certainly risers of the list."""
-        return tuple(row for row in self.bodies.rows if row.is_from_list)
+    def taken_bodies(self, role: BodyRole) -> tuple[BodyRow, ...]:
+        """The bodies that were certainly taken as ``role`` from their panel."""
+        return tuple(row for row in self.bodies.rows if row.is_taken(role))
 
-    @property
-    def uncertain_risers(self) -> tuple[BodyRow, ...]:
-        """The bodies that can be risers of the list, but were changed or read from a file."""
+    def uncertain_bodies(self, role: BodyRole) -> tuple[BodyRow, ...]:
+        """The bodies that can be taken ones, but were changed or read from a file."""
         return tuple(
-            row for row in self.bodies.rows if row.may_be_from_list and not row.is_from_list
+            row for row in self.bodies.rows if row.may_be_taken(role) and not row.is_taken(role)
         )
 
-    def put_risers(self, risers: Sequence[BodyFile], replaced: Sequence[BodyRow]) -> None:
-        """Put ``risers`` of the list in the place of the rows ``replaced``, the rest at the end."""
+    def put_bodies(self, taken: Sequence[BodyFile], replaced: Sequence[BodyRow]) -> None:
+        """Put bodies from a panel in the place of the rows ``replaced``, the rest at the end."""
         self._loading = True
         try:
-            used = [row for row in self.bodies.rows if row in replaced][: len(risers)]
+            used = [row for row in self.bodies.rows if row in replaced][: len(taken)]
             self.bodies.remove_rows([row for row in replaced if row not in used])
             before = len(self.bodies.rows)
-            self.bodies.set_count(before + len(risers) - len(used))
-            for row, riser in zip((*used, *self.bodies.rows[before:]), risers, strict=True):
-                row.show_body(riser, from_list=True)
+            self.bodies.set_count(before + len(taken) - len(used))
+            for row, body in zip((*used, *self.bodies.rows[before:]), taken, strict=True):
+                row.show_body(body, is_taken=True)
         finally:
             self._loading = False
         self._on_rows_changed()
 
-    def set_risers_state(self, obstacle: str, note: str) -> None:
-        """Say why the risers of the list cannot be taken now, and what is known of those taken.
+    def set_taking_state(self, role: BodyRole, obstacle: str, note: str) -> None:
+        """Say why the bodies ``role`` cannot be taken now, and what is known of those taken.
 
         Args:
+            role: one of :data:`TAKEN_ROLES`.
             obstacle: the reason for the user; empty when the button can be pressed.
-            note: the text below the button; empty for none.
+            note: the text below the buttons; empty for none.
         """
-        self._risers_obstacle = obstacle
-        self.take_risers_button.setToolTip(plain_tool_tip(obstacle))
-        if note != self.risers_note.text():
-            self.risers_note.setText(note)
-        self.risers_note.setVisible(bool(note))
-        self._enable_take_risers()
+        self._take_obstacles[role] = obstacle
+        self._take_buttons[role].setToolTip(plain_tool_tip(obstacle))
+        label = self._take_notes[role]
+        if note != label.text():
+            label.setText(note)
+        label.setVisible(bool(note))
+        self._enable_taking()
 
-    def _enable_take_risers(self) -> None:
-        self.take_risers_button.setEnabled(not (self._risers_obstacle or self._is_locked))
+    def _enable_taking(self) -> None:
+        for role, button in self._take_buttons.items():
+            button.setEnabled(not (self._take_obstacles[role] or self._is_locked))
 
     # -- body files --------------------------------------------------------------------
 
@@ -1198,6 +1232,7 @@ class SolidificationInputForm(QWidget):
         self._retranslate_conditions()
         self.bodies_heading.setText(self.tr("Bodies besides the casting"))
         self.take_risers_button.setText(self.tr("Take the risers of the list"))
+        self.take_gating_button.setText(self.tr("Take the gating system"))
         self.bodies.add_button.setText(self.tr("Add a body"))
         self.thermocouples_heading.setText(self.tr("Thermocouples"))
         self.thermocouples.add_button.setText(self.tr("Add a thermocouple"))

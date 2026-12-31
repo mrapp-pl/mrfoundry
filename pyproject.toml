@@ -288,6 +288,8 @@ ignore_imports = [
     # Model files of the risers of the list for a simulation, built in a job of the window.
     "mrfoundry.app.riser_bodies -> mrfoundry.cad",
     "mrfoundry.app.riser_bodies -> mrfoundry.cad.risers",
+    # The same for the parts of the gating system.
+    "mrfoundry.app.gating_bodies -> mrfoundry.cad",
     # Risers from RiserSpec JSON (mrf risers); it imports mrf-cad lazily, like the CLI does.
     "mrfoundry.app.cli_risers -> mrfoundry.cad",
 ]

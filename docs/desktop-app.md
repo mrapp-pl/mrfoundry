@@ -637,6 +637,11 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   these bodies and leaves the others. When the list has changed, the form and the window of the simulation
   say that the bodies are not those of the present list, and an estimate made before is dropped.
   [Taking the risers of the list](user/solidification.md#taking-the-risers-of-the-list) explains it.
+- **Gating system:** "Take the gating system" does the same with the sprue, the runner and the ingates of the panel
+  [Gating system](#gating-system). The filter does not become a body, and the app says so at the click. The app
+  first checks that the parts touch each other and the casting; for a casting that is not one closed STEP solid it
+  checks only the parts against each other, and says so.
+  [Taking the gating system](user/solidification.md#taking-the-gating-system) explains it.
 - **Thermocouples** can be placed on the casting with the mouse: "Place in the 3D view" in the row of the
   thermocouple, then a click in the main window, and a depth below the surface.
   [Placing a thermocouple in the 3D view](user/solidification.md#placing-a-thermocouple-in-the-3d-view)
@@ -1169,8 +1174,9 @@ enter a sprue, a runner, ingates and a filter and see them on the casting. It ne
   with lengths in meters, angles in radians and a version number. Only complete parts are saved.
 - The app asks about unsaved parts before another file, model or project replaces them, and before the window
   closes. Another model or project empties the panel.
-- The app does not check whether the parts touch each other or the casting, and does not use them anywhere
-  else yet.
+- The [form of the simulation inputs](#the-form-of-the-input-file) takes these parts, without the filter, as
+  bodies when you ask for it, and checks then that they touch each other and the casting. The panel itself does
+  not check that, and nothing else uses the parts yet.
 
 The fields and the file are described in [user/gating-parts.md](user/gating-parts.md).
 

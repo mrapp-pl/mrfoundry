@@ -1,23 +1,27 @@
-"""The risers of the list as bodies of the solidification simulation.
+"""Bodies of the solidification simulation from a panel: the risers, and what all panels share.
 
 A block of :mod:`mrfoundry.app.main_window_solidification` in its own module, with its pattern:
 functions that take the window as their first argument, and texts in the ``MainWindow`` context.
 
-The button "Take the risers of the list" in the form of the input file calls :func:`take_risers`.
-The models are built and checked in a job of the main window
-(:func:`mrfoundry.app.riser_bodies.build_riser_models`). Every question comes after that, and only
-then are the files written and the bodies of the form replaced, so that a riser that is refused, a
-Cancel or a file that cannot be written leaves the files and the inputs as they were. The user saves
-the inputs as after any other change of them.
+A :class:`BodySource` is a panel whose content can become bodies: :data:`RISER_SOURCE` is the list
+of risers, and :data:`mrfoundry.app.main_window_gating_bodies.GATING_SOURCE` the gating system. It
+knows its checks, how the models are built and its texts. All the rest is the same for both and
+stands here.
 
-**Which bodies are replaced.** The form knows the bodies that it got from the list. For one that
-was changed since or read from a file, and whose name and file look like a riser of the list, the
-user is asked. Every other body stays.
+The button of the source in the form of the input file calls :func:`take_bodies`. The models are
+built and checked in a job of the main window. The questions about bodies and files come after that,
+and only then are the files written and the bodies of the form replaced, so that a part that is
+refused, a Cancel or a file that cannot be written leaves the files and the inputs as they were. The
+user saves the inputs as after any other change of them.
 
-**Another list.** :class:`TakenRisers` is kept for the inputs in the form and, when they are saved,
-for the input file. While it differs from the list in the panel "Risers", the form and the window of
-the simulation say so (:meth:`~mrfoundry.app.solidification_dialog.SolidificationDialog.
-follow_riser_list`). It lasts as long as the program: the input file does not hold it.
+**Which bodies are replaced.** The form knows the bodies that it got from the source. For one that
+was changed since or read from a file, and whose name and file look like one of the source, the user
+is asked. Every other body stays, also those of the other source.
+
+**Another list.** :class:`TakenBodies` is kept for the inputs in the form and, when they are saved,
+for the input file. While it differs from what the panel has, the form and the window of the
+simulation say so (:meth:`~mrfoundry.app.solidification_dialog.SolidificationDialog.
+follow_sources`). It lasts as long as the program: the input file does not hold it.
 
 The models are written at the click, but the inputs only when the user saves them, and an input file
 that was saved under another name shares its models with the first one. So every input file whose
@@ -31,7 +35,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from collections.abc import Mapping, Sequence
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -44,22 +49,30 @@ from mrfoundry.app.error_texts import describe_error, log_error, show_error_dial
 from mrfoundry.app.file_suffix import file_stem
 from mrfoundry.app.input_file_replacement import is_same_file, leads_to_project_name, present_bytes
 from mrfoundry.app.main_window_unsaved import note_file_error, note_file_read
+from mrfoundry.workflow import BodyRole
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.solidification_input_file import BodyFile
     from mrfoundry.app.solidification_input_form import BodyRow
     from mrfoundry.app.solidification_input_panel import SolidificationInputPanel
-    from mrfoundry.core.risers import RiserSpec
+    from mrfoundry.geometry import SurfaceMesh
+    from mrfoundry.project import LoadedProject
+    from mrfoundry.workflow import StageReporter
 
 __all__ = [
     "JOB_RISER_BODIES",
-    "TakenRisers",
+    "RISER_SOURCE",
+    "BodySource",
+    "BuiltModels",
+    "TakenBodies",
     "check_models_read",
+    "choose",
     "inputs_opened",
     "inputs_saved",
-    "list_of_inputs",
-    "take_risers",
-    "update_riser_bodies",
+    "sources_of_inputs",
+    "take_bodies",
+    "update_taken_bodies",
 ]
 
 _log = logging.getLogger(__name__)
@@ -69,42 +82,127 @@ JOB_RISER_BODIES: Final = "riser_bodies"
 
 
 @dataclass(frozen=True)
-class TakenRisers:
-    """The list of risers that bodies of a simulation were made from."""
+class TakenBodies:
+    """What bodies of a simulation were made from."""
 
-    specs: tuple[RiserSpec, ...]
-    surface_only: bool
-    """Whether they were checked against the triangles of the casting only."""
+    made_from: object
+    """What :meth:`BodySource.present` gave for it."""
+    notes: Callable[[], Sequence[str]]
+    """Gives what the user should know about these bodies, in the current language."""
     models: Mapping[str, str]
     """The SHA-256 of each model file that was written, by its resolved path."""
     is_replaced: bool = False
-    """Whether a model file has another content since, so that :attr:`specs` does not hold."""
+    """Whether a model file has another content since, so that :attr:`made_from` does not hold."""
+
+
+@dataclass(frozen=True, eq=False)
+class BuiltModels:
+    """The models of one source, checked and not written yet."""
+
+    made_from: object
+    """What :meth:`BodySource.present` gave for it."""
+    bodies: Sequence[tuple[str, bool, bytes]]
+    """The name of each body, whether its top is open, and the content of its STEP file."""
+    notes: Callable[[], Sequence[str]]
+    """As in :class:`TakenBodies`."""
+    project: LoadedProject
+    """The project as read from its file."""
+
+
+class BodySource(ABC):
+    """A panel of the main window whose content can become bodies of a simulation."""
+
+    role: BodyRole
+    """The role of the bodies."""
+    job: str
+    """The kind of the background job that builds the models."""
+    log_name: str
+
+    @abstractmethod
+    def present(self, window: MainWindow) -> object:
+        """What bodies would be made from now; two equal ones give the same bodies."""
+
+    @abstractmethod
+    def incomplete_text(self, window: MainWindow) -> str:
+        """Why the content of the panel cannot be taken; empty if it can."""
+
+    def may_take(self, window: MainWindow, form: SolidificationInputPanel) -> bool:
+        """Ask what has to be asked before the models are built."""
+        return True
+
+    @abstractmethod
+    def builder(
+        self, window: MainWindow, project: Path, held: LoadedProject, mesh: SurfaceMesh
+    ) -> Callable[[StageReporter], BuiltModels]:
+        """The function that checks and builds the models in the background."""
+
+    @abstractmethod
+    def refused_text(self, error: BaseException) -> str:
+        """The reason of an error that names a part; empty for any other error."""
+
+    @abstractmethod
+    def title(self) -> str:
+        """The title of the message boxes."""
+
+    @abstractmethod
+    def other_model_text(self) -> str:
+        """That the main window shows another casting than that of the inputs."""
+
+    @abstractmethod
+    def unknown_text(self) -> str:
+        """That bodies look like some of this source, but it is not known from when."""
+
+    @abstractmethod
+    def outdated_text(self) -> str:
+        """That the bodies are not those that the panel has now."""
+
+    @abstractmethod
+    def save_first_text(self) -> str:
+        """The question whether to save inputs without a file."""
+
+    @abstractmethod
+    def uncertain_text(self, names: str) -> str:
+        """The question whether to replace the bodies ``names``."""
+
+    @abstractmethod
+    def replace_text(self, folder: Path, names: str) -> str:
+        """The question whether to replace the files ``names``."""
+
+    @abstractmethod
+    def done_text(self, count: int) -> str:
+        """The message of the status bar."""
 
 
 def _key(path: Path) -> str:
     return os.path.realpath(path)
 
 
-def list_of_inputs(window: MainWindow, inputs: Path) -> object:
-    """The list that the riser bodies of the file ``inputs`` were made from, if that is known.
+def sources_of_inputs(window: MainWindow, inputs: Path) -> dict[BodyRole, object]:
+    """What the bodies of the file ``inputs`` were made from, by their role, where it is known.
 
-    When the models were replaced since, it is the :class:`TakenRisers`, which equals no list.
+    When the models were replaced since, it is the :class:`TakenBodies`, which equals nothing that a
+    panel has.
     """
-    taken = window._solidification.riser_lists.get(_key(inputs))
-    return taken if taken is None or taken.is_replaced else taken.specs
+    found = {}
+    for role, files in window._solidification.saved_bodies.items():
+        if (taken := files.get(_key(inputs))) is not None:
+            found[role] = taken if taken.is_replaced else taken.made_from
+    return found
 
 
 def _mark_replaced(window: MainWindow, now: Mapping[str, str | None]) -> None:
     """Mark the inputs with a model whose content ``now`` is not the one written for them."""
 
-    def marked(taken: TakenRisers) -> TakenRisers:
+    def marked(taken: TakenBodies) -> TakenBodies:
         is_other = any(now.get(file, sha) != sha for file, sha in taken.models.items())
         return replace(taken, is_replaced=True) if is_other else taken
 
     windows = window._solidification
-    windows.riser_lists = {key: marked(taken) for key, taken in windows.riser_lists.items()}
-    if windows.form_risers is not None:
-        windows.form_risers = marked(windows.form_risers)
+    windows.form_bodies = {role: marked(taken) for role, taken in windows.form_bodies.items()}
+    windows.saved_bodies = {
+        role: {key: marked(taken) for key, taken in files.items()}
+        for role, files in windows.saved_bodies.items()
+    }
 
 
 def check_models_read(window: MainWindow) -> None:
@@ -112,35 +210,43 @@ def check_models_read(window: MainWindow) -> None:
     dialog = window._solidification.dialog
     if dialog is not None:
         _mark_replaced(window, {_key(path): content for path, content in dialog.files_read})
-        dialog.follow_riser_list()
-        update_riser_bodies(window)
+        dialog.follow_sources()
+        update_taken_bodies(window)
 
 
 def inputs_opened(window: MainWindow, form: SolidificationInputPanel) -> None:
     """Remember what is known of the inputs that the form shows now."""
     windows = window._solidification
-    if not form.is_modified:  # else they are the unsaved ones that the form had before
-        windows.form_risers = (
-            None if form.path is None else windows.riser_lists.get(_key(form.path))
-        )
+    if form.is_modified:  # they are the unsaved ones that the form had before
+        return
+    windows.form_bodies = {
+        role: files[_key(form.path)]
+        for role, files in windows.saved_bodies.items()
+        if form.path is not None and _key(form.path) in files
+    }
 
 
 def inputs_saved(window: MainWindow, form: SolidificationInputPanel, path: Path) -> None:
-    """Remember for the input file ``path`` the list that its bodies were made from."""
+    """Remember for the input file ``path`` what its bodies were made from."""
     windows = window._solidification
-    if not (form.form.list_risers or form.form.uncertain_risers):
-        windows.form_risers = None  # the user has removed them
-    if windows.form_risers is None:
-        windows.riser_lists.pop(_key(path), None)
-    else:
-        windows.riser_lists[_key(path)] = windows.form_risers
+    for role, files in windows.saved_bodies.items():
+        if not _has_bodies(form, role):
+            windows.form_bodies.pop(role, None)  # the user has removed them
+        if role in windows.form_bodies:
+            files[_key(path)] = windows.form_bodies[role]
+        else:
+            files.pop(_key(path), None)
+
+
+def _has_bodies(form: SolidificationInputPanel, role: BodyRole) -> bool:
+    return bool(form.form.taken_bodies(role) or form.form.uncertain_bodies(role))
 
 
 # -- what the form says ------------------------------------------------------------------
 
 
-def update_riser_bodies(window: MainWindow) -> None:
-    """Show in the form whether the risers can be taken and what is known of those taken."""
+def update_taken_bodies(window: MainWindow) -> None:
+    """Show in the form whether bodies can be taken and what is known of those taken."""
     windows = window._solidification
     if windows.form is None or not windows.form_is_open or window._closed:
         return
@@ -149,58 +255,26 @@ def update_riser_bodies(window: MainWindow) -> None:
         obstacle = QCoreApplication.translate(
             "MainWindow", "Please wait until the current operation has finished."
         )
-    windows.form.form.set_risers_state(obstacle, _note(window))
+    for role, source in windows.body_sources.items():
+        note = _note(window, windows.form, source)
+        windows.form.form.set_taking_state(role, obstacle, note)
 
 
-def _note(window: MainWindow) -> str:
-    windows = window._solidification
-    taken = windows.form_risers
-    if windows.form is None:
+def _note(window: MainWindow, form: SolidificationInputPanel, source: BodySource) -> str:
+    if not _has_bodies(form, source.role):
         return ""
-    form = windows.form.form
-    if not (form.list_risers or form.uncertain_risers):
-        return ""
+    taken = window._solidification.form_bodies.get(source.role)
     if taken is None:
-        return QCoreApplication.translate(
-            "MainWindow",
-            "Some bodies look like risers of a list, but the input file does not say of which one. "
-            "Press the button to take the present list.",
-        )
-    texts = []
-    if taken.is_replaced or taken.specs != window.riser_panel.riser_specs():
-        texts.append(
-            QCoreApplication.translate(
-                "MainWindow",
-                "The riser bodies are not those of the present list of risers. Press the button "
-                "again to take them.",
-            )
-        )
-    if taken.surface_only:
-        texts.append(
-            QCoreApplication.translate(
-                "MainWindow",
-                "The casting model is not a single closed STEP solid, so the risers were checked "
-                "against the triangles of its surface only. Not checked: whether a riser meets the "
-                "casting along a face, or only along a line or at a point.",
-            )
-        )
-    sleeves = [spec.id for spec in taken.specs if spec.sleeve_id is not None]
-    if sleeves:
-        texts.append(
-            QCoreApplication.translate(
-                "MainWindow",
-                "Not taken: the sleeves of the risers {names}. Without a body of its own for the "
-                "sleeve, the riser is simulated without one.",
-            ).format(names=", ".join(sleeves))
-        )
-    return "\n".join(texts)
+        return source.unknown_text()
+    is_old = taken.is_replaced or taken.made_from != source.present(window)
+    return "\n".join([*([source.outdated_text()] if is_old else []), *taken.notes()])
 
 
-# -- taking the risers -------------------------------------------------------------------
+# -- taking the bodies -------------------------------------------------------------------
 
 
-def take_risers(window: MainWindow) -> bool:
-    """Build the models of the risers of the list; return whether the job for it has started.
+def take_bodies(window: MainWindow, source: BodySource) -> bool:
+    """Build the models of what the panel has; return whether the job for it has started.
 
     The bodies come when it has ended. Inputs without a file are saved first, because the models
     stand in the folder of the input file.
@@ -209,37 +283,38 @@ def take_risers(window: MainWindow) -> bool:
     form = windows.form
     if form is None or not windows.form_is_open or window.is_busy:
         return False
-    if _refused(window, form):
+    if _refused(window, form, source) or not source.may_take(window, form):
         return False
     if form.path is None:
-        if not _may_save_first(form) or not form.save_as_dialog():
+        save = QCoreApplication.translate("MainWindow", "Save the inputs...")
+        if choose(form, source.title(), source.save_first_text(), save) is None:
             return False
-        if window.is_busy or _refused(window, form):  # the window went on during the dialogs
+        if not form.save_as_dialog():
             return False
+    # The window went on during the dialogs.
+    if window.is_busy or not windows.form_is_open or _refused(window, form, source):
+        return False
     path, project, held = form.path, window._project_path, window._loaded_project
     result = window._import_result
     if path is None or project is None or held is None or result is None:
         return False
-    from mrfoundry.app.riser_bodies import build_riser_models
-
-    specs = window.riser_panel.riser_specs()
     return window._start_job(
-        JOB_RISER_BODIES,
-        partial(build_riser_models, project, held, result.mesh, specs),
-        on_success=partial(_on_built, window, path),
-        on_failure=partial(_on_not_built, window),
+        source.job,
+        source.builder(window, project, held, result.mesh),
+        on_success=partial(_on_built, window, source, path),
+        on_failure=partial(_on_not_built, window, source),
     )
 
 
-def _refused(window: MainWindow, form: SolidificationInputPanel) -> bool:
-    """Whether the list cannot be taken; if so, say why."""
-    reason = _refusal_text(window)
+def _refused(window: MainWindow, form: SolidificationInputPanel, source: BodySource) -> bool:
+    """Whether the panel cannot be taken; if so, say why."""
+    reason = _refusal_text(window, source)
     if reason:
-        _tell(form, reason)
+        _tell(form, source, reason)
     return bool(reason)
 
 
-def _refusal_text(window: MainWindow) -> str:
+def _refusal_text(window: MainWindow, source: BodySource) -> str:
     from mrfoundry.app.main_window_solidification import shown_model  # it imports this module
 
     if window._project_path is None or window._import_result is None:
@@ -247,64 +322,24 @@ def _refusal_text(window: MainWindow) -> str:
             "MainWindow", "Open the project of the simulation in the main window first."
         )
     if shown_model(window) != window._solidification.form_model:
-        return QCoreApplication.translate(
-            "MainWindow",
-            "The main window shows another casting model than the one for which these inputs were "
-            "opened. The risers of the list belong to that other model.",
-        )
-    panel = window.riser_panel
-    if panel.is_complete and panel.riser_specs():
-        return ""
-    needed = QCoreApplication.translate(
-        "MainWindow",
-        'The risers are taken from the panel "Risers" (Analysis > Risers) only when the list has '
-        "at least one riser and every riser is complete.",
-    )
-    return f"{panel.status_text()}\n\n{needed}"
+        return source.other_model_text()
+    return source.incomplete_text(window)
 
 
-def _on_not_built(window: MainWindow, error: BaseException) -> None:
-    from mrfoundry.app.riser_bodies import RiserModelError, RiserRefusal
-
+def _on_not_built(window: MainWindow, source: BodySource, error: BaseException) -> None:
     note_file_error(window, error)
-    log_error(_log, "models of the risers", error)
-    if isinstance(error, RiserModelError):
-        names = error.risers
-        if error.refusal is RiserRefusal.OVERLAP:
-            reason = QCoreApplication.translate(
-                "MainWindow",
-                'The risers {first} and {second} overlap. Correct them in the panel "Risers".',
-            ).format(first=names[0], second=names[1])
-        elif error.refusal is RiserRefusal.APART:
-            reason = QCoreApplication.translate(
-                "MainWindow",
-                "The riser {name} does not touch the casting, or only along a line or at a point. "
-                'Correct its base point or its axis in the panel "Risers".',
-            ).format(name=names[0])
-        else:
-            reason = QCoreApplication.translate(
-                "MainWindow", "The model of the riser could not be made: {names}. See the details."
-            ).format(names=", ".join(names))
-    else:
-        reason = describe_error(error)
+    log_error(_log, source.log_name, error)
+    reason = source.refused_text(error) or describe_error(error)
     show_error_dialog(
-        window._solidification.form, _title(), f"{reason}\n\n{_unchanged_text()}", error
+        window._solidification.form, source.title(), f"{reason}\n\n{_unchanged_text()}", error
     )
 
 
-def _on_built(window: MainWindow, path: Path, models: object) -> None:
+def _on_built(window: MainWindow, source: BodySource, path: Path, models: object) -> None:
     """Ask what has to be asked, write the files and put the bodies into the form."""
-    from mrfoundry.app.riser_bodies import (
-        RISER_FILE_UNIT,
-        ModelsNotWrittenError,
-        RiserModels,
-        riser_file_name,
-        write_models,
-    )
-    from mrfoundry.app.solidification_input_file import BodyFile
-    from mrfoundry.workflow import BodyRole
+    from mrfoundry.app.riser_bodies import ModelsNotWrittenError, model_file_name, write_models
 
-    assert isinstance(models, RiserModels)
+    assert isinstance(models, BuiltModels)
     note_file_read(window, models.project)
     windows = window._solidification
     form = windows.form
@@ -313,29 +348,29 @@ def _on_built(window: MainWindow, path: Path, models: object) -> None:
         text = QCoreApplication.translate(
             "MainWindow", "The form does not show the inputs {name} any more."
         ).format(name=path.name)
-        _tell(form or window, f"{text}\n\n{_unchanged_text()}")
+        _tell(form or window, source, f"{text}\n\n{_unchanged_text()}")
         return
-    replaced = [*form.form.list_risers]
-    uncertain = form.form.uncertain_risers
+    replaced = [*form.form.taken_bodies(source.role)]
+    uncertain = form.form.uncertain_bodies(source.role)
     if uncertain:
-        answer = _ask_about_bodies(form, uncertain)
+        answer = _ask_about_bodies(form, source, uncertain)
         if answer is None:
             return
         if answer:
             replaced += uncertain
     files = {
-        path.with_name(riser_file_name(file_stem(path), spec.id)): content
-        for spec, content in zip(models.specs, models.contents, strict=True)
+        path.with_name(model_file_name(file_stem(path), name)): content
+        for name, _open_top, content in models.bodies
     }
     kept = [row for row in form.form.bodies.rows if row not in replaced]
     obstacle = _file_obstacle(files, kept)
     if obstacle:
-        _tell(form, f"{obstacle}\n\n{_unchanged_text()}")
+        _tell(form, source, f"{obstacle}\n\n{_unchanged_text()}")
         return
     present = {file: present_bytes(file) for file in files}
     while True:
         lost = [file for file, now in present.items() if now is not None and now != files[file]]
-        if lost and not _may_replace(form, lost):
+        if lost and not _may_replace(form, source, lost):
             return
         # A file may have changed while the question was open.
         asked_about, present = present, {file: present_bytes(file) for file in files}
@@ -344,45 +379,188 @@ def _on_built(window: MainWindow, path: Path, models: object) -> None:
     try:
         written = write_models(files, present)
     except ModelsNotWrittenError as error:
-        log_error(_log, "models of the risers", error)
-        show_error_dialog(form, _title(), _not_written_text(error), error)
+        log_error(_log, source.log_name, error)
+        show_error_dialog(form, source.title(), _not_written_text(error), error)
         return
     hashes = {_key(file): hashlib.sha256(content).hexdigest() for file, content in files.items()}
-    taken = TakenRisers(models.specs, models.surface_only, hashes)
+    taken = TakenBodies(models.made_from, models.notes, hashes)
     if any(body.path in written for body in form.saved_content.bodies):
         # The saved inputs use the new models already, also if the user discards the new bodies.
-        windows.riser_lists.setdefault(_key(path), replace(taken, is_replaced=True))
+        windows.saved_bodies[source.role].setdefault(_key(path), replace(taken, is_replaced=True))
     _mark_replaced(window, hashes)
-    form.form.put_risers(
-        [
-            BodyFile(
-                name=spec.id,
-                role=BodyRole.RISER,
-                path=file,
-                unit=RISER_FILE_UNIT,
-                material=None,
-                open_top=spec.kind == "open",
-            )
-            for spec, file in zip(models.specs, files, strict=True)
-        ],
-        replaced,
-    )
-    windows.form_risers = taken
+    form.form.put_bodies(_body_files(source, models, list(files)), replaced)
+    windows.form_bodies[source.role] = taken
     if not form.is_modified:  # the same names and files as before, so there is nothing to save
         inputs_saved(window, form, path)
     if windows.dialog is not None:
         windows.dialog.follow_models()
-        windows.dialog.follow_riser_list()
-    window._job_done_message = QCoreApplication.translate(
-        "MainWindow", "Risers taken as bodies of the simulation: {count}"
-    ).format(count=len(models.specs))
+        windows.dialog.follow_sources()
+    window._job_done_message = source.done_text(len(models.bodies))
+
+
+def _body_files(source: BodySource, models: BuiltModels, files: Sequence[Path]) -> list[BodyFile]:
+    from mrfoundry.app.riser_bodies import MODEL_FILE_UNIT
+    from mrfoundry.app.solidification_input_file import BodyFile
+
+    return [
+        BodyFile(
+            name=name,
+            role=source.role,
+            path=file,
+            unit=MODEL_FILE_UNIT,
+            material=None,
+            open_top=open_top,
+        )
+        for (name, open_top, _content), file in zip(models.bodies, files, strict=True)
+    ]
+
+
+# -- the risers of the list --------------------------------------------------------------
+
+
+class _RiserSource(BodySource):
+    """The list of the panel "Risers"."""
+
+    role = BodyRole.RISER
+    job = JOB_RISER_BODIES
+    log_name = "models of the risers"
+
+    def present(self, window: MainWindow) -> object:
+        return window.riser_panel.riser_specs()
+
+    def incomplete_text(self, window: MainWindow) -> str:
+        panel = window.riser_panel
+        if panel.is_complete and panel.riser_specs():
+            return ""
+        needed = QCoreApplication.translate(
+            "MainWindow",
+            'The risers are taken from the panel "Risers" (Analysis > Risers) only when the list '
+            "has at least one riser and every riser is complete.",
+        )
+        return f"{panel.status_text()}\n\n{needed}"
+
+    def builder(
+        self, window: MainWindow, project: Path, held: LoadedProject, mesh: SurfaceMesh
+    ) -> Callable[[StageReporter], BuiltModels]:
+        from mrfoundry.app.riser_bodies import build_riser_models
+
+        specs = window.riser_panel.riser_specs()
+
+        def build(report_stage: StageReporter) -> BuiltModels:
+            models = build_riser_models(project, held, mesh, specs, report_stage)
+            sleeves = tuple(spec.id for spec in models.specs if spec.sleeve_id is not None)
+            return BuiltModels(
+                made_from=models.specs,
+                bodies=[
+                    (spec.id, spec.kind == "open", content)
+                    for spec, content in zip(models.specs, models.contents, strict=True)
+                ],
+                notes=partial(_riser_notes, models.surface_only, sleeves),
+                project=models.project,
+            )
+
+        return build
+
+    def refused_text(self, error: BaseException) -> str:
+        from mrfoundry.app.riser_bodies import RiserModelError, RiserRefusal
+
+        if not isinstance(error, RiserModelError):
+            return ""
+        names = error.risers
+        if error.refusal is RiserRefusal.OVERLAP:
+            return QCoreApplication.translate(
+                "MainWindow",
+                'The risers {first} and {second} overlap. Correct them in the panel "Risers".',
+            ).format(first=names[0], second=names[1])
+        if error.refusal is RiserRefusal.APART:
+            return QCoreApplication.translate(
+                "MainWindow",
+                "The riser {name} does not touch the casting, or only along a line or at a point. "
+                'Correct its base point or its axis in the panel "Risers".',
+            ).format(name=names[0])
+        return QCoreApplication.translate(
+            "MainWindow", "The model of the riser could not be made: {names}. See the details."
+        ).format(names=", ".join(names))
+
+    def title(self) -> str:
+        return QCoreApplication.translate("MainWindow", "Risers of the list")
+
+    def other_model_text(self) -> str:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The main window shows another casting model than the one for which these inputs were "
+            "opened. The risers of the list belong to that other model.",
+        )
+
+    def unknown_text(self) -> str:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "Some bodies look like risers of a list, but the input file does not say of which one. "
+            "Press the button to take the present list.",
+        )
+
+    def outdated_text(self) -> str:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The riser bodies are not those of the present list of risers. Press the button "
+            "again to take them.",
+        )
+
+    def save_first_text(self) -> str:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The models of the risers are written into the folder of the input file, and these "
+            "inputs have no file yet. Save the inputs first?",
+        )
+
+    def uncertain_text(self, names: str) -> str:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "These bodies look like risers of an earlier list, but they were changed or read from "
+            "a file, so it is not certain: {names}.\n\nReplace them with the risers of the "
+            "present list, or keep them as well?",
+        ).format(names=names)
+
+    def replace_text(self, folder: Path, names: str) -> str:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "These files already exist in the folder {folder}: {names}.\n\nReplace them with the "
+            "models of the risers? Cancel writes nothing and keeps the bodies of the inputs.",
+        ).format(folder=folder, names=names)
+
+    def done_text(self, count: int) -> str:
+        return QCoreApplication.translate(
+            "MainWindow", "Risers taken as bodies of the simulation: {count}"
+        ).format(count=count)
+
+
+def _riser_notes(surface_only: bool, sleeves: Sequence[str]) -> list[str]:
+    texts = []
+    if surface_only:
+        texts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "The casting model is not a single closed STEP solid, so the risers were checked "
+                "against the triangles of its surface only. Not checked: whether a riser meets the "
+                "casting along a face, or only along a line or at a point.",
+            )
+        )
+    if sleeves:
+        texts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "Not taken: the sleeves of the risers {names}. Without a body of its own for the "
+                "sleeve, the riser is simulated without one.",
+            ).format(names=", ".join(sleeves))
+        )
+    return texts
+
+
+RISER_SOURCE: Final[BodySource] = _RiserSource()
+"""The risers of the list."""
 
 
 # -- questions and messages --------------------------------------------------------------
-
-
-def _title() -> str:
-    return QCoreApplication.translate("MainWindow", "Risers of the list")
 
 
 def _unchanged_text() -> str:
@@ -391,24 +569,24 @@ def _unchanged_text() -> str:
     )
 
 
-def _box(parent: MainWindow | SolidificationInputPanel, text: str) -> QMessageBox:
+def _box(parent: MainWindow | SolidificationInputPanel, title: str, text: str) -> QMessageBox:
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Warning)
     box.setTextFormat(Qt.TextFormat.PlainText)  # a file name may contain "<"
-    box.setWindowTitle(_title())
+    box.setWindowTitle(title)
     box.setText(text)
     return box
 
 
-def _tell(parent: MainWindow | SolidificationInputPanel, text: str) -> None:
-    _box(parent, text).exec()
+def _tell(parent: MainWindow | SolidificationInputPanel, source: BodySource, text: str) -> None:
+    _box(parent, source.title(), text).exec()
 
 
-def _choose(
-    parent: SolidificationInputPanel, text: str, first: str, second: str = ""
+def choose(
+    parent: SolidificationInputPanel, title: str, text: str, first: str, second: str = ""
 ) -> str | None:
     """Ask with the buttons ``first``, ``second`` and Cancel; return the text of the one pressed."""
-    box = _box(parent, text)
+    box = _box(parent, title, text)
     buttons = [box.addButton(first, QMessageBox.ButtonRole.AcceptRole)]
     if second:
         buttons.append(box.addButton(second, QMessageBox.ButtonRole.ActionRole))
@@ -423,38 +601,21 @@ def _choose(
     )
 
 
-def _may_save_first(form: SolidificationInputPanel) -> bool:
-    text = QCoreApplication.translate(
-        "MainWindow",
-        "The models of the risers are written into the folder of the input file, and these inputs "
-        "have no file yet. Save the inputs first?",
-    )
-    save = QCoreApplication.translate("MainWindow", "Save the inputs...")
-    return _choose(form, text, save) is not None
-
-
-def _ask_about_bodies(form: SolidificationInputPanel, rows: Sequence[BodyRow]) -> bool | None:
+def _ask_about_bodies(
+    form: SolidificationInputPanel, source: BodySource, rows: Sequence[BodyRow]
+) -> bool | None:
     """Whether the bodies ``rows`` are to be replaced; ``None`` when the user cancels."""
-    text = QCoreApplication.translate(
-        "MainWindow",
-        "These bodies look like risers of an earlier list, but they were changed or read from a "
-        "file, so it is not certain: {names}.\n\nReplace them with the risers of the present list, "
-        "or keep them as well?",
-    ).format(names=", ".join(row.name.value or row.heading.text() for row in rows))
+    names = ", ".join(row.name.value or row.heading.text() for row in rows)
     replace = QCoreApplication.translate("MainWindow", "Replace them")
     keep = QCoreApplication.translate("MainWindow", "Keep them")
-    answer = _choose(form, text, replace, keep)
+    answer = choose(form, source.title(), source.uncertain_text(names), replace, keep)
     return None if answer is None else answer == replace
 
 
-def _may_replace(form: SolidificationInputPanel, files: Sequence[Path]) -> bool:
-    text = QCoreApplication.translate(
-        "MainWindow",
-        "These files already exist in the folder {folder}: {names}.\n\nReplace them with the "
-        "models of the risers? Cancel writes nothing and keeps the bodies of the inputs.",
-    ).format(folder=files[0].parent, names=", ".join(file.name for file in files))
+def _may_replace(form: SolidificationInputPanel, source: BodySource, files: Sequence[Path]) -> bool:
+    text = source.replace_text(files[0].parent, ", ".join(file.name for file in files))
     replace = QCoreApplication.translate("MainWindow", "Replace the files")
-    return _choose(form, text, replace) is not None
+    return choose(form, source.title(), text, replace) is not None
 
 
 def _file_obstacle(files: Mapping[Path, bytes], kept: Sequence[BodyRow]) -> str:
