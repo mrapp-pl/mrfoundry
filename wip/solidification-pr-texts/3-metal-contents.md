@@ -34,7 +34,8 @@ Refs #3131.
 - the key `metal_contents` in the input file (reader, writer) and a check box "Count the true metal in the voxels at its surface" below the thinnest wall in the input form;
 - the end of the line "casting volume on the voxel grid" in `cli_solidify.py` and of "Casting volume in voxels" in the window, and a line when the switch is off;
 - four new texts in `field_panel.py` (metal without a voxel, metal added, metal that can be wrong, contents not known);
-- the Polish translation of all of them.
+- the Polish translation of all of them;
+- **the note of #3351 about an older solver is decided for version 7:** every results file from before version 7 has it. The ratios of the areas in the file, which decided for version 4, do not show which castings change: a slab between two planes of the grid has the ratio 1 and still other times. So `older_solver_can_differ` takes only the version, and the code and test cases for the ratios are gone. A casting that fits the grid gets the note without need.
 
 ## How it was tested
 
@@ -43,7 +44,9 @@ Refs #3131.
 - NumPy step and native step give the same bits. The heat balance closes with and without long steps.
 - Volumes of bodies, regions, liquid regions and warnings against a sum over the cells, for five bodies in an oblique pose.
 - The runs of `docs/measurements/metal-contents.md` again through `run_solidification`, the normal workflow: the six poses of the bracket (5 and 2.5 mm) and the housing (2.5 mm) give the same 36 times within 0.1 s. Against the fine runs, at 2.5 mm: bracket 3.4 % without and 1.2 % with the contents, housing 2.9 % and 1.8 %. The poses there are not all those of the table above.
-- All checks and all tests that are not marked slow, mrf-cad included: 26,701 passed, 0 failed, on 1bb59255 (with main at c3f37e96).
+- All checks and all tests that are not marked slow, mrf-cad included: 26,794 passed, 0 failed, on d396f1ee, with main at a6476477.
+- After that, CI on Windows found that a run needed 4.5 % more memory than its estimate: the volume of the metal that is left took extra arrays. Fixed in 66d61e53, with a test on a cylinder; no result changes. Repeated after it: the static checks and 1,831 tests (all of mrf-solid, the metal contents and the solidification workflow), and the memory tests also with NumPy's reuse of intermediate results switched off, as on Windows.
+- After the merge of main at ac34ebdc: the static checks, the solidification workflow, the metal contents, the results window and `mrf solidify`; at cee38339 also all solidification tests of the app and the report.
 
 ## Source of formulas and constants
 

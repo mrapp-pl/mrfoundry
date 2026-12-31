@@ -1,4 +1,4 @@
-**Merge directly after #3354 (#1070).** The two belong together: each alone still gives wrong moduli for a casting drawn as overlapping bodies with thin walls. This branch contains #3354, so its commits show here until it is merged.
+**The second half of #3354 (#1070), which is merged:** each alone still gives wrong moduli for a casting drawn as overlapping bodies with thin walls.
 
 Partner A agreed on 2026-12-30, passed on by the main agent.
 
@@ -46,7 +46,7 @@ Closes #2528.
 - `test_far_surface.py` and `test_zone_block.py`: the surface of walls without a voxel against hand calculations, on several grids.
 - The 12 grids with #3354: `tools/lost_walls_study.py`, page `docs/measurements/modulus-lost-walls.md`. The castings of the table above are not in the repository.
 - 55 cases repeated after main had moved on: the same to 1e-9.
-- All checks and all tests that are not marked slow, mrf-cad included: TODO
+- All checks and all tests that are not marked slow, mrf-cad included: 26,852 passed, 0 failed, on fe78bdfe, with main at 1cb0a7e0 and #3354 at 51332432. After the later merges of main, which had no conflict: the static checks and the tests of the modulus, the hot spots and their texts.
 
 ## Source of formulas and constants
 
