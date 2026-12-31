@@ -412,6 +412,21 @@ def test_typing_errors_do_not_empty_the_view(session: _Session) -> None:
     assert len(window.riser_panel.riser_specs()) == 1, "the list is not concerned"
 
 
+@needs_3d
+def test_in_a_low_window_the_pressed_button_stays_in_sight(session: _Session) -> None:
+    window = session.start(risers=2)
+    window.resize(1000, 420)
+    session.settle()
+    panel = window.riser_panel
+    button = panel.forms[1].place_button
+    panel.scroll_area.ensureWidgetVisible(button)
+    session.settle()
+    button.click()
+    session.settle()
+    assert _highlighted(window) == [1]
+    assert button.visibleRegion().boundingRect() == button.rect()
+
+
 # -- choosing and dragging -------------------------------------------------------------
 
 

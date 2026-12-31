@@ -1034,7 +1034,7 @@ The fields, the placing and the file are described in [user/risers.md](user/rise
 
 ![Panel Risers with one complete riser and a new one](images/risers-panel.png)
 
-![Two risers in the 3D view, the selected one in red, and the panel Risers](images/risers-placing.png)
+![Two risers and the mark of a third in the 3D view, the selected one in red, and the panel Risers](images/risers-placing.png)
 
 ## Warnings
 

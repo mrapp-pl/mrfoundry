@@ -522,13 +522,15 @@ class RiserPanel(QDockWidget):
         return None if self._selected is None else self.forms.index(self._selected)
 
     def select_riser(self, index: int) -> None:
-        """Select the riser at ``index`` and scroll to its heading; the focus stays."""
+        """Select the riser at ``index`` and scroll to it; the focus stays."""
         form = self.forms[index]
         if form is not self._selected:
             self._selected = form
             self._show_placing()
             self._tell_drawing()
             self.scroll_area.ensureWidgetVisible(form.heading)
+            # Last: in a low window, where not both fit, the button that ends the placing counts.
+            self.scroll_area.ensureWidgetVisible(form.place_button)
 
     def set_base_point(self, index: int, point_m: _Point) -> None:
         """Enter ``point_m``, in meters, as the base point of the riser at ``index``."""

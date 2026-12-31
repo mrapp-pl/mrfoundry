@@ -84,9 +84,10 @@ What else ends the placing:
 - **You delete the selected riser, or open another list.** Deleting another riser does not end it. The
   Delete key deletes no riser: use "Delete" in the panel.
 - **You open another model or project, or create a new project.** The list is emptied, and its risers go
-  from the 3D view.
+  from the 3D view. If the file cannot be opened, only the placing ends, and the risers stay.
 - **You close the panel.** The risers stay in the 3D view.
-- **You start to place ingates.** Only one of the two can be placed at a time.
+- **You start to place ingates.** Only one of the two can be placed at a time. A click on a riser then
+  places the ingate on the casting behind it, where the riser can hide it: turn the view first.
 
 Placing and moving need the mouse. With the keyboard, type the coordinates in the panel.
 
