@@ -2082,6 +2082,34 @@
         <translation>Dane układu wlewowego mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
     </message>
     <message>
+        <source>Replace riser volumes</source>
+        <translation>Zastąp objętości nadlewów</translation>
+    </message>
+    <message>
+        <source>The section Risers has volumes already. Do you want to replace them with those of the panel Risers?</source>
+        <translation>Sekcja Nadlewy zawiera już objętości. Czy zastąpić je objętościami z panelu Nadlewy?</translation>
+    </message>
+    <message>
+        <source>The list in the panel Risers is not complete.</source>
+        <translation>Lista w panelu Nadlewy nie jest kompletna.</translation>
+    </message>
+    <message>
+        <source>There is no riser in the panel Risers.</source>
+        <translation>W panelu Nadlewy nie ma żadnego nadlewu.</translation>
+    </message>
+    <message>
+        <source>No volume was filled in, and the inputs here did not change.</source>
+        <translation>Nie wypełniono żadnej objętości, a dane w tym panelu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>Cannot fill in the riser volumes</source>
+        <translation>Nie można wypełnić objętości nadlewów</translation>
+    </message>
+    <message>
+        <source>The volumes were taken from an earlier list: the panel Risers has changed since. They stay as they are until you fill them in again.</source>
+        <translation>Objętości pochodzą z wcześniejszej listy: panel Nadlewy zmienił się od tego czasu. Pozostaną bez zmian, dopóki nie wypełnisz ich ponownie.</translation>
+    </message>
+    <message>
         <source>Discard the changes?</source>
         <translation>Czy odrzucić zmiany?</translation>
     </message>
@@ -2256,6 +2284,14 @@
     <message>
         <source>Risers</source>
         <translation>Nadlewy</translation>
+    </message>
+    <message>
+        <source>The panel Risers can give the volumes: body and neck as full cylinders. The metal is counted as if the riser were full, and an overlap with the casting is not taken off.</source>
+        <translation>Objętości można wziąć z panelu Nadlewy: korpus i szyjka jako pełne walce. Metal jest liczony tak, jakby nadlew był pełny, a część wspólna z odlewem nie jest odejmowana.</translation>
+    </message>
+    <message>
+        <source>Fill in from the panel Risers</source>
+        <translation>Wypełnij z panelu Nadlewy</translation>
     </message>
     <message>
         <source>Add a riser</source>
