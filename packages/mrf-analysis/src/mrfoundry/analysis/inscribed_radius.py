@@ -54,6 +54,7 @@ bound contains :data:`ROUNDING_EPS64` for them.
 from __future__ import annotations
 
 import math
+import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
@@ -128,6 +129,10 @@ _CLIMBS: Final = 2
 
 _PROGRAM_CUBES: Final = 256
 """Cubes in one linear program (their weights do not depend on each other)."""
+
+_PROGRAM_NOT_SOLVED: Final = 4
+"""Status of :func:`scipy.optimize.linprog` when the solver reports difficulties, also when it
+refuses an option."""
 
 _CLIMB_STEPS: Final = 60
 
@@ -467,9 +472,6 @@ class _Solid:
         the center stays in the solid. The result needs no proof of its own: it is an exact
         distance.
         """
-        # Imported here, because the panels of the app import this module.
-        from scipy.optimize import linprog
-
         near = set(np.asarray(self.tree.nearest(start_m + _PROBES * half_m)[1]).tolist())
         point_m = start_m
         radius_m, triangle = self.nearest(point_m)
@@ -486,7 +488,7 @@ class _Solid:
                 break
             normal = away[matters] / distance_m[matters, None]
             # Unknown: the step and the gain, in units of the step length.
-            solution = linprog(
+            solution = _solve_program(
                 [0.0, 0.0, 0.0, -1.0],
                 A_ub=np.column_stack([-normal, np.ones(len(normal))]),
                 b_ub=(distance_m[matters] - radius_m) / step_m,
@@ -507,6 +509,25 @@ class _Solid:
         return radius_m, point_m
 
 
+def _solve_program(cost: Any, **program: Any) -> Any:
+    """:func:`scipy.optimize.linprog` without a worker thread of the solver.
+
+    By default HiGHS starts native threads at the first program and keeps them for the life of the
+    process, also after the thread that called it has ended. The programs here are too small to gain
+    from them. SciPy passes the option on, but warns that it does not know it. HiGHS refuses it when
+    other code has already started its threads; the program is then solved with them.
+    """
+    # Imported here, because the panels of the app import this module.
+    from scipy.optimize import OptimizeWarning, linprog
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Unrecognized options", OptimizeWarning)
+        solution: Any = linprog(cost, **program, options={"threads": 1})
+    if solution.status == _PROGRAM_NOT_SOLVED:
+        solution = linprog(cost, **program)
+    return solution
+
+
 def _weights(distance_m: _Floats, used: NDArray[np.bool_]) -> _Floats | None:
     """Weights that make the largest corner value of the mean distance small, for each cube.
 
@@ -517,7 +538,6 @@ def _weights(distance_m: _Floats, used: NDArray[np.bool_]) -> _Floats | None:
         used: Which triangles of each cube to use.
     """
     from scipy import sparse
-    from scipy.optimize import linprog
 
     cubes, corners, triangles = distance_m.shape
     size = triangles + 1
@@ -538,7 +558,7 @@ def _weights(distance_m: _Floats, used: NDArray[np.bool_]) -> _Floats | None:
     cost = np.zeros((cubes, size))
     cost[:, -1] = 1.0
     upper = np.concatenate([used.astype(np.float64), np.full((cubes, 1), np.inf)], axis=1)
-    solution: Any = linprog(
+    solution = _solve_program(
         cost.ravel(),
         A_ub=below,
         b_ub=np.zeros(cubes * corners),

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import itertools
 import math
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -323,3 +326,45 @@ def test_blocks_of_voxels_settle_a_large_flat_wall(turned: bool) -> None:
     if not turned:
         # 150,000 voxels are close enough to the middle of the wall to matter.
         assert result.examined_cubes < 50_000
+
+
+_THREADS = """
+import sys
+from pathlib import Path
+from threading import Thread
+from scipy.optimize import linprog
+from mrfoundry.analysis import inscribed_radius as module
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.geometry import t0
+from mrfoundry.mesh import generate_voxel_grid
+
+def threads():
+    return len(list(Path("/proc/self/task").iterdir()))
+
+if sys.argv[1] == "started":
+    linprog([1.0], bounds=[(0.0, 1.0)], method="highs")
+mesh = t0.l_junction(0.02, 0.08, 0.06).mesh
+field = distance_field_m(generate_voxel_grid(mesh, 0.0043))
+found = []
+before = threads()
+for _ in range(3):
+    analysis = Thread(target=lambda: found.append(module.inscribed_radius(field, mesh)))
+    analysis.start()
+    analysis.join()
+assert len(found) == 3 and found[0].program_cubes > 0
+assert found[0] == found[1] == found[2]
+print(threads() - before, found[0].radius_m.hex(), found[0].upper_bound_m.hex())
+"""
+
+
+@pytest.mark.skipif(not Path("/proc/self/task").is_dir(), reason="counts the threads in /proc")
+def test_the_solver_of_the_linear_programs_leaves_no_thread_behind() -> None:
+    # The app runs each analysis in a thread of its own. When other code has started the threads
+    # of the solver already, the result is the same.
+    def run(solver: str) -> list[str]:
+        command = [sys.executable, "-c", _THREADS, solver]
+        return subprocess.run(command, check=True, capture_output=True, text=True).stdout.split()
+
+    alone, started = run("not started"), run("started")
+    assert alone[0] == "0"
+    assert alone[1:] == started[1:]
