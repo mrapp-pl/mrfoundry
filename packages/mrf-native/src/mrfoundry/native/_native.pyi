@@ -108,6 +108,58 @@ class TriangleBvh:
                 of range.
         """
 
+class FillingFlow:
+    """Flow of a liquid with a free surface into a mold on a grid of cubic cells.
+
+    The scheme is that of ``mrfoundry.flow.ReferenceFillingSolver``; ``mrfoundry.flow`` wraps this
+    class. The object copies its arguments. Calls from several Python threads wait for each other.
+
+    Args:
+        open_cells: 1 for each cell that the liquid can fill, else 0; uint8, C-contiguous, shape
+            ``(nx, ny, nz)``.
+        inlet_cells: the same for the cells that are always full; no cell is both.
+        initial_fill: share of each cell that holds liquid, 0 to 1; float64, the same shape.
+        voxel_size_m: width of a cell.
+        gravity_m_per_s2: three values.
+        inlet_velocity_m_per_s: three values.
+        inlet_stop_time_s: from this time on the inlets are closed; may be infinite.
+        numbers: the numbers of the scheme by name (``mrfoundry.flow.scheme``).
+
+    Raises:
+        TypeError: An argument has another type or dtype.
+        ValueError: A shape or a value that the flow could not be calculated with.
+    """
+
+    def __init__(
+        self,
+        open_cells: NDArray[np.uint8],
+        inlet_cells: NDArray[np.uint8],
+        initial_fill: NDArray[np.float64],
+        voxel_size_m: float,
+        gravity_m_per_s2: tuple[float, float, float],
+        inlet_velocity_m_per_s: tuple[float, float, float],
+        inlet_stop_time_s: float,
+        numbers: dict[str, float | int],
+    ) -> None: ...
+    def advance(self, time_s: float, *, max_steps: int, threads: int = 1) -> bool:
+        """Go on to exactly ``time_s``, or by ``max_steps`` steps if that is less.
+
+        Returns whether the time was reached. The result does not depend on ``threads``. A
+        RuntimeError says that the pressure or a fill could not be calculated. After that, this
+        method and the ones that return fields raise it again.
+        """
+
+    def progress(self) -> dict[str, float | int | None]:
+        """``time_s``, ``steps``, ``inflow_cells`` and ``rounded_cells`` (volumes in cells),
+        ``full_time_s`` (None before the last fed region is full), ``pressure_cycles``,
+        ``pressure_solutions`` and ``bytes`` (memory of the arrays)."""
+
+    def fill(self) -> NDArray[np.float64]: ...
+    def velocity_m_per_s(self) -> NDArray[np.float64]:
+        """Shape ``(nx, ny, nz, 3)``."""
+
+    def pressure_over_density_m2_per_s2(self) -> NDArray[np.float64]: ...
+
 class ConductionStep:
     """One explicit step of heat conduction on a grid of cells, on the volumetric enthalpy.
 
