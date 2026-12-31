@@ -1,17 +1,16 @@
 # List of risers
 
 This page explains the panel "Risers": how to keep a list of the risers of a casting in the window,
-save it to a file, and export the casting together with its risers as a STEP file.
+save it to a file, and use it in other parts of the program.
 
 Read this first:
 
-- **The program does not size or check the risers of this list.** Every size is yours to enter. It
-  does not check whether a riser feeds the casting. Whether it touches the casting or overlaps another
-  riser is checked only when you [export the risers as STEP](#export-the-casting-with-its-risers).
+- **The program does not size the risers of this list.** Every size is yours to enter, and it does not
+  check whether a riser feeds the casting. Whether a riser touches the casting or overlaps another one is
+  checked only where this page says so.
 - **The list is not stored in the project.** Save it to a file of its own.
-- **The STEP export is the only other place in the window that uses the list.** The risers are not drawn
-  in the 3D view and not part of a simulation. The volumes in the section "Risers" of the panel "Gating inputs" are
-  separate values: the two panels do not exchange anything.
+- **The list changes no result by itself.** What you can use it for, and how, is described in the sections
+  below.
 
 Terms follow the [glossary](../GLOSSARY.md).
 
@@ -72,6 +71,17 @@ offered. Another project or model empties the list, because the base points belo
 If another program changed the file that the panel shows, "Save..." asks in the dialog "Replace file"
 before it replaces those changes. "Choose another file..." opens the save dialog again, and Cancel writes
 nothing.
+
+## Use the volumes in the gating calculation
+
+The yield of the [gating calculation](gating.md) counts the metal of the risers. In the section "Risers" of
+the panel "Gating inputs", "Fill in from the panel Risers" takes the volume of every riser of this list, so
+that you do not have to type it. Every riser must be complete.
+
+The volume is that of the body and the neck, both full cylinders. The metal is counted as if the riser were
+full, and an overlap with the casting is not taken off. The volumes do not follow the list: after a change
+that gives other volumes, a note in the panel "Gating inputs" says so, and they stay until you press the
+button again. [The riser volumes](gating.md#the-riser-volumes) has the details.
 
 ## Export the casting with its risers
 

@@ -22,6 +22,23 @@ from scipy.sparse import csc_matrix
 from scipy.sparse.linalg import splu
 
 from mrfoundry.flow.problem import FillingProblem, FillingState
+from mrfoundry.flow.scheme import (
+    ALMOST_EMPTY,
+    ALMOST_FULL,
+    CAPPED_FILL,
+    COURANT_NUMBER,
+    DROP_END_FILL,
+    EXTRAPOLATED_LAYERS,
+    FULL_REGION_ROOM,
+    MAX_SURFACE_DISTANCE,
+    MAX_TRANSPORT_COURANT_NUMBER,
+    MIN_SURFACE_DISTANCE,
+    ROUNDING_FILL,
+    SETTLE_PASSES,
+    SMALLEST_WAY,
+    SOLVED_FILL,
+    WAVE_STEP_FACTOR,
+)
 from mrfoundry.flow.surface_planes import liquid_below_plane, plane_offset
 
 __all__ = ["ReferenceFillingSolver"]
@@ -29,38 +46,6 @@ __all__ = ["ReferenceFillingSolver"]
 Floats = NDArray[np.float64]
 Ints = NDArray[np.intp]
 Bools = NDArray[np.bool_]
-
-# Numbers of the scheme. None is a property of a material or of a mold, and none was fitted to a
-# measurement. docs/theory/filling-solver.md ("Numbers of the scheme") gives the reason of each.
-COURANT_NUMBER = 0.4
-"""Share of a cell that may flow through it in one step."""
-MAX_TRANSPORT_COURANT_NUMBER = 0.5
-"""The transport of the metal is split into shorter steps above this share."""
-WAVE_STEP_FACTOR = 0.25
-"""Longest step over ``sqrt(voxel / gravity)``, the time scale of the shortest waves."""
-SOLVED_FILL = 0.5
-"""A cell with more metal than this has a pressure: its center lies in the metal."""
-CAPPED_FILL = 0.95
-"""Up to this fill, air below a ceiling keeps the pressure 0 in its cell."""
-ALMOST_FULL = 1.0 - 1e-5
-"""Above this fill a cell needs no surface plane."""
-ALMOST_EMPTY = 1e-6
-"""Up to this fill a cell gives no plane for the distance to the surface."""
-MIN_SURFACE_DISTANCE = 1e-4
-"""Smallest distance of a cell center to the surface, in voxels."""
-MAX_SURFACE_DISTANCE = 1.5
-"""Largest distance between a cell center and a surface in the next cell, in voxels."""
-DROP_END_FILL = 1e-2
-"""The rear of a free drop with less metal than this moves on as a whole."""
-ROUNDING_FILL = 1e-12
-"""A fill this close to 0 or 1 is set to 0 or 1; the state reports the sum."""
-FULL_REGION_ROOM = 1e-9
-"""A region with less room than this share of its cells is full. Larger than what the rounding of
-:data:`ROUNDING_FILL` adds up to in a run, or a full region would get one more, tiny step."""
-EXTRAPOLATED_LAYERS = 3
-"""Layers of faces around the metal that get a velocity. The advection reads two."""
-SETTLE_PASSES = 8
-"""Largest number of passes that move metal from overfull cells to their neighbors."""
 
 _LAYERS = 2
 _SWEEPS = ((0, 1, 2), (2, 1, 0), (1, 2, 0), (0, 2, 1), (2, 0, 1), (1, 0, 2))
@@ -595,7 +580,7 @@ class ReferenceFillingSolver:
         fluid = self._open | self._inlet
         way = self._u[a] * c0
         passable = (self._open & self._at(fluid, a, -1)) | (fluid & self._at(self._open, a, -1))
-        face = np.flatnonzero(passable & (way != 0.0))
+        face = np.flatnonzero(passable & (np.abs(way) >= SMALLEST_WAY))
         donor = np.where(way[face] > 0.0, face - self._s[a], face)
         wet = self._fill[donor] > 0.0
         face, donor = face[wet], donor[wet]

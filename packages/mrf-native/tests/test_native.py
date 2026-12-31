@@ -22,6 +22,7 @@ def test_the_package_re_exports_the_compiled_module() -> None:
     assert mrfoundry.native.__all__ == [
         "ColumnPieces",
         "ConductionStep",
+        "FillingFlow",
         "TriangleBvh",
         "add",
         "basin_passes",

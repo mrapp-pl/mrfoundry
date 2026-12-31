@@ -23,6 +23,8 @@ rounding step away (multiplying by 1000 and dividing by 1000 round twice). With 
 row was made from as ``original``, :func:`spec_from_row` takes every length that was not changed
 from it, so the round trip is exact for every spec.
 
+The module also gives the volume of a riser (:func:`riser_volume_m3`), which is geometry only.
+
 The module adds no numeric defaults (those belong to the riser rules) and does not normalize
 the axis: the spec does, so a row read back from it shows the unit vector.
 """
@@ -48,6 +50,7 @@ __all__ = [
     "RiserRow",
     "RiserRowMessage",
     "duplicate_id_messages",
+    "riser_volume_m3",
     "row_from_spec",
     "spec_from_row",
     "unit_axis",
@@ -278,6 +281,22 @@ def duplicate_id_messages(ids: Sequence[str]) -> dict[int, RiserRowMessage]:
                 {"id": repr(riser_id), "other": other},
             )
     return messages
+
+
+def riser_volume_m3(spec: RiserSpec) -> float:
+    """Return the volume of the body and the neck of ``spec``, both full cylinders, m³.
+
+    The neck stands on the casting and the body on the neck, so the two share no volume. What a
+    riser shares with the casting or with another riser is not taken off. The volume of sizes far
+    beyond any riser can be infinite or zero.
+    """
+    size, neck = spec.dimensions, spec.dimensions.neck
+    body_m3 = _cylinder_volume_m3(size.body_d_m, size.body_h_m)
+    return body_m3 if neck is None else body_m3 + _cylinder_volume_m3(neck.d_m, neck.h_m)
+
+
+def _cylinder_volume_m3(d_m: float, h_m: float) -> float:
+    return math.pi / 4.0 * d_m * d_m * h_m
 
 
 type _Known = tuple[float | None, float | None]
