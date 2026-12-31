@@ -31,10 +31,15 @@ from mrfoundry.analysis.modulus import (
     Shape,
 )
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY, ZONE_BLOCK_ZONES_QUANTITY
+from mrfoundry.analysis.zone_radius import (
+    ZONE_ABOVE_RADIUS_QUANTITY,
+    ZONES_ABOVE_RADIUS_QUANTITY,
+)
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.mesh import VolumeFallback, VoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.project import AnalysisWarning
 from mrfoundry.workflow import (
     STAGE_HOT_SPOTS,
     STAGE_ZONE_MODULI,
@@ -62,7 +67,7 @@ VOXELS_PER_INSCRIBED_RADIUS = 10
 def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every volume counted in voxels, as for a model without usable volume fractions."""
     monkeypatch.setattr(
-        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        "mrfoundry.mesh.volume_attribution._fraction_source",
         lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
     )
 
@@ -325,8 +330,10 @@ def test_a_lost_fin_on_a_small_zone_warns_with_the_interval_of_its_modulus() -> 
 
 
 @pytest.mark.parametrize("spacing_m", [None, 0.004, 0.0025])
-def test_a_casting_drawn_as_several_bodies_warns_on_every_zone(spacing_m: float | None) -> None:
-    # The cubes of issue #2481 with the bar 3 mm into each of them: the volume is counted.
+def test_a_casting_drawn_as_several_bodies_has_the_volume_of_their_union(
+    spacing_m: float | None,
+) -> None:
+    # The cubes of issue #2481 with the bar 3 mm into each of them (issue #1070).
     mesh = _separate_bodies(
         ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
         ((0.057, 0.018, 0.018), (0.143, 0.042, 0.042)),
@@ -334,12 +341,33 @@ def test_a_casting_drawn_as_several_bodies_warns_on_every_zone(spacing_m: float 
     )
     casting = analyze_casting_model(mesh, spacing_m)
     result = analyze_hot_spots(casting, mesh)
+    union_m3 = 0.06**3 + 0.061**3 + 0.08 * 0.024**2
+    assert casting.modulus.volume_fallback is None
+    assert casting.modulus.volume_m3 == pytest.approx(union_m3, rel=1e-3)
+    assert COUNTED_QUANTITY not in {w.quantity for w in casting.warnings}
+    assert len(result.zones) == 2
+    assert result.voxel_volume_m3 == pytest.approx(casting.modulus.volume_m3, rel=1e-12)
+
+
+def test_voids_that_overlap_warn_on_every_zone() -> None:
+    # The two cubes with the bar as one body, and two overlapping voids in one of them.
+    mesh = _separate_bodies(
+        ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06)),
+        ((0.06, 0.018, 0.018), (0.14, 0.042, 0.042)),
+        ((0.14, 0.0, 0.0), (0.201, 0.061, 0.061)),
+        ((0.021, 0.021, 0.021), (0.032, 0.032, 0.032)),
+        ((0.029, 0.023, 0.023), (0.041, 0.036, 0.036)),
+        inward=(3, 4),
+    )
+    casting = analyze_casting_model(mesh, 0.004)
+    result = analyze_hot_spots(casting, mesh)
     assert casting.modulus.volume_fallback is VolumeFallback.UNDETERMINED_CELLS
     (stored,) = (w for w in casting.warnings if w.quantity == COUNTED_QUANTITY)
     assert stored.code == "low_confidence"
-    assert "join the bodies into one in the CAD program" in stored.message
+    assert "bodies or voids of the model" in stored.message
+    assert "join them into one in the CAD program" in stored.message
     assert result.warnings.count(stored) == 1
-    assert len(result.zones) == 2
+    assert len(result.zones) >= 2
     for zone in result.zones:
         assert stored in zone.warnings
 
@@ -678,9 +706,18 @@ def test_an_exact_grid_of_overlapping_bodies_has_no_volume_deviation() -> None:
     assert _volume_quantities(result) == []
 
 
-def test_overlapping_bodies_on_the_default_grid_give_no_false_warning() -> None:
-    # The voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
-    # The surfaces of the bodies cross inside voxels, so this is a voxel count.
+def test_overlapping_bodies_on_the_default_grid_give_no_false_warning(
+    request: pytest.FixtureRequest,
+) -> None:
+    # The surfaces of the bodies cross inside voxels, which are sampled (issue #1070).
+    sampled = _checked_the_same(OVERLAP, None)
+    assert sampled.volumes.fallback is None
+    assert sampled.voxel_volume_m3 == pytest.approx(OVERLAP_UNION_M3, rel=1e-3)
+    assert sampled.volume_deviation == pytest.approx(0.0, abs=1e-3)
+    assert _volume_quantities(sampled) == []
+
+    # Counted, the voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
+    request.getfixturevalue("counted_volume")
     result = _checked_the_same(OVERLAP, None)
     assert result.volumes.fallback is VolumeFallback.UNDETERMINED_CELLS
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
@@ -840,6 +877,7 @@ def test_a_single_body_with_turned_triangles_warns_that_it_was_not_checked(
         assert "overlap" not in warning.message
 
 
+@pytest.mark.usefixtures("counted_volume")
 def test_more_overlap_on_the_grid_than_body_volume_warns() -> None:
     # The same 60 mm x 60 mm x 100 mm bar twice, between two small cubes that set the
     # bounding box: at 50 mm the grid makes the bar 100 mm x 100 mm wide.
@@ -1007,3 +1045,69 @@ def test_the_zones_of_a_turned_casting_add_up_to_its_volume() -> None:
     assert casting.modulus.volume_m3 == pytest.approx(volume_m3, rel=1e-9)
     assert math.fsum(zone.volume_m3 for zone in result.zones) == pytest.approx(volume_m3, rel=1e-9)
     assert abs(casting.analysis.grid.volume_m3 / volume_m3 - 1.0) > 1e-4
+
+
+_BoxM = tuple[tuple[float, float, float], tuple[float, float, float]]
+
+
+def _crosses(count: int) -> list[_BoxM]:
+    """``count`` crosses of issue #3186 above each other, 30 mm apart: a middle of 20 x 20 mm with
+    four arms of 20 x 7 mm that end in blocks of 32 x 32 mm, 120 mm high."""
+    boxes: list[_BoxM] = []
+    for n in range(count):
+        low, high = 0.15 * n, 0.15 * n + 0.12
+        boxes += [
+            ((-0.010, -0.049, low), (0.010, 0.049, high)),
+            ((-0.049, -0.010, low), (0.049, 0.010, high)),
+            ((-0.016, 0.017, low), (0.016, 0.049, high)),
+            ((-0.016, -0.049, low), (0.016, -0.017, high)),
+            ((0.017, -0.016, low), (0.049, 0.016, high)),
+            ((-0.049, -0.016, low), (-0.017, 0.016, high)),
+        ]
+    return boxes
+
+
+def _above_radius(warnings: tuple[AnalysisWarning, ...]) -> list[AnalysisWarning]:
+    names = {ZONE_ABOVE_RADIUS_QUANTITY, ZONES_ABOVE_RADIUS_QUANTITY}
+    return [w for w in warnings if w.quantity in names]
+
+
+def test_a_zone_with_a_modulus_above_its_radius_warns_and_keeps_its_modulus() -> None:
+    mesh = _boxes(*_crosses(1))
+    spacing_m = (0.001, 0.001, 0.0015)
+    result = analyze_hot_spots(distance_field_m(generate_voxel_grid(mesh, spacing_m)), mesh)
+    *blocks, middle = result.zones
+    assert len(blocks) == 4
+    # The blocks are in contact too, but their modulus is below the radius.
+    assert all(
+        block.contact_area_m2 > 0.0 and not _above_radius(block.warnings) for block in blocks
+    )
+    # By hand: 81.6 cm3 over 47.2 cm2, with the arms cut in half.
+    assert middle.modulus_m == pytest.approx(81.6e-6 / 47.2e-4, rel=0.002)
+    assert middle.modulus_m == result.moduli[-1].modulus_m
+    (warning,) = _above_radius(middle.warnings)
+    assert warning.quantity == ZONE_ABOVE_RADIUS_QUANTITY
+    assert warning.value == middle.modulus_m
+    assert warning.valid_max == pytest.approx(
+        middle.inscribed_radius_m + math.hypot(*spacing_m) / 2.0
+    )
+    assert _above_radius(result.warnings) == [warning]
+
+
+@pytest.mark.parametrize("count", [4, 5])
+def test_more_than_four_zones_above_their_radius_give_the_casting_one_warning(count: int) -> None:
+    mesh = _boxes(*_crosses(count))
+    result = analyze_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.002)), mesh)
+    own = {zone.zone: _above_radius(zone.warnings) for zone in result.zones}
+    warned = [zone for zone, warnings in own.items() if warnings]
+    assert len(warned) == count
+    assert all(w.quantity == ZONE_ABOVE_RADIUS_QUANTITY for ws in own.values() for w in ws)
+    listed = _above_radius(result.warnings)
+    if count == 4:
+        assert listed == [own[zone][0] for zone in warned]
+        return
+    (warning,) = listed
+    assert warning.quantity == ZONES_ABOVE_RADIUS_QUANTITY
+    largest = max((own[zone][0] for zone in warned), key=lambda one: one.value or 0.0)
+    assert (warning.value, warning.valid_max) == (largest.value, largest.valid_max)
+    assert f"the moduli of 5 zones ({', '.join(map(str, warned))})" in warning.message

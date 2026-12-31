@@ -243,20 +243,33 @@ def test_the_block_lies_in_its_zone_and_holds_the_peak() -> None:
     assert 0 < np.count_nonzero(blocks) < np.count_nonzero(analysis.zones)
 
 
-@pytest.mark.parametrize("method", list(VolumeMethod))
-def test_zones_and_blocks_take_surface_and_volume_the_same_way(method: VolumeMethod) -> None:
+@pytest.mark.parametrize("model", ["one_body", "bodies_that_overlap", "voids_that_overlap"])
+def test_zones_and_blocks_take_surface_and_volume_the_same_way(model: str) -> None:
     mesh = _union(_boss(8), POSES[1])
     grid = generate_voxel_grid(mesh, 0.002).grid
-    if method is VolumeMethod.VOXEL_COUNT:
-        # A second body that crosses the plate in a corner: its cut voxels are undetermined.
-        other = _union([((-49, -41), (-49, -41), (-2, 6))], (17.5, 31.0, 23.0))
-        faces = np.vstack([mesh.faces, other.faces + len(mesh.vertices_m)])
+    others: dict[str, list[tuple[Box, int]]] = {
+        "one_body": [],
+        # A second body that crosses the plate in a corner.
+        "bodies_that_overlap": [(((-49, -41), (-49, -41), (-2, 6)), 1)],
+        "voids_that_overlap": [
+            (((-9, 3), (-8, 5), (9, 21)), -1),
+            (((-3, 8), (-6, 7), (12, 26)), -1),
+        ],
+    }
+    method = VolumeMethod.CUT_CELL_FRACTIONS
+    if model == "voids_that_overlap":
+        method = VolumeMethod.VOXEL_COUNT
+    for box, side in others[model]:
+        other = _union([box], (17.5, 31.0, 23.0))
+        faces = np.vstack([mesh.faces, other.faces[:, ::side] + len(mesh.vertices_m)])
         vertices = np.vstack([mesh.vertices_m, other.vertices_m])
         mesh = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+    if others[model]:
         grid = generate_voxel_grid(mesh, 0.002).grid
     analysis = find_hot_spots(distance_field_m(grid))
     parts = attribute_zones_and_blocks(analysis, mesh)
     assert parts.zone_volumes.method is parts.block_volumes.method is method
+    assert bool(parts.zone_volumes.uncertain_by_label) == (model == "bodies_that_overlap")
     # Each equals its own pass.
     assert parts.zone_volumes == attribute_volume(grid, analysis.zones, mesh)
     assert parts.block_volumes == attribute_volume(grid, parts.block_labels, mesh)

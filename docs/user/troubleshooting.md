@@ -988,6 +988,9 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
 - "An older modulus method warned of cooling area in closed gaps between bodies of this model. ..."
   stands with the feeding zones of an analysis that an earlier version stored. The zones have the
   modulus of today, so the values of the old warning do not fit them. Run the analysis again.
+  When the project already holds a current analysis, the warning names that one instead: show it (in
+  `mrf hot-spots` use `--analysis` with its number). Its own warnings say whether wider gaps are
+  left.
 - "N % of the surface lies in gaps between bodies that are no wider than the error of
   the facets of this model. ..." Only for STEP models. Two bodies that touch along a curved face get
   facets that do not fit exactly, with gaps up to a thousandth of the diagonal of the model between
@@ -999,9 +1002,14 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   then say both: no metal flows across the gap, but the modulus takes it for contact. Join
   bodies that belong together into one in the CAD program.
 - "The volume of the solidification modulus is counted in whole voxels, ..." The modulus of the
-  casting and above all those of its feeding zones are less certain. The warning gives the reason.
-  Mostly the model is drawn as several bodies: join them into one in the CAD program. See
+  casting and above all those of its feeding zones are less certain. The warning gives the reason,
+  for example voids that overlap: join them into one in the CAD program. In an analysis from before
+  modulus method version 20 the reason can be that the model is drawn as several bodies; run the
+  analysis again. See
   [How the volume is taken](hot-spots-and-feeding-zones.md#how-the-volume-is-taken).
+- "The solidification modulus is typically right within N %, not exact: ..." The model is drawn as
+  several bodies that overlap. If N is too large for your purpose, join them into one in the CAD
+  program. A finer voxel spacing often makes N smaller, but not where faces lie almost in one plane.
 - "The bodies of the surface mesh cannot be told apart. ..." Join the bodies of the model into one
   in the CAD program, or close the surface and repair the orientation of the triangles.
 - "The surface of the casting is large for this voxel spacing: ..." The area of a small feeding zone
@@ -1044,10 +1052,11 @@ bar of the main window then says "The solidification simulation is calculating i
 While a results file is read, it says "Reading a results file of a solidification simulation..."
 
 An analysis, Find hot spots and Check convergence (h/2) can be stopped with the button **Cancel** in
-the status bar ([Canceling a job](../desktop-app.md#canceling-a-job)), and a simulation in its own
-window; the other jobs cannot. Closing the main window meanwhile shows "Please wait until the current
+the status bar ([Canceling a job](../desktop-app.md#canceling-a-job)), and a simulation or its estimate in its
+own window; the other jobs cannot. Closing the main window meanwhile shows "Please wait until the current
 operation has finished, then close.", or during a simulation "A solidification simulation is running.
-Stop or cancel it in its window, then close." See
+Stop or cancel it in its window, then close.", or during its estimate "An estimate of the solidification
+simulation is running. Cancel it in its window, then close." See
 [Closing while the app works](../desktop-app.md#closing-while-the-app-works)
 (`mrf-app/src/mrfoundry/app/main_window_solidification.py`, `is_busy`).
 

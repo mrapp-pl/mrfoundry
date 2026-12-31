@@ -21,9 +21,11 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
@@ -1672,6 +1674,15 @@ def test_the_summary_says_how_the_volumes_were_taken(analyzed: MainWindow) -> No
     )
     panel.set_analysis(replace(result, volumes=counted))
     assert "are counted in whole voxels" in panel.summary_text()
+    sampled = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        message="sampled",
+        quantity=MODULUS_VOLUME_SAMPLED_QUANTITY,
+        value=0.002,
+    )
+    moduli = (replace(result.moduli[0], warnings=(sampled,)), *result.moduli[1:])
+    panel.set_analysis(replace(result, moduli=moduli))
+    assert "are estimated where bodies of the model overlap" in panel.summary_text()
 
 
 # Two separate 40 mm cubes with a gap of 1 mm, which a grid of 4.5 mm closes (issue #2262).
@@ -1820,7 +1831,7 @@ def test_stored_warnings_come_first_and_the_same_text_once(
 ) -> None:
     # The volume counted in voxels, as for a model without usable volume fractions.
     monkeypatch.setattr(
-        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        "mrfoundry.mesh.volume_attribution._fraction_source",
         lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
     )
     panel = _zones_of(window, _ANGLE, 9.0)
@@ -2422,6 +2433,31 @@ def test_many_zones_with_a_thick_part_share_one_line_and_keep_their_text(
         assert "<" not in spoken
 
 
+def test_many_zones_above_their_radius_share_one_line_and_keep_their_text(
+    window: MainWindow,
+) -> None:
+    """Five crosses of issue #3186 above each other: only their middles warn."""
+    boxes: list[Any] = []
+    for low in (0.15 * n for n in range(5)):
+        for x, y, half_x, half_y in (
+            (0.0, 0.0, 0.010, 0.049),
+            (0.0, 0.0, 0.049, 0.010),
+            (0.033, 0.0, 0.016, 0.016),
+            (-0.033, 0.0, 0.016, 0.016),
+            (0.0, 0.033, 0.016, 0.016),
+            (0.0, -0.033, 0.016, 0.016),
+        ):
+            boxes.append(((x - half_x, y - half_y, low), (x + half_x, y + half_y, low + 0.12)))
+    panel = _zones_of(window, tuple(boxes), 2.0)
+    lines = [i for i in _warning_items(panel.warnings_label.text()) if "largest sphere" in i]
+    (line,) = lines
+    assert re.match(r"Several zones \((\d+, ){4}\d+\): The moduli of many feeding zones are", line)
+    last = panel.zone_table.columnCount() - 1
+    items = [panel.zone_table.item(row, last) for row in range(panel.zone_table.rowCount())]
+    tips = [item.toolTip() for item in items if item is not None]
+    assert sum("The modulus of a feeding zone, " in tip for tip in tips) == 5
+
+
 def _own_warning(quantity: str, value: float) -> Any:
     from mrfoundry.core.validity import RuleWarning, WarningCode
 
@@ -2758,12 +2794,14 @@ def test_the_neck_table_shows_the_uncertainty_of_the_command(analyzed: MainWindo
     assert _neck_cells(panel, 2)[-1].startswith("Niepewność nie jest znana")
 
 
-def test_the_tool_tip_of_the_volume_fits_both_ways_to_take_it(analyzed: MainWindow) -> None:
+def test_the_tool_tip_of_the_volume_fits_every_way_to_take_it(analyzed: MainWindow) -> None:
     panel = _panel(analyzed)
     header = panel.zone_table.horizontalHeaderItem(5)
     assert header is not None
     assert header.text() == "V (cm³)"
-    assert header.toolTip().startswith("Volume of the zone, exact or counted in whole voxels")
+    assert header.toolTip().startswith(
+        "Volume of the zone, exact, estimated in part or counted in whole voxels"
+    )
 
 
 def _cells(table: Any) -> list[list[str]]:

@@ -142,6 +142,17 @@ stops with a message. It stops as early as it can, so the message can name a par
 reach nearly twice the limit, and the program itself needs up to about 0.4 GB on top, most of it when
 the model is a STEP file. The line `estimate memory` leaves out the program itself, too.
 
+**Many triangles need much more than that**, in the casting or in the file of a riser or another body.
+Neither the limit nor the line `estimate memory` counts the memory for reading and checking the surfaces,
+and a run that the limit refuses can already have used it. We measured the whole command with
+`--estimate-only` on invented castings from STL files. A plate with about 12,000 triangles took 0.19 GB,
+and the same plate with about 194,000 took 0.46 GB; the line said 27.8 MB both times. A larger plate with
+about 1.3 million triangles took 2.2 GB, and the line said 102.3 MB. Your model can need more.
+
+If the memory is not enough, export the STL file with fewer triangles. For the casting, import that file
+again with `mrf import`; the project keeps the old model until then. A larger voxel size helps less: with
+voxels of 10 mm instead of 5 mm the plate with 1.3 million triangles still took 1.5 GB.
+
 If the run is too long, give an `end_time_s` that is nearer to the time you expect, or a larger voxel
 size with `spacing_m`, in meters.
 
@@ -276,12 +287,14 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    the form, answer Discard and open the file again. When you
    save a file that you wrote by hand, the app asks before its comments are lost.
    The foundry profile is the one of the app; you can choose another one for this window.
+   Thermocouples can be placed with the mouse, see [below](#placing-a-thermocouple-in-the-3d-view).
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
    [step 3](#step-3-look-at-the-estimate). The line "Casting volume in voxels" is the line
    `casting volume on the voxel grid:` of that step. Without `spacing_m`, the line "Voxel size" says whether
    the size comes from the thinnest wall, the cell budget or the cell limit. With an open top, check the line
    "Direction that is up" too: it says whether the direction comes from the input file or is the mold top of the project.
+   The window writes a unit as "W/(m²·K)", which is `W/(m2*K)` in the material files and in the output of the command.
 4. Press **Start simulation** and choose the results file. The model is prepared again before the simulation
    begins. This time is not in the duration of the estimate and comes on top of it; the line below the duration
    says about how long it takes. For a model with many triangles it can be most of the wait: in one measurement
@@ -295,7 +308,8 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
 6. At the end the window shows the summary and all warnings; [Read the result](#read-the-result) explains
    them. A riser that was solid before the casting has a line of its own there, which says that it feeds
    nothing from then on; it is the line `note on body ...:` of the command. **View results** plays the
-   temperature and the solid fraction of the metal in 3D. It shows the end of the run only, unless the input file asks for more times with `output_times_s`.
+   temperature and the solid fraction of the metal in 3D, and shows [when each place froze](#when-each-place-froze).
+   The player shows the end of the run only, unless the input file asks for more times with `output_times_s`.
    The line "Metal voxels in this frame" below the time gives the lowest and the highest value of the metal
    at the time shown. It also works on a computer that cannot show the 3D view.
    The 3D view has keys that move the camera, see
@@ -311,6 +325,13 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
 To see a results file again later, or one that `mrf solidify` wrote, choose **Analysis > Open
 solidification results**. It needs no project, and each file gets a window of its own, so you can compare
 two runs. It is not available while the app works.
+
+**Compare only runs of the same solver version.** The solver is the part of the program that calculates the
+temperatures. A newer one can give other times for the same inputs. If the window says "An older version of
+the solver calculated this run. Its times and temperatures can differ from those of today. Run the simulation
+again.", do that before you compare the file with a newer one. The note can also appear for a run whose
+times would not change; [the page about the app](../desktop-app.md#solidification-simulation) says when.
+Versions 5 and 6 differ so little that the window says nothing, and their runs can be compared.
 
 **The curves of thermocouples** are in the same window. A thermocouple is a point of the input file whose
 temperature is recorded in every step ([All keys](#all-keys)). The tab "Temperature curves" plots the
@@ -331,6 +352,71 @@ profile builds on, because the installation does not contain them. Press **Choos
 take the folder that you give to the commands with `--public-materials`; an empty one is enough when your
 profile has every material of the run. **Material > Alloy** has no alloys to offer there, so set the alloy with
 `mrf set-alloy` as in [step 1](#step-1-make-the-project). [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
+
+### Placing a thermocouple in the 3D view
+
+A thermocouple needs a name and a point. Type the coordinates into "X (mm)", "Y (mm)" and "Z (mm)", in the
+coordinates of the casting, or click the place on the casting:
+
+1. In the form of the input file, press "Add a thermocouple" and give it a name.
+2. Press "Place in the 3D view" in its row. The main window comes to the front. If the form or the window of
+   the simulation covers the casting, move it aside.
+3. Click the place on the casting. The coordinates in the form show it, and a marker shows it with the name of
+   the thermocouple, or with its number while it has no name. Another click moves the point. A click beside the
+   casting changes nothing. You can still turn the view: drag with the mouse.
+4. Press Esc in the 3D view, or the button again, to end the placing. The point and its marker stay. Esc brings the
+   form back, with the cursor in the field for the depth.
+5. Type how far the thermocouple is below the clicked place into "Depth below the surface (mm, optional)". The point
+   moves straight into the metal, at a right angle to the clicked triangle of the surface, and the coordinates follow.
+   An empty field counts as 0, on the surface. You can also type the depth before you click.
+
+![The main window with two thermocouples on a cube, and the form with their depths](../images/thermocouple-placing.png)
+
+The picture shows an invented cube with an edge of 40 mm.
+
+- **A depth that leaves the metal again is refused.** The message names the thermocouple and says how thick the metal
+  is there: "Thermocouple 1: this depth leaves the metal again. Straight below the clicked place the metal is 40 mm
+  thick. Enter a smaller depth; until then the point is on the surface." The inputs cannot be saved until you correct
+  it. Only the casting counts, not the other bodies of the input file. On a casting whose surface has holes the
+  thickness can be wrong.
+- **The file holds only the point**, not the depth. After you open a file, the depth is empty, and it counts from the
+  next place that you click. It is also emptied when you type a coordinate, because the point then no longer belongs
+  to the clicked place.
+- **Markers** are drawn in front of the casting, also for a point deep in the metal, so turn the view to judge where
+  the point is. The points of a file that you open have markers too. A point far away from the casting, for example
+  after a typing error, has none. The markers go when you close the form or show another casting. Removing a
+  thermocouple removes its marker, and ends the placing if it was the one being placed.
+- **When the button is off**, a line below the heading "Thermocouples" gives the reason. The main window has to show
+  the casting for which you opened the inputs, and the project file must still hold that casting. During a
+  simulation, or while a model or a project opens, wait until that has finished.
+
+Only one thing is placed at a time: placing an ingate ends the placing of a thermocouple, and the other way round.
+A point on the surface, or close to it, often gets the temperature of a voxel instead of one between voxels; see
+[In the app](#in-the-app).
+
+### When each place froze
+
+Choose "Solidification time" as the quantity in the results window. The 3D view then shows in one picture
+when each voxel of the metal became fully solid, in seconds from the start of the run. The colors run from
+the first metal that froze to the last.
+
+![The results window with the solidification time of a run that ended before all metal was solid](../images/solidification-time.png)
+
+The picture shows a run with fictitious materials that ended early, so its times say nothing about a real casting.
+
+- It is one picture for the whole run. The time slider, the play button and the speed are off, and the
+  window says why. When you choose another quantity, the frame that you saw before comes back. The marker in
+  the temperature curves is at the end of the run while the picture is shown.
+- **Red metal was not solid at the end of the run.** It has no time, and a line below the color range says
+  what the red means. The line "Metal voxels" gives the lowest and the highest time of the other metal, and how many
+  voxels were not solid. If nothing froze, the whole casting is red and there is no color bar. To see the
+  missing times, run the simulation again with a larger `end_time_s`, or without stopping it.
+- **Metal that melted again** has the time at which it became solid for the last time. If it was not solid
+  again at the end, it is red.
+- The 3D view shows the outside of the metal. Inside a thick part the times are usually the latest, and red
+  metal can be there although the outside has none. Neither can be seen in the picture, but the line "Metal
+  voxels" counts them.
+- The times are those of the simulation, so all its warnings hold for them too.
 
 ## Half of a symmetric casting
 

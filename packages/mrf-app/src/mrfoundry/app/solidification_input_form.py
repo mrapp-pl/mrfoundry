@@ -21,6 +21,16 @@ opened and saved again as it is. The notes are no full check: the estimate of th
 
 Fields that are not in use, such as those of a convection where none is chosen, are hidden and not
 saved.
+
+Thermocouples in the 3D view
+----------------------------
+
+The button of a thermocouple asks for a place on the casting
+(:attr:`SolidificationInputForm.placing_requested`); the owner shows the 3D view and answers with
+:meth:`SolidificationInputForm.set_place`. The depth below that place moves the point into the
+metal. The coordinates show the result, and only they are part of the inputs. When the user types
+another coordinate, the point no longer belongs to the place, which is forgotten together with the
+depth.
 """
 
 from __future__ import annotations
@@ -31,7 +41,7 @@ from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtWidgets import QFileDialog, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from mrfoundry.app.input_entries import Allowed as _Allowed
 from mrfoundry.app.input_entries import ChoiceEntry as _ChoiceEntry
@@ -41,6 +51,7 @@ from mrfoundry.app.input_entries import in_layout_order as _in_layout_order
 from mrfoundry.app.model_readers import STEP_SUFFIXES, model_format_for
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.project_panel import MOLD_TOP_LABELS
+from mrfoundry.app.side_panel import plain_tool_tip
 from mrfoundry.app.solidification_input_entries import (
     ADIABATIC,
     CONVECTION,
@@ -62,7 +73,8 @@ from mrfoundry.app.solidification_input_file import (
     SandThickness,
     SolidificationInputFile,
 )
-from mrfoundry.core.units import LENGTH_UNITS
+from mrfoundry.app.thermocouple_place import SurfacePlace
+from mrfoundry.core.units import LENGTH_UNITS, mm_text
 from mrfoundry.geometry.model_readers import StlReader, UnsupportedFormatError
 from mrfoundry.mesh.material_domain import INTERFACE_AREA_RTOL
 from mrfoundry.solid import OuterConditions, Side, Thermocouple
@@ -172,8 +184,83 @@ class ThermocoupleRow(ItemRow):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.name = TextEntry(self, required=True)
+        self.place_button = QPushButton(self)
+        self.place_button.setCheckable(True)
+        self.depth_below = length_entry(self, _Allowed.NOT_NEGATIVE)
+        """How far the point is below :attr:`place`; not part of the inputs."""
         self.position = tuple(length_entry(self, _Allowed.ANY, required=True) for _ in range(3))
-        self._set_entries(self.name, *self.position)
+        self._set_entries(self.name, self.depth_below, *self.position)
+        self._layout.insertWidget(self._layout.indexOf(self.depth_below), self.place_button)
+        self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
+        self.place: SurfacePlace | None = None
+        """The place on the casting that the coordinates come from, or ``None``."""
+        self._can_place = False
+        self._is_locked = False
+        # Before the form hears of the change, so that it sees the coordinates that belong to it.
+        self.depth_below.changed.connect(self._apply_depth)
+        for entry in self.position:
+            entry.changed.connect(self._on_position_changed)
+
+    @property
+    def point_m(self) -> tuple[float, float, float] | None:
+        """The point in model coordinates, or ``None`` while a coordinate is missing."""
+        x_m, y_m, z_m = (entry.value for entry in self.position)
+        return None if x_m is None or y_m is None or z_m is None else (x_m, y_m, z_m)
+
+    @property
+    def is_too_deep(self) -> bool:
+        """Whether the depth leaves the metal below the place again."""
+        depth_m = self.depth_below.value
+        return self.place is not None and depth_m is not None and not self.place.holds(depth_m)
+
+    def set_place(self, place: SurfacePlace) -> None:
+        """Take the coordinates from ``place`` and the depth."""
+        self.place = place
+        self._apply_depth()
+
+    def forget_place(self) -> None:
+        """Let the coordinates stand for themselves, without a depth."""
+        self.place = None
+        self.depth_below.set_value(None, C_DECIMAL_POINT)
+
+    def _placed_point_m(self) -> tuple[float, float, float] | None:
+        """The point that the place and the depth give; a depth that is refused counts as 0."""
+        if self.place is None:
+            return None
+        depth_m = self.depth_below.value
+        is_used = depth_m is not None and depth_m >= 0.0 and self.place.holds(depth_m)
+        return self.place.point_below_m(_given(depth_m) if is_used else 0.0)
+
+    def _apply_depth(self) -> None:
+        point_m = self._placed_point_m()
+        if point_m is None:
+            return
+        for entry, value in zip(self.position, point_m, strict=True):
+            # The form hears of one change only: that of the depth or of the place.
+            blocked = entry.blockSignals(True)
+            entry.set_value(value, self.decimal_point())
+            entry.blockSignals(blocked)
+
+    def _on_position_changed(self) -> None:
+        # Another decimal separator changes the text too, but not the value.
+        if self.place is not None and self.point_m != self._placed_point_m():
+            self.forget_place()
+
+    def set_placing_state(self, *, available: bool, active: bool, description: str) -> None:
+        """Show whether the point can be placed in the 3D view and whether that is going on."""
+        self._can_place = available
+        self.place_button.setChecked(active)
+        self.place_button.setToolTip("" if available else plain_tool_tip(description))
+        self.place_button.setAccessibleDescription(description)
+        self._enable_place_button()
+
+    def _enable_place_button(self) -> None:
+        self.place_button.setEnabled(self._can_place and not self._is_locked)
+
+    def set_locked(self, locked: bool) -> None:
+        super().set_locked(locked)
+        self._is_locked = locked
+        self._enable_place_button()
 
 
 class SolidificationInputForm(QWidget):
@@ -187,6 +274,10 @@ class SolidificationInputForm(QWidget):
     """The user changed an input."""
     rows_changed = Signal()
     """The user added or removed a body or a thermocouple."""
+    placing_requested = Signal(object)
+    """The user wants to place this :class:`ThermocoupleRow` in the 3D view; ``None`` to stop."""
+    thermocouples_changed = Signal()
+    """:meth:`thermocouple_points` gives something else than before."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -197,6 +288,10 @@ class SolidificationInputForm(QWidget):
         self._is_locked = False
         self._has_empty_outer = False
         """Whether the loaded file has an ``outer`` table with nothing in it."""
+        self._placing_obstacle = ""
+        self._placed_row: ThermocoupleRow | None = None
+        self._shown_points: tuple[tuple[str, tuple[float, float, float] | None], ...] = ()
+        """What :attr:`thermocouples_changed` has told last."""
         self._layout = QVBoxLayout(self)
 
         self.run_heading = self._section()
@@ -262,7 +357,9 @@ class SolidificationInputForm(QWidget):
             self._add(*condition)
 
         self.thermocouples_heading = self._section()
-        self.thermocouples = ItemList(self, ThermocoupleRow)
+        self.placing_note = self._text()
+        self.placing_note.hide()
+        self.thermocouples = ItemList(self, self._new_thermocouple_row)
         self._layout.addWidget(self.thermocouples)
         self._layout.addStretch(1)
 
@@ -331,7 +428,9 @@ class SolidificationInputForm(QWidget):
 
     def state(self) -> object:
         """Everything entered that a file would hold, to tell whether it was saved."""
-        unused = self._unused_entries()
+        # The coordinates hold what the depth has done.
+        depths: set[_Entry] = {row.depth_below for row in self.thermocouples.rows}
+        unused = self._unused_entries() | depths
 
         def state(entry: _Entry) -> object:
             return None if entry in unused else entry.state()
@@ -351,6 +450,8 @@ class SolidificationInputForm(QWidget):
             self.changed.emit()
 
     def _on_rows_changed(self) -> None:
+        if self._placed_row is not None and self._placed_row not in self.thermocouples.rows:
+            self.placing_requested.emit(None)
         self._retranslate_rows()
         self._on_changed()
         self.rows_changed.emit()
@@ -432,6 +533,8 @@ class SolidificationInputForm(QWidget):
 
     def show_content(self, content: SolidificationInputFile) -> None:
         """Put ``content`` into the fields and empty every field it has no value for."""
+        if self._placed_row is not None:  # it may become a thermocouple of another file
+            self.placing_requested.emit(None)
         point = self.decimal_point()
         self._loading = True
         try:
@@ -477,6 +580,7 @@ class SolidificationInputForm(QWidget):
             for place, thermocouple in zip(
                 self.thermocouples.rows, content.thermocouples, strict=True
             ):
+                place.forget_place()  # the row may have been one of the file before
                 place.name.set_value(thermocouple.name)
                 for entry, value in zip(place.position, thermocouple.position_m, strict=True):
                     entry.set_value(value, point)
@@ -514,6 +618,11 @@ class SolidificationInputForm(QWidget):
             entry.set_messages(
                 problems.get(entry, ""), notes.get(entry, "") if shown else "", beside
             )
+        self._show_placing()
+        points = self.thermocouple_points()
+        if points != self._shown_points and not self._loading:
+            self._shown_points = points
+            self.thermocouples_changed.emit()
 
     def problems(self) -> dict[_Entry, str]:
         """The entries that keep the inputs from being saved, from top to bottom, and why."""
@@ -571,6 +680,8 @@ class SolidificationInputForm(QWidget):
         """
         if entry in (self.safety_factor, self.time_step):
             return self.end_time.value is not None
+        if any(entry is row.depth_below for row in self.thermocouples.rows):
+            return True  # not a value of the file, but one that gives no point
         convections = (entry in condition.of_convection for condition in self._conditions())
         return entry is self.end_time or any(convections)
 
@@ -631,6 +742,19 @@ class SolidificationInputForm(QWidget):
                     row.unit,
                     self.tr("Missing: an STL file carries no length unit, so choose one."),
                 )
+        for place in self.thermocouples.rows:
+            if place.is_too_deep:
+                yield place.depth_below, self._too_deep_text(place)
+
+    def _too_deep_text(self, row: ThermocoupleRow) -> str:
+        thickness_m = 0.0 if row.place is None else row.place.thickness_m
+        text = self.tr(
+            "{row}: this depth leaves the metal again. Straight below the clicked place the metal "
+            "is {thickness} mm thick. Enter a smaller depth; until then the point is on the "
+            "surface."
+        )
+        thickness = localize_number(mm_text(thickness_m), self.decimal_point())
+        return text.format(row=row.heading.text(), thickness=thickness)
 
     def _both_steps_text(self) -> str:
         return self.tr("Give either the share of the largest time step or the time step, not both.")
@@ -673,6 +797,12 @@ class SolidificationInputForm(QWidget):
                 self.tr("The thickness entered the other way is hidden and will not be saved."),
             )
         yield from self._same_name_notes([row.name for row in self.thermocouples.rows])
+        for place in self.thermocouples.rows:
+            if place.place is None and not place.depth_below.is_blank:
+                yield (
+                    place.depth_below,
+                    self.tr("Counts from the place that you click next in the 3D view."),
+                )
         yield from self._reading_notes()
 
     def _has_open_top(self) -> bool:
@@ -878,6 +1008,62 @@ class SolidificationInputForm(QWidget):
                     ).format(value=localize_number(value, point), grouped=grouped),
                 )
 
+    # -- thermocouples in the 3D view --------------------------------------------------
+
+    def _new_thermocouple_row(self, parent: QWidget) -> ThermocoupleRow:
+        row = ThermocoupleRow(parent)
+        row.decimal_point = lambda: self.decimal_point()
+        row.place_button.clicked.connect(
+            lambda on: self.placing_requested.emit(row if on else None)
+        )
+        return row
+
+    def thermocouple_points(self) -> tuple[tuple[str, tuple[float, float, float] | None], ...]:
+        """The name of every thermocouple, or its number without one, and its point if complete."""
+        return tuple(
+            (row.name.value or str(number), row.point_m)
+            for number, row in enumerate(self.thermocouples.rows, start=1)
+        )
+
+    def forget_places(self) -> None:
+        """Let every point stand for itself: the clicked places are on another casting."""
+        for row in self.thermocouples.rows:
+            row.forget_place()
+
+    def set_place(self, row: ThermocoupleRow, place: SurfacePlace) -> None:
+        """Put the point of ``row`` below ``place``, which was clicked in the 3D view."""
+        if row in self.thermocouples.rows and not self._is_locked:
+            row.set_place(place)
+            self._on_changed()
+
+    def set_placing_state(self, obstacle: str, row: ThermocoupleRow | None) -> None:
+        """Say why no thermocouple can be placed in the 3D view, or which ``row`` is being placed.
+
+        Args:
+            obstacle: the reason for the user; empty when the buttons can be pressed.
+            row: the thermocouple that the next click in the 3D view places, or ``None``.
+        """
+        self._placing_obstacle = obstacle
+        self._placed_row = row
+        self._show_placing()
+
+    def _show_placing(self) -> None:
+        placed = self._placed_row
+        how = self.tr(
+            "Click the place on the casting in the main window. A click beside the casting changes "
+            "nothing, and another click on it moves the point. Esc in the 3D view ends the placing."
+        )
+        note = self._placing_obstacle or (how if placed is not None else "")
+        if note != self.placing_note.text():
+            self.placing_note.setText(note)
+        self.placing_note.setVisible(bool(note) and bool(self.thermocouples.rows))
+        for row in self.thermocouples.rows:
+            row.set_placing_state(
+                available=not self._placing_obstacle,
+                active=row is placed,
+                description=self._placing_obstacle or (how if row is placed else ""),
+            )
+
     # -- body files --------------------------------------------------------------------
 
     def _new_body_row(self, parent: QWidget) -> BodyRow:
@@ -1049,5 +1235,9 @@ class SolidificationInputForm(QWidget):
         for place in self.thermocouples.rows:
             of = place.heading.text()
             place.name.set_label(self.tr("Name"), of)
+            button = self.tr("Place in the 3D view")
+            place.place_button.setText(button)
+            place.place_button.setAccessibleName(f"{of}: {button}")
+            place.depth_below.set_label(self.tr("Depth below the surface (mm, optional)"), of)
             for axis, entry in zip("XYZ", place.position, strict=True):
                 entry.set_label(self.tr("{axis} (mm)").format(axis=axis), of)
