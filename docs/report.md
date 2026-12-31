@@ -12,7 +12,8 @@ The examples below come from a real report: a 120 x 80 x 40 mm block as STL, imp
 
 - **One file, no network, no scripts.** The CSS is inline. You can mail it, archive it or open
   it offline in any browser.
-- **Nothing is recomputed.** Every number is read from the records stored in the project. The
+- **Nothing is recomputed.** Every number is read from the records stored in the project, except
+  those of an optional [gating calculation](#gating-calculation), which are marked as not stored. The
   only arithmetic is the unit conversion for display: lengths from meters to millimeters, areas
   from m2 to cm2 and volumes from m3 to cm3.
 - **Exact values stay available.** Each converted value carries its exact SI value in a
@@ -46,6 +47,10 @@ SI value is. It also says what is missing:
 > The report holds only what the project stores: hot spots, feeding zones, necks, feeding routes,
 > solidification times, riser sizes, gating results and the casting yield are not stored in the
 > project and are therefore not in this report.
+
+With a [gating calculation](#gating-calculation) the note says that the numbers of that section are
+not from the stored records, and it leaves gating results and the casting yield out of the list of
+what is missing.
 
 It also names the three places that show stored values in SI, unconverted: the
 parameters of the workflow steps, the values of the warnings and the grid provenance. So a value
@@ -212,6 +217,33 @@ Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from t
 its key, or none for a count or a ratio; a number under a key without a known unit is shown
 without one. It is there for checking and reproducing a result, not for reading line by line.
 
+### Gating calculation
+
+Shown only when the program that makes the report passes a gating calculation (see
+[below](#a-gating-calculation-in-the-report)). `mrf report` and the desktop app do not pass one yet.
+**Nothing of this section is stored in the project**: neither the inputs nor the results, the
+warnings or the yield. The section says so, and that it comes from the open window of the app or from
+an input file, with the name of the file.
+
+![The gating calculation in the report of an invented project](images/report-gating-calculation.png)
+
+A table under this text names what the calculation was made with:
+
+| Row | Meaning |
+| --- | --- |
+| Calculation from | The open window of the app, or the input file with its name. |
+| Calculated with model SHA-256 | The hash of the model file. It is always that of "Model import". |
+| Calculated with length unit | The length unit the model was read in and its scale to meters. It is always that of "Model import". |
+| Calculated with mold top | The direction the levels were measured along. The row says so when the project stores another direction or none. |
+| Calculated with gate level from | Where the reference gate level comes from, for example the parting plane of the project when the input file gives no level. |
+
+The rest is that of the page of [`mrf gating`](cli.md#mrf-gating): the warnings in full, the inputs
+with their sources and validity ranges, the method, the heights and the effective head, the masses
+with the **yield**, the ingate positions, the pour time, the choke and the areas, the velocities, the
+filters, the limits of the model and the source keys. Without a pour time the reason replaces the
+results that need one; the masses and the yield are still there. The warnings are those of the
+calculation only: they are not counted under "Warnings in all analyses".
+
 ### Assumptions
 
 A table of the assumptions the project itself records. Each line has four columns: what it
@@ -263,6 +295,10 @@ documented. A thinnest wall given by the user is an input, so it has no row; nei
 analysis table reads as `not determined`. Source keys are
 looked up by quantity and a stable method identifier (name and version), not by the displayed
 label.
+
+When the report shows a [gating calculation](#gating-calculation), its source keys follow the table,
+marked as not stored in the project. The validity ranges that its section shows are not stored
+either; the next paragraph is about the stored analyses.
 
 A validity range is shown only where one is stored, and the only stored ranges are those
 attached to the warnings. Per-number source keys and validity ranges are planned for records
@@ -327,6 +363,37 @@ Get-FileHash -Algorithm SHA256 .\block-unpacked\input\block.stl
 
 The result must equal "Model file SHA-256" and "File input/block.stl SHA-256". In the example
 it also equals the hash recorded for the source file in the `import` workflow step.
+
+## A gating calculation in the report
+
+The project report can show one gating calculation beside what the project stores. No command and no
+menu action does it yet; Python code can:
+
+```python
+from mrfoundry.report import ReportedGating, render_project_file
+
+report = render_project_file(
+    "block.mrcast",
+    gating=ReportedGating(
+        inputs=inputs,  # the GatingInputs of the calculation
+        result=result,  # what calculate_gating returned for them
+        input_file="gating.toml",  # None: the open window of the app
+        mold_top=mold_top,  # the MoldOrientation it was calculated with
+        gate_level_source="the input file",  # or the parting plane of the project
+        model_sha256=imported.sha256,  # of the ImportResult it was calculated with
+        model_length_unit=imported.source_unit,
+        model_scale_to_m=imported.scale_to_m,
+    ),
+)
+```
+
+- Nothing of it is stored: the project file is only read, and a report made without `gating` later
+  does not have the section.
+- A calculation for another model is refused with a `ValueError`: when the SHA-256 differs from that
+  of the model in the project, and when the length unit or its scale differs. The hash alone is not
+  enough, because one STL file read in millimeters and in inches has one hash.
+- Nothing is calculated again. `for_print=True` gives the variant for a PDF.
+- Without `gating` the report is the same as before this option.
 
 ## Sheet of one solidification run
 

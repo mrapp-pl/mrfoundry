@@ -635,6 +635,14 @@ that cannot be read gives
 a message in that window. The 3D view of such a window has keys that move the camera, see
 [The solidification results window](user/keyboard-shortcuts.md#the-solidification-results-window).
 
+The box "Quantity" offers "Temperature", "Solid fraction" (not for an alloy without one) and
+"Solidification time". The last one is one picture for the whole run: when each metal voxel became fully
+solid, in seconds, as the results file holds it. The slider, the play button and the speed are off then:
+"One picture for the whole run: there is nothing to play." Metal that was not solid at the end of the run
+is red, with the line "Not solid at the end of the run" below the color range, and the line "Metal voxels"
+says how many voxels that is. [When each place froze](user/solidification.md#when-each-place-froze) explains
+the picture.
+
 **A file of an older solver.** The solver is the part of the program that calculates the temperatures, and
 it has a version number of its own. When it changes, the same inputs can give other times. The window then
 says below the player: "An older version of the solver calculated this run. Its times and temperatures can
