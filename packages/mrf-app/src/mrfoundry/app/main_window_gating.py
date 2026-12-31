@@ -121,6 +121,7 @@ __all__ = [
     "calculate",
     "close_gating",
     "gating_error_text",
+    "is_loading",
     "model_replaced",
     "on_ingate_placed",
     "on_placing_changed",
@@ -468,7 +469,7 @@ def _request(window: MainWindow) -> GatingRequest | None:
     )
 
 
-def _is_loading(window: MainWindow) -> bool:
+def is_loading(window: MainWindow) -> bool:
     """Whether a job runs that ends with another casting."""
     return window.is_busy and window._worker_kind in _LOADING_JOBS
 
@@ -529,7 +530,7 @@ def update_gating(window: MainWindow) -> None:
     missing = _missing_text(window, request)
     can_calculate = request is not None and not window.is_busy
     _set_calculation_state(window, can_calculate, missing)
-    loading = _is_loading(window)
+    loading = is_loading(window)
     panel.set_editable(not loading)
     if loading and state.picker is not None:
         _stop_placing(window, state.picker)
@@ -890,7 +891,7 @@ def _show_placing(window: MainWindow) -> None:
 
 def _can_place(window: MainWindow) -> bool:
     shows_casting = window.has_shown_model and window._import_result is not None
-    return shows_casting and not _is_loading(window)
+    return shows_casting and not is_loading(window)
 
 
 def _current_picker(window: MainWindow, *, create: bool) -> IngatePicker | None:

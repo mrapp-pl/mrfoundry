@@ -436,9 +436,9 @@ def _other_model_text(window: MainWindow) -> str:
 
 def _must_wait(window: MainWindow) -> bool:
     """Whether the form is locked by a simulation, or a job runs that ends with another casting."""
-    from mrfoundry.app.main_window_gating import _is_loading  # it loads the gating calculation
+    from mrfoundry.app.main_window_gating import is_loading  # it loads the gating calculation
 
-    return is_calculating(window) or _is_loading(window)
+    return is_calculating(window) or is_loading(window)
 
 
 def _update_placing(window: MainWindow) -> None:

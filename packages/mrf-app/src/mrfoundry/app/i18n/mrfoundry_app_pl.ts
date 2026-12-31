@@ -4302,6 +4302,22 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
     </message>
     <message>
+        <source>The main window has no 3D view on this computer, so type the coordinates.</source>
+        <translation>Okno główne nie ma na tym komputerze widoku 3D, więc wpisz współrzędne.</translation>
+    </message>
+    <message>
+        <source>To place a thermocouple in the 3D view, open the project of the simulation in the main window.</source>
+        <translation>Aby wskazać termoparę w widoku 3D, otwórz projekt symulacji w oknie głównym.</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the project file that the simulation reads, so no thermocouple can be placed in the 3D view.</source>
+        <translation>Okno główne pokazuje inny model odlewu niż plik projektu, który czyta symulacja, dlatego termopar nie można wskazać w widoku 3D.</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the one for which these inputs were opened, so no thermocouple can be placed in the 3D view.</source>
+        <translation>Okno główne pokazuje inny model odlewu niż ten, dla którego otwarto te dane, dlatego termopar nie można wskazać w widoku 3D.</translation>
+    </message>
+    <message>
         <source>Too late to cancel: the result is being saved or is ready.</source>
         <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
     </message>
@@ -4348,22 +4364,6 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Results files (*.h5);;All files (*)</source>
         <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
-    </message>
-    <message>
-        <source>The main window has no 3D view on this computer, so type the coordinates.</source>
-        <translation>Okno główne nie ma na tym komputerze widoku 3D, więc wpisz współrzędne.</translation>
-    </message>
-    <message>
-        <source>To place a thermocouple in the 3D view, open the project of the simulation in the main window.</source>
-        <translation>Aby wskazać termoparę w widoku 3D, otwórz projekt symulacji w oknie głównym.</translation>
-    </message>
-    <message>
-        <source>The main window shows another casting model than the project file that the simulation reads, so no thermocouple can be placed in the 3D view.</source>
-        <translation>Okno główne pokazuje inny model odlewu niż plik projektu, który czyta symulacja, dlatego termopar nie można wskazać w widoku 3D.</translation>
-    </message>
-    <message>
-        <source>The main window shows another casting model than the one for which these inputs were opened, so no thermocouple can be placed in the 3D view.</source>
-        <translation>Okno główne pokazuje inny model odlewu niż ten, dla którego otwarto te dane, dlatego termopar nie można wskazać w widoku 3D.</translation>
     </message>
 </context>
 <context>
@@ -6246,6 +6246,22 @@ Powód, po angielsku: {reason}</translation>
         <translation>Udział fazy stałej</translation>
     </message>
     <message>
+        <source>Solidification time</source>
+        <translation>Czas krzepnięcia</translation>
+    </message>
+    <message>
+        <source>One picture for the whole run: there is nothing to play.</source>
+        <translation>Jeden obraz dla całej symulacji: nie ma czego odtwarzać.</translation>
+    </message>
+    <message>
+        <source>Not solid at the end of the run</source>
+        <translation>Metal niezakrzepły na końcu symulacji</translation>
+    </message>
+    <message>
+        <source>Not solid at the end of the run: {count} of {total}.</source>
+        <translation>Niezakrzepłe na końcu symulacji: {count} z {total}.</translation>
+    </message>
+    <message>
         <source>{file} is still being read. Close the window when it has been read.</source>
         <translation>Trwa wczytywanie pliku {file}. Zamknij okno, gdy się zakończy.</translation>
     </message>
@@ -6294,8 +6310,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Tę symulację obliczyła starsza wersja solvera. Jej czasy i temperatury mogą się różnić od tych, które daje obecna wersja. Uruchom symulację ponownie.</translation>
     </message>
     <message>
-        <source>The run was stopped early, at {time}. The last frame shows that time, not the end time that was asked for.</source>
-        <translation>Symulację zatrzymano przed końcem, w chwili {time}. Ostatnia klatka pokazuje tę chwilę, a nie zadany czas końcowy.</translation>
+        <source>The run was stopped early, at {time}. The result ends there, not at the end time that was asked for.</source>
+        <translation>Symulację zatrzymano przed końcem, w chwili {time}. Wynik kończy się w tej chwili, a nie w zadanym czasie końcowym.</translation>
     </message>
     <message>
         <source>The run ended at {time}, before all metal was solid.</source>
@@ -6601,12 +6617,24 @@ Powód, po angielsku: {reason}</translation>
         <translation>Woksele metalu w tej klatce: od {low} {unit} do {high} {unit}</translation>
     </message>
     <message>
+        <source>Metal voxels: no values.</source>
+        <translation>Woksele metalu: brak wartości.</translation>
+    </message>
+    <message>
+        <source>Metal voxels: lowest {low} {unit}, highest {high} {unit}.</source>
+        <translation>Woksele metalu: od {low} {unit} do {high} {unit}.</translation>
+    </message>
+    <message>
         <source>No values to show.</source>
         <translation>Brak wartości do pokazania.</translation>
     </message>
     <message>
         <source>Color range over all frames: {low}{dash}{high} {unit}</source>
         <translation>Zakres kolorów dla wszystkich klatek: {low}{dash}{high} {unit}</translation>
+    </message>
+    <message>
+        <source>Color range: {low}{dash}{high} {unit}</source>
+        <translation>Zakres kolorów: {low}{dash}{high} {unit}</translation>
     </message>
 </context>
 <context>
