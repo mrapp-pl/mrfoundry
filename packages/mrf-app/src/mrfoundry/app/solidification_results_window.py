@@ -481,6 +481,7 @@ class SolidificationResultsWindow(QWidget):
         before = (self._path, self._playback, self._written_at)
         quantity = self.quantity_combo.currentIndex()
         frame = self._shown_series_frame()
+        section = None if self.player is None else self.player.section
         try:
             self._show(path, read.playback, read.written_at)
         except Exception:
@@ -493,6 +494,8 @@ class SolidificationResultsWindow(QWidget):
                 self._show(old_path, old_playback, old_written_at)
                 self.quantity_combo.setCurrentIndex(quantity)
                 self._series_frame = frame
+                if self.player is not None and section is not None:
+                    self.player.set_section(section)
                 if self.player is not None and not self.player.is_still:
                     self.player.set_frame(frame)
             raise
@@ -582,7 +585,7 @@ class SolidificationResultsWindow(QWidget):
         self.player = None
 
     def _on_quantity_changed(self, _index: int) -> None:
-        """Show the chosen quantity at the same time, speed and camera; go on if playing.
+        """Show the chosen quantity; the time, speed, section, camera and playing stay.
 
         The still picture ends the playing. After it the frame before it is shown again.
         """
@@ -594,11 +597,13 @@ class SolidificationResultsWindow(QWidget):
             before.speed_combo.currentIndex(),
             before.is_playing,
         )
+        section = before.section
         self._series_frame = frame
         self._remove_player()
         self._add_player()
         assert self.player is not None
         self.player.speed_combo.setCurrentIndex(speed)
+        self.player.set_section(section)  # first, because a section draws a frame faster
         if self.player.is_still:
             return
         self.player.set_frame(frame)

@@ -617,7 +617,7 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   [file has them again](#replacing-files) or a save works. This also holds when the same file was chosen through
   another path or a link. A form that shows another file does not change.
 - **During an estimate or a run** no input file can be chosen, made or edited. An open form stays readable
-  but is locked: "The simulation is calculating. Until it has finished, the inputs cannot be changed, and
+  but is locked: "A calculation is running. Until it has finished, the inputs cannot be changed, and
   this window does not close with unsaved changes."
 - **Closing** the form, the window of the simulation or the main window asks about unsaved changes: "The
   inputs have unsaved changes. Save them?" Cancel keeps all of them open. While a value is missing or
@@ -627,6 +627,10 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   same questions before the form shows other inputs.
 - **Replacing a file** with comments, or one that another program changed, needs your consent first, see
   [Replacing files](#replacing-files).
+- **Thermocouples** can be placed on the casting with the mouse: "Place in the 3D view" in the row of the
+  thermocouple, then a click in the main window, and a depth below the surface.
+  [Placing a thermocouple in the 3D view](user/solidification.md#placing-a-thermocouple-in-the-3d-view)
+  explains it.
 
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
@@ -665,6 +669,14 @@ table. The player moves the marker in both. They work on a computer that cannot 
 file without thermocouples says there: "The file has no thermocouples. To record temperature curves, add
 [[thermocouples]] to the input file and run the simulation again."
 [Solidification simulation](user/solidification.md#in-the-app) explains how to read the curves.
+
+"Section" below the player cuts the metal in the 3D view open: "Off", or across the X, Y or Z axis, with a
+slider for the position in mm in model coordinates. The section goes through whole voxels and shows their
+stored values, without shading, so the colors are exactly those of the color bar. The part on the side of the
+camera is hidden, also after the camera has moved to the other side. "Outline" draws the outline of the whole
+metal as well. The section stays while the frames are played and when the quantity changes, and is off when
+another file opens. The color range and the lowest and highest value stay those of the whole metal, and the
+text says so. A voxel without a value is left out; in the picture of the solidification time it is red. Without a 3D view the window does not offer the section.
 
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no

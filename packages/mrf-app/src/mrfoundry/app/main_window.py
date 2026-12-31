@@ -1170,7 +1170,8 @@ class MainWindow(QMainWindow):
 
         Unsaved gating inputs and risers, which are in no project, are offered for saving before
         that. The first question is about the sheet of a simulation whose results file was not
-        written: a user who goes back to save it must not have saved or discarded anything yet.
+        written, or was changed, moved or deleted since: a user who goes back to save it must not
+        have saved or discarded anything yet.
         """
         if not main_window_solidification.may_drop_result(self):
             return False
@@ -1883,10 +1884,10 @@ class MainWindow(QMainWindow):
 
         Without a job, unsaved changes of the project (or earlier analyses that its file may
         lack) are offered for saving first. When the user saves, the window closes once the save
-        has succeeded; when it fails, the window stays open. Unsaved gating inputs and
-        risers, the sheet of a solidification simulation whose results file was not written, and
-        unsaved inputs of the simulation are asked about last, so that closing again after the
-        save does not ask twice.
+        has succeeded; when it fails, the window stays open. Unsaved gating inputs and risers, the
+        sheet of a solidification simulation whose results file was not written, or was changed,
+        moved or deleted since, and unsaved inputs of the simulation are asked about last, so that
+        closing again after the save does not ask twice.
 
         The windows of the solidification simulation are children of this one. Qt does not ask
         them when their parent closes, so a job of theirs is asked about here.

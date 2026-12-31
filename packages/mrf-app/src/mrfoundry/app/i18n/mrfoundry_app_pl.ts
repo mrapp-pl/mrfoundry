@@ -4338,6 +4338,22 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Nie można wyeksportować obliczenia układu wlewowego</translation>
     </message>
     <message>
+        <source>The main window has no 3D view on this computer, so type the coordinates.</source>
+        <translation>Okno główne nie ma na tym komputerze widoku 3D, więc wpisz współrzędne.</translation>
+    </message>
+    <message>
+        <source>To place a thermocouple in the 3D view, open the project of the simulation in the main window.</source>
+        <translation>Aby wskazać termoparę w widoku 3D, otwórz projekt symulacji w oknie głównym.</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the project file that the simulation reads, so no thermocouple can be placed in the 3D view.</source>
+        <translation>Okno główne pokazuje inny model odlewu niż plik projektu, który czyta symulacja, dlatego termopar nie można wskazać w widoku 3D.</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the one for which these inputs were opened, so no thermocouple can be placed in the 3D view.</source>
+        <translation>Okno główne pokazuje inny model odlewu niż ten, dla którego otwarto te dane, dlatego termopar nie można wskazać w widoku 3D.</translation>
+    </message>
+    <message>
         <source>Too late to cancel: the result is being saved or is ready.</source>
         <translation>Za późno na anulowanie: wynik jest właśnie zapisywany albo jest już gotowy.</translation>
     </message>
@@ -6402,6 +6418,26 @@ Powód, po angielsku: {reason}</translation>
         <source>{axis} (mm)</source>
         <translation>{axis} (mm)</translation>
     </message>
+    <message>
+        <source>{row}: this depth leaves the metal again. Straight below the clicked place the metal is {thickness} mm thick. Enter a smaller depth; until then the point is on the surface.</source>
+        <translation>{row}: ta głębokość wychodzi z powrotem poza metal. Prosto pod klikniętym miejscem metal ma grubość {thickness} mm. Wpisz mniejszą głębokość; do tego czasu punkt leży na powierzchni.</translation>
+    </message>
+    <message>
+        <source>Counts from the place that you click next in the 3D view.</source>
+        <translation>Liczy się od miejsca, które klikniesz jako następne w widoku 3D.</translation>
+    </message>
+    <message>
+        <source>Click the place on the casting in the main window. A click beside the casting changes nothing, and another click on it moves the point. Esc in the 3D view ends the placing.</source>
+        <translation>Kliknij miejsce na odlewie w oknie głównym. Kliknięcie obok odlewu niczego nie zmienia, a kolejne kliknięcie na nim przesuwa punkt. Esc w widoku 3D kończy wskazywanie.</translation>
+    </message>
+    <message>
+        <source>Place in the 3D view</source>
+        <translation>Wskaż w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Depth below the surface (mm, optional)</source>
+        <translation>Głębokość pod powierzchnią (mm, opcjonalnie)</translation>
+    </message>
 </context>
 <context>
     <name>SolidificationInputPanel</name>
@@ -6530,8 +6566,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Plik: {name}</translation>
     </message>
     <message>
-        <source>The simulation is calculating. Until it has finished, the inputs cannot be changed, and this window does not close with unsaved changes.</source>
-        <translation>Trwają obliczenia symulacji. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi zmianami nie można zamknąć.</translation>
+        <source>A calculation is running. Until it has finished, the inputs cannot be changed, and this window does not close with unsaved changes.</source>
+        <translation>Trwają obliczenia. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi zmianami nie można zamknąć.</translation>
     </message>
     <message>
         <source>Another program changed {name} after it was read here.</source>
@@ -6912,6 +6948,34 @@ Powód, po angielsku: {reason}</translation>
         <translation>{count} kl./s</translation>
     </message>
     <message>
+        <source>S&amp;ection:</source>
+        <translation>&amp;Przekrój:</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Brak</translation>
+    </message>
+    <message>
+        <source>Cut the casting open across this axis and hide the part in front of the cut</source>
+        <translation>Przetnij odlew w poprzek tej osi i ukryj część przed przekrojem</translation>
+    </message>
+    <message>
+        <source>Move the section through the casting</source>
+        <translation>Przesuń przekrój przez odlew</translation>
+    </message>
+    <message>
+        <source>Section layer</source>
+        <translation>Warstwa przekroju</translation>
+    </message>
+    <message>
+        <source>Out&amp;line</source>
+        <translation>O&amp;brys</translation>
+    </message>
+    <message>
+        <source>Draw the outline of the whole casting as well</source>
+        <translation>Rysuj też obrys całego odlewu</translation>
+    </message>
+    <message>
         <source>&amp;Pause</source>
         <translation>&amp;Wstrzymaj</translation>
     </message>
@@ -6936,12 +7000,24 @@ Powód, po angielsku: {reason}</translation>
         <translation>Klatka {index} z {count}, t = {time} s</translation>
     </message>
     <message>
+        <source>{axis} = {position} mm</source>
+        <translation>{axis} = {position} mm</translation>
+    </message>
+    <message>
         <source>Metal voxels in this frame: no values.</source>
         <translation>Woksele metalu w tej klatce: brak wartości.</translation>
     </message>
     <message>
         <source>Metal voxels in this frame: lowest {low} {unit}, highest {high} {unit}</source>
         <translation>Woksele metalu w tej klatce: od {low} {unit} do {high} {unit}</translation>
+    </message>
+    <message>
+        <source>Whole metal in this frame, not only the section: lowest {low} {unit}, highest {high} {unit}</source>
+        <translation>Cały metal w tej klatce, nie tylko przekrój: od {low} {unit} do {high} {unit}</translation>
+    </message>
+    <message>
+        <source>Whole metal, not only the section: lowest {low} {unit}, highest {high} {unit}.</source>
+        <translation>Cały metal, nie tylko przekrój: od {low} {unit} do {high} {unit}.</translation>
     </message>
     <message>
         <source>Metal voxels: no values.</source>
