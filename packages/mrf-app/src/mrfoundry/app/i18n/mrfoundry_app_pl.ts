@@ -2960,6 +2960,78 @@
         <source>Parts with a missing or wrong value: {names}.</source>
         <translation>Elementy z brakującą lub błędną wartością: {names}.</translation>
     </message>
+    <message>
+        <source>Place in the 3D view</source>
+        <translation>Wskaż w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Place in the 3D view: {part}</source>
+        <translation>Wskaż w widoku 3D: {part}</translation>
+    </message>
+    <message>
+        <source>Level of the plane for the clicks, along the axis (mm)</source>
+        <translation>Poziom płaszczyzny dla kliknięć, wzdłuż osi (mm)</translation>
+    </message>
+    <message>
+        <source>Level of the plane for the clicks, along the height (mm)</source>
+        <translation>Poziom płaszczyzny dla kliknięć, wzdłuż wysokości (mm)</translation>
+    </message>
+    <message>
+        <source>A click sets no point yet: the direction of the height is missing or wrong.</source>
+        <translation>Kliknięcie nie ustawi jeszcze punktu: brakuje kierunku wysokości lub jest on błędny.</translation>
+    </message>
+    <message>
+        <source>A click sets no point yet: the level of the plane is missing. Type it, or click on the casting to take the level of that place.</source>
+        <translation>Kliknięcie nie ustawi jeszcze punktu: brakuje poziomu płaszczyzny. Wpisz go albo kliknij odlew, aby przyjąć poziom tego miejsca.</translation>
+    </message>
+    <message>
+        <source>Each click sets the next point of the line, in the plane at this level.</source>
+        <translation>Każde kliknięcie ustawia kolejny punkt linii, w płaszczyźnie na tym poziomie.</translation>
+    </message>
+    <message>
+        <source>Click on the runner, or beside it in the plane at this level, to set the center of the bottom.</source>
+        <translation>Kliknij belkę wlewową albo miejsce obok niej, w płaszczyźnie na tym poziomie, aby ustawić środek dołu.</translation>
+    </message>
+    <message>
+        <source>Click on the runner to set the center of the bottom. A place beside it needs the axis and the level of a plane: type the level, or click on the casting to take the level of that place.</source>
+        <translation>Kliknij belkę wlewową, aby ustawić środek dołu. Miejsce obok niej wymaga osi i poziomu płaszczyzny: wpisz poziom albo kliknij odlew, aby przyjąć poziom tego miejsca.</translation>
+    </message>
+    <message>
+        <source>A click sets no point yet: no runner is drawn, and the axis is missing or wrong.</source>
+        <translation>Kliknięcie nie ustawi jeszcze punktu: nie narysowano belki wlewowej, a osi brakuje lub jest błędna.</translation>
+    </message>
+    <message>
+        <source>A click sets no point yet: no runner is drawn, and the level of the plane is missing. Type it, or click on the casting to take the level of that place.</source>
+        <translation>Kliknięcie nie ustawi jeszcze punktu: nie narysowano belki wlewowej i brakuje poziomu płaszczyzny. Wpisz go albo kliknij odlew, aby przyjąć poziom tego miejsca.</translation>
+    </message>
+    <message>
+        <source>A click sets the center of the bottom, in the plane at this level.</source>
+        <translation>Kliknięcie ustawia środek dołu, w płaszczyźnie na tym poziomie.</translation>
+    </message>
+    <message>
+        <source>Click on the casting to set the point there, and on the runner to set the point on the runner.</source>
+        <translation>Kliknij odlew, aby ustawić punkt na odlewie, a belkę wlewową, aby ustawić punkt na belce.</translation>
+    </message>
+    <message>
+        <source>Click on the casting to set the point there. The point on the runner needs a runner that is drawn.</source>
+        <translation>Kliknij odlew, aby ustawić punkt na odlewie. Punkt na belce wlewowej wymaga narysowanej belki.</translation>
+    </message>
+    <message>
+        <source>Click on the runner to set the center of the box: the middle of the section of the runner at that place.</source>
+        <translation>Kliknij belkę wlewową, aby ustawić środek prostopadłościanu: środek przekroju belki w tym miejscu.</translation>
+    </message>
+    <message>
+        <source>A click sets no point yet: no runner is drawn.</source>
+        <translation>Kliknięcie nie ustawi jeszcze punktu: nie narysowano belki wlewowej.</translation>
+    </message>
+    <message>
+        <source>Drag a point to move it.</source>
+        <translation>Przeciągnij punkt, aby go przesunąć.</translation>
+    </message>
+    <message>
+        <source>Esc ends the placing.</source>
+        <translation>Esc kończy wskazywanie.</translation>
+    </message>
 </context>
 <context>
     <name>GatingResultPanel</name>

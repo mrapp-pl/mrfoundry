@@ -3,7 +3,9 @@
 :class:`GatingPartsView` draws the shapes of :mod:`mrfoundry.app.gating_part_geometry` beside the
 casting. It knows nothing of the panel: whoever has shapes gives them to
 :meth:`GatingPartsView.show`. The parts cannot be picked, so placing ingates, risers and
-thermocouples on the casting, and zooming to a point of it, work as without them.
+thermocouples on the casting, and zooming to a point of it, work as without them. Only while the
+parts themselves are placed (:mod:`mrfoundry.app.gating_part_picking`) can they be picked, and one
+sees through them, because most of their points lie inside (:meth:`GatingPartsView.set_placing`).
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ _COLORS: Final = {
     PartKind.INGATE: "yellowgreen",
     PartKind.FILTER: "slategray",
 }
+_OPACITY_PLACING: Final = 0.5
 
 
 def part_surface(shape: PartShape) -> pv.PolyData:
@@ -50,6 +53,7 @@ class GatingPartsView:
     def __init__(self, plotter: QtInteractor) -> None:
         self._plotter = plotter
         self._drawn: dict[str, tuple[PartShape, pv.Actor]] = {}
+        self._placing = False
 
     @property
     def actors(self) -> dict[str, pv.Actor]:
@@ -83,11 +87,26 @@ class GatingPartsView:
         self._plotter.renderer.ResetCameraClippingRange()
         self._plotter.render()
 
+    def set_placing(self, placing: bool) -> None:
+        """Let the parts be picked and show the points inside them, or neither."""
+        if placing == self._placing:
+            return
+        self._placing = placing
+        for actor in self.actors.values():
+            actor.SetPickable(placing)
+            actor.prop.opacity = self._opacity
+        self._plotter.render()
+
+    @property
+    def _opacity(self) -> float:
+        return _OPACITY_PLACING if self._placing else 1.0
+
     def _add(self, shape: PartShape) -> pv.Actor:
         actor = self._plotter.add_mesh(
             part_surface(shape),
             color=_COLORS[shape.kind],
-            pickable=False,
+            opacity=self._opacity,
+            pickable=self._placing,
             render=False,
             reset_camera=False,
         )

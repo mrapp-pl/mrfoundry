@@ -162,6 +162,7 @@ from mrfoundry.app.field_analysis import (
 from mrfoundry.app.field_panel import FieldPanel
 from mrfoundry.app.file_suffix import file_stem
 from mrfoundry.app.gating_input_panel import GatingInputPanel
+from mrfoundry.app.gating_part_picking import GatingPartPicker
 from mrfoundry.app.gating_part_view import GatingPartsView
 from mrfoundry.app.gating_parts_panel import GatingPartsPanel
 from mrfoundry.app.gating_result_panel import GatingResultPanel
@@ -363,6 +364,7 @@ class MainWindow(QMainWindow):
     gating_parts_panel: GatingPartsPanel
     gating_parts_action: QAction
     _gating_parts_view: GatingPartsView | None
+    _gating_part_picker: GatingPartPicker | None
     # Created by main_window_riser_proposals.add_riser_proposal_panel.
     riser_proposal_panel: RiserProposalPanel
     propose_risers_action: QAction
@@ -1678,6 +1680,7 @@ class MainWindow(QMainWindow):
     def _stop_placing_without_panel(self) -> None:
         main_window_gating.stop_placing_without_panel(self)
         main_window_risers.stop_placing_without_panel(self)
+        main_window_gating_parts.stop_placing_without_panel(self)
 
     def _on_placing_changed(self, _active: bool) -> None:
         main_window_gating.on_placing_changed(self)
@@ -1976,6 +1979,7 @@ class MainWindow(QMainWindow):
             return
         main_window_gating.close_gating(self)
         main_window_risers.close_risers(self)
+        main_window_gating_parts.close_gating_parts(self)
         main_window_solidification.close_windows(self)
         save_window_layout(self._settings, self)
         self._closed = True
