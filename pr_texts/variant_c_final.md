@@ -51,12 +51,13 @@ The automatic grid of `mrf analyze`, `mrf run` and the app is finer, so that few
 
 ## Step of the plan
 
-Reasons of `docs/LIMITS.md`: `main` gives a wrong number of hot spots without a warning on castings with maxima of up to 5 mm of prominence, and a largest radius that is up to half a voxel diagonal too low. It was started before the limits; the main session of partner A named it as work to finish.
+**Open question for a human partner, to be answered before this is queued: is this a `feat`?** The second automatic grid and the search for the largest sphere between the voxel centers are new functions, and #1068 was filed as `feat`. But the main effect is fewer wrong hot spots and a more accurate radius and wall, and `docs/LIMITS.md` says that a more accurate number is not a `feat`. If the answer is no, the title changes and the PR takes one of the places for fixes, or a human partner sets `limit-lifted`.
+
+Reason of `docs/LIMITS.md` for the part that is a fix: `main` gives a wrong number of hot spots without a warning, with maxima of up to 5 mm of prominence. This was measured on invented castings. The work was started before the limits.
 
 ## How it was tested
 
-- @@HEAD@@
-- Before the last merge (c934e45fd, `main` with #3366 and #3352): 27,557 passed, 79 skipped, 6 expected failures, none failed.
+- Head 79aa64441, with `main` 6cbef0c99: `pytest -m "not slow"` 28,002 passed, 79 skipped, 5 expected failures, none failed; `ruff check`, `ruff format --check`, `mypy`, `lint-imports` and the check scripts of `tools/` clean. The slow tests were not run.
 
 - Comparison on 32 public castings, by another agent on an earlier state (3b070f8e against d622bc25): none is worse than on `main` without a warning. The number of hot spots differs in 8; finer grids confirm the new number in 6, and the other 2 have overlapping bodies, cannot be settled, and warn in both versions. Longest `mrf analyze` 124 s (`main` 122 s), highest memory 4.1 GB (4.0 GB).
 - The figures above were measured before the last merges of `main` and were not repeated after them. Data: `docs/measurements/data/thinnest-wall-2026-12-29`, `docs/measurements/largest-sphere.md`.
@@ -89,7 +90,7 @@ Claude (helper session A16, for partner A).
 
 Agents that did not write the change tried to break each part. What they found and what is fixed: a lack of memory late in the second pass lost the first result; the new warning turned the hot-spot check from "converged" to "not confirmed"; a plate of 1.5 x 1.2 m took 54 s (now 4 s); a false "did not decrease" for models 10 m or more from the origin; a low pin in the finer grid was not named.
 
-Last check, by a fresh agent, of the latest fixes, the adapted tests and the merges with `main` (c934e45fd). Verdict: ready. No wrong number, no lost line; it broke each feature that the adapted tests guard, and the tests failed as they should. One test passed without the allowance it was written for; it fails without it now (ea521bbda). Not checked by it: a real STEP file, a full solidification run, and the window by hand.
+Last check, by a fresh agent, of the latest fixes, the adapted tests and the merges with `main` (c934e45fd). Verdict: ready. No wrong number, no lost line; it broke each feature that the adapted tests guard, and the tests failed as they should. One test passed without the allowance it was written for; it fails without it now (ea521bbda). After this check came the merge with `main` 6cbef0c99, without a conflict, and a change of imports only (79aa64441). Not checked by it: a real STEP file, a full solidification run, and the window by hand.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
