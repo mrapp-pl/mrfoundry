@@ -40,8 +40,6 @@ from typing import Final, Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.ndimage import distance_transform_edt
-from scipy.spatial import cKDTree
 
 from mrfoundry.core.risers import RiserDimensions, RiserKind, RiserPlacement, RiserSpec
 from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_tolerance_m
@@ -337,6 +335,10 @@ class _Casting:
         """The columns, the rows, the largest radius of a base around each cell, and the cell, for
         the part of the faces at most ``reach_m`` beside ``target`` along both axes. The cell is 0
         when the zone has no metal under the faces there."""
+        # Imported here so that importing mrfoundry.workflow does not load SciPy.
+        from scipy.ndimage import distance_transform_edt
+        from scipy.spatial import cKDTree
+
         low = np.maximum(level.low, target[:2] - reach_m)
         high = np.minimum(level.high, target[:2] + reach_m)
         if np.any(high <= low):
