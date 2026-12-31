@@ -1,0 +1,139 @@
+# Parts of the gating system
+
+This page explains the panel "Gating system": how to enter a sprue, a runner, ingates and a filter in the
+window, see them on the casting in the 3D view, and save them to a file.
+
+Read this first:
+
+- **The program proposes no size.** Every size is yours to enter, and an empty field stays empty. The panel
+  shows the areas of the [gating calculation](gating.md) beside the areas of your sizes, but gives no verdict
+  and changes nothing.
+- **The parts are not stored in the project.** Save them to a file of their own.
+- **The parts are only drawn.** The program does not check whether they touch each other or the casting, and
+  they are not part of a simulation or of a STEP export. The filter is a box: nothing is cut out of the runner
+  around it.
+
+Terms follow the [glossary](../GLOSSARY.md).
+
+![Panel Gating system with the parts on a box, and the areas of a gating calculation](../images/gating-parts-panel.png)
+
+*All values in the picture are invented.*
+
+## Enter the parts
+
+**Analysis > Gating system** opens the panel "Gating system" on the right, as a tab beside the "Casting model"
+panel. It needs an opened model. In a narrow window the "Workflow steps" panel is closed to make room for the
+3D view; the **View** menu shows it again.
+
+"Add a sprue", "Add a runner", "Add an ingate" and "Add a filter" add a part with empty fields. There can be
+one sprue, one runner and one filter, and any number of ingates. "Delete" removes a part; the ingates after a
+deleted one get new numbers.
+
+Lengths are in mm and angles in degrees. Points are in the coordinates of the model. What is missing or wrong
+is named below the fields, the labels of these fields are bold, and a line at the top of the panel says which
+parts are concerned.
+
+A comma and a dot are both the decimal separator. A number such as `1,200` is 1.2, and a note below the field
+says so.
+
+### Sprue
+
+A round sprue along a straight axis. Two equal diameters give a cylinder.
+
+| Field | What to enter |
+| --- | --- |
+| "Diameter at the top (mm)", "Diameter at the bottom (mm)" | The two diameters. |
+| "Height (mm)" | The distance from the bottom to the top along the axis. |
+| "Center of the bottom (mm)" | The center of the lower end. |
+| "Axis from the bottom to the top" | The direction of the axis. Its length does not matter. |
+
+### Runner
+
+A runner with the same section everywhere, along a line of straight pieces.
+
+| Field | What to enter |
+| --- | --- |
+| "Width of the base (mm)", "Height (mm)" | The width of the wide side of the section and its height. |
+| "Draft of each side (degrees)" | The angle between each side and the direction of the height: 0 for a rectangle, more for a trapezoid that gets narrower along the height. |
+| "Point 1 of the line (mm)" and on | The line from one end to the other, at least two points. It runs **in the middle of the base** of the section, not in the middle of the runner. "Add a point to the line" adds one at the end. |
+| "Direction of the height" | Where the height points, seen from the base. It must be perpendicular to every piece of the line. |
+
+At a corner the pieces meet on the plane that halves the angle, so the outer side of a sharp corner reaches far
+past its point.
+
+### Ingate
+
+A straight ingate from the runner to the casting. The section has the same fields as that of the runner.
+
+| Field | What to enter |
+| --- | --- |
+| "Length inside the runner (mm)", "Length inside the casting (mm)" | How far the ingate goes past each of its two points. |
+| "Point on the runner, middle of the base (mm)", "Point on the casting, middle of the base (mm)" | The two ends, both in the middle of the base of the section. |
+| "Direction of the height" | Where the height points. Only its part perpendicular to the ingate counts. |
+
+"Take the point of ingate 1 from Gating inputs" fills in the point on the casting with the point that the
+ingate with the same number has in the panel "Gating inputs". The button is disabled while there is no such
+point. Nothing is taken over without the click, and a later change there does not come over. In the gating
+inputs the point only says where the metal enters; here it is the middle of the base, so check the height.
+
+### Filter
+
+| Field | What to enter |
+| --- | --- |
+| "Width of the face (mm)", "Height of the face (mm)" | The face that the metal enters. |
+| "Thickness (mm)" | The size along the direction of the metal. |
+| "Center of the box (mm)" | The center of the box, not of a face. |
+| "Direction of the metal through the filter" | A direction perpendicular to the face. |
+| "Direction of the face height" | Where the height of the face points. |
+
+### Directions from the mold top
+
+The axis of a new sprue and the direction of the height of the other parts are the mold top of the project, and
+a note below them says so. Without a mold top they are empty. When you choose another mold top later, they do not
+change; the note then names both directions, so that you can check them.
+
+## See the parts in the 3D view
+
+Every complete part is drawn at once and follows the numbers of the panel. The camera does not move;
+**Orientation > Reset view** shows everything. A part with a missing or impossible value is not drawn, and its
+fields say why. A part that reaches farther from the center of the casting than 20 times the diagonal of the
+casting is not drawn either: the 3D view could not show both. The panel says so, and such a part is still saved.
+
+The parts stay in the 3D view when you close the panel. Points for the ingates and other points on the casting are
+placed through them, as if they were not there.
+
+## Compare the areas
+
+Below the sizes the panel shows the area of the section that you entered: at the bottom of the sprue, of the
+runner and of each ingate. If there is a current gating calculation, the line below it is the area from the panel
+"Gating calculation", and the last line is the difference of the two numbers shown, entered sizes minus calculation.
+The difference is a number, not a verdict.
+
+- **Runner:** "Runner area of the calculation" is one number. The program does not split it between the arms of a
+  runner: whether it is the area of one arm or of all arms together is not settled yet.
+- **Ingates:** ingate 1 of this panel stands beside ingate 1 of the calculation, and so on. If you entered the
+  areas in the panel "Gating inputs", the line says so instead of calling them calculated.
+- **Not current:** when an input or the mold top has changed since, or the parting plane if the gate level is taken
+  from it, the areas of the calculation disappear, and the panel says: "The gating calculation is outdated, so its areas are not shown.
+  Calculate again."
+
+## Save and open the parts
+
+"Save..." writes the parts to a JSON file, "Open..." shows the parts of such a file instead of the present ones.
+The panel shows the name of the file and "Unsaved changes" while the file does not hold what the panel shows.
+
+- **Only complete parts are saved.** If a value is missing or wrong, nothing is written, and the message names the
+  part and the field.
+- In the file the lengths are in **meters** and the angles in **radians**, not in mm and degrees. The file has a
+  version number.
+- A damaged file and a file of a newer version of the program are not opened, and the parts in the panel stay as
+  they are. The dialog gives the reason in English. A file with an impossible size, such as a height of 0, is
+  opened, and you can correct the size in the panel.
+- The parts never replace the open project or a file whose name ends in `.mrcast`.
+
+The program asks about unsaved parts before they are lost: when you close the window, open another project or
+model, or open another file. If the parts cannot be saved as they are, only Discard and Cancel are offered. Another
+project or model empties the panel, because the points belong to the casting. Closing the panel only hides it.
+
+If another program changed the file that the panel shows, "Save..." asks in the dialog "Replace file" before it
+replaces those changes. "Choose another file..." opens the save dialog again, and Cancel writes nothing.

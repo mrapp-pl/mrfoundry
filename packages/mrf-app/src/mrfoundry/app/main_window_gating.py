@@ -31,11 +31,11 @@ The keyboard focus
 ------------------
 
 Qt lets a panel behind another tab keep the focus, so a key press could change an input that nobody
-sees. When one of the two panels, or the panel Risers beside them, covers the one with the focus, it
-therefore takes the focus over, on its scroll area: the arrow keys scroll the panel there and
-change nothing. Tab also reaches the fields of a covered panel, which then comes to the front
-(:class:`_FocusKeeper`). The scroll area also has the focus while the button that calculates is
-disabled, because Qt would give it to the next input field.
+sees. When one of the two panels, or a panel beside them (Risers, Gating system), covers the one
+with the focus, it therefore takes the focus over, on its scroll area: the arrow keys scroll the
+panel there and change nothing. Tab also reaches the fields of a covered panel, which then comes to
+the front (:class:`_FocusKeeper`). The scroll area also has the focus while the button that
+calculates is disabled, because Qt would give it to the next input field.
 
 The input panel stays in front of the result while the user works in it: when an input was changed
 while the calculation ran, or when the user went to another field meanwhile. The next keys belong
@@ -100,6 +100,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.gating_input_panel import GatingInputPanel
+from mrfoundry.app.gating_parts_panel import GatingPartsPanel
 from mrfoundry.app.gating_result_panel import GatingResultPanel
 from mrfoundry.app.ingate_picking import IngatePicker, Point
 from mrfoundry.app.main_window_profile import refresh_profile
@@ -192,19 +193,25 @@ class GatingState:
 # -- panels and actions ----------------------------------------------------------------
 
 
-type _TabPanel = GatingInputPanel | GatingResultPanel | RiserPanel
+type _TabPanel = GatingInputPanel | GatingResultPanel | RiserPanel | GatingPartsPanel
 
 
 def _tab_panels(window: MainWindow) -> tuple[_TabPanel, ...]:
     """The panels that are tabs of the Casting model panel, in the order of the tabs."""
-    return window.gating_input_panel, window.gating_result_panel, window.riser_panel
+    return (
+        window.gating_input_panel,
+        window.gating_result_panel,
+        window.riser_panel,
+        window.gating_parts_panel,
+    )
 
 
 def add_gating_panels(window: MainWindow) -> None:
     """Create the two panels, hidden, as tabs of the Casting model panel.
 
-    The panel Risers, which is there already (:mod:`mrfoundry.app.main_window_risers`), becomes the
-    tab after them.
+    The panels Risers and Gating system, which are there already
+    (:mod:`mrfoundry.app.main_window_risers`, :mod:`mrfoundry.app.main_window_gating_parts`), become
+    the tabs after them.
 
     As tabs they take no room from the 3D view but the width of the wider panel or of the tabs.
     """
@@ -217,8 +224,9 @@ def add_gating_panels(window: MainWindow) -> None:
         panel.hide()
         panel.decimal_point = window.decimal_point
         _put_scroll_area_before_body(panel)
-    window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, window.riser_panel)
-    window.riser_panel.hide()
+    for later in (window.riser_panel, window.gating_parts_panel):
+        window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, later)
+        later.hide()
     _stack_panels(window)
     _TabWidthKeeper(window)
     _FocusKeeper(window)
@@ -372,8 +380,10 @@ def place_panels_after_restore(window: MainWindow, settings: QSettings) -> None:
     # Qt writes the object name of every panel into the layout, in UTF-16.
     if window.gating_input_panel.objectName().encode("utf-16-be") not in stored.data():
         _stack_panels(window)
-    elif window.riser_panel.objectName().encode("utf-16-be") not in stored.data():
-        window.tabifyDockWidget(window.gating_result_panel, window.riser_panel)
+        return
+    for before, panel in itertools.pairwise(_tab_panels(window)[1:]):
+        if panel.objectName().encode("utf-16-be") not in stored.data():
+            window.tabifyDockWidget(before, panel)
 
 
 def retranslate_gating_actions(window: MainWindow) -> None:
@@ -640,7 +650,7 @@ def model_replaced(window: MainWindow, result: ImportResult) -> None:
     window.gating_result_panel.set_result(None)
     window.gating_result_panel.set_note("")
     window.gating_result_panel.hide()
-    if not (window.gating_input_panel.isHidden() and window.riser_panel.isHidden()):
+    if not all(panel.isHidden() for panel in _tab_panels(window)):
         _make_room_for_the_view(window)  # a project has just brought the Workflow steps back
 
 
