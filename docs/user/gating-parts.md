@@ -113,8 +113,8 @@ The difference is a number, not a verdict.
   runner: whether it is the area of one arm or of all arms together is not settled yet.
 - **Ingates:** ingate 1 of this panel stands beside ingate 1 of the calculation, and so on. If you entered the
   areas in the panel "Gating inputs", the line says so instead of calling them calculated.
-- **Not current:** when an input, the model, the mold top or the parting plane has changed since, the areas of the
-  calculation disappear, and the panel says: "The gating calculation is outdated, so its areas are not shown.
+- **Not current:** when an input or the mold top has changed since, or the parting plane if the gate level is taken
+  from it, the areas of the calculation disappear, and the panel says: "The gating calculation is outdated, so its areas are not shown.
   Calculate again."
 
 ## Save and open the parts

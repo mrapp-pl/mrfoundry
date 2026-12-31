@@ -272,6 +272,10 @@ def test_the_drawing_follows_the_numbers_of_the_panel(session: _Session) -> None
     view = window._gating_parts_view
     assert view is not None
     before, camera = view.actors, window.plotter.camera_position
+    session.window.gating_parts_panel.clear()
+    session.open_parts()
+    assert window.plotter.camera_position == camera, "drawing the parts does not move it"
+    before = view.actors
     height = _form(window, PartKind.SPRUE).fields["height_m"][0]
     height.edit.setText("150")
     assert _drawn(window)["sprue"][1, 2] == pytest.approx(0.17)
@@ -310,6 +314,27 @@ def test_the_parts_stay_with_the_model_and_go_with_it(session: _Session) -> None
     assert window.gating_parts_panel.forms == []
     assert not _drawn(window)
     assert session.questions == [], "the file has the parts"
+
+
+@needs_3d
+def test_a_part_can_not_be_picked(session: _Session) -> None:
+    window = session.start(view_3d=True)
+    session.new_project("first")
+    session.open_parts()
+    view = window._gating_parts_view
+    assert view is not None
+    assert view.actors
+    assert not any(actor.GetPickable() for actor in view.actors.values())
+
+
+def test_a_part_too_far_from_the_casting_is_not_given_to_the_view(session: _Session) -> None:
+    window = session.start()
+    session.new_project("first")
+    session.open_parts()
+    height = _form(window, PartKind.SPRUE).fields["height_m"][0].edit
+    assert "sprue" in window.gating_parts_panel.shapes()
+    height.setText("20000")
+    assert "sprue" not in window.gating_parts_panel.shapes()
 
 
 # -- areas -----------------------------------------------------------------------------
@@ -356,6 +381,21 @@ def test_the_areas_are_those_of_the_part_and_of_the_calculation(session: _Sessio
     assert _areas(window, PartKind.INGATE, 2) == ["The calculation gives no area for ingate 2."]
     assert _areas(window, PartKind.FILTER) == []
     assert panel.parts() == _PARTS, "no size changes by itself"
+
+
+def test_each_ingate_stands_beside_the_one_with_its_number(session: _Session) -> None:
+    window = session.start()
+    session.new_project("first")
+    session.open_parts(_PARTS.model_copy(update={"ingates": _PARTS.ingates * 2}))
+    points = ((0.06, 0.0, 0.0), (0.15, 0.0, 0.0))
+    areas_m2 = (5e-4, 7e-4)
+    session.calculate(
+        ingates=tuple(
+            IngateInput(point, area_m2=area) for point, area in zip(points, areas_m2, strict=True)
+        )
+    )
+    assert _areas(window, PartKind.INGATE, 1)[1].endswith(": 5 cm²")
+    assert _areas(window, PartKind.INGATE, 2)[1].endswith(": 7 cm²")
 
 
 def test_an_entered_ingate_area_is_not_called_calculated(session: _Session) -> None:
@@ -440,7 +480,7 @@ def test_another_project_asks_about_unsaved_parts_and_empties_the_panel(
     assert len(panel.forms) == 4
     session.answers = [_BUTTONS.Discard]
     assert window.open_recent_project(second)
-    add = panel.add_buttons[PartKind.SPRUE]
+    add = panel.add_buttons[PartKind.INGATE]  # there can always be one more
     assert not add.isEnabled(), "a part added now would be lost without a question"
     session.finish_job()
     assert window.project_path == second
@@ -464,6 +504,35 @@ def test_parts_typed_while_the_project_is_saved_are_asked_about(session: _Sessio
     assert window.project_path == first
     assert len(window.gating_parts_panel.forms) == 4
     assert session.questions[-1].startswith("The parts of the gating system have unsaved")
+
+
+def test_saving_a_model_as_a_project_keeps_its_parts(session: _Session) -> None:
+    window = session.start()
+    assert window.load_model(session.model, "mm")
+    session.finish_job()
+    session.open_parts()
+    session.change_parts()
+    typed = window.gating_parts_panel.parts()
+    assert window.save_project_as(session.folder / "new.mrcast")
+    session.finish_job()
+    assert window.project_path == session.folder / "new.mrcast"
+    assert window.gating_parts_panel.parts() == typed
+
+
+def test_the_parts_never_replace_the_open_project(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = session.start()
+    path = session.new_project("first")
+    session.open_parts()
+    window._project_path = other = session.folder / "project.json"  # whatever its name
+    other.write_bytes(path.read_bytes())
+    errors: list[str] = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: errors.append(box.text()))
+    assert not window.gating_parts_panel.save_file(other)
+    window._project_path = path
+    assert other.read_bytes() == path.read_bytes()
+    assert len(errors) == 1
 
 
 def test_closing_the_window_offers_to_save_the_parts(session: _Session) -> None:
