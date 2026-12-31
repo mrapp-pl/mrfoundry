@@ -246,8 +246,8 @@ takes too much time and memory on a large grid. The fast solver uses conjugate g
 last pressure. Each cycle is improved by a hierarchy of coarser grids: 2 x 2 x 2 cells become one, again
 and again, and on each grid the error that is smooth there is removed. In a mold the number of
 cycles hardly depends on the size of the grid. It does in a maze: a coarse cell joins what lies on both sides of
-a wall thinner than itself. A winding channel two cells wide with walls of one cell took 241 cycles on 120 x 120
-cells and 820 on 400 x 400. After 20,000 cycles the solver gives up with an error.
+a wall thinner than itself. A winding channel two cells wide with walls of one cell took up to 241 cycles on
+120 x 120 cells and 820 on 400 x 400. After 20,000 cycles the solver gives up with an error.
 
 It stops when no cell gains or loses more than `PRESSURE_TOLERANCE` = 1e-10 of its volume in a step through
 the error of the pressure. No metal is lost by this: what leaves one cell enters the next all the same.
@@ -274,7 +274,8 @@ have nothing in common. The volume still agrees within 1e-10.
 
 In small boxes with random solid cells and random fills the solvers can part in the first few steps: in 10 of
 219 such boxes some cell differed by 2e-6 to 2.6e-2. The iteration leaves about 1e-11 of metal in cells that are
-exactly empty in the reference, and any metal counts as metal with a velocity. A smaller tolerance makes
+exactly empty in the reference, and any metal counts as metal with a velocity. (Shown for 3 of the 10; the
+others are likely the same.) A smaller tolerance makes
 this rarer (4 of 219 at 1e-12, 2 of 219 at 1e-13). It is a sensitivity of the method, not an error of one
 of the two.
 

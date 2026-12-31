@@ -101,7 +101,19 @@ def _without_gravity() -> FillingProblem:
     )
 
 
+def _metal_beside_an_inlet() -> FillingProblem:
+    """Metal at rest next to an inlet: it must not start with the velocity of the inlet."""
+    inlets = np.zeros((2, 3, 1), dtype=bool)
+    inlets[0, 2, 0] = True
+    fill = np.zeros(inlets.shape)
+    fill[0, 0, 0] = fill[0, 1, 0] = fill[1, 0, 0] = fill[1, 2, 0] = 1.0
+    return _problem(
+        ~inlets, inlet_cells=inlets, inlet_velocity_m_per_s=(1.0, 0.0, 0.0), initial_fill=fill
+    )
+
+
 CASES = {
+    "beside an inlet": (_metal_beside_an_inlet, 0.002),
     "shallow": (_metal_beside_a_shallow_cell, 0.02),
     "no gravity": (_without_gravity, 0.01),
     "swing": (_swinging_column, 0.4),

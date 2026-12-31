@@ -1186,7 +1186,8 @@ void FillingFlow::find_flux(ThreadTeam& team, std::size_t a, double c0) {
             const Index low = c - s_[a];
             const double way = u_[a][c] * c0;
             flux_[c] = 0.0;
-            if (!(std::abs(way) >= numbers_.smallest_way) || !((is_open(c) && is_fluid(low)) || (is_open(low) && is_fluid(c)))) {
+            if (!(std::abs(way) >= numbers_.smallest_way) ||
+                !((is_open(c) && is_fluid(low)) || (is_open(low) && is_fluid(c)))) {
                 continue;
             }
             const Index donor = way > 0.0 ? low : c;
