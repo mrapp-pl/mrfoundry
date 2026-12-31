@@ -18,6 +18,8 @@ import re
 import sys
 import zipfile
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 from PySide6 import QtGui
 from PySide6.QtCore import QCoreApplication, Qt
@@ -370,11 +372,71 @@ def _describe_step_error(error: BaseException) -> str | None:
             "ErrorTexts",
             "The risers could not be built or joined with the casting. See the details.",
         )
+    if isinstance(error, step_export.GatingPartError):
+        return _describe_gating_error(error, step_export)
     if isinstance(error, step_export.StepError):
         return QCoreApplication.translate(
             "ErrorTexts", "The STEP solid could not be read or written."
         )
     return None
+
+
+def _describe_gating_error(error: Any, step_export: ModuleType) -> str:
+    """Return the text of a ``GatingPartError`` of the module ``step_export``, naming the parts."""
+    if isinstance(error, step_export.GatingCastingError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The casting has several separate solids, so it cannot be checked whether the gating "
+            "system touches it. It can be exported without the gating system.",
+        )
+    casting = step_export.CASTING_NAME
+    names = ", ".join(_gating_part_name(part) for part in error.parts if part != casting)
+    if not isinstance(error, step_export.GatingApartError):
+        if not names:
+            return QCoreApplication.translate(
+                "ErrorTexts",
+                "The parts of the gating system could not be built or checked. See the details.",
+            )
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "These parts of the gating system could not be built or checked: {parts}. See the "
+            "details.",
+        ).format(parts=names)
+    texts = []
+    if names:
+        texts.append(
+            QCoreApplication.translate(
+                "ErrorTexts",
+                "These parts of the gating system touch nothing else, or only along a line or at "
+                "a point: {parts}.",
+            ).format(parts=names)
+        )
+    if casting in error.parts:
+        texts.append(
+            QCoreApplication.translate(
+                "ErrorTexts", "No part of the gating system touches the casting."
+            )
+        )
+    texts.append(
+        QCoreApplication.translate(
+            "ErrorTexts",
+            "Correct the points or the sizes in the panel Gating system, then export again.",
+        )
+    )
+    return " ".join(texts)
+
+
+def _gating_part_name(part: str) -> str:
+    """The name that the panel Gating system shows for the part ``part`` of an error."""
+    kind, _, number = part.partition("_")
+    match kind:
+        case "sprue":
+            return QCoreApplication.translate("GatingPartsPanel", "Sprue")
+        case "runner":
+            return QCoreApplication.translate("GatingPartsPanel", "Runner")
+        case "filter":
+            return QCoreApplication.translate("GatingPartsPanel", "Filter")
+    return QCoreApplication.translate("GatingPartsPanel", "Ingate {number}").format(number=number)
 
 
 def technical_detail(error: BaseException) -> str:

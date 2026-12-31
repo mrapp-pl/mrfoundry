@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import QCoreApplication, Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QDialog, QMessageBox
 
 from mrfoundry.app import background_jobs
 from mrfoundry.app.background_jobs import StepSchema
@@ -36,6 +36,7 @@ from mrfoundry.app.error_texts import (
     show_error_dialog,
 )
 from mrfoundry.app.file_suffix import file_stem, file_suffix
+from mrfoundry.app.gating_part_record import GatingParts
 from mrfoundry.app.main_window_report import is_project_read_error
 from mrfoundry.app.main_window_unsaved import (
     holds_earlier_analyses,
@@ -43,6 +44,7 @@ from mrfoundry.app.main_window_unsaved import (
     note_file_read,
 )
 from mrfoundry.app.model_readers import STEP_SUFFIXES
+from mrfoundry.app.step_contents_dialog import StepContentsDialog
 from mrfoundry.core.risers import RiserSpec
 from mrfoundry.project import CAD_DIR, LoadedProject
 
@@ -61,6 +63,9 @@ STEP_RISERS_NAME_SUFFIX: Final = "-with-risers"
 STEP_RISERS_ONLY_NAME_SUFFIX: Final = "-risers"
 """As :data:`STEP_EXPORT_NAME_SUFFIX`, for the casting with its risers and for the risers alone, so
 that no suggestion is the file of another export."""
+STEP_GATING_NAME_SUFFIX: Final = "-gating"
+STEP_RISERS_GATING_NAME_SUFFIX: Final = "-risers-and-gating"
+"""The same with the parts of the gating system, after ``-with`` when the file has the casting."""
 
 JOB_EXPORT_STEP: Final = "export_step"
 """File > Export STEP (a kind of background job, see ``MainWindow.job_finished``)."""
@@ -106,47 +111,64 @@ def _is_step(name: str) -> bool:
 
 
 def update_step_action(window: "MainWindow") -> None:
-    """Enable File > Export STEP when there is a solid or a complete riser to write.
+    """Enable File > Export STEP when there is a solid, a complete riser or a complete part.
 
-    The panel tells every change of its complete risers (``RiserPanel.risers_changed``), but not
-    that a riser without its values was added. So such a riser alone does not enable the action.
+    The panels tell every change of what is complete (``RiserPanel.risers_changed``,
+    ``GatingPartsPanel.parts_changed``), but not that a riser or a part without its values was
+    added. So such a one alone does not enable the action.
     """
     window.export_step_action.setEnabled(
         window._loaded_project is not None
         and not window.is_busy
-        and (window.has_step_solid or bool(window.riser_panel.riser_specs()))
+        and (
+            window.has_step_solid
+            or bool(window.riser_panel.riser_specs())
+            or not window.gating_parts_panel.parts().is_empty
+        )
     )
 
 
 def export_step_dialog(window: "MainWindow") -> bool:
     """Ask for a STEP file and write the solid of the open project to it.
 
-    When the panel Risers holds risers, the user is asked first whether the file gets them too. For
-    a project without a solid of the casting it gets the risers alone, and the question says why.
-    The risers are those of the panel at this moment, saved to a file or not.
+    When the panel Risers or the panel Gating system holds something, the user is asked first
+    whether the file gets that too. For a project without a solid of the casting it gets only what
+    is added, and the question says why. What is written is what the panels hold at this moment,
+    saved to a file or not.
 
-    Returns whether the export job started: ``False`` without a solid and a complete riser, when the
-    user cancels, when a riser to export is not complete (a message names it), when the dialog
-    gives no file to write (``MainWindow._ask_save_path``) or while another job runs.
+    Returns whether the export job started: ``False`` without anything complete to write, when the
+    user cancels, when a riser or a part to export is not complete (a message names it), when the
+    dialog gives no file to write (``MainWindow._ask_save_path``) or while another job runs.
     """
     path = window._project_path
     specs = window.riser_panel.riser_specs()
-    if path is None or window.is_busy or not (window.has_step_solid or specs):
+    parts = window.gating_parts_panel.parts()
+    if path is None or window.is_busy or not (window.has_step_solid or specs or not parts.is_empty):
         return False
-    suggested = window.step_suggested_path(path)
-    risers: tuple[RiserSpec, ...] = ()
-    if specs or not window.riser_panel.is_complete:
+    has_risers = bool(specs) or not window.riser_panel.is_complete
+    with_risers: bool | None = False
+    with_gating = False
+    if window.gating_parts_panel.forms:
+        contents = _ask_about_contents(window, has_risers)
+        if contents is None:
+            return False
+        with_risers, with_gating = contents
+    elif has_risers:
         with_risers = _ask_about_risers(window)
         if with_risers is None:
             return False
-        if with_risers:
-            if not window.riser_panel.is_complete:
-                _show_risers_not_complete(window)
-                return False
-            risers = specs
-            fused = casting_solid(window) is not None
-            ending = STEP_RISERS_NAME_SUFFIX if fused else STEP_RISERS_ONLY_NAME_SUFFIX
-            suggested = path.with_name(file_stem(path) + ending + STEP_EXPORT_SUFFIX)
+    if with_risers and not window.riser_panel.is_complete:
+        _show_risers_not_complete(window)
+        return False
+    if with_gating and not window.gating_parts_panel.is_complete:
+        _show_gating_not_complete(window)
+        return False
+    risers = specs if with_risers else ()
+    gating = parts if with_gating else None
+    suggested = window.step_suggested_path(path)
+    ending = _name_ending(bool(risers), gating is not None, casting_solid(window) is not None)
+    if ending:
+        suggested = path.with_name(file_stem(path) + ending + STEP_EXPORT_SUFFIX)
     schemas: list[StepSchema] = []
 
     def finalize(chosen: Path, selected_filter: str) -> Path:
@@ -160,7 +182,34 @@ def export_step_dialog(window: "MainWindow") -> bool:
         finalize,
         partial(_show_step_export_error, window),
     )
-    return output is not None and window.export_step(output, schemas[-1], risers)
+    return output is not None and window.export_step(output, schemas[-1], risers, gating)
+
+
+def _name_ending(risers: bool, gating: bool, casting: bool) -> str:
+    """What the suggested file name gets for the added bodies; empty without any."""
+    if not gating:
+        if not risers:
+            return ""
+        return STEP_RISERS_NAME_SUFFIX if casting else STEP_RISERS_ONLY_NAME_SUFFIX
+    added = STEP_RISERS_GATING_NAME_SUFFIX if risers else STEP_GATING_NAME_SUFFIX
+    return f"-with{added}" if casting else added
+
+
+def _ask_about_contents(window: "MainWindow", has_risers: bool) -> tuple[bool, bool] | None:
+    """Ask whether the file gets the risers and the gating system; ``None`` when canceled."""
+    dialog = StepContentsDialog(
+        window,
+        no_casting="" if casting_solid(window) is not None else _no_casting_text(window),
+        risers=window.riser_panel.status_text() if has_risers else None,
+        gating=window.gating_parts_panel.status_text(),
+        has_solid=window.has_step_solid,
+    )
+    try:
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.with_risers, dialog.with_gating
+    finally:
+        dialog.deleteLater()
 
 
 def _ask_about_risers(window: "MainWindow") -> bool | None:
@@ -217,6 +266,35 @@ def _no_solid_text(window: "MainWindow") -> str:
     )
 
 
+def _no_casting_text(window: "MainWindow") -> str:
+    """As :func:`_no_solid_text`, for a file that can get the gating system too."""
+    loaded = window._loaded_project
+    model = None if loaded is None else loaded.project.casting_model
+    if model is not None and _is_step(model.path):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The project does not hold the solid of its STEP model, so the file will not hold the "
+            "casting. What should it hold?",
+        )
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The casting model is not a STEP file, so the project holds only its surface and not its "
+        "solid. The file will not hold the casting. What should it hold?",
+    )
+
+
+def _show_gating_not_complete(window: "MainWindow") -> None:
+    """Say that nothing is written, and which parts of the gating system are not complete."""
+    needed = QCoreApplication.translate(
+        "MainWindow", "The gating system is exported only when every part is complete."
+    )
+    QMessageBox.warning(
+        window,
+        QCoreApplication.translate("MainWindow", "Cannot export STEP"),
+        f"{window.gating_parts_panel.status_text()}\n\n{needed}",
+    )
+
+
 def _show_risers_not_complete(window: "MainWindow") -> None:
     """Say that nothing is written, and which risers of the panel are not complete."""
     needed = QCoreApplication.translate(
@@ -251,6 +329,7 @@ def export_step(
     output: Path,
     schema: StepSchema = "AP214",
     risers: Sequence[RiserSpec] = (),
+    gating: GatingParts | None = None,
 ) -> bool:
     """Write the solid of the open project to the STEP file ``output`` in a background job.
 
@@ -261,34 +340,53 @@ def export_step(
     project file replaced by another program after it was loaded (nothing is written).
     With ``risers`` this is ``mrf risers -o``: they are fused with the solid of the casting
     (:func:`casting_solid`), or written alone (``--risers-only``) when the project has none.
-    Returns whether the job started: ``False`` without a solid and risers or while another job runs.
+    The parts ``gating`` are written beside them, each as a separate solid; a message after the
+    export says so.
+    Returns whether the job started: ``False`` without anything to write or while another job runs.
     """
     path = window._project_path
     held = window._loaded_project
     casting = casting_solid(window)
-    if path is None or held is None or window.is_busy or not (window.has_step_solid or risers):
+    if path is None or held is None or window.is_busy:
+        return False
+    if not (window.has_step_solid or risers or gating is not None):
         return False
     output = window.step_output_path(output)
     job = partial(background_jobs.export_step, path, held, output, schema)
-    if risers:
-        job = partial(job, risers=tuple(risers), casting=casting)
+    if risers or gating is not None:
+        job = partial(job, risers=tuple(risers), casting=casting, gating=gating)
     return window._start_job(
         JOB_EXPORT_STEP,
         job,
-        on_success=partial(_on_step_written, window, output, len(risers), casting is not None),
+        on_success=partial(
+            _on_step_written, window, output, len(risers), casting is not None, gating
+        ),
         on_failure=partial(_show_step_export_error, window, output, project=path),
     )
 
 
 def _on_step_written(
-    window: "MainWindow", output: Path, risers: int, fused: bool, on_disk: object
+    window: "MainWindow",
+    output: Path,
+    risers: int,
+    fused: bool,
+    gating: GatingParts | None,
+    on_disk: object,
 ) -> None:
     """Say that ``output`` is written, with how many ``risers`` and whether they are ``fused``.
 
-    ``on_disk`` is the project that the export has read.
+    That is, whether the file has the casting. What it says about the parts ``gating`` is too long
+    for the status bar and stands in a message. ``on_disk`` is the project that the export has read.
     """
     assert isinstance(on_disk, LoadedProject)
     note_file_read(window, on_disk)
+    if gating is not None:
+        window._job_done_message = QCoreApplication.translate(
+            "MainWindow",
+            "STEP file written: {file} (parts of the gating system: {count}, separate solids)",
+        ).format(file=output.name, count=_part_count(gating))
+        _show_gating_written(window, output, risers, fused, gating)
+        return
     if not risers:
         text = QCoreApplication.translate("MainWindow", "STEP file written: {file}")
     elif fused:
@@ -300,6 +398,68 @@ def _on_step_written(
             "MainWindow", "STEP file written: {file} (risers: {count}, without the casting)"
         )
     window._job_done_message = text.format(file=output.name, count=risers)
+
+
+def _part_count(gating: GatingParts) -> int:
+    single = (gating.sprue, gating.runner, gating.filter)
+    return len(gating.ingates) + sum(part is not None for part in single)
+
+
+def _show_gating_written(
+    window: "MainWindow", output: Path, risers: int, casting: bool, gating: GatingParts
+) -> None:
+    """Say what ``output`` holds: which bodies are fused, and what was not cut or not checked."""
+    if casting and risers:
+        holds = QCoreApplication.translate(
+            "MainWindow",
+            "{file} holds the casting fused with the risers (risers: {risers}) and the gating "
+            "system (parts: {count}).",
+        )
+    elif casting:
+        holds = QCoreApplication.translate(
+            "MainWindow", "{file} holds the casting and the gating system (parts: {count})."
+        )
+    elif risers:
+        holds = QCoreApplication.translate(
+            "MainWindow",
+            "{file} holds the risers (risers: {risers}) and the gating system (parts: {count}), "
+            "without the casting.",
+        )
+    else:
+        holds = QCoreApplication.translate(
+            "MainWindow",
+            "{file} holds the gating system (parts: {count}), without the casting.",
+        )
+    texts = [
+        holds.format(file=output.name, risers=risers, count=_part_count(gating)),
+        QCoreApplication.translate(
+            "MainWindow",
+            "Each part of the gating system is a separate solid, not fused with anything. Where "
+            "two solids overlap, both hold the common volume, so the sum of the volumes counts it "
+            "twice.",
+        ),
+    ]
+    if gating.filter is not None:
+        texts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "The filter is a box, and nothing is cut out of the runner around it.",
+            )
+        )
+    if not casting:
+        texts.append(
+            QCoreApplication.translate(
+                "MainWindow",
+                "It was not checked whether the gating system touches the casting, because the "
+                "project does not hold the solid of the casting.",
+            )
+        )
+    box = QMessageBox(window)
+    box.setIcon(QMessageBox.Icon.Information)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setWindowTitle(QCoreApplication.translate("MainWindow", "Export STEP"))
+    box.setText("\n\n".join(texts))
+    box.exec()
 
 
 def _show_step_export_error(
