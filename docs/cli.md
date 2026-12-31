@@ -42,6 +42,8 @@ positional arguments:
                     file (nothing is stored)
     solidify        simulate how the casting of a project freezes (nothing is
                     stored in the project)
+    fill            preview the order in which the casting fills, approximate
+                    (nothing is stored)
     report          write a report of a .mrcast project (HTML; PDF is a draft)
     export-step     write a solid stored in a .mrcast project to a STEP file
     propose-risers  propose risers for the feeding zones of a stored analysis
@@ -1769,6 +1771,62 @@ wrote cube.h5
 - **h5py** writes the results file. The installed program contains it, and in a checkout
   `uv sync --all-packages` installs it. Without h5py `-o` is refused before the run, and `--no-file`
   still prints the summary.
+
+### `mrf fill`
+
+Previews the order in which the casting of a project fills and the places that fill last, for a given
+volume flow and given ingates. The result is **approximate** and was not compared with measured
+castings; [Order of filling, preview](user/filling-preview.md) explains the method, the output and
+every warning. The method and its limits are in the module docstring of
+[`mrfoundry.analysis.fill_order`](../packages/mrf-analysis/src/mrfoundry/analysis/fill_order.py).
+Nothing is stored in the project.
+
+```text
+$ mrf fill --help
+usage: mrf fill [-h] --flow-cm3-per-s Q --ingate-mm X Y Z
+                [--ingate-area-cm2 A] [--gravity-m-per-s2 G] [--spacing-mm X]
+                [--thinnest-wall-mm T] [-o PATH] [--force]
+                project
+
+Preview the order in which the casting model of the project fills: level pools
+that spill over their rims, without inertia. The result is approximate and was
+not compared with measured castings. The mold top is that of the project. The
+project file is not changed.
+
+positional arguments:
+  project               the .mrcast project file (not changed)
+
+options:
+  -h, --help            show this help message and exit
+  --flow-cm3-per-s Q    volume flow of all ingates together, in cm3/s; the
+                        largest one if it changes
+  --ingate-mm X Y Z     lowest point where an ingate meets the casting, in mm
+                        in model coordinates; once per ingate
+  --ingate-area-cm2 A   area of an ingate in cm2; once for every --ingate-mm,
+                        in the same order. The areas divide the flow, which is
+                        equal without them, and are needed for the check of
+                        the ingate velocity
+  --gravity-m-per-s2 G  gravitational acceleration in m/s2, only for the check
+                        of the ingate velocity
+  --spacing-mm X        largest voxel edge length in mm, fitted to the model
+                        per axis (default: chosen from the thinnest wall)
+  --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
+                        given instead of the estimate (for the spacing, unless
+                        --spacing-mm is given, and for the check)
+  -o, --output PATH     also write the fill times as a ParaView .vti file
+  --force               overwrite the .vti file if it exists
+```
+
+`-o` writes an image data file for ParaView, one cell per voxel, in meters. Its cell arrays are NaN
+outside the metal and where no metal arrives:
+
+| Array | Unit | Content |
+|---|---|---|
+| `fill_time_s` | s | When the metal level stands at the middle of the voxel, for the given flow. |
+| `poured_share` | 1 | The part of the metal that is poured by then, 0 to 1. |
+
+The field data holds `result` (says that it is an approximate preview), `method` with its version,
+`flow_m3_per_s` and the length unit.
 
 ### `mrf report`
 

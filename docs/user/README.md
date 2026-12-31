@@ -7,6 +7,7 @@
 - [List of risers](risers.md): how to keep a list of the risers of a casting in the window and save it to a file.
 - [Solidification simulation](solidification.md): how to simulate the freezing of a casting with the command `mrf solidify` or in the app, from the STL file to the result, and what the usual errors mean.
 - [Solidification simulation: a worked example](solidification-example.md): a plate with one riser to repeat step by step, with every file, every command and the output, and what its warnings mean. All material values in it are invented.
+- [Order of filling, preview](filling-preview.md): how `mrf fill` shows the order in which a casting fills and the places that fill last, what the approximate preview leaves out and what its warnings mean.
 - [Model size, memory and time](model-size-and-memory.md): measured model sizes, memory use and step durations, each with its source.
 - [How the program uses the computer](computer-resources.md): what `mrf hardware` prints, which calculations use several threads and how to change their number, which device computes, and what the program checks before a large analysis.
 - [Keyboard shortcuts](keyboard-shortcuts.md): the keys of the window's menu actions, on Windows and on other systems.
