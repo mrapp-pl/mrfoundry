@@ -2,8 +2,9 @@
 
 The section is an HTML fragment rendered from objects that already exist in ``mrf-workflow``: the
 :class:`~mrfoundry.workflow.gating.GatingInputs` and the ``Result`` that
-:func:`~mrfoundry.workflow.gating.calculate_gating` returned for them. It is not part of the
-project report: a project does not store a gating calculation.
+:func:`~mrfoundry.workflow.gating.calculate_gating` returned for them. A project does not store a
+gating calculation, so the project report has this section only when its caller passes one
+(:class:`~mrfoundry.report.html.ReportedGating`).
 
 No number is calculated here. Every number comes from the inputs or from the result; the only
 arithmetic is the display conversion, with the exact SI value next to it: lengths, areas and
@@ -15,8 +16,9 @@ limit. The levels of the casting, the gate and the metal and the ingate points a
 model coordinates: they get more digits where six would be coarser than the four digits of the
 casting height that ``mrf gating`` prints.
 
-In the print variant (:func:`~mrfoundry.report.gating_page.render_gating_page` with
-``for_print=True``) the exact SI value is in the text, and the tables of the ingates are split.
+In the print variant (:func:`~mrfoundry.report.gating_page.render_gating_page` or
+:func:`~mrfoundry.report.html.render_html` with ``for_print=True``) the exact SI value is in the
+text, and the tables of the ingates are split.
 
 A parameter without a source key reads ``TODO(source)``, as in the rest of the report. The limits
 repeat those of the module docstring of :mod:`mrfoundry.workflow.gating`; a test compares the two.
@@ -150,6 +152,7 @@ def render_gating_section(
     *,
     has_other_warnings: bool = False,
     mold_top_shown: bool = False,
+    intro: str = "",
 ) -> str:
     """Return the HTML fragment that shows a gating calculation.
 
@@ -169,6 +172,8 @@ def render_gating_section(
             calculation.", because "No warnings." would contradict them.
         mold_top_shown: The document around the section names the mold-top direction. Without it the
             section says that the calculation does not record the direction, so it is not shown.
+        intro: HTML that follows the heading of the section, for example where the calculation
+            comes from. The caller escapes the text in it.
 
     Raises:
         ValueError: The result was not calculated from ``inputs``: it repeats an input with another
@@ -195,6 +200,7 @@ def render_gating_section(
     parts = [
         "<section>",
         "<h2>Gating calculation</h2>",
+        *([intro] if intro else []),
         "<p><strong>This model is not validated against measured pours.</strong> It is a "
         "quasi-steady hydraulic calculation, not a filling simulation. Its limits are listed "
         "below.</p>",
