@@ -43,12 +43,13 @@ from numpy.typing import NDArray
 from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
 
+from mrfoundry.core.risers import RiserDimensions, RiserKind, RiserPlacement, RiserSpec
 from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_tolerance_m
 from mrfoundry.project import MoldOrientation
 from mrfoundry.workflow.hot_spots import FeedingZoneAnalysis
-from mrfoundry.workflow.risers import RiserProposals
+from mrfoundry.workflow.risers import ProposedRiser, RiserProposals
 
-__all__ = ["NoPlaceReason", "NoRiserPlace", "RiserPlace", "place_risers"]
+__all__ = ["NoPlaceReason", "NoRiserPlace", "RiserPlace", "place_risers", "riser_spec"]
 
 NoPlaceReason = Literal["no size", "on a neck", "no flat face", "too wide"]
 """Why a riser has no place: it has no size; its bottom cools; its zone has no flat face with free
@@ -98,14 +99,13 @@ class RiserPlace:
     """Where a riser stands.
 
     Attributes:
-        base_m: Center of its base, a point on the casting surface, in model coordinates.
-        axis: Unit vector from the casting into the riser: the direction of the mold top.
+        placement: The center of its base, a point on a flat face of the casting, and its axis, the
+            direction of the mold top.
         offset_m: Distance of the axis from the hot spot.
         height_m: Height of the base above the hot spot, along the axis; negative below it.
     """
 
-    base_m: tuple[float, float, float]
-    axis: tuple[float, float, float]
+    placement: RiserPlacement
     offset_m: float
     height_m: float
 
@@ -162,12 +162,36 @@ def place_risers(
             continue
         point = frame.T @ base
         places[zone] = RiserPlace(
-            base_m=(float(point[0]), float(point[1]), float(point[2])),
-            axis=orientation.up,
+            placement=RiserPlacement(
+                base_m=(float(point[0]), float(point[1]), float(point[2])), axis=orientation.up
+            ),
             offset_m=math.dist(base[:2], target[:2]),
             height_m=float(base[2] - target[2]),
         )
     return places
+
+
+def riser_spec(riser: ProposedRiser, place: RiserPlace, kind: RiserKind) -> RiserSpec:
+    """The description of a proposed riser at its place, for the CAD and the project.
+
+    Its sources stay empty: they need a page, and the inputs of a proposal have only source keys
+    (:attr:`ProposedRiser.source_keys`).
+
+    Args:
+        riser: The riser; ``ValueError`` when it has no size.
+        place: Its place, from :func:`place_risers`.
+        kind: Open or blind. The proposal does not tell it, so the user has to.
+    """
+    if riser.riser is None:
+        raise ValueError(f"the riser on zone {riser.zone} has no size")
+    return RiserSpec(
+        id=f"zone_{riser.zone}",
+        kind=kind,
+        dimensions=RiserDimensions(
+            body_d_m=riser.riser.diameter_m, body_h_m=riser.riser.height_m, neck=None
+        ),
+        placement=place.placement,
+    )
 
 
 def _closest(

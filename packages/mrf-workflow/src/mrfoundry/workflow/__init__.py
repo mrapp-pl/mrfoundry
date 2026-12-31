@@ -86,7 +86,7 @@ from mrfoundry.workflow.project_merge import (
     check_same_model,
     merge_stored_analyses,
 )
-from mrfoundry.workflow.riser_places import NoRiserPlace, RiserPlace, place_risers
+from mrfoundry.workflow.riser_places import NoRiserPlace, RiserPlace, place_risers, riser_spec
 from mrfoundry.workflow.risers import (
     FEEDING_DISTANCE_NOTE,
     TOO_COARSE_GRID_REASON,
@@ -268,6 +268,7 @@ __all__ = [
     "propose_risers",
     "read_distance_field",
     "require_casting_model_file",
+    "riser_spec",
     "run_distance_analysis",
     "run_solidification",
     "save_solidification_run",

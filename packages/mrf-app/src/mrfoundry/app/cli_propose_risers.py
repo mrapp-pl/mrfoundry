@@ -391,8 +391,8 @@ def _place_lines(zone: int, place: RiserPlace | NoRiserPlace) -> list[str]:
     from mrfoundry.workflow import RiserPlace
 
     if isinstance(place, RiserPlace):
-        base = _POSITION_SEPARATOR.join(f"{m_to_mm(value):.1f}" for value in place.base_m)
-        axis = _POSITION_SEPARATOR.join(format_significant(value) for value in place.axis)
+        base = _POSITION_SEPARATOR.join(f"{m_to_mm(value):.1f}" for value in place.placement.base_m)
+        axis = _POSITION_SEPARATOR.join(format_significant(value) for value in place.placement.axis)
         side = "above" if place.height_m >= 0.0 else "below"
         return [
             f"place: center of the base at ({base}) mm, axis ({axis}), "

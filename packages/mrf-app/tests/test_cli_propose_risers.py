@@ -394,7 +394,7 @@ def test_the_places(dumbbell: Path, capsys: pytest.CaptureFixture[str]) -> None:
     top = MoldOrientation.from_axis("+z")
     place = place_risers(zones, mesh, propose_risers(zones, INPUTS), top)[2]
     assert isinstance(place, RiserPlace)
-    base = ", ".join(f"{value * 1e3:.1f}" for value in place.base_m)
+    base = ", ".join(f"{value * 1e3:.1f}" for value in place.placement.base_m)
     assert f"  place: center of the base at ({base}) mm, axis (0, 0, 1), " in out
     assert NO_MOLD_TOP not in out
 
