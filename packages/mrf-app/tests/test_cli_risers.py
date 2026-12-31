@@ -293,16 +293,20 @@ def test_a_change_stored_while_the_risers_are_built_is_kept(
 ) -> None:
     project = _cube_project(tmp_path)
 
-    def set_mold() -> None:
+    def change() -> None:
         assert main(["set-mold", str(project), "--top", "+z"]) == 0
+        loaded = load_project(project)
+        files = add_cad_solid(loaded.files, "cad/other.step", make_t0_solid(cube(CUBE_EDGE_M)))
+        save_project(loaded.project, project, files, provenance=loaded.provenance)
 
-    _run_during_the_build(monkeypatch, set_mold)
+    _run_during_the_build(monkeypatch, change)
 
     assert main(["risers", str(project), str(_riser_file(tmp_path, [_record()]))]) == 0
 
     stored = load_project(project)
     assert stored.project.casting_model is not None
     assert stored.project.casting_model.mold_orientation is not None
+    assert "cad/other.step" in stored.files
     assert "cad/casting_with_risers.step" in stored.files
 
 
