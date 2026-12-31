@@ -1220,7 +1220,7 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
     window.set_language("pl")
     polish = _warning_items(panel.routes_warnings_label.text())
 
-    assert len(english) == len(set(english)) == len(result.warnings) == 3
+    assert len(english) == len(set(english)) == len(result.routes) == 3
     assert len(polish) == len(set(polish)) == 3
     assert english[0].startswith(
         "Zone 1, worst neck between zones 1 and 2, position 135; -1.25; -1.25 mm: "
@@ -1451,7 +1451,7 @@ def _command_warnings(
     assert cli.main(["hot-spots", str(project), "--riser-zone", str(riser_zone)]) == cli.EXIT_OK
     captured = capsys.readouterr()
     lines = (captured.out + captured.err).splitlines()
-    return [line for line in lines if "is an isolated hot spot: from the riser on" in line]
+    return [line for line in lines if re.search(r"isolated hot spots?: from the riser on", line)]
 
 
 def test_the_panel_says_the_same_about_an_inversion_as_the_command(
@@ -1491,10 +1491,15 @@ def test_the_panel_says_the_same_about_an_inversion_as_the_command(
         window.set_language("pl")
         polish = _warning_items(panel.routes_warnings_label.text())
 
-        command = _command_warnings(folder / "model.mrcast", 2, capsys)
+        # The panel has a line for every zone. The command joins those with the same worst neck.
+        own = [warning.message for route in panel.routes.routes for warning in route.warnings]
         assert [_inversion_clause(line) for line in english] == [
-            _inversion_clause(line) for line in command
+            _inversion_clause(line) for line in own
         ]
+        command = _command_warnings(folder / "model.mrcast", 2, capsys)
+        assert len(command) == len(panel.routes.warnings)
+        for line, warning in zip(command, panel.routes.warnings, strict=True):
+            assert warning.message in line
         for texts, en, pl in zip(expected.values(), english, polish, strict=True):
             if texts is None:
                 assert "farther" not in en
