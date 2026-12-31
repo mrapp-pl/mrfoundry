@@ -19,11 +19,13 @@ pattern set by :mod:`mrfoundry.app.main_window_report`:
 """
 
 import logging
+from collections.abc import Sequence
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final
 
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, Qt
+from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
 from mrfoundry.app.background_jobs import StepSchema
@@ -41,7 +43,8 @@ from mrfoundry.app.main_window_unsaved import (
     note_file_read,
 )
 from mrfoundry.app.model_readers import STEP_SUFFIXES
-from mrfoundry.project import LoadedProject
+from mrfoundry.core.risers import RiserSpec
+from mrfoundry.project import CAD_DIR, LoadedProject
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -53,6 +56,11 @@ STEP_EXPORT_SUFFIX: Final = ".step"
 STEP_EXPORT_NAME_SUFFIX: Final = "-export"
 """Added to the project name in the suggested STEP file name, so that the suggestion is not
 the source CAD model, which often sits next to the project under the same stem."""
+
+STEP_RISERS_NAME_SUFFIX: Final = "-with-risers"
+STEP_RISERS_ONLY_NAME_SUFFIX: Final = "-risers"
+"""As :data:`STEP_EXPORT_NAME_SUFFIX`, for the casting with its risers and for the risers alone, so
+that no suggestion is the file of another export."""
 
 JOB_EXPORT_STEP: Final = "export_step"
 """File > Export STEP (a kind of background job, see ``MainWindow.job_finished``)."""
@@ -79,15 +87,66 @@ def has_step_solid(window: "MainWindow") -> bool:
     )
 
 
+def casting_solid(window: "MainWindow") -> str | None:
+    """Return the archive path of the solid made from the STEP casting model, if it is stored.
+
+    ``cad/`` may hold other solids, also in a project from an STL file: ``mrf risers`` stores risers
+    there. They are not the casting, so risers must not be fused with them.
+    """
+    loaded = window._loaded_project
+    model = None if loaded is None else loaded.project.casting_model
+    if loaded is None or model is None or not _is_step(model.path):
+        return None
+    name = f"{CAD_DIR}{PurePosixPath(model.path).name}"
+    return name if name in loaded.cad_files else None
+
+
+def _is_step(name: str) -> bool:
+    return PurePosixPath(name).suffix.lower() in STEP_SUFFIXES
+
+
+def update_step_action(window: "MainWindow") -> None:
+    """Enable File > Export STEP when there is a solid or a complete riser to write.
+
+    The panel tells every change of its complete risers (``RiserPanel.risers_changed``), but not
+    that a riser without its values was added. So such a riser alone does not enable the action.
+    """
+    window.export_step_action.setEnabled(
+        window._loaded_project is not None
+        and not window.is_busy
+        and (window.has_step_solid or bool(window.riser_panel.riser_specs()))
+    )
+
+
 def export_step_dialog(window: "MainWindow") -> bool:
     """Ask for a STEP file and write the solid of the open project to it.
 
-    Returns whether the export job started: ``False`` without a solid, when the dialog
+    When the panel Risers holds risers, the user is asked first whether the file gets them too. For
+    a project without a solid of the casting it gets the risers alone, and the question says why.
+    The risers are those of the panel at this moment, saved to a file or not.
+
+    Returns whether the export job started: ``False`` without a solid and a complete riser, when the
+    user cancels, when a riser to export is not complete (a message names it), when the dialog
     gives no file to write (``MainWindow._ask_save_path``) or while another job runs.
     """
     path = window._project_path
-    if path is None or not window.has_step_solid or window.is_busy:
+    specs = window.riser_panel.riser_specs()
+    if path is None or window.is_busy or not (window.has_step_solid or specs):
         return False
+    suggested = window.step_suggested_path(path)
+    risers: tuple[RiserSpec, ...] = ()
+    if specs or not window.riser_panel.is_complete:
+        with_risers = _ask_about_risers(window)
+        if with_risers is None:
+            return False
+        if with_risers:
+            if not window.riser_panel.is_complete:
+                _show_risers_not_complete(window)
+                return False
+            risers = specs
+            fused = casting_solid(window) is not None
+            ending = STEP_RISERS_NAME_SUFFIX if fused else STEP_RISERS_ONLY_NAME_SUFFIX
+            suggested = path.with_name(file_stem(path) + ending + STEP_EXPORT_SUFFIX)
     schemas: list[StepSchema] = []
 
     def finalize(chosen: Path, selected_filter: str) -> Path:
@@ -96,12 +155,78 @@ def export_step_dialog(window: "MainWindow") -> bool:
 
     output = window._ask_save_path(
         QCoreApplication.translate("MainWindow", "Export STEP"),
-        window.step_suggested_path(path),
+        suggested,
         window.step_file_filters(),
         finalize,
         partial(_show_step_export_error, window),
     )
-    return output is not None and window.export_step(output, schemas[-1])
+    return output is not None and window.export_step(output, schemas[-1], risers)
+
+
+def _ask_about_risers(window: "MainWindow") -> bool | None:
+    """Ask whether the file gets the risers of the panel; ``None`` when the user cancels.
+
+    Without a solid of the casting the file gets the risers alone, and the question says why. The
+    only other choice is then a solid of another kind that the project holds, if there is one.
+    """
+    if casting_solid(window) is None:
+        question = _no_solid_text(window)
+        with_text = QCoreApplication.translate("MainWindow", "Export the risers alone")
+        without_text = QCoreApplication.translate("MainWindow", "Export the stored solid")
+    else:
+        question = QCoreApplication.translate(
+            "MainWindow",
+            "Export the casting with the risers of the panel Risers? They are fused with the "
+            "casting into one solid.",
+        )
+        with_text = QCoreApplication.translate("MainWindow", "With risers")
+        without_text = QCoreApplication.translate("MainWindow", "Without risers")
+    box = QMessageBox(window)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setWindowTitle(QCoreApplication.translate("MainWindow", "Export STEP"))
+    box.setText(f"{question}\n\n{window.riser_panel.status_text()}")
+    with_button = box.addButton(with_text, QMessageBox.ButtonRole.AcceptRole)
+    without_button = None
+    if window.has_step_solid:
+        without_button = box.addButton(without_text, QMessageBox.ButtonRole.ActionRole)
+    cancel_button = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setEscapeButton(cancel_button)
+    box.setDefaultButton(with_button)
+    box.exec()
+    clicked = box.clickedButton()
+    if clicked is with_button:
+        return True
+    return False if without_button is not None and clicked is without_button else None
+
+
+def _no_solid_text(window: "MainWindow") -> str:
+    """Say why the file gets the risers alone: the open project has no solid of the casting."""
+    loaded = window._loaded_project
+    model = None if loaded is None else loaded.project.casting_model
+    if model is not None and _is_step(model.path):
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The project does not hold the solid of its STEP model, so the file will hold the "
+            "risers alone, without the casting.",
+        )
+    return QCoreApplication.translate(
+        "MainWindow",
+        "The casting model is not a STEP file, so the project holds only its surface and not its "
+        "solid. The file will hold the risers alone, without the casting.",
+    )
+
+
+def _show_risers_not_complete(window: "MainWindow") -> None:
+    """Say that nothing is written, and which risers of the panel are not complete."""
+    needed = QCoreApplication.translate(
+        "MainWindow", "The risers are exported only when every riser is complete."
+    )
+    QMessageBox.warning(
+        window,
+        QCoreApplication.translate("MainWindow", "Cannot export STEP"),
+        f"{window.riser_panel.status_text()}\n\n{needed}",
+    )
 
 
 def step_suggested_path(project: Path) -> Path:
@@ -121,7 +246,12 @@ def step_output_path(target: Path) -> Path:
     return target.with_name(target.name + STEP_EXPORT_SUFFIX)
 
 
-def export_step(window: "MainWindow", output: Path, schema: StepSchema = "AP214") -> bool:
+def export_step(
+    window: "MainWindow",
+    output: Path,
+    schema: StepSchema = "AP214",
+    risers: Sequence[RiserSpec] = (),
+) -> bool:
     """Write the solid of the open project to the STEP file ``output`` in a background job.
 
     This is ``mrf export-step`` with ``schema`` (``"AP214"`` or ``"AP242"``): the solid is
@@ -129,28 +259,47 @@ def export_step(window: "MainWindow", output: Path, schema: StepSchema = "AP214"
     added when ``output`` has none of the STEP suffixes. The file dialog has already
     confirmed overwriting an existing file. Errors are shown in a message box; so is a
     project file replaced by another program after it was loaded (nothing is written).
-    Returns whether the job started: ``False`` without a solid or while another job runs.
+    With ``risers`` this is ``mrf risers -o``: they are fused with the solid of the casting
+    (:func:`casting_solid`), or written alone (``--risers-only``) when the project has none.
+    Returns whether the job started: ``False`` without a solid and risers or while another job runs.
     """
     path = window._project_path
     held = window._loaded_project
-    if path is None or held is None or not window.has_step_solid or window.is_busy:
+    casting = casting_solid(window)
+    if path is None or held is None or window.is_busy or not (window.has_step_solid or risers):
         return False
     output = window.step_output_path(output)
+    job = partial(background_jobs.export_step, path, held, output, schema)
+    if risers:
+        job = partial(job, risers=tuple(risers), casting=casting)
     return window._start_job(
         JOB_EXPORT_STEP,
-        partial(background_jobs.export_step, path, held, output, schema),
-        on_success=partial(_on_step_written, window, output),
+        job,
+        on_success=partial(_on_step_written, window, output, len(risers), casting is not None),
         on_failure=partial(_show_step_export_error, window, output, project=path),
     )
 
 
-def _on_step_written(window: "MainWindow", output: Path, on_disk: object) -> None:
-    """Say that ``output`` is written; ``on_disk`` is the project that the export has read."""
+def _on_step_written(
+    window: "MainWindow", output: Path, risers: int, fused: bool, on_disk: object
+) -> None:
+    """Say that ``output`` is written, with how many ``risers`` and whether they are ``fused``.
+
+    ``on_disk`` is the project that the export has read.
+    """
     assert isinstance(on_disk, LoadedProject)
     note_file_read(window, on_disk)
-    window._job_done_message = QCoreApplication.translate(
-        "MainWindow", "STEP file written: {file}"
-    ).format(file=output.name)
+    if not risers:
+        text = QCoreApplication.translate("MainWindow", "STEP file written: {file}")
+    elif fused:
+        text = QCoreApplication.translate(
+            "MainWindow", "STEP file written: {file} (risers: {count}, fused with the casting)"
+        )
+    else:
+        text = QCoreApplication.translate(
+            "MainWindow", "STEP file written: {file} (risers: {count}, without the casting)"
+        )
+    window._job_done_message = text.format(file=output.name, count=risers)
 
 
 def _show_step_export_error(
