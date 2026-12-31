@@ -550,11 +550,13 @@ def test_versions_of_the_preparation_are_compared(records: dict[str, RunRecord])
     other = _changed(
         base, lambda run: run["domain"]["generation"]["contact_area"].update(version="0")
     )
-    workflow = {**(base.workflow or {}), "workflow": {"version": "1"}}
+    assert base.workflow is not None
+    version = base.workflow["workflow"]["version"]
+    workflow = {**base.workflow, "workflow": {"version": "1"}}
     other = dataclasses.replace(other, workflow=workflow)
     assert compare_runs(base, other).inputs == (
         InputRow(InputKind.CONTACT_AREA, Cell(Word.TEXT, "1"), Cell(Word.TEXT, "0")),
-        InputRow(InputKind.WORKFLOW_VERSION, Cell(Word.TEXT, "2"), Cell(Word.TEXT, "1")),
+        InputRow(InputKind.WORKFLOW_VERSION, Cell(Word.TEXT, version), Cell(Word.TEXT, "1")),
     )
 
 
