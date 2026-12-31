@@ -1027,7 +1027,7 @@ and the axis. It needs an opened model, and makes room for the 3D view like the 
   the window closes. Another model or project empties the list.
 - "Fill in from the panel Risers" in the panel "Gating inputs" takes the volumes of these risers, body and
   neck as full cylinders, for the poured mass and the yield. It asks before it replaces volumes, fills in
-  nothing while a riser is not complete, and a note says when the list has changed since.
+  nothing while a riser is not complete, and a note says when the list gives other volumes since.
 - The app does not size or check these risers, and does not use the list anywhere else yet.
 
 The fields and the file are described in [user/risers.md](user/risers.md).
