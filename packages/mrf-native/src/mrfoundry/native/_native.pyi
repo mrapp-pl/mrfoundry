@@ -127,6 +127,9 @@ class ConductionStep:
             infinite for ID 0.
         outer_faces: one tuple for each group of faces: flat indices of the cells (int64, none
             twice), the axis, the temperature behind the faces and the resistance to it.
+        own_contacts: the faces that have a contact resistance of their own, at most one tuple for
+            each axis: the axis, the flat index of the cell on the lower side of every face
+            (int64, ascending) and the resistances (float64).
 
     Raises:
         TypeError: An argument has another type or dtype.
@@ -152,6 +155,7 @@ class ConductionStep:
         ],
         contact_resistance_m2_k_per_w: NDArray[np.float64],
         outer_faces: list[tuple[NDArray[np.int64], int, float, float]],
+        own_contacts: list[tuple[int, NDArray[np.int64], NDArray[np.float64]]] = ...,
     ) -> None: ...
     def advance(
         self,
@@ -188,6 +192,57 @@ class ConductionStep:
                 the domain that is not finite; nothing was written then. Also an enthalpy that
                 left the curve of its material during the step; the new arrays are of no use
                 then.
+        """
+
+    def advance_box(
+        self,
+        old_enthalpy_j_per_m3: NDArray[np.float64],
+        old_temperature_k: NDArray[np.float64],
+        new_enthalpy_j_per_m3: NDArray[np.float64],
+        new_temperature_k: NDArray[np.float64],
+        time_step_s: float,
+        box_lower: tuple[int, int, int],
+        box_upper: tuple[int, int, int],
+        box_heat_j: tuple[NDArray[np.float64] | None, ...],
+        *,
+        threads: int = 1,
+    ) -> float:
+        """Like :meth:`advance`, for the cells of a box alone.
+
+        The arrays are those of the whole grid. The layer of cells around the box gives its old
+        temperatures, which are not checked; nothing else outside the box is read, and nothing
+        there is written.
+
+        Args:
+            box_lower: Index of the first cell of the box along x, y and z.
+            box_upper: Index after the last one.
+            box_heat_j: The heat in J that leaves the box through its lower and upper side along
+                x, then y, then z, is added here: for each side one value per face, float64,
+                C-contiguous, over the other two axes. ``None`` for a side of the grid.
+
+        Raises:
+            ValueError: As in :meth:`advance`, and for a box or a ``box_heat_j`` that does not fit
+                the grid, or whose arrays share memory.
+        """
+
+    def advance_around(
+        self,
+        old_enthalpy_j_per_m3: NDArray[np.float64],
+        old_temperature_k: NDArray[np.float64],
+        new_enthalpy_j_per_m3: NDArray[np.float64],
+        new_temperature_k: NDArray[np.float64],
+        time_step_s: float,
+        box_lower: tuple[int, int, int],
+        box_upper: tuple[int, int, int],
+        box_heat_j: tuple[NDArray[np.float64] | None, ...],
+        *,
+        threads: int = 1,
+    ) -> float:
+        """Like :meth:`advance`, for the cells outside a box.
+
+        The cells beyond the sides of the box get ``box_heat_j`` instead of the heat that the box
+        would give them in this step. The cells of the box are neither read nor written.
+        The arguments are those of :meth:`advance_box`; ``box_heat_j`` is not changed.
         """
 
 class ColumnPieces:

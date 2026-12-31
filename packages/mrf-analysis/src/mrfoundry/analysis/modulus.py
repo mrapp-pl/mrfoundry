@@ -48,16 +48,17 @@ Volume
 ------
 
 :mod:`mrfoundry.mesh.volume_attribution` describes how the volume is split among the regions,
-that the regions add up to the casting, and when the volume is counted in whole voxels
-instead. The result says which was used (``RegionModulus.volume_method``) and why
-(``volume_fallback``), and so do its provenance and a warning on every region. The case that
-matters in practice: **a model drawn as several bodies that overlap, with surfaces that pass
-through the same voxel** (a riser that reaches into the casting, a neck that ends in the round
-of a cylinder). The fraction to use in such a voxel is not decided (issue #1070), so the whole
-calculation keeps the voxel count, with the accuracy described under "Accuracy". This is common
-for such models, whatever the file format and the orientation; bodies whose contact faces
-coincide are the exception (:mod:`mrfoundry.mesh.volume_attribution`, "When the fractions cannot
-be used"). Bodies joined into one in the CAD program do not have it.
+that the regions add up to the casting (up to the estimated error where bodies overlap), and when
+the volume is counted in whole voxels instead. The result says which was used
+(``RegionModulus.volume_method``) and why (``volume_fallback``), and so do its provenance and a
+warning on every region.
+
+**A model drawn as several bodies that overlap, with surfaces that pass through the same voxel**
+(a riser that reaches into the casting) is common in practice. The metal in such a voxel is
+measured on sample lines (:mod:`mrfoundry.mesh.volume_attribution`, "Bodies that overlap"). A
+warning gives the estimated error (``volume_uncertain_share``) above
+:data:`MODULUS_VOLUME_SAMPLED_TOLERANCE`. Bodies joined into one in the CAD program do not have
+it.
 
 What the exact volume leaves is the place of the border between two regions. Measured on two
 cubes joined by a bar (issue #2481; 60 and 62 mm, 60 and 61 mm, automatic spacing and six others
@@ -93,6 +94,11 @@ high, as a second body: ``A`` is 800 cm2, as for the fused 100 x 100 x 150 mm bl
 bodies included, is described in :mod:`mrfoundry.mesh.surface_attribution`, "Internal
 surface".
 
+Two bodies that touch along a curved face get facets that do not match, and slits stay open between
+them. For a model from a STEP file the error of the facets is known, and gaps up to
+:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m` wide count as contact (issue #2673). For
+other models no gap does, and :mod:`mrfoundry.analysis.closed_gaps` gives a warning.
+
 Warnings (rule 11)
 ------------------
 
@@ -104,6 +110,8 @@ Warnings (rule 11)
   the caller that looked for one), so a wrong volume would not be noticed.
 * The volume is counted in whole voxels (:data:`MODULUS_VOLUME_COUNTED_QUANTITIES`), with the
   reason and what to do about it.
+* The bodies of the model overlap, and the volume of the region can be off by more than
+  :data:`MODULUS_VOLUME_SAMPLED_TOLERANCE` (:data:`MODULUS_VOLUME_SAMPLED_QUANTITY`).
 * Casting surface that has no labeled voxel near it (``unattributed_area_m2``, ``U``) is
   missing from the cooling areas, and it could matter for this region. Nothing says how much of
   ``U`` belongs to the region, so its modulus lies between ``V/(A + U)`` and ``V/A``, and the
@@ -123,6 +131,11 @@ Warnings (rule 11)
   share is above the tolerance.
 * The limit on the surface samples makes the borders of the regions on the surface coarser
   than the grid (:func:`mrfoundry.mesh.surface_attribution.coarse_samples_warning`).
+* The region has surface in gaps between two bodies that count as contact (see "Internal
+  surface"), and with it the modulus would be lower by more than the tolerance
+  :data:`~mrfoundry.mesh.fill_check.UNRESOLVED_SURFACE_TOLERANCE`. The warning gives the area and
+  that modulus (:data:`MODULUS_CONTACT_GAPS_QUANTITY`), also where no other surface is left and
+  the modulus is undefined.
 * The bodies of the surface cannot be told apart, so faces inside the casting may count as
   cooling surface (:func:`mrfoundry.mesh.surface_attribution.unknown_bodies_warning`).
 * The region has no voxel, or touches no casting surface: the modulus is undefined
@@ -137,7 +150,8 @@ surface mesh whose bodies overlap counts the overlap once per body, so the two a
 quantity (issue #1941). The reference is the enclosed volume minus the overlap, and the overlap
 is taken as the volume itself was (:func:`region_reference_volume_m3`):
 
-* from the volume fractions, it is exact like the volume. The reference then equals the volume
+* from the volume fractions, it is as exact as the volume (where bodies overlap it contains the same
+  estimate, so it does not check it). The reference then equals the volume
   for every surface that lies on the grid, up to rounding;
 * counted in voxels (:func:`union_reference_volume_m3`), it is the stacked voxel volume (every
   voxel once per body that covers it) minus the voxel volume of the union. With ``V`` the
@@ -226,9 +240,9 @@ from numpy.typing import ArrayLike, NDArray
 
 from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.core.limit_text import percent_above_limit_text
-from mrfoundry.core.units import format_significant, m_to_mm
+from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_gap_m
 from mrfoundry.mesh import VoxelGrid
 from mrfoundry.mesh.fill_check import FINER_NOT_POSSIBLE, UNRESOLVED_SURFACE_TOLERANCE
 from mrfoundry.mesh.surface_attribution import (
@@ -252,6 +266,8 @@ __all__ = [
     "CASTING_NAME",
     "CASTING_REGION",
     "MAX_SURFACE_SAMPLES",
+    "MODULUS_CONTACT_GAPS_QUANTITY",
+    "MODULUS_CONTACT_GAPS_ZONES_QUANTITY",
     "MODULUS_METHOD",
     "MODULUS_METHOD_VERSION",
     "MODULUS_REFERENCE_VOLUME_QUANTITY",
@@ -263,6 +279,8 @@ __all__ = [
     "MODULUS_VOLUME_DEVIATION_QUANTITY",
     "MODULUS_VOLUME_DEVIATION_RTOL",
     "MODULUS_VOLUME_QUANTITY",
+    "MODULUS_VOLUME_SAMPLED_QUANTITY",
+    "MODULUS_VOLUME_SAMPLED_TOLERANCE",
     "SHAPE_FACTORS",
     "SURFACE_SAMPLES_PER_VOXEL_EDGE",
     "RegionModulus",
@@ -274,10 +292,12 @@ __all__ = [
     "attribute_surface",
     "attribute_volume",
     "casting_modulus",
+    "is_volume_sampled",
     "reference_volume_warning",
     "region_modulus",
     "region_reference_volume_m3",
     "shape_factor_modulus_m",
+    "surface_contact_gap_m",
     "union_reference_volume_m3",
     "volume_deviation_warning",
 ]
@@ -285,7 +305,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "18"
+MODULUS_METHOD_VERSION: Final = "20"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -307,7 +327,9 @@ overlapping bodies where the overlap ends, so that each sample point stands for 
 wholly on a second copy or not at all; version 17 counts the shared curved surface of bodies near
 the origin once also where the facets of both do not line up; version 18 takes the exact volume of
 bodies that touch, also where the rounding of an STL file lets them cross, instead of counting
-voxels."""
+voxels; version 19 counts gaps between bodies that are no wider than the recorded error of the
+facets of a STEP import as contact; version 20 takes the volume of overlapping bodies from the
+volume fractions and sample lines (module docstring, "Volume")."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""
@@ -360,6 +382,18 @@ turned inside out, a face of a second body in two voids that overlap, or a void 
 outside of its body. The value is the share of that surface alone; a finer grid does not change it.
 """
 
+MODULUS_CONTACT_GAPS_QUANTITY: Final = "modulus_with_contact_gaps"
+"""Quantity of the warning that surface in gaps between two bodies counts as contact, because the
+gaps are no wider than the error of the tessellation. Its value is the modulus with that surface,
+which holds when the gaps are real, and the lower end of its range is the modulus of the result (no
+range where that is undefined, because the region has no other surface)."""
+
+MODULUS_CONTACT_GAPS_ZONES_QUANTITY: Final = "modulus_with_contact_gaps_zones"
+"""Quantity of the one warning about surface in such gaps for many feeding zones
+(:func:`mrfoundry.analysis.hot_spots.contact_gap_zones_warning`). Its value is the largest share of
+that surface in the surface of a zone without its necks, among the zones that have a modulus; 1 when
+none has one."""
+
 MODULUS_VOLUME_COUNTED_QUANTITIES: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.OPEN_SURFACE: "modulus_volume_counted_open_surface",
     VolumeFallback.UNKNOWN_ORIENTATION: "modulus_volume_counted_unknown_orientation",
@@ -372,8 +406,8 @@ reason, so that a stored warning tells the reason without its text."""
 
 _COUNTED_REASONS: Final[Mapping[VolumeFallback, str]] = {
     VolumeFallback.UNDETERMINED_CELLS: (
-        "the surfaces of two bodies of the model pass through the same voxel, and how much metal "
-        "it holds is not known; join the bodies into one in the CAD program"
+        "overlapping bodies or voids of the model have surfaces in the same voxel, and how much "
+        "metal it holds is not known; join them into one in the CAD program"
     ),
     VolumeFallback.COUNT_OUT_OF_RANGE: (
         "a body of the model encloses part of the space twice or inside out; join the bodies into "
@@ -392,6 +426,15 @@ _COUNTED_REASONS: Final[Mapping[VolumeFallback, str]] = {
     ),
 }
 """The reason and the advice of that warning."""
+
+MODULUS_VOLUME_SAMPLED_QUANTITY: Final = "modulus_volume_uncertain_share"
+"""Quantity of the warning that the volume of the region is sampled where bodies of the model
+overlap. Its value is the estimated error of the volume, and so of the modulus, as a share of
+it."""
+
+MODULUS_VOLUME_SAMPLED_TOLERANCE: Final = 1e-3
+"""Largest such share without a warning: a tenth of a percent, far below what the choice of a
+riser needs. A numerical acceptance criterion, not a physical constant."""
 
 MODULUS_SURFACE_QUANTITY: Final = "modulus_cooling_area"
 """Quantity of the warning that the region touches no casting surface."""
@@ -434,6 +477,9 @@ class RegionModulus:
             overlapping bodies share (module docstring, "Internal surface").
         volume_method: Whether ``volume_m3`` is the sum of the volume fractions or a voxel count.
         volume_fallback: Why it is a voxel count; ``None`` when it is not.
+        volume_uncertain_share: Estimated error of ``volume_m3``, either way, as a share of it,
+            because bodies of the model overlap; 0 when it is exact, and for a voxel count, which
+            does not tell.
         warnings: Warnings (rule 11).
     """
 
@@ -449,6 +495,7 @@ class RegionModulus:
     internal_area_m2: float = 0.0
     volume_method: VolumeMethod = VolumeMethod.CUT_CELL_FRACTIONS
     volume_fallback: VolumeFallback | None = None
+    volume_uncertain_share: float = 0.0
     warnings: tuple[RuleWarning, ...] = ()
 
     @property
@@ -476,8 +523,14 @@ class RegionModulus:
             "internal_area_m2": self.internal_area_m2,
             "volume_method": self.volume_method.value,
             "volume_fallback": None if self.volume_fallback is None else self.volume_fallback.value,
+            "volume_uncertain_share": self.volume_uncertain_share,
             "warnings": [warning_provenance(w) for w in self.warnings],
         }
+
+
+def is_volume_sampled(modulus: RegionModulus) -> bool:
+    """Whether the warning :data:`MODULUS_VOLUME_SAMPLED_QUANTITY` was given for ``modulus``."""
+    return any(warning.quantity == MODULUS_VOLUME_SAMPLED_QUANTITY for warning in modulus.warnings)
 
 
 def shape_factor_modulus_m(inscribed_radius_m: float, shape: Shape) -> float:
@@ -564,7 +617,9 @@ def region_modulus(
     _check_reference_volume(reference_volume_m3)
     label_array = checked_labels(grid, labels)
     if attribution is None:
-        attribution = attribute_labels(grid, label_array, surface)
+        attribution = attribute_labels(
+            grid, label_array, surface, contact_gap_m=surface_contact_gap_m(surface)
+        )
     if volumes is None:
         volumes = attribute_volume(grid, label_array, surface)
     count = int(np.count_nonzero(label_array == region))
@@ -626,7 +681,9 @@ def _region_moduli(
     numbers = [_region_number(region) for region in regions]
     label_array = checked_labels(grid, labels)
     if attribution is None:
-        attribution = attribute_labels(grid, label_array, surface)
+        attribution = attribute_labels(
+            grid, label_array, surface, contact_gap_m=surface_contact_gap_m(surface)
+        )
     if not numbers:
         return ()
     if volumes is None:
@@ -762,8 +819,14 @@ def _region_result(
     for warning in (coarse_samples_warning(attribution), unknown_bodies_warning(attribution)):
         if warning is not None:
             warnings.append(warning)
+    gap_warning = _contact_gap_warning(name, volume, cooling, attribution, region)
+    if count > 0 and gap_warning is not None:
+        warnings.append(gap_warning)
     if volumes.fallback is not None:
         warnings.append(_counted_volume_warning(volumes.fallback))
+    uncertain_share = volumes.region_uncertain_share(region)
+    if modulus is not None and uncertain_share > MODULUS_VOLUME_SAMPLED_TOLERANCE:
+        warnings.append(_sampled_volume_warning(name, uncertain_share))
     warnings.extend(
         _unattributed_surface_warnings(name, modulus, cooling, attribution, volumes, finer_possible)
     )
@@ -780,7 +843,51 @@ def _region_result(
         internal_area_m2=attribution.internal_area_m2,
         volume_method=volumes.method,
         volume_fallback=volumes.fallback,
+        volume_uncertain_share=uncertain_share,
         warnings=tuple(warnings),
+    )
+
+
+def surface_contact_gap_m(surface: SurfaceMesh | ArrayLike) -> float:
+    """Width up to which a gap between two bodies of ``surface`` counts as contact for the modulus:
+    :func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`, and 0 for bare triangles."""
+    return contact_gap_m(surface) if isinstance(surface, SurfaceMesh) else 0.0
+
+
+def _contact_gap_warning(
+    name: str, volume_m3: float, cooling_m2: float, attribution: SurfaceAttribution, region: int
+) -> RuleWarning | None:
+    """The warning that surface in narrow gaps counts as contact (rule 11), or ``None``."""
+    gap_m2 = attribution.contact_gap_area_by_label_m2.get(region, 0.0)
+    if gap_m2 <= 0.0 or gap_m2 / (cooling_m2 + gap_m2) <= UNRESOLVED_SURFACE_TOLERANCE:
+        return None
+    open_m = volume_m3 / (cooling_m2 + gap_m2)
+    with_gaps = format_significant(m_to_mm(open_m), 4)
+    valid_range = None
+    result = (
+        f"it has no other surface, so its modulus is undefined; if the gaps are real, it is "
+        f"{with_gaps} mm"
+    )
+    if cooling_m2 > 0.0:
+        given_m = volume_m3 / cooling_m2
+        valid_range = ValidityRange(min=given_m, max=math.inf, unit="m")
+        given = format_significant(m_to_mm(given_m), 4)
+        result = (
+            f"if the gaps are real, the modulus of {given} mm is too large: with that surface it "
+            f"is {with_gaps} mm"
+        )
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=MODULUS_CONTACT_GAPS_QUANTITY,
+        value=open_m,
+        valid_range=valid_range,
+        message=(
+            f"{format_significant(m2_to_cm2(gap_m2), 3)} cm2 of the surface of {name} lies in gaps "
+            f"at most {format_significant(m_to_mm(attribution.contact_gap_m), 2)} mm wide between "
+            f"bodies, no wider than the error of the facets of this model; they count as contact, "
+            f"so this surface is not in the cooling area; {result}; bodies that touch are better "
+            f"joined into one in the CAD program"
+        ),
     )
 
 
@@ -797,6 +904,23 @@ def _counted_volume_warning(reason: VolumeFallback) -> RuleWarning:
             f"the volume V of the modulus V/A is counted in whole voxels, so the modulus of a "
             f"feeding zone can be several percent too large or too small: "
             f"{_COUNTED_REASONS[reason]}"
+        ),
+    )
+
+
+def _sampled_volume_warning(name: str, share: float) -> RuleWarning:
+    """The warning that the volume of the region ``name`` is sampled."""
+    share_text = percent_above_limit_text(share, MODULUS_VOLUME_SAMPLED_TOLERANCE)
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=MODULUS_VOLUME_SAMPLED_QUANTITY,
+        value=share,
+        valid_range=ValidityRange(min=0.0, max=MODULUS_VOLUME_SAMPLED_TOLERANCE, unit="1"),
+        message=(
+            f"the volume V of {name}, and with it the modulus V/A, is typically right "
+            f"within {share_text}, not exact: bodies of the model overlap, and the metal in the "
+            f"voxels that the surfaces of several bodies pass through is estimated from sample "
+            f"lines; join the bodies into one in the CAD program for the exact volume"
         ),
     )
 

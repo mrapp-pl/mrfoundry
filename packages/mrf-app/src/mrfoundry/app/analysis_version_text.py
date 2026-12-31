@@ -34,6 +34,7 @@ This module does not import Qt, so the ``mrf`` command can use it.
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Iterable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Final
@@ -52,6 +53,7 @@ from mrfoundry.analysis.modulus import (
 from mrfoundry.analysis.stored_analysis import (
     FIRST_TRIANGLE_REPAIR_GRID_VERSION,
     IMPORT_QUANTITY,
+    OLDER_CLOSED_GAPS_QUANTITY,
     OtherSize,
     grid_of_another_size,
     predates_grid_checks,
@@ -61,7 +63,7 @@ from mrfoundry.analysis.stored_analysis import (
 )
 from mrfoundry.app.modulus_text import newer_modulus_version
 from mrfoundry.app.wall_text import format_length_mm
-from mrfoundry.geometry.surface_mesh import ImportWarning
+from mrfoundry.geometry.surface_mesh import ImportWarning, SurfaceMesh
 from mrfoundry.mesh.surface_attribution import SURFACE_BORDER_WIDTH_QUANTITY
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
 
@@ -98,6 +100,7 @@ __all__ = [
     "predates_triangle_repair",
     "surface_turned_since_stored",
     "turned_since_stored",
+    "with_current_closed_gaps_advice",
     "with_turned_surface_reason",
     "without_new_analysis_advice",
     "without_other_size_results",
@@ -161,6 +164,14 @@ _OTHER_MODEL_ADVICE: Final = "; run the analysis again on this model"
 """The end of the warning of :mod:`mrfoundry.analysis.modulus` that the volume is counted in whole
 voxels because the grid was made from another surface."""
 
+_CLOSED_GAPS_MESSAGE: Final = (
+    "an older modulus method warned of cooling area in closed gaps between bodies of this model; "
+    "gaps no wider than the error of its facets count as contact now, and the current analysis "
+    "tells whether wider ones are left: if the bodies touch there, the modulus is too small"
+)
+"""The warning of :func:`~mrfoundry.analysis.stored_analysis.with_closed_gaps_of_today` for a
+project with a current analysis."""
+
 _OTHER_SIZE_QUANTITIES: Final = frozenset(
     {
         MODULUS_VOLUME_COUNTED_QUANTITIES[VolumeFallback.OTHER_SOLID],
@@ -186,8 +197,29 @@ def analyzed_in_another_size(
     """
     if record is None or imported is None or record.input_model.sha256 != imported.sha256:
         return None
-    x, y, z = (float(side) for side in imported.mesh.extent_m)
-    return grid_of_another_size(record, (x, y, z))
+    return grid_of_another_size(record, _kept_extent_m(imported.mesh))
+
+
+_extents_m: weakref.WeakKeyDictionary[SurfaceMesh, tuple[float, float, float]] = (
+    weakref.WeakKeyDictionary()
+)
+"""The sizes :func:`_kept_extent_m` has read, kept as long as their surface.
+
+A surface is immutable and is compared by identity, so a size never goes stale.
+"""
+
+
+def _kept_extent_m(mesh: SurfaceMesh) -> tuple[float, float, float]:
+    """``mesh.extent_m``, read once per surface.
+
+    ``extent_m`` goes through all vertices at every read, and the window asks for the size several
+    times for each stored analysis whenever it writes its texts (issue #3306).
+    """
+    kept = _extents_m.get(mesh)
+    if kept is None:
+        x_m, y_m, z_m = (float(side) for side in mesh.extent_m)
+        kept = _extents_m[mesh] = (x_m, y_m, z_m)
+    return kept
 
 
 def other_size_text(size: OtherSize) -> str:
@@ -343,6 +375,24 @@ def without_new_analysis_advice(
             update={"message": warning.message.removesuffix(_OTHER_MODEL_ADVICE) + advice}
         )
         if warning.quantity == quantity and warning.message.endswith(_OTHER_MODEL_ADVICE)
+        else warning
+        for warning in warnings
+    )
+
+
+def with_current_closed_gaps_advice(
+    warnings: Iterable[AnalysisWarning], current_number: int
+) -> tuple[AnalysisWarning, ...]:
+    """``warnings``, where the one about closed gaps of an older modulus method names an analysis.
+
+    :func:`~mrfoundry.analysis.stored_analysis.with_closed_gaps_of_today` does not know the other
+    analyses of the project, so its warning asks for a new one. ``current_number`` is the number of
+    the current one, whose own warnings say whether wider gaps are left (issue #3342).
+    """
+    message = f"{_CLOSED_GAPS_MESSAGE}; {_use_analysis(current_number)}"
+    return tuple(
+        warning.model_copy(update={"message": message})
+        if warning.quantity == OLDER_CLOSED_GAPS_QUANTITY
         else warning
         for warning in warnings
     )

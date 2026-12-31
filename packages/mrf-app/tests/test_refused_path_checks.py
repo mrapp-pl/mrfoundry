@@ -178,6 +178,27 @@ def test_a_user_guide_that_cannot_be_checked_is_reported(
 
 
 @pytest.mark.gui
+def test_a_guide_page_that_cannot_be_checked_is_not_called_missing(
+    tmp_path: Path, refuse: Refuse, caplog: pytest.LogCaptureFixture
+) -> None:
+    from PySide6.QtCore import QUrl
+
+    from mrfoundry.app.help_viewer import LinkKind, classify_link
+
+    guide = tmp_path.resolve()
+    page = guide / "page.md"
+    page.write_text("# Page", encoding="utf-8")
+    refuse(page)
+
+    index = QUrl.fromLocalFile(str(guide / "README.md"))
+    kind, _resolved = classify_link(index, QUrl("page.md"), guide)
+
+    assert kind is LinkKind.UNREADABLE
+    [message] = caplog.messages
+    assert os.strerror(errno.EACCES) in message
+
+
+@pytest.mark.gui
 def test_license_notices_that_cannot_be_checked_are_reported(
     window: "MainWindow",
     tmp_path: Path,

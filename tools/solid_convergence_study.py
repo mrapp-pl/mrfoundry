@@ -424,6 +424,9 @@ def run_solver(
         sand_thickness_m=sand_m,
         sand_material="fictitious_sand",
     )
+    # This study measures the scheme without the factors of the contact area, which the domain has
+    # since solver version 5: tools/contact_area_study.py measures those.
+    generated = replace(generated, contact_area=None)
     domain, keep = keep_part(generated.domain, ("all",) * 3 if whole else body.keep)
     # The middle of the cylinder and the plate lies on a face of the kept layer, off its center;
     # nothing changes along those axes.
@@ -433,7 +436,10 @@ def run_solver(
         generated if whole else domain,
         solver_materials(*media, contact_w_per_m2_k),
         initial=InstantFill(pour_temperature_k=POUR_K, mold_temperature_k=MOLD_K),
-        settings=RunSettings(END_TIME_S, safety_factor=safety_factor, stop_when_solid=True),
+        # Nor with longer steps in the mold: docs/measurements/long-mold-steps.md measures those.
+        settings=RunSettings(
+            END_TIME_S, safety_factor=safety_factor, stop_when_solid=True, long_mold_steps=False
+        ),
         outer=OuterConditions(open_metal=Adiabatic()),
         thermocouples=[
             Thermocouple(f"probe {index}", (float(x), float(y), float(z)))

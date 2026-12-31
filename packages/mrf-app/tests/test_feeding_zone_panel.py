@@ -7,6 +7,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -20,12 +21,15 @@ from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
 )
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.feeding_zone_rows import length_mm_text, position_mm_texts
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import VolumeFallback, VolumeMethod
 from mrfoundry.mesh.surface_attribution import SURFACE_BODIES_QUANTITY
+from mrfoundry.project import ProvenanceStep
 from mrfoundry.workflow import STAGE_HOT_SPOTS, STAGE_ZONE_MODULI
 from mrfoundry.workflow.hot_spots import ZONE_REFERENCE_VOLUME_QUANTITY
 
@@ -1288,6 +1292,64 @@ def test_an_unfed_zone_names_the_body_that_the_grid_kept_apart(window: MainWindo
     )
 
 
+def _import_with_facets_off_by(panel: FeedingZonePanel, error_m: float) -> None:
+    """Change the feeding routes of ``panel`` to those of a STEP model with facets of this error."""
+    routes = panel._routes
+    assert routes is not None
+    field = routes.analysis.field
+    assert field.surface_mesh is not None
+    step = ProvenanceStep(
+        name="import",
+        timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+        parameters={"reader_linear_deflection_m": error_m},
+    )
+    mesh = field.surface_mesh.with_import("mm", step)
+    panel._routes = replace(
+        routes, analysis=replace(routes.analysis, field=replace(field, surface_mesh=mesh))
+    )
+
+
+@pytest.mark.parametrize(
+    ("other", "risers"),
+    [
+        (((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)), 1),  # an unfed zone
+        (((0.0, 0.0, 0.045), (0.04, 0.04, 0.085)), 2),  # a gap at a riser zone
+        (((0.0402, 0.028, 0.0), (0.0822, 0.068, 0.04)), 1),  # a route across a gap
+    ],
+)
+def test_a_gap_that_counts_as_contact_says_so(
+    window: MainWindow,
+    other: tuple[tuple[float, float, float], tuple[float, float, float]],
+    risers: int,
+) -> None:
+    """A gap no wider than the error of the facets of a STEP model: the modulus takes it for
+    contact, so the warning about feeding says that no metal flows across it all the same."""
+    panel = _zones_of(window, (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), other), 4.0)
+    if risers == 1:
+        panel.select_zone(1)
+    else:
+        panel.zone_table.selectAll()
+    _wait_for_job(window, window.find_feeding_routes())
+    note = "cooling surface, but no metal flows across it."
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert note not in item
+    _import_with_facets_off_by(panel, 0.006)
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.endswith(note)
+    assert "Where a gap is at most 6 mm wide" in item
+    window.set_language("pl")
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert item.endswith("ale metal przez nią nie przepływa.")
+    # One narrow gap of several is enough.
+    routes = panel._routes
+    assert routes is not None
+    for route in routes.routes:
+        for gap in route.gaps:
+            wide = replace(gap, gap_m=0.01)
+            assert panel._contact_text(routes, replace(route, gaps=(wide, gap)))
+            assert not panel._contact_text(routes, replace(route, gaps=(wide,)))
+
+
 def test_padding_comes_with_the_riser_that_does_not_touch(window: MainWindow) -> None:
     """A cube of 60 mm is fed by one of 100 mm through a bar. Its own riser stands 20 mm above."""
     boxes = (
@@ -1317,6 +1379,10 @@ def test_padding_comes_with_the_riser_that_does_not_touch(window: MainWindow) ->
         in item
     )
     assert "do not pad a neck: merge them in CAD and repeat the analysis." in item
+    assert "takes it for contact" not in item
+    _import_with_facets_off_by(panel, 0.021)
+    (item,) = _warning_items(panel.routes_warnings_text())
+    assert "takes it for contact" in item
     window.set_language("pl")
     assert f"Jednak strefa {riser}, na której stoi nadlew, leży za szczeliną" in (
         panel.routes_warnings_text()
@@ -1608,6 +1674,15 @@ def test_the_summary_says_how_the_volumes_were_taken(analyzed: MainWindow) -> No
     )
     panel.set_analysis(replace(result, volumes=counted))
     assert "are counted in whole voxels" in panel.summary_text()
+    sampled = RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        message="sampled",
+        quantity=MODULUS_VOLUME_SAMPLED_QUANTITY,
+        value=0.002,
+    )
+    moduli = (replace(result.moduli[0], warnings=(sampled,)), *result.moduli[1:])
+    panel.set_analysis(replace(result, moduli=moduli))
+    assert "are estimated where bodies of the model overlap" in panel.summary_text()
 
 
 # Two separate 40 mm cubes with a gap of 1 mm, which a grid of 4.5 mm closes (issue #2262).
@@ -1756,7 +1831,7 @@ def test_stored_warnings_come_first_and_the_same_text_once(
 ) -> None:
     # The volume counted in voxels, as for a model without usable volume fractions.
     monkeypatch.setattr(
-        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        "mrfoundry.mesh.volume_attribution._fraction_source",
         lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
     )
     panel = _zones_of(window, _ANGLE, 9.0)
@@ -2358,24 +2433,54 @@ def test_many_zones_with_a_thick_part_share_one_line_and_keep_their_text(
         assert "<" not in spoken
 
 
+def test_many_zones_above_their_radius_share_one_line_and_keep_their_text(
+    window: MainWindow,
+) -> None:
+    """Five crosses of issue #3186 above each other: only their middles warn."""
+    boxes: list[Any] = []
+    for low in (0.15 * n for n in range(5)):
+        for x, y, half_x, half_y in (
+            (0.0, 0.0, 0.010, 0.049),
+            (0.0, 0.0, 0.049, 0.010),
+            (0.033, 0.0, 0.016, 0.016),
+            (-0.033, 0.0, 0.016, 0.016),
+            (0.0, 0.033, 0.016, 0.016),
+            (0.0, -0.033, 0.016, 0.016),
+        ):
+            boxes.append(((x - half_x, y - half_y, low), (x + half_x, y + half_y, low + 0.12)))
+    panel = _zones_of(window, tuple(boxes), 2.0)
+    lines = [i for i in _warning_items(panel.warnings_label.text()) if "largest sphere" in i]
+    (line,) = lines
+    assert re.match(r"Several zones \((\d+, ){4}\d+\): The moduli of many feeding zones are", line)
+    last = panel.zone_table.columnCount() - 1
+    items = [panel.zone_table.item(row, last) for row in range(panel.zone_table.rowCount())]
+    tips = [item.toolTip() for item in items if item is not None]
+    assert sum("The modulus of a feeding zone, " in tip for tip in tips) == 5
+
+
 def _own_warning(quantity: str, value: float) -> Any:
     from mrfoundry.core.validity import RuleWarning, WarningCode
 
     return RuleWarning(code=WarningCode.OUT_OF_RANGE, message="raw", quantity=quantity, value=value)
 
 
-def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(window: MainWindow) -> None:
+@pytest.mark.parametrize(
+    ("each", "together"),
+    [
+        ("hot_spot_undecided_volume", "hot_spot_undecided_zones"),
+        ("zone_block_modulus", "zone_block_zones"),
+        ("modulus_with_contact_gaps", "modulus_with_contact_gaps_zones"),
+    ],
+)
+def test_one_warning_for_many_names_eight_zones_and_counts_the_rest(
+    window: MainWindow, each: str, together: str
+) -> None:
     """Hundreds of zones do not fit into one line; h and h/2 number them differently."""
     from types import SimpleNamespace
 
-    from mrfoundry.analysis.hot_spots import (
-        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
-        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
-    )
-
     panel = _panel(window)
-    own = _own_warning(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, 0.3)
-    one = _own_warning(HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.3)
+    own = _own_warning(each, 0.3)
+    one = _own_warning(together, 0.3)
     for warned, english, polish in (
         ([2, 3, 5, 7, 9], "2, 3, 5, 7, 9", "2, 3, 5, 7, 9"),
         (
@@ -2499,16 +2604,27 @@ def test_the_convergence_part_names_the_hot_spots_of_each_grid(window: MainWindo
 
 
 @pytest.mark.parametrize(
-    ("language", "thick", "undecided"),
+    ("language", "thick", "undecided", "gaps"),
     [
-        ("en", "a modulus up to 57 % higher", "Up to 24.3 % of the volume of many feeding zones"),
-        ("pl", "moduł większy nawet o 57 %", "24,3 % objętości wielu stref"),
+        (
+            "en",
+            "a modulus up to 57 % higher",
+            "Up to 24.3 % of the volume of many feeding zones",
+            "each is lower by its share, by up to 45.1 %.",
+        ),
+        (
+            "pl",
+            "moduł większy nawet o 57 %",
+            "24,3 % objętości wielu stref",
+            "każdy jest mniejszy o jej udział, nawet o 45,1 %.",
+        ),
     ],
 )
 def test_the_texts_for_many_zones_have_the_largest_value(
-    window: MainWindow, language: str, thick: str, undecided: str
+    window: MainWindow, language: str, thick: str, undecided: str, gaps: str
 ) -> None:
     from mrfoundry.analysis.hot_spots import HOT_SPOT_UNDECIDED_ZONES_QUANTITY
+    from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_ZONES_QUANTITY
     from mrfoundry.analysis.zone_block import ZONE_BLOCK_ZONES_QUANTITY
     from mrfoundry.project import AnalysisWarning
 
@@ -2516,12 +2632,39 @@ def test_the_texts_for_many_zones_have_the_largest_value(
     for quantity, value, expected in (
         (ZONE_BLOCK_ZONES_QUANTITY, 0.57, thick),
         (HOT_SPOT_UNDECIDED_ZONES_QUANTITY, 0.243, undecided),
+        (MODULUS_CONTACT_GAPS_ZONES_QUANTITY, 0.451, gaps),
     ):
         warning = AnalysisWarning(
             code="out_of_range", quantity=quantity, value=value, message="raw"
         )
         text = window.field_panel.warning_message(warning)
         assert expected in text
+
+
+@pytest.mark.parametrize(
+    ("language", "expected", "too_large"),
+    [
+        ("en", "so these zones have no cooling area and no modulus.", "too large"),
+        ("pl", "więc te strefy nie mają powierzchni oddawania ciepła ani modułu.", "za duże"),
+    ],
+)
+def test_zones_with_all_their_surface_in_gaps_have_no_modulus_that_is_too_large(
+    window: MainWindow, language: str, expected: str, too_large: str
+) -> None:
+    from mrfoundry.analysis.modulus import MODULUS_CONTACT_GAPS_ZONES_QUANTITY
+    from mrfoundry.project import AnalysisWarning
+
+    window.set_language(language)
+    warning = AnalysisWarning(
+        code="low_confidence",
+        quantity=MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
+        value=1.0,
+        message="raw",
+    )
+    text = window.field_panel.warning_message(warning)
+    assert expected in text
+    assert too_large not in text
+    assert "%" not in text
 
 
 def test_two_necks_with_the_same_radius_are_listed_with_their_zones(window: MainWindow) -> None:
@@ -2651,12 +2794,14 @@ def test_the_neck_table_shows_the_uncertainty_of_the_command(analyzed: MainWindo
     assert _neck_cells(panel, 2)[-1].startswith("Niepewność nie jest znana")
 
 
-def test_the_tool_tip_of_the_volume_fits_both_ways_to_take_it(analyzed: MainWindow) -> None:
+def test_the_tool_tip_of_the_volume_fits_every_way_to_take_it(analyzed: MainWindow) -> None:
     panel = _panel(analyzed)
     header = panel.zone_table.horizontalHeaderItem(5)
     assert header is not None
     assert header.text() == "V (cm³)"
-    assert header.toolTip().startswith("Volume of the zone, exact or counted in whole voxels")
+    assert header.toolTip().startswith(
+        "Volume of the zone, exact, estimated in part or counted in whole voxels"
+    )
 
 
 def _cells(table: Any) -> list[list[str]]:

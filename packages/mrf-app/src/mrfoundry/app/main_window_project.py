@@ -32,7 +32,13 @@ from mrfoundry.app.main_window_settings import (
     conflict_text,
     tell_settings_changed,
 )
-from mrfoundry.app.main_window_unsaved import note_file_error
+from mrfoundry.app.main_window_unsaved import (
+    is_open_project,
+    note_file_error,
+    note_open_error,
+    reopening_drops_analyses,
+    save_is_refused,
+)
 from mrfoundry.app.project_file_name import project_output_path
 from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import (
@@ -167,15 +173,58 @@ def open_project(window: "MainWindow", path: Path) -> bool:
     ``mrfoundry.workflow.import_casting_model_from_project``, as ``mrf info`` does, in a
     background job. A warning dialog tells when the project cannot be opened. Returns
     whether the job started: ``False`` while another job runs.
+
+    When ``path`` is the file of the open project and turns out to lack analyses that the window
+    lists, the user is asked before they are dropped (:func:`on_open_project_read`). Not when the
+    window knew before that the file may lack them: ``MainWindow.maybe_save_changes`` has then
+    asked already.
     """
     if window.is_busy:
         return False
+    ask = not window._file_may_lack_analyses
     return window._start_job(
         JOB_OPEN_PROJECT,
         partial(background_jobs.open_project, path, window._reader_registry),
-        on_success=window._on_project_opened,
-        on_failure=partial(window._show_project_error, path),
+        on_success=partial(window._on_open_project_read, ask),
+        on_failure=partial(window._on_open_project_failed, path),
     )
+
+
+def on_open_project_read(window: "MainWindow", ask: bool, opened: object) -> None:
+    """Show the opened project; with ``ask``, first ask about analyses that this would drop.
+
+    Discard shows the project as it was read. Save, or Save as when the file holds another casting
+    model, runs once this job has ended, and then opens the project again. After Cancel, or when
+    the save does not work, the window keeps its project.
+    """
+    assert isinstance(opened, background_jobs.OpenedProject)
+    held = window._project_path
+    if ask and held is not None and reopening_drops_analyses(window, opened.path, opened.loaded):
+        answer = window._ask_save_changes(held)
+        if answer != QMessageBox.StandardButton.Discard:
+            window._job_handler_failed = True  # the project was not opened
+            if answer == QMessageBox.StandardButton.Save:
+                go_on = partial(_open_after_save, window, held, opened.path)
+                window._retry_job = partial(window._save_to_go_on, go_on)
+            return
+    window._on_project_opened(opened)
+
+
+def _open_after_save(window: "MainWindow", held: Path, path: Path) -> bool:
+    """Open the project ``path``, another name of the file ``held``, after the chosen save.
+
+    Saving replaces the file ``held``, so a hard link ``path`` keeps the state without the analyses;
+    ``held`` is then opened. Save as leaves the file as it is, and the window holds the new one.
+    """
+    if window._project_path == held and not is_open_project(window, path):
+        path = held
+    return window.open_project(path)
+
+
+def on_open_project_failed(window: "MainWindow", path: Path, error: BaseException) -> None:
+    """Show why the project ``path`` was not opened; the window keeps the open project."""
+    note_open_error(window, path, error)
+    window._show_project_error(path, error)
 
 
 def on_project_opened(window: "MainWindow", opened: object) -> None:
@@ -253,10 +302,10 @@ def mark_analyses_unsaved(window: "MainWindow") -> None:
 
     Call it when a save has failed. After an analysis whose project was not read back, perhaps
     only the window holds them, and its dialog advised to save the project to keep them. Not when
-    the file is known to hold another casting model: an unsaved change is saved before the next
-    analysis, and that save would be refused each time.
+    the file is known to hold another casting model or no readable project: an unsaved change is
+    saved before the next analysis, and that save would be refused each time.
     """
-    if window._file_may_lack_analyses and not window._file_holds_another_model:
+    if window._file_may_lack_analyses and not save_is_refused(window):
         window._set_modified(True)
 
 
@@ -339,6 +388,7 @@ def refresh_project(window: "MainWindow", loaded: LoadedProject) -> None:
     """
     window._file_may_lack_analyses = False
     window._file_holds_another_model = False
+    window._file_is_no_project = False
     if window._analysis_failure in FAILURES_ABOUT_THE_FILE:
         window._analysis_failure = None
     window._loaded_project = loaded

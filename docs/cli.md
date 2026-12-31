@@ -164,7 +164,8 @@ separate bodies: 2, of 320 cm3 and 0.027 cm3
 
 It is not a warning, because several castings in one file are allowed. But a small fragment that was
 forgotten beside the casting, as in this example, makes the voxels of the automatic grid so small that
-the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one. With
+the analysis takes much longer: delete it in CAD. Bodies that touch or overlap count as one, and
+so do bodies of a STEP model whose gap is no wider than the error of its facets. With
 `at most` before a volume the body consists of overlapping parts, and the overlap is counted more
 than once. With more than four bodies the line has only the largest and the smallest volume. A closed
 sheet without a thickness holds no metal and is not counted. The line gives no volumes when a body runs through itself. There is no line when the surface is not watertight or
@@ -256,9 +257,12 @@ shape-factor values `r/k` are only a comparison, not the modulus. The `modulus v
 how the volume was taken
 ([How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)):
 
-- `exact, from the part of every voxel that is metal`. Walls thinner than a voxel can still be
+- `exact, from the part of every voxel that is metal`. Where bodies overlap, this is also said of a
+  volume with an estimated error of at most 0.1 %. Walls thinner than a voxel can still be
   missing from the cooling area. A `modulus interval:` line then gives the two ends between which
   the modulus lies, and how much of the surface is missing.
+- `from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)`.
+  A warning gives the accuracy.
 - `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
   line then gives the difference from the volume of the model, an error that the modulus carries. A
   warning says what to do.
@@ -983,12 +987,17 @@ another surface, the line says that the uncertainty is not known. A value that i
 as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when they cannot be
 determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
 that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
-its riser. A zone that warns about undecided metal has `V undecided = ... % (could be in: ...)`: the
+its riser. A zone of a STEP model that warns about surface in narrow gaps between bodies has
+`M with the gaps = ... mm` right after `M`: the modulus of the whole zone if the gaps are real.
+`M thick part` leaves such surface out too where it lies at the thick part, and is then also too
+large. A zone that warns about
+undecided metal has `V undecided = ... % (could be in: ...)`: the
 share of its volume that could as well belong to those zones
 ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
 give the same for the zones at h/2 when one warning stands for more than four of them. The
-`volumes:` line says whether the volumes are exact or counted in whole voxels, as the `modulus
-volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the neck radius.
+`volumes:` line says whether the volumes are exact, estimated in part or counted in whole voxels,
+as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the
+neck radius.
 
 Warnings are printed on stderr as `warning: ...` and do not change the exit code. When the distance
 field was stored by an older version of the distance analysis, the first warning says so: the radii,
@@ -1021,10 +1030,15 @@ on the grid or an unlikely length unit), then those of reading the model again, 
 hot spots and of the two checks. A warning with the same text is printed once. A stored import
 warning whose text is outdated is left out when reading the model again gives the same warning in
 today's words. A stored warning about the voxel volume is left out when an older modulus method gave
-it: the command checks the volumes of its own moduli with the current method. When more than four
+it: the command checks the volumes of its own moduli with the current method. A stored warning about
+cooling area in closed gaps loses its values when a modulus method before version 19 gave it and a
+zone now counts such gaps as contact; it then says that a new analysis tells whether wider gaps are
+left, or names the current analysis when the project holds one, as above. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
-undecided metal. Too few voxels across the thinnest wall are also reported once: when the hot spot
+undecided metal, for surface in narrow gaps between bodies that counts as contact, and for zones
+whose modulus is larger than the radius of their largest sphere
+([warnings](user/hot-spots-and-feeding-zones.md#warnings)). Too few voxels across the thinnest wall are also reported once: when the hot spot
 step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
 the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
 zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing
@@ -1562,7 +1576,9 @@ options:
   --max-memory-mb N     do not start a run that is estimated to need more
                         memory, in MB (10^6 bytes); making the voxel grid of
                         thin walls can take nearly twice as much before the
-                        run is refused
+                        run is refused, and the memory for the triangles of
+                        the casting and the bodies is not counted: with more
+                        than a million it can be gigabytes
   --threads N           processor threads of the run (default: 1); more do not
                         change the result and are faster only on an idle
                         computer
@@ -1661,8 +1677,22 @@ wrote cube.h5
   the run. On a terminal the command says how much before these steps. `--max-memory-mb` holds for
   the estimate too: the command stops before it fills a grid or tries steps that take more. The limit
   is not exact: while the grid of a casting with thin walls is made, the memory can reach nearly twice
-  the limit. Checks of the surface can add up to 0.3 GB, and the program itself up to about 0.4 GB, most of
-  it when the model is a STEP file.
+  the limit. With few triangles, checks of the surface can add up to 0.3 GB, and the program itself up to
+  about 0.4 GB, most of it when the model is a STEP file.
+  **Many triangles need much more**, in the casting or in the file of a body, and neither the limit nor
+  `estimate memory:` counts them. The command reads the models before it first compares anything with the
+  limit, and checks more of the surface before later comparisons, so a refused run can need most or all of
+  this memory. Measured with `--estimate-only` on two invented plates with bosses (STL files,
+  voxels of 5 mm), as the highest memory of the whole command:
+
+  | Triangles | `estimate memory:` | Whole command |
+  | ---: | ---: | ---: |
+  | 12 108 | 27.8 MB | 0.19 GB |
+  | 193 728 (the same plate, divided more finely) | 27.8 MB | 0.46 GB |
+  | 1 290 432 (a larger plate) | 102.3 MB | 2.2 GB |
+
+  These are examples, not upper limits: another shape or more triangles can need more. A riser file of
+  1 290 432 triangles beside the casting of 12 108 took about 2 GB, with `estimate memory: 104.4 MB`.
 - **`result:`** is the first line after the run. It says `INCOMPLETE` when not all metal was solid at
   `end_time_s`, or when you stopped the run before that.
 - **Ctrl-C** during the simulation ends it after the current time step. The result so far is printed

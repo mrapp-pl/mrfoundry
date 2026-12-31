@@ -21,7 +21,7 @@ from mrfoundry.app.compute_settings import ComputeSettings, save_compute_setting
 from mrfoundry.app.solidification_job import SolidificationEstimate, solidification_run_job
 from mrfoundry.app.solidification_preview import solidification_preview_job
 from mrfoundry.solid import load_solidification_result
-from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN
+from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, LossCoefficientInput
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -144,6 +144,10 @@ def test_the_simulation_and_the_other_jobs_exclude_each_other(
     assert not window.start_analysis()
     assert window.solidification_action.isEnabled()  # it brings the dialog to the front
     assert "simulation is calculating" in window.statusBar().currentMessage()
+    window.set_language("pl")
+    message = window.statusBar().currentMessage()
+    window.set_language("en")  # the language is that of the whole test process
+    assert message == "Trwają obliczenia w oknie symulacji krzepnięcia."  # no simulation runs yet
 
     dialog.cancel()
     helpers.wait_until(qapp, lambda: not dialog.is_busy)
@@ -154,15 +158,35 @@ def test_the_simulation_and_the_other_jobs_exclude_each_other(
     assert "calculating" not in window.statusBar().currentMessage()
 
 
-def test_the_main_window_does_not_close_during_a_simulation(
-    qapp: QApplication, window: MainWindow, bench: Any, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("job", ["estimate", "run"])
+def test_the_main_window_does_not_close_during_an_estimate_or_a_run(
+    qapp: QApplication, window: MainWindow, bench: Any, monkeypatch: pytest.MonkeyPatch, job: str
 ) -> None:
+    from mrfoundry.app import solidification_dialog
+
     dialog = _open(qapp, window, bench)
-    _hold(qapp, dialog, bench, monkeypatch)
+    if job == "estimate":
+        _hold(qapp, dialog, bench, monkeypatch)
+        expected = (
+            "An estimate of the solidification simulation is running. Cancel it in its window, "
+            "then close."
+        )
+    else:
+        make = bench.held(solidification_run_job, STAGE_MATERIAL_DOMAIN)
+        monkeypatch.setattr(solidification_dialog, "solidification_run_job", make)
+        dialog.set_inputs(bench.inputs)
+        assert dialog.estimate()
+        helpers.wait_until(qapp, lambda: not dialog.is_busy)
+        dialog._results = bench.results
+        assert dialog.start()
+        helpers.wait_until(qapp, lambda: dialog._stage == helpers.job_helpers.HELD)
+        expected = (
+            "A solidification simulation is running. Stop or cancel it in its window, then close."
+        )
 
     assert not window.close()
     assert window.isVisible()
-    assert "simulation is running" in window.statusBar().currentMessage()
+    assert window.statusBar().currentMessage() == expected
 
     dialog.cancel()
     helpers.wait_until(qapp, lambda: not dialog.is_busy)
@@ -594,6 +618,67 @@ def test_a_deleted_project_file_drops_no_analysis_without_a_question(
         assert "may no longer hold all earlier analyses" in asked[0]
 
 
+@pytest.mark.parametrize("analyzed", [True, False])
+@pytest.mark.parametrize("found", ["damaged", "folder"])
+@pytest.mark.parametrize("job", ["estimate", "run"])
+def test_a_project_file_that_is_no_project_drops_no_analysis_without_a_question(
+    qapp: QApplication,
+    window: MainWindow,
+    bench: Any,
+    asked: list[str],
+    job: str,
+    found: str,
+    analyzed: bool,
+) -> None:
+    """Issue #3295: the dialog reported the damage, and the main window did not know of it."""
+    dialog = _open(qapp, window, bench)
+    if analyzed:
+        _analyze(qapp, window)
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+    if job == "run":
+        _estimate(qapp, dialog)
+    _lose(bench, found)
+
+    assert dialog.estimate() if job == "estimate" else dialog.start()
+    _end_of_job(qapp, dialog)
+    assert dialog._error is not None
+    assert not bench.results.exists()
+
+    assert window.maybe_save_changes(lambda: None) is not analyzed
+    assert len(asked) == analyzed
+    if analyzed:
+        assert "can no longer be read as a project, so perhaps only this window" in asked[0]
+        assert not window.close()
+
+
+@pytest.mark.parametrize("wrong", ["inputs", "inputs folder", "profile", "body model"])
+def test_an_error_about_another_file_says_nothing_about_the_project_file(
+    qapp: QApplication, window: MainWindow, bench: Any, asked: list[str], wrong: str
+) -> None:
+    dialog = _open(qapp, window, bench)
+    _analyze(qapp, window)
+    dialog.set_inputs(bench.inputs)
+    if wrong == "inputs":
+        bench.inputs.write_bytes(b"\x00 no TOML")
+    elif wrong == "inputs folder":
+        bench.inputs.unlink()
+        bench.inputs.mkdir()
+    elif wrong == "profile":
+        for file in bench.profile.rglob("*.toml"):
+            file.write_bytes(b"\x00 no TOML")
+    else:
+        (bench.folder / "chill.stl").write_bytes(b"no model")
+
+    assert dialog.estimate()
+    _end_of_job(qapp, dialog)
+    assert dialog._error is not None
+
+    assert not window._file_is_no_project
+    assert window.maybe_save_changes(lambda: None)
+    assert asked == []
+
+
 def test_the_same_casting_with_other_settings_is_estimated_and_nothing_is_asked(
     qapp: QApplication, window: MainWindow, bench: Any, asked: list[str]
 ) -> None:
@@ -623,7 +708,19 @@ def test_an_estimate_finds_that_the_file_of_the_same_casting_lacks_an_analysis(
     assert "may no longer hold all earlier analyses" in asked[0]
 
 
-@pytest.mark.parametrize("lost", ["replaced", "deleted"])
+def _lose(bench: Any, lost: str) -> None:
+    """Another program replaces, deletes or damages the project file."""
+    if lost == "replaced":
+        _import_over(bench, "chill.stl")
+    elif lost == "damaged":
+        bench.project.write_bytes(bench.project.read_bytes()[:200])
+    else:
+        bench.project.unlink()
+        if lost == "folder":
+            bench.project.mkdir()
+
+
+@pytest.mark.parametrize("lost", ["replaced", "deleted", "damaged", "folder"])
 def test_nothing_is_asked_once_the_file_is_back(
     qapp: QApplication, window: MainWindow, bench: Any, asked: list[str], lost: str
 ) -> None:
@@ -631,17 +728,42 @@ def test_nothing_is_asked_once_the_file_is_back(
     _analyze(qapp, window)
     dialog.set_inputs(bench.inputs)
     content = bench.project.read_bytes()
-    if lost == "replaced":
-        _import_over(bench, "chill.stl")
-    else:
-        bench.project.unlink()
+    _lose(bench, lost)
     assert dialog.estimate()
     _end_of_job(qapp, dialog)
     assert not dialog.can_start
 
+    if lost == "folder":
+        bench.project.rmdir()
     bench.project.write_bytes(content)
     _estimate(qapp, dialog)
 
+    assert window.maybe_save_changes(lambda: None)
+    assert asked == []
+
+
+@pytest.mark.parametrize("lost", ["damaged", "folder"])
+def test_a_run_that_was_refused_needs_a_new_estimate_which_finds_the_repaired_file(
+    qapp: QApplication, window: MainWindow, bench: Any, asked: list[str], lost: str
+) -> None:
+    """A run reports nothing about the project, so it must not follow without an estimate."""
+    dialog = _open(qapp, window, bench)
+    _analyze(qapp, window)
+    dialog.set_inputs(bench.inputs)
+    dialog._results = bench.results
+    _estimate(qapp, dialog)
+    content = bench.project.read_bytes()
+    _lose(bench, lost)
+    assert dialog.start()
+    _end_of_job(qapp, dialog)
+    assert not dialog.can_start
+
+    if lost == "folder":
+        bench.project.rmdir()
+    bench.project.write_bytes(content)
+    _estimate(qapp, dialog)
+
+    assert dialog.can_start
     assert window.maybe_save_changes(lambda: None)
     assert asked == []
 
@@ -665,22 +787,259 @@ def test_the_refusal_follows_the_language(
     assert "(Plik > Zapisz jako)" in text
 
 
-@pytest.mark.parametrize("lost", ["replaced", "deleted"])
+@pytest.mark.parametrize("lost", ["replaced", "deleted", "damaged", "folder"])
 def test_the_refusal_goes_when_the_main_window_has_used_the_file_again(
     qapp: QApplication, window: MainWindow, bench: Any, lost: str
 ) -> None:
     dialog = _open(qapp, window, bench)
     dialog.set_inputs(bench.inputs)
     content = bench.project.read_bytes()
-    if lost == "replaced":
-        _import_over(bench, "chill.stl")
-    else:
-        bench.project.unlink()
+    _lose(bench, lost)
     assert dialog.estimate()
     text = _end_of_job(qapp, dialog)
-    assert (_REFUSED if lost == "replaced" else "was not found") in text
+    texts = {
+        "replaced": _REFUSED,
+        "deleted": "was not found",
+        "damaged": "is damaged",
+        "folder": "is a folder",
+    }
+    assert texts[lost] in text
 
+    if lost == "folder":
+        bench.project.rmdir()
     bench.project.write_bytes(content)
     _analyze(qapp, window)
 
     assert dialog.message_label.text() == "Estimate the run first. Nothing is simulated yet."
+
+
+# -- a foundry profile that was changed while the program runs ------------------------------------
+
+
+def _write_revision_2(profile: Path) -> None:
+    """Make revision 2 of the FICTITIOUS profile, with twice the latent heat."""
+    for name, old, new in (
+        ("profile.toml", "revision = 1\nstatus", "revision = 2\nstatus"),
+        (f"materials/{helpers.fake.ALLOY}.toml", "value = 50000.0", "value = 100000.0"),
+    ):
+        path = profile / name
+        text = path.read_text("utf-8")
+        assert text.count(old) == 1
+        path.write_text(text.replace(old, new), "utf-8")
+
+
+def _status(window: MainWindow) -> str:
+    """The whole text about the foundry profile in the status bar."""
+    return window.profile_label.accessibleDescription()
+
+
+def _estimate_warnings(dialog: SolidificationDialog) -> str:
+    """The warnings of the shown estimate; one names the revision of the draft profile."""
+    assert dialog._preview is not None
+    return "\n".join(warning.message for warning in dialog._preview.estimate.warnings)
+
+
+def _gating_profile(window: MainWindow) -> object:
+    return window.gating_input_panel._profile_picker._profile
+
+
+@pytest.fixture
+def checks(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """One entry for each time that the main window reads the profile."""
+    from mrfoundry.app import main_window_profile
+    from mrfoundry.app.profile_setting import check_profile_setting
+
+    made: list[object] = []
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        made.append(None)
+        return check_profile_setting(*args, **kwargs)
+
+    monkeypatch.setattr(main_window_profile, "check_profile_setting", counted)
+    return made
+
+
+def test_after_an_estimate_the_main_window_has_the_same_revision(
+    qapp: QApplication, window: MainWindow, bench: Any, checks: list[object]
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _estimate(qapp, dialog)
+    assert checks == []  # nothing was changed, so the folder is not read again
+    assert "(r1)" in _status(window)
+    _write_revision_2(bench.profile)
+
+    _estimate(qapp, dialog)
+
+    assert len(checks) == 1
+    assert "'fictitious_solidification' r2" in _estimate_warnings(dialog)
+    assert "(r2)" in _status(window)
+    check = window._profile_check
+    assert check is not None
+    assert check.profile is not None
+    assert _gating_profile(window) is check.profile
+    assert dialog.can_start  # the estimate stays
+
+
+def test_after_an_estimate_a_value_changed_without_a_new_revision_is_offered(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    values = bench.profile / "process" / "loss_coefficient.toml"
+    values.parent.mkdir()
+    text = """# FICTITIOUS
+[[parameters]]
+id = "loss_coefficient"
+entry_id = "loss_coefficient_steel"
+value = 0.111
+unit = "1"
+valid_range = { min = 0.1, max = 0.2, unit = "1" }
+applies_to = { alloy_family = "cast_steel" }
+description = "FICTITIOUS loss coefficient of a test."
+confidence = "medium"
+origin = "foundry_practice"
+author = "FA"
+date = "2026-12-01"
+reason = "FICTITIOUS test value."
+"""
+    values.write_text(text, "utf-8")
+    window.check_profile()
+
+    def offered() -> list[float]:
+        candidates = window.gating_input_panel.loss_offer.offer.candidates
+        values = [candidate.value for candidate in candidates]
+        return [value.value for value in values if isinstance(value, LossCoefficientInput)]
+
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _estimate(qapp, dialog)
+    assert offered() == [0.111]
+    manifest = (bench.profile / "profile.toml").read_bytes()
+    values.write_text(text.replace("0.111", "0.177"), "utf-8")
+
+    _estimate(qapp, dialog)
+
+    assert (bench.profile / "profile.toml").read_bytes() == manifest  # only the hash tells
+    assert offered() == [0.177]
+
+
+def test_after_an_estimate_a_released_draft_is_not_shown_as_a_draft(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    from mrfoundry.core.profile import profile_content_hash
+
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _estimate(qapp, dialog)
+    manifest = bench.profile / "profile.toml"
+    draft = manifest.read_text("utf-8")
+    content = profile_content_hash(bench.profile)
+    released = f'status = "released"\ncontent_hash = "{content}"'
+    released_text = draft.replace('status = "draft"', released)
+    manifest.write_text(f'{released_text}content_hash = "{content}"\n', "utf-8")  # the changelog
+    assert profile_content_hash(bench.profile) == content  # the hash alone does not tell
+
+    _estimate(qapp, dialog)
+    assert "draft" not in _estimate_warnings(dialog)
+    assert "DRAFT" not in _status(window)
+    assert "(r1)" in _status(window)
+
+    manifest.write_text(draft, "utf-8")
+    _estimate(qapp, dialog)
+    assert "draft" in _estimate_warnings(dialog)
+    assert "DRAFT" in _status(window)
+
+
+def test_a_run_refused_for_a_changed_profile_updates_the_main_window(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _estimate(qapp, dialog)
+    _write_revision_2(bench.profile)
+    dialog._results = bench.results
+
+    assert dialog.start()
+
+    assert "was changed after the estimate" in _end_of_job(qapp, dialog)
+    assert "(r2)" in _status(window)
+
+
+@pytest.mark.parametrize("lost", ["renamed", "damaged"])
+def test_a_profile_that_an_estimate_cannot_load_is_shown_as_that(
+    qapp: QApplication, window: MainWindow, bench: Any, lost: str
+) -> None:
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    away = bench.folder / "away"
+    manifest = bench.profile / "profile.toml"
+    content = manifest.read_bytes()
+    if lost == "renamed":
+        bench.profile.rename(away)
+    else:
+        manifest.write_text("damaged", "utf-8")
+
+    assert dialog.estimate()
+    assert "The foundry profile cannot be used" in _end_of_job(qapp, dialog)
+
+    assert ("not found" if lost == "renamed" else "cannot be loaded") in _status(window)
+    assert _gating_profile(window) is None
+
+    if lost == "renamed":
+        away.rename(bench.profile)
+    else:
+        manifest.write_bytes(content)
+    _estimate(qapp, dialog)
+    assert "(r1)" in _status(window)
+
+
+def test_a_profile_of_the_simulation_window_alone_changes_nothing_in_the_main_window(
+    qapp: QApplication,
+    window: MainWindow,
+    bench: Any,
+    checks: list[object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    other = shutil.copytree(bench.profile, bench.folder / "other")
+    _write_revision_2(other)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_args: str(other))
+    dialog.choose_profile()
+    before = _status(window)
+
+    _estimate(qapp, dialog)
+    assert "'fictitious_solidification' r2" in _estimate_warnings(dialog)
+    shutil.rmtree(other)
+    assert dialog.estimate()
+    assert "The foundry profile cannot be used" in _end_of_job(qapp, dialog)
+
+    assert checks == []
+    assert _status(window) == before
+
+
+def test_the_check_for_the_gating_inputs_keeps_the_sheet_of_a_simulation(
+    qapp: QApplication, window: MainWindow, bench: Any
+) -> None:
+    from mrfoundry.app.profile_setting import save_profile_dir
+
+    dialog = _open(qapp, window, bench)
+    dialog.set_inputs(bench.inputs)
+    _estimate(qapp, dialog)
+    _run(qapp, dialog, bench.results)
+    outcome = dialog._outcome
+    assert outcome is not None
+    _write_revision_2(bench.profile)
+
+    window.gating_inputs_action.trigger()
+
+    assert "(r2)" in _status(window)
+    assert dialog._outcome is outcome
+
+    # Another copy of the program has stored another profile: this window is not told.
+    other = shutil.copytree(bench.profile, bench.folder / "other")
+    save_profile_dir(window._settings, other)
+    window.gating_inputs_action.trigger()
+    assert str(other) in _status(window)
+    assert dialog._outcome is outcome

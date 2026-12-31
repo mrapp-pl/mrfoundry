@@ -42,7 +42,9 @@ numbers of the metal cells, which the domain holds already, and of the observers
 how much it holds at most (:class:`EstimatedObserver`). The sum is as a rule somewhat too high,
 because the solver and the observers do not need their most at the same time. The *duration* is
 measured: the first :data:`TRIAL_STEPS` steps are computed without observers, timed and thrown away.
-An observer with a method ``step_duration_s(domain)``, such as
+Where the run takes longer steps in the mold (:mod:`mrfoundry.solid.long_steps`), the two kinds of
+steps are timed as well and counted up to the end time. An observer with a method
+``step_duration_s(domain)``, such as
 :class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
 others is not counted. The duration depends on the machine and on what else runs on it.
 
@@ -164,7 +166,7 @@ from mrfoundry.core.units import m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import metal_bodies
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_gap_m
 from mrfoundry.mesh import (
     DomainBody,
     GeneratedMaterialDomain,
@@ -219,7 +221,10 @@ from mrfoundry.solid import (
     UpdateStepFactory,
     simulate_solidification,
 )
+from mrfoundry.solid.cell_box import BoxHeat, CellBox, SplitStep
 from mrfoundry.solid.conduction import step_limit
+from mrfoundry.solid.long_steps import LongStepPlan, plan_long_steps
+from mrfoundry.solid.update_step import split_step
 from mrfoundry.workflow.distance_analysis import (
     STAGE_MODEL_IMPORT,
     StageReporter,
@@ -312,7 +317,9 @@ outputs. A numerical parameter.
 The peak lies inside a time step, where the solver holds the output states stored so far. Measured
 with ``tracemalloc`` on blocks of metal in sand of 512 000 to 1 000 000 cells, 3 % to 100 % of
 them metal, with 0 and 2 output times: 122 bytes per cell, 33 more per metal cell and 8 per cell
-and stored field describe all of them within 1 %. A step of the caller can take less or more."""
+and stored field describe all of them within 1 %. With longer steps in the mold the NumPy step took
+up to 9 % more, most where the box of the short steps is large. A step of the caller can take less
+or more."""
 
 NATIVE_RUN_BYTES_PER_CELL: Final = 75
 """The same with the native step. A numerical parameter.
@@ -354,14 +361,20 @@ TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
 
+TRIAL_PART_CALLS: Final = 3
+"""Calls that are timed for each kind of step where the run takes longer steps in the mold. A
+numerical parameter, for the same reason."""
+
 AUTO_SPACING_CELL_BUDGET: Final = 500_000
 """Cells, with the mold, that an automatic voxel spacing uses even where the thinnest wall needs
 fewer.
 
 A software parameter, not a physical constant: a compromise between error and run time, chosen from
-runs of 11 castings with invented materials. Four voxels across the thinnest wall alone gave a last
-solidification time that was up to 27 % too long on small compact castings, after less than a
-second. With this many cells it was 2 to 4 % for the same ones, in about a minute. It is a
+runs of 11 castings with invented materials: the ten of the table in #3057, and a T with a thin rib.
+Four voxels across the thinnest wall alone gave a last solidification time that was up to 27 % too
+long on small compact castings, after less than a second. (The table gives 22 %: there the grid has
+somewhat more than four voxels, because a whole number of them spans the casting.) With this many
+cells it was 2 to 4 % for the same ones, in about a minute. It is a
 number of cells and not a time, so that the same input gives the same result on every computer.
 """
 
@@ -2184,6 +2197,30 @@ class _CheckedStep:
             self._check()
         return self._step.advance(old, new, time_step_s)
 
+    def split(self, box: CellBox) -> SplitStep | None:
+        split = split_step(self._step, box)
+        return None if split is None else _CheckedSplitStep(split, self._check)
+
+
+class _CheckedSplitStep:
+    """The step of a box and the cells around it, which can be cancelled before a short step."""
+
+    def __init__(self, step: SplitStep, check_cancelled: CancelCheck | None) -> None:
+        self._step = step
+        self._check = check_cancelled
+
+    def advance_box(
+        self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+    ) -> float:
+        if self._check is not None:
+            self._check()
+        return self._step.advance_box(old, new, time_step_s, heat)
+
+    def advance_around(
+        self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+    ) -> float:
+        return self._step.advance_around(old, new, time_step_s, heat)
+
 
 class _TrialOver(Exception):
     """Ends the trial once enough steps are timed."""
@@ -2192,20 +2229,70 @@ class _TrialOver(Exception):
 class _Trial:
     """Times the first steps of a run, everything the solver does in a step included."""
 
-    def __init__(self, update_step: UpdateStepFactory, check_cancelled: CancelCheck | None) -> None:
+    def __init__(
+        self,
+        update_step: UpdateStepFactory,
+        check_cancelled: CancelCheck | None,
+        metal_ids: Collection[int],
+    ) -> None:
         self._factory = update_step
         self._check = check_cancelled
+        self._metal_ids = metal_ids
         self.starts: list[float] = []
         self.time_step_s = 0.0
         self.problem: ConductionProblem | None = None
+        self.limiting_id: int | None = None
+        self.plan: LongStepPlan | None = None
+        self.step: UpdateStep | None = None
+        self.split: SplitStep | None = None
+        self.states: tuple[ThermalState, ThermalState] | None = None
         self.input_warnings: tuple[RuleWarning, ...] = ()
 
     def __call__(self, problem: ConductionProblem) -> UpdateStep:
         self.problem = problem
-        return _TimedStep(_CheckedStep(self._factory(problem), self._check), self)
+        # Here and not after the trial, because the states of the trial are not there yet.
+        self.limiting_id = step_limit(problem).material_id
+        self.plan = plan_long_steps(problem, self._metal_ids)
+        self.step = _CheckedStep(self._factory(problem), self._check)
+        return _TimedStep(self.step, self)
 
     def seconds_per_step(self) -> float:
         return statistics.median(np.diff(self.starts).tolist())
+
+    def seconds_of_steps(self, steps: int) -> float:
+        """The time of ``steps`` steps, with the long ones that the run takes."""
+        whole_s = self.seconds_per_step()
+        plan, step, split = self.plan, self.step, self.split
+        # Without a split, the settings or the step do without long steps.
+        if plan is None or split is None or plan.count(steps).around == 0:
+            return steps * whole_s
+        assert self.problem is not None
+        assert step is not None
+        assert self.states is not None
+        old, new = self.states
+        heat = plan.box.no_heat(self.problem.shape)
+        # What the solver does after a step is the same after a short one, so only the steps
+        # themselves differ.
+        apart_s = _seconds(lambda: step.advance(old, new, self.time_step_s))
+        box_s = _seconds(lambda: split.advance_box(old, new, self.time_step_s, heat))
+        no_heat = plan.box.no_heat(self.problem.shape)
+        around_s = _seconds(lambda: split.advance_around(old, new, self.time_step_s, no_heat))
+        count = plan.count(steps)
+        return (
+            count.whole * whole_s
+            + count.box * max(whole_s - apart_s + box_s, box_s)
+            + count.around * around_s
+        )
+
+
+def _seconds(function: Callable[[], object]) -> float:
+    """The median time of a few calls."""
+    times = []
+    for _ in range(TRIAL_PART_CALLS):
+        start = time.perf_counter()
+        function()
+        times.append(time.perf_counter() - start)
+    return statistics.median(times)
 
 
 class _InputWarnings:
@@ -2238,11 +2325,18 @@ class _TimedStep:
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
         trial = self._trial
         trial.starts.append(time.perf_counter())
+        if trial.split is not None:
+            trial.states = (old, new)
         if len(trial.starts) > TRIAL_STEPS:
             raise _TrialOver
         if len(trial.starts) == 1:
             trial.time_step_s = time_step_s
         return self._step.advance(old, new, time_step_s)
+
+    def split(self, box: CellBox) -> SplitStep | None:
+        # The trial ends long before the first long step, so the solver never uses it.
+        self._trial.split = split_step(self._step, box)
+        return self._trial.split
 
 
 def _estimate(
@@ -2271,7 +2365,7 @@ def _estimate(
     if report_trial is not None:
         report_trial(estimate)
 
-    trial = _Trial(update_step, check_cancelled)
+    trial = _Trial(update_step, check_cancelled, domain.domain.table.metal_ids)
     try:
         _simulate(
             domain,
@@ -2285,8 +2379,7 @@ def _estimate(
         trial.starts.append(time.perf_counter())  # a run of fewer steps than the trial
     except _TrialOver:
         pass
-    assert trial.problem is not None
-    limiting = step_limit(trial.problem).material_id
+    limiting = trial.limiting_id
     steps = _step_count(inputs.settings.end_time_s, trial.time_step_s)
     curves = len(inputs.thermocouples) + 1
     estimate = RunEstimate(
@@ -2296,11 +2389,8 @@ def _estimate(
         time_step_s=trial.time_step_s,
         time_steps=steps,
         limiting_material=None if limiting is None else domain.domain.table[limiting].material,
-        duration_s=steps
-        * (
-            trial.seconds_per_step()
-            + math.fsum(_observer_step_s(observer, domain.domain) for observer in observers)
-        ),
+        duration_s=trial.seconds_of_steps(steps)
+        + steps * math.fsum(_observer_step_s(observer, domain.domain) for observer in observers),
     )
     _refuse_above(estimate, limits, inputs.settings)
     return estimate, trial.input_warnings
@@ -2585,7 +2675,9 @@ def _separate_bodies_warnings(
 
     A gating system often has several bodies, so it gives no warning (#2699, #3007). Neither does a
     surface that is not consistently oriented, because its bodies cannot be told apart reliably, or
-    a stray sheet without metal (:func:`~mrfoundry.geometry.separate_bodies.metal_bodies`).
+    a stray sheet without metal (:func:`~mrfoundry.geometry.separate_bodies.metal_bodies`). A gap
+    that the tessellation of a STEP file can leave between bodies that touch does not separate them
+    (:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`).
     """
     warnings = []
     for body in bodies:
@@ -2593,7 +2685,10 @@ def _separate_bodies_warnings(
             continue
         if check_cancelled is not None:
             check_cancelled()
-        count = len(metal_bodies(body.surface_mesh, check_cancelled=check_cancelled))
+        mesh = body.surface_mesh
+        count = len(
+            metal_bodies(mesh, contact_gap_m=contact_gap_m(mesh), check_cancelled=check_cancelled)
+        )
         if count < 2:
             continue
         if body.role is BodyRole.CASTING:
