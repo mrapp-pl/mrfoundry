@@ -289,6 +289,16 @@ def test_the_time_series(view: "View3D", changes: Changes) -> None:
         player._refit_legend()
     with changes("another language"):
         player.retranslate_ui()
+    with changes("a section"):
+        player.section_combo.setCurrentIndex(1)
+    with changes("another layer"):
+        player.section_slider.setValue(1)
+    with changes("the outline"):
+        player.outline_check.setChecked(True)
+    with changes("another frame of the section"):
+        player.set_frame(0)
+    with changes("no section"):
+        player.section_combo.setCurrentIndex(0)
     with changes("clear"):
         player.clear()
 
@@ -338,6 +348,10 @@ _RENDERED_BY_CALLER = {
     "main_window_analysis.add_legend_labels": "show_slice; refit_legend_labels",
     "main_window_display.apply_model_display": "_set_model_display; show_standard_view in "
     "MainWindow.show_surface",
+    "time_series_view.TimeSeriesView._add_section_actors": "_draw, through _draw_section",
+    "time_series_view.TimeSeriesView._cut": "_draw, through _draw_section; the render that calls "
+    "_follow_camera at its start",
+    "time_series_view.TimeSeriesView._draw_section": "_draw",
     "time_series_view.TimeSeriesView._remove_legend_labels": "clear; the callers of _fit_legend",
     "time_series_view.TimeSeriesView._fit_legend": "_draw; _refit_legend; retranslate_ui",
 }

@@ -665,6 +665,14 @@ file without thermocouples says there: "The file has no thermocouples. To record
 [[thermocouples]] to the input file and run the simulation again."
 [Solidification simulation](user/solidification.md#in-the-app) explains how to read the curves.
 
+"Section" below the player cuts the metal in the 3D view open: "Off", or across the X, Y or Z axis, with a
+slider for the position in mm in model coordinates. The section goes through whole voxels and shows their
+stored values, without shading, so the colors are exactly those of the color bar. The part on the side of the
+camera is hidden, also after the camera has moved to the other side. "Outline" draws the outline of the whole
+metal as well. The section stays while the frames are played and when the quantity changes, and is off when
+another file opens. The color range and the lowest and highest value stay those of the whole metal, and the
+text says so. A voxel without a value is left out; in the picture of the solidification time it is red. Without a 3D view the window does not offer the section.
+
 Reading a results file counts as a job, because it can take much memory: while the app works or a
 simulation is calculated, no results file can be opened, and while one is read, no other job and no
 simulation can start, and the main window does not close.
