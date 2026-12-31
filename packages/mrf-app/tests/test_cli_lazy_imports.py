@@ -66,6 +66,7 @@ def _loaded_heavy_modules(
         ["hot-spots", "--help"],
         ["report", "--help"],
         ["solidify", "--help"],
+        ["fill", "--help"],
     ],
     ids=" ".join,
 )
@@ -146,6 +147,7 @@ def _ocp_after(argv: list[str]) -> list[str]:
         "mesh block.mrcast --spacing-mm 10",
         "hot-spots block.mrcast",
         "gating block.mrcast --inputs gating.toml",
+        "fill block.mrcast --flow-cm3-per-s 100 --ingate-mm 0 40 0 --spacing-mm 10",
         "set-mold block.mrcast --parting-height 10",
     ],
     ids=lambda command: command.split()[0],

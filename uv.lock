@@ -1274,11 +1274,18 @@ dependencies = [
     { name = "mrf-rules" },
     { name = "mrf-solid" },
     { name = "numpy" },
+    { name = "pydantic" },
     { name = "scipy" },
+]
+
+[package.optional-dependencies]
+results = [
+    { name = "h5py" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "h5py", marker = "extra == 'results'", specifier = ">=3.15" },
     { name = "mrf-analysis", editable = "packages/mrf-analysis" },
     { name = "mrf-core", editable = "packages/mrf-core" },
     { name = "mrf-geometry", editable = "packages/mrf-geometry" },
@@ -1287,8 +1294,10 @@ requires-dist = [
     { name = "mrf-rules", editable = "packages/mrf-rules" },
     { name = "mrf-solid", editable = "packages/mrf-solid" },
     { name = "numpy", specifier = ">=2.2" },
+    { name = "pydantic", specifier = ">=2.10" },
     { name = "scipy", specifier = ">=1.14" },
 ]
+provides-extras = ["results"]
 
 [[package]]
 name = "mrfoundry-workspace"

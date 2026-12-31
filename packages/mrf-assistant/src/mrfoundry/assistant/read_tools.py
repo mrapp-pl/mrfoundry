@@ -17,6 +17,7 @@ from mrfoundry.analysis import convergence as analysis_convergence
 from mrfoundry.analysis import distance_analysis as analysis_distance_analysis
 from mrfoundry.analysis import feeding as analysis_feeding
 from mrfoundry.analysis import feeding_convergence as analysis_feeding_convergence
+from mrfoundry.analysis import fill_order as analysis_fill_order
 from mrfoundry.analysis import fill_profile as analysis_fill_profile
 from mrfoundry.analysis import gating_inputs as analysis_gating_inputs
 from mrfoundry.analysis import hot_spot_convergence as analysis_hot_spot_convergence
@@ -212,6 +213,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         analysis_distance_analysis,
         analysis_feeding,
         analysis_feeding_convergence,
+        analysis_fill_order,
         analysis_fill_profile,
         analysis_gating_inputs,
         analysis_hot_spot_convergence,
