@@ -48,6 +48,7 @@ _MENUS: Final[dict[str, list[str]]] = {
         _SEPARATOR,
         "solidification_action",
         "open_solidification_results_action",
+        "compare_solidification_results_action",
         _SEPARATOR,
         "compute_settings_action",
     ],
