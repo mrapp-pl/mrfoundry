@@ -101,12 +101,12 @@ mrf fill part.mrcast --method flow --flow-direction=+x --flow-cm3-per-s 72 --ing
 What is different from the preview:
 
 - `--flow-direction` is the direction in which the metal enters, along an axis of the model and the same for all ingates. Write it with `=`, because a direction such as `-x` looks like an option otherwise.
-- `--ingate-area-cm2` and `--gravity-m-per-s2` are needed. The metal enters through whole voxel faces with one speed: the flow over the area of all these faces. An ingate therefore needs a flat surface of its size on the voxel grid, across the direction; if there is none, the program says so. A fine grid gives the area more exactly.
+- `--ingate-area-cm2` and `--gravity-m-per-s2` are needed. The metal enters through whole voxel faces with one speed: the flow over the area of all these faces. An ingate therefore needs a flat surface of its size on the voxel grid, across the direction and within two voxels of its point; if there is none, the program stops with an error. The ingate is made of the voxels nearest to its point, so it is a half disc above the point (a disc if the metal enters from above or below), also when the real one is wide and flat. Two ingates close to each other can overlap that way, which is an error too. A fine grid gives the area more exactly, but on a sloped or curved wall it can leave no flat surface that is large enough; then use a coarser one.
 - `--ingate-mm` is the lowest point of the ingate, as above, or its middle if the metal enters from above or below.
-- The voxels are cubes, so the casting can come out a little larger or smaller than it is.
+- The voxels are cubes and are not fitted to the model, so the casting can come out larger or smaller than it is: with 5 mm voxels, a plate of 12 mm is only 10 mm thick. There is a warning when the volume of the casting or the area of an ingate is off by more than 10 %. That limit is a choice of ours.
 - Before it starts, the program says how large the grid is. On a terminal it then shows how much metal is poured. **Ctrl+C** stops it, and nothing is written.
 
-Halving the voxel size takes about 16 times as long, so start with a coarse grid. The files have the same form as those of the preview. A voxel counts as filled when it is first more than half full, and stays so in the file even if the metal leaves it again.
+Halving the voxel size takes about 16 times as long, so start with a coarse grid. The files have the same form as those of the preview. A voxel counts as filled when it is first more than half full, and stays so in the file even if the metal leaves it again. So where the metal jets, the picture shows more metal than was poured: by up to 23 % of the casting in the example below. The program looks at the metal 200 times during the pour, so a short splash can be missed. The last places go by the time at which a voxel fills for good.
 
 This is the output for the part above:
 
@@ -118,9 +118,10 @@ stored: nothing is stored in the project
 grid: 38 x 6 x 34 voxels
 spacing: 3 x 3 x 3 mm
 ingate 1: (1.5, 4.5, 1.5) mm, 2.598 mm from the given point, 100.0 % of the flow
-last to fill: 1 place(s) with the last 6.8 % of the metal
-  1: (10.5, 1.5, 94.5) mm, 7.86 cm3, reached after 99.3 % of the metal
+last to fill: 2 place(s) with the last 13.7 % of the metal
+  1: (91.5, 1.5, 73.5) mm, 15.6 cm3, reached after 99.8 % of the metal
+  2: (85.5, 7.5, 94.5) mm, 0.27 cm3, reached after 90.9 % of the metal
 warnings: 5
 ```
 
-The five warnings are the limits above. The method is described in [the theory of the filling solver](../theory/filling-solver.md).
+The five warnings are the limits above. "Metal found no room" can come in addition, with the same meaning as in the table above. The method is described in [the theory of the filling solver](../theory/filling-solver.md).

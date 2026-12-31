@@ -18,6 +18,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.analysis.fill_order import (
+    FILL_REFUSED_QUANTITY,
     FILL_UNREACHED_QUANTITY,
     FillIngate,
     FillOrder,
@@ -31,9 +32,11 @@ from mrfoundry.mesh import Alignment, GeneratedVoxelGrid, VoxelGrid, generate_vo
 from mrfoundry.workflow.filling import FillPreview
 
 __all__ = [
+    "FLOW_INGATE_AREA_QUANTITY",
     "FLOW_METHOD",
     "FLOW_METHOD_VERSION",
     "FLOW_MODEL_QUANTITY",
+    "FLOW_VOLUME_QUANTITY",
     "simulate_filling",
 ]
 
@@ -46,6 +49,26 @@ FLOW_METHOD_VERSION: Final = "1"
 FLOW_MODEL_QUANTITY: Final = "fill_flow_model"
 """Quantity of the warnings about what the model leaves out."""
 
+FLOW_INGATE_AREA_QUANTITY: Final = "fill_flow_ingate_area_ratio"
+"""Quantity of the warning about an ingate that is larger or smaller on the grid; its value is the
+area of its voxel faces over the given area."""
+
+FLOW_VOLUME_QUANTITY: Final = "fill_flow_volume_ratio"
+"""Quantity of the warning about a casting that is larger or smaller on the grid; its value is the
+volume of the voxels over that of the surface mesh."""
+
+MAX_GRID_DEVIATION: Final = 0.1
+"""Deviation of an area or of the volume on the grid above which there is a warning. A choice of
+ours, not an accuracy that was measured."""
+
+MAX_INGATE_DISTANCE_VOXELS: Final = 2.0
+"""Largest distance from the point of an ingate to the center of its nearest voxel, in voxel edges.
+For a point on a flat surface it is at most sqrt(1.5); beyond the limit the surface is likely
+another one."""
+
+_AXIS_TOLERANCE: Final = 1e-9
+"""Largest part of a direction across its axis: rounding only, as in the preview."""
+
 FILLED: Final = 0.5
 """A voxel counts as filled when it is first more than half full, as in the preview, where the metal
 level stands at its middle."""
@@ -53,6 +76,9 @@ level stands at its middle."""
 SAMPLES: Final = 200
 """Times at which the fill is looked at, evenly over the pour. A choice: 0.5 % of the pour, and the
 time of a voxel is interpolated between two of them."""
+
+_REFUSED_ROUNDING: Final = 1e-5
+"""Part of the metal that the late last sample and rounding can account for."""
 
 _ANY_DENSITY_KG_PER_M3: Final = 1.0
 """The density only scales the pressure, which is not part of the result."""
@@ -79,8 +105,8 @@ def simulate_filling(
 
     The metal enters through whole voxel faces with one speed, the flow over the area of all these
     faces. ``fill_time_s`` of the result is the time at which a voxel is first more than half full.
-    Metal can leave it again, so at any time a little more voxels count as filled than there is
-    metal.
+    Metal can leave it again, so when it jets, clearly more voxels count as filled at a time than
+    there is metal. The last places go by the time at which a voxel fills for good.
 
     Args:
         mesh: Watertight surface mesh of everything the metal fills, in meters.
@@ -133,9 +159,8 @@ def simulate_filling(
         threads=parallel,
     )
     reached, longest_s = _reached(grid, inlets, inward, speed_m_per_s)
-    times_s, end_s = _fill_times(solver, reached, longest_s, on_progress)
+    times_s, full_s, end_s = _fill_times(solver, reached, longest_s, on_progress)
     total = flow * end_s / grid.voxel_volume_m3
-    unreached = 1.0 - np.count_nonzero(reached) / grid.inside_count
     order = FillOrder(
         grid=grid,
         up=_vector(upward, 1.0),
@@ -145,8 +170,17 @@ def simulate_filling(
         fill_time_s=times_s,
         poured_volume_m3=flow * end_s,
         largest_fall_m=None,
-        last_places=last_places(grid, times_s * (total / end_s), reached, total),
-        warnings=_warnings(unreached),
+        last_places=last_places(grid, full_s * (total / end_s), reached, total),
+        warnings=_warnings(
+            unreached=1.0 - np.count_nonzero(reached) / grid.inside_count,
+            refused=1.0 - np.count_nonzero(reached) / total,
+            volume_ratio=grid.inside_count * grid.voxel_volume_m3 / mesh.volume_m3,
+            area_ratios=[
+                float(ingate.flow_share * np.count_nonzero(inlets) * face_m2 / area_m2)
+                for ingate in placed
+                if (area_m2 := ingate.given.area_m2) is not None
+            ],
+        ),
         method=FLOW_METHOD,
         method_version=FLOW_METHOD_VERSION,
     )
@@ -162,10 +196,12 @@ def _positive(value: float, name: str) -> float:
 
 def _axis(direction: Sequence[float], name: str) -> _Axis:
     vector = [float(value) for value in direction]
-    along = [axis for axis, value in enumerate(vector) if value != 0.0]
-    if len(vector) != 3 or len(along) != 1 or not math.isfinite(vector[along[0]]):
-        raise ValueError(f"{name} must lie along an axis of the model, got {vector}")
-    return along[0], 1 if vector[along[0]] > 0.0 else -1
+    if len(vector) == 3 and all(math.isfinite(value) for value in vector) and any(vector):
+        axis = max(range(3), key=lambda i: abs(vector[i]))
+        across = [abs(value) for i, value in enumerate(vector) if i != axis]
+        if max(across) <= _AXIS_TOLERANCE * abs(vector[axis]):
+            return axis, 1 if vector[axis] > 0.0 else -1
+    raise ValueError(f"{name} must lie along an axis of the model, got {vector}")
 
 
 def _vector(axis: _Axis, size: float) -> tuple[float, float, float]:
@@ -204,17 +240,18 @@ def _placed(
             offsets = u[:, None] if across[0] == upward[0] else v[None, :]
             allowed &= offsets * upward[1] > -0.501 * grid.spacing_m[0]
         square = u[:, None] ** 2 + v[None, :] ** 2
-        layer = _nearest_layer(surface, allowed, square, layers_m - point[axis])
-        if layer is None:
+        layer, distance_m = _nearest_layer(surface, allowed, square, layers_m - point[axis])
+        if layer is None or distance_m > MAX_INGATE_DISTANCE_VOXELS * grid.spacing_m[0]:
             raise ValueError(
-                f"ingate {number}: the casting has no surface there through which metal can enter "
-                "in the given direction"
+                f"ingate {number}: the casting has no surface at its point through which metal can "
+                "enter in the given direction; check the point and the direction"
             )
         cells = _patch(surface[layer] & allowed, square, wanted)
         if len(cells) < wanted:
             raise ValueError(
                 f"ingate {number}: its area is {wanted} voxel faces, but the flat surface at its "
-                f"point has only {len(cells)}; check the point, the direction and the area"
+                f"point has only {len(cells)} on this grid; check the point, the direction and the "
+                "area, or use a coarser voxel spacing if the wall is sloped or curved"
             )
         taken = (layer - 1, *cells.T)
         if inlets[taken].any():
@@ -237,8 +274,8 @@ def _nearest_layer(
     allowed: NDArray[np.bool_],
     square_m2: NDArray[np.float64],
     offsets_m: NDArray[np.float64],
-) -> int | None:
-    """The layer with the surface voxel nearest to the point."""
+) -> tuple[int | None, float]:
+    """The layer with the surface voxel nearest to the point, and its distance."""
     best, nearest = math.inf, None
     for layer in np.flatnonzero(surface.any(axis=(1, 2))).tolist():
         there = surface[layer] & allowed
@@ -246,7 +283,7 @@ def _nearest_layer(
             distance = float(square_m2[there].min() + offsets_m[layer] ** 2)
             if distance < best:
                 best, nearest = distance, layer
-    return nearest
+    return nearest, math.sqrt(best)
 
 
 def _patch(
@@ -283,30 +320,37 @@ def _fill_times(
     reached: NDArray[np.bool_],
     longest_s: float,
     on_progress: Callable[[float], None] | None,
-) -> tuple[NDArray[np.float64], float]:
-    """Per voxel when it is first more than half full, and the time when all is full."""
+) -> tuple[NDArray[np.float64], NDArray[np.float64], float]:
+    """Per voxel when it is more than half full, first and for good, and when all is full."""
     times_s = np.full(reached.shape, np.nan)
+    full_s = times_s.copy()
     before_s, before = 0.0, solver.state().fill
     # The last sample comes a little late, so that rounding cannot leave a rest.
     for time_s in [*(longest_s * n / SAMPLES for n in range(1, SAMPLES)), longest_s * (1 + 1e-6)]:
         solver.advance(time_s)
         now = solver.state().fill
-        new = (now > FILLED) & np.isnan(times_s)
-        rise = (FILLED - before[new]) / (now[new] - before[new])
-        times_s[new] = before_s + np.clip(rise, 0.0, 1.0) * (time_s - before_s)
+        rises = reached & (now > FILLED) & (before <= FILLED)
+        part = (FILLED - before[rises]) / (now[rises] - before[rises])
+        full_s[rises] = before_s + part * (time_s - before_s)
+        first = rises & np.isnan(times_s)
+        times_s[first] = full_s[first]
         before_s, before = time_s, now
         if on_progress is not None:
             on_progress(min(time_s / longest_s, 1.0))
     end_s = solver.full_time_s
     if end_s is None:
         raise RuntimeError("the mold was not full when all metal had entered")
-    times_s[reached & np.isnan(times_s)] = end_s  # a void that closes only after the end
-    np.minimum(times_s, end_s, out=times_s)
+    full_s[reached & ~(before > FILLED)] = end_s  # a void that closes only after the end
+    for field_s in (times_s, full_s):
+        field_s[reached & np.isnan(field_s)] = end_s
+        np.minimum(field_s, end_s, out=field_s)
     times_s.flags.writeable = False
-    return times_s, end_s
+    return times_s, full_s, end_s
 
 
-def _warnings(unreached: float) -> tuple[RuleWarning, ...]:
+def _warnings(
+    *, unreached: float, refused: float, volume_ratio: float, area_ratios: Sequence[float]
+) -> tuple[RuleWarning, ...]:
     warnings: list[RuleWarning] = [
         RuleWarning(code=WarningCode.LOW_CONFIDENCE, quantity=FLOW_MODEL_QUANTITY, message=limit)
         for limit in MODEL_LIMITS
@@ -324,4 +368,49 @@ def _warnings(unreached: float) -> tuple[RuleWarning, ...]:
                 ),
             )
         )
+    if refused > _REFUSED_ROUNDING:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=FILL_REFUSED_QUANTITY,
+                value=refused,
+                valid_range=ValidityRange(min=0.0, max=0.0, unit="1"),
+                message=(
+                    f"{refused * 100.0:.2g} % of the metal found no room: everything joined to an "
+                    "ingate was full while other parts still filled; the split of the flow between "
+                    "the ingates does not fit the casting, and every share of the poured metal "
+                    "counts this metal too"
+                ),
+            )
+        )
+    near = ValidityRange(min=1.0 - MAX_GRID_DEVIATION, max=1.0 + MAX_GRID_DEVIATION, unit="1")
+    if not near.contains(volume_ratio):
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=FLOW_VOLUME_QUANTITY,
+                value=volume_ratio,
+                valid_range=near,
+                message=(
+                    f"the casting has {volume_ratio * 100.0:.3g} % of its volume on the voxel "
+                    "grid, and the times change with it; use a voxel spacing that divides its "
+                    "walls, or a finer one"
+                ),
+            )
+        )
+    warnings.extend(
+        RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=FLOW_INGATE_AREA_QUANTITY,
+            value=ratio,
+            valid_range=near,
+            message=(
+                f"ingate {number} has {ratio * 100.0:.3g} % of its area on the voxel grid, so the "
+                "speed and the split of the flow are not those of the given areas; use a finer "
+                "voxel spacing"
+            ),
+        )
+        for number, ratio in enumerate(area_ratios, start=1)
+        if not near.contains(ratio)
+    )
     return tuple(warnings)

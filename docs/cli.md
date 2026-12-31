@@ -1766,8 +1766,8 @@ Nothing is stored in the project.
 walls have no friction, so a time to fill through a sprue cannot be trusted. It is in
 [`mrfoundry.workflow.filling_simulation`](../packages/mrf-workflow/src/mrfoundry/workflow/filling_simulation.py),
 and [The calculated flow](user/filling-preview.md#the-calculated-flow) explains its options and limits.
-Its first line on stderr says how large the grid is, progress is shown on a terminal, and Ctrl+C stops
-it. An ingate that finds no flat surface of its size on the voxel grid is an error (exit code 1).
+Before the calculation it says on stderr how large the grid is; progress is shown on a terminal, and
+Ctrl+C stops it. An ingate that finds no flat surface of its size at its point on the voxel grid is an error (exit code 1).
 
 ```text
 $ mrf fill --help
@@ -1793,7 +1793,8 @@ options:
   --flow-cm3-per-s Q    volume flow of all ingates together, in cm3/s; the
                         largest one if it changes
   --ingate-mm X Y Z     lowest point where an ingate meets the casting, in mm
-                        in model coordinates; once per ingate
+                        in model coordinates; its middle with --method flow if
+                        the metal enters vertically; once per ingate
   --ingate-area-cm2 A   area of an ingate in cm2; once for every --ingate-mm,
                         in the same order. The areas divide the flow, which is
                         equal without them, and are needed for the check of
@@ -1803,7 +1804,8 @@ options:
   --method {level-pools,flow}
                         level-pools: the quick preview (default); flow: the
                         calculated flow, which needs --flow-direction,
-                        --ingate-area-cm2 and --gravity-m-per-s2
+                        --ingate-area-cm2 and --gravity-m-per-s2 and whose
+                        voxels are cubes that are not fitted to the model
   --flow-direction {+x,-x,+y,-y,+z,-z}
                         model axis along which the metal enters through all
                         ingates, only for --method flow; write a negative one

@@ -28,6 +28,7 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, FailFast, Field, ValidationError, model_validator
 
+from mrfoundry.analysis.fill_order import FILL_ORDER_METHOD
 from mrfoundry.core.validity import RuleWarning
 from mrfoundry.solid import (
     CorruptedResultsFileError,
@@ -166,7 +167,9 @@ class FillResults:
         metal: per voxel ``(nx, ny, nz)``, whether it is metal. Read-only.
         fill_time_s: per voxel, when the metal level stands at its middle; NaN outside the metal and
             where no metal arrives. Read-only. At the time ``t`` the metal is where
-            ``fill_time_s <= t``, for ``t`` from 0 to ``summary.end_time_s``.
+            ``fill_time_s <= t``, for ``t`` from 0 to ``summary.end_time_s``. With the method
+            ``free_surface_flow`` it is when the voxel is first more than half full, and the metal
+            can have left it again.
         origin_m: minimum corner of voxel ``(0, 0, 0)``.
         spacing_m: edges of a voxel.
         summary: everything else.
@@ -349,8 +352,10 @@ def _read(file: h5py.File, file_bytes: int, name: str) -> FillResults:
         found.min() >= 0 and float(found.max()) <= summary.end_time_s,
         "a fill time is outside the pour",
     )
-    # The last level holds at most all metal, and its middle is half of it before the end.
-    _require(float(found.max()) >= 0.499 * summary.end_time_s, "the fill times end too early")
+    if summary.method == FILL_ORDER_METHOD:
+        # The last level holds at most all metal, and its middle is half of it before the end. In a
+        # calculated flow a jet can wet every voxel long before the mold is full.
+        _require(float(found.max()) >= 0.499 * summary.end_time_s, "the fill times end too early")
     spacing_m = _point(_array(file, "spacing_m"))
     _require(min(spacing_m) > 0, "spacing_m must be positive")
     inside = metal.astype(np.bool_)

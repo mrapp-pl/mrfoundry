@@ -97,8 +97,8 @@ def add_fill_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
         type=finite_length,
         metavar=("X", "Y", "Z"),
         help=(
-            "lowest point where an ingate meets the casting, in mm in model coordinates; once per "
-            "ingate"
+            "lowest point where an ingate meets the casting, in mm in model coordinates; its "
+            "middle with --method flow if the metal enters vertically; once per ingate"
         ),
     )
     parser.add_argument(
@@ -127,7 +127,8 @@ def add_fill_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
         default=LEVEL_POOLS,
         help=(
             f"{LEVEL_POOLS}: the quick preview (default); {FLOW}: the calculated flow, which needs "
-            "--flow-direction, --ingate-area-cm2 and --gravity-m-per-s2"
+            "--flow-direction, --ingate-area-cm2 and --gravity-m-per-s2 and whose voxels are cubes "
+            "that are not fitted to the model"
         ),
     )
     parser.add_argument(
@@ -240,19 +241,22 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     try:
         if args.method == FLOW:
             print_progress("making the voxel grid...", err)
-            preview = simulate_filling(
-                imported.mesh,
-                up,
-                flow_m3_per_s,
-                ingates,
-                AXIS_DIRECTIONS[args.flow_direction],
-                gravity_m_per_s2=args.gravity_m_per_s2,
-                spacing_m=spacing_m,
-                thinnest_wall_m=wall_m,
-                parallel=analysis_threads(),
-                on_grid=lambda generated: print(_start_line(generated), file=err, flush=True),
-                on_progress=_progress_printer(err),
-            )
+            try:
+                preview = simulate_filling(
+                    imported.mesh,
+                    up,
+                    flow_m3_per_s,
+                    ingates,
+                    AXIS_DIRECTIONS[args.flow_direction],
+                    gravity_m_per_s2=args.gravity_m_per_s2,
+                    spacing_m=spacing_m,
+                    thinnest_wall_m=wall_m,
+                    parallel=analysis_threads(),
+                    on_grid=lambda generated: print(_start_line(generated), file=err, flush=True),
+                    on_progress=_progress_printer(err),
+                )
+            except RuntimeError as exc:
+                raise ValueError(f"the calculation of the flow broke down: {exc}") from exc
         else:
             print_progress("calculating the order of filling...", err)
             preview = preview_filling(
@@ -265,8 +269,6 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 thinnest_wall_m=wall_m,
                 parallel=analysis_threads(),
             )
-    except RuntimeError as exc:
-        raise ValueError(f"the calculation of the flow broke down: {exc}") from exc
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc
     for line in fill_lines(preview):

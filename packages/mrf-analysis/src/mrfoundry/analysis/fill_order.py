@@ -244,6 +244,10 @@ class FillOrder:
 
     def to_provenance(self) -> dict[str, Any]:
         """JSON-serializable inputs, method and warnings."""
+        limits = {
+            "max_jet_height_ratio": MAX_JET_HEIGHT_RATIO,
+            "min_height_to_width": MIN_HEIGHT_TO_WIDTH,
+        }
         return {
             "method": self.method,
             "method_version": self.method_version,
@@ -261,8 +265,7 @@ class FillOrder:
                 }
                 for ingate in self.ingates
             ],
-            "max_jet_height_ratio": MAX_JET_HEIGHT_RATIO,
-            "min_height_to_width": MIN_HEIGHT_TO_WIDTH,
+            **(limits if self.method == FILL_ORDER_METHOD else {}),
             "warnings": [warning_provenance(warning) for warning in self.warnings],
         }
 

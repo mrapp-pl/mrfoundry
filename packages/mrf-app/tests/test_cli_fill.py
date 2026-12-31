@@ -195,6 +195,22 @@ def test_ctrl_c_stops_the_flow(
     assert not output.exists()
 
 
+def test_only_the_flow_can_break_down(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mrfoundry.workflow import filling, filling_simulation
+
+    def fail(*_args: object, **_options: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(filling, "preview_filling", fail)
+    monkeypatch.setattr(filling_simulation, "simulate_filling", fail)
+    code, _, err = _run("fill", project, *GIVEN)
+    assert code == cli.EXIT_ERROR
+    assert "unexpected RuntimeError: boom" in err
+    code, _, err = _run("fill", project, *FLOW)
+    assert code == cli.EXIT_ERROR
+    assert "error: the calculation of the flow broke down: boom" in err
+
+
 def test_a_missing_h5py_is_said_before_the_calculation(
     project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
