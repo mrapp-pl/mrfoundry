@@ -396,8 +396,11 @@ def test_the_estimated_volume_of_overlapping_bodies_counts_as_exact(spacing_m: f
     study = convergence_study(crossed, spacing_m, reference_volume_m3=fine, search_radius=False)
     assert study.volume_method is VolumeMethod.CUT_CELL_FRACTIONS
     assert study.volume.error_decreased is True
-    # The error is above rounding, but within the estimated error of the sample lines.
-    assert ZERO_ERROR_RTOL < study.volume.coarse_error < study.volume.coarse_zero_rtol < 2e-3
+    # The estimated error of the sample lines counts as zero, too: one body alone has none.
+    alone = SurfaceMesh.from_arrays(first.vertices, first.faces)
+    single = convergence_study(alone, spacing_m, search_radius=False).volume
+    assert 2.0 * single.coarse_zero_rtol < study.volume.coarse_zero_rtol < 2e-3
+    assert study.volume.coarse_error < study.volume.coarse_zero_rtol
 
 
 def test_the_volume_is_counted_where_the_fractions_are_not_known() -> None:
