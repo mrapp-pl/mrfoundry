@@ -76,6 +76,7 @@ def _panels(window: "MainWindow") -> list["QDockWidget"]:
         window.gating_input_panel,
         window.gating_result_panel,
         window.riser_panel,
+        window.riser_proposal_panel,
     ]
 
 
