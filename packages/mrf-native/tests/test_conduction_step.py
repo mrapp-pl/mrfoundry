@@ -371,6 +371,40 @@ def test_wrong_contacts_of_single_faces_are_refused(
         step_of(ids, own_contacts=arrays)
 
 
+@pytest.mark.parametrize(
+    ("cells", "contents"),
+    [
+        ([-1], [1.0]),
+        ([8], [1.0]),
+        ([7], [1.0]),  # outside the domain
+        ([1, 0], [1.0, 1.0]),
+        ([1, 1], [1.0, 1.0]),
+        ([0, 1], [1.0]),
+        ([0], [0.0]),
+        ([0], [-1.0]),
+        ([0], [math.nan]),
+        ([0], [math.inf]),
+    ],
+)
+def test_wrong_contents_are_refused(cells: list[int], contents: list[float]) -> None:
+    ids = np.ones((2, 2, 2), dtype=np.uint8)
+    ids[1, 1, 1] = 0
+    with pytest.raises(ValueError, match="content"):
+        step_of(ids, contents=(np.array(cells), np.array(contents)))
+    with pytest.raises(TypeError, match="contents must be a tuple"):
+        step_of(ids, contents=(np.array(cells),))
+
+
+def test_a_cell_with_half_the_content_changes_twice_as_fast() -> None:
+    ids = np.ones((1, 1, 2), dtype=np.uint8)
+    step = step_of(ids, contents=(np.array([0]), np.array([0.5])))
+    old, new = state(np.array([[[900.0, 1100.0]]])), output(ids.shape)
+    step.advance(*old, *new, 0.01)
+    change = new[0] - old[0]
+    assert change[0, 0, 0] == pytest.approx(-2.0 * change[0, 0, 1], rel=1e-12)
+    assert change[0, 0, 0] > 0.0
+
+
 @pytest.mark.parametrize("z", [0, 4, 40, 41, 57, 68, 69])
 def test_a_bad_cell_is_named_wherever_it_lies_in_a_run(z: int) -> None:
     ids = np.ones((2, 2, 70), dtype=np.uint8)
@@ -764,6 +798,8 @@ arguments = {
                    np.array([10.0, 10.0]))],
     "contact_resistance_m2_k_per_w": np.array([[np.inf, np.inf], [np.inf, 0.0]]),
     "outer_faces": [(np.array([0]), 0, 300.0, 0.0)],
+    "own_contacts": [(0, np.array([], np.int64), np.array([]))],
+    "contents": (np.array([0]), np.array([0.5])),
 }
 
 def build(name, entry):
@@ -786,8 +822,14 @@ for name, given in arguments.items():
     )
     expected = "".join(
         2 * f"{name} every entry of {name} must be a tuple of {size} values\n"
-        for name, size in (("spacing_m", 3), ("materials", 8), ("outer_faces", 4))
+        for name, size in (
+            ("spacing_m", 3),
+            ("materials", 8),
+            ("outer_faces", 4),
+            ("own_contacts", 3),
+        )
     )
+    expected += 2 * "contents contents must be a tuple of the cells and their contents\n"
     assert (result.returncode, result.stdout) == (0, expected), result.stderr
 
 
