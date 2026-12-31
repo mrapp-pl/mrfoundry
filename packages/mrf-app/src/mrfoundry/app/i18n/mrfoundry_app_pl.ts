@@ -360,6 +360,38 @@
         <source>The STEP solid could not be read or written.</source>
         <translation>Nie udało się odczytać ani zapisać bryły STEP.</translation>
     </message>
+    <message>
+        <source>The casting has several separate solids, so it cannot be checked whether the gating system touches it. It can be exported without the gating system.</source>
+        <translation>Odlew składa się z kilku osobnych brył, więc nie można sprawdzić, czy układ wlewowy się z nim styka. Można go wyeksportować bez układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The parts of the gating system could not be built or checked. See the details.</source>
+        <translation>Nie można zbudować lub sprawdzić elementów układu wlewowego. Zobacz szczegóły.</translation>
+    </message>
+    <message>
+        <source>These parts of the gating system could not be built or checked: {parts}. See the details.</source>
+        <translation>Nie można zbudować lub sprawdzić tych elementów układu wlewowego: {parts}. Zobacz szczegóły.</translation>
+    </message>
+    <message>
+        <source>These parts touch no other part of the gating system, or only along a line or at a point: {parts}. Whether they touch the casting or a riser could not be checked, because the project does not hold the solid of the casting. Without it, every part must touch another part of the gating system.</source>
+        <translation>Te elementy nie stykają się z żadnym innym elementem układu wlewowego albo stykają się tylko wzdłuż linii lub w punkcie: {parts}. Nie można było sprawdzić, czy stykają się z odlewem lub nadlewem, bo projekt nie zawiera bryły odlewu. Bez niej każdy element musi stykać się z innym elementem układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>These parts of the gating system touch nothing else, or only along a line or at a point: {parts}.</source>
+        <translation>Te elementy układu wlewowego nie stykają się z niczym albo stykają się tylko wzdłuż linii lub w punkcie: {parts}.</translation>
+    </message>
+    <message>
+        <source>No part of the gating system touches the casting.</source>
+        <translation>Żaden element układu wlewowego nie styka się z odlewem.</translation>
+    </message>
+    <message>
+        <source>Correct the points or the sizes in the panel Gating system, then export again.</source>
+        <translation>Popraw punkty lub wymiary w panelu Układ wlewowy, a potem wyeksportuj ponownie.</translation>
+    </message>
+    <message>
+        <source>casting</source>
+        <translation>odlew</translation>
+    </message>
 </context>
 <context>
     <name>FeedingZonePanel</name>
@@ -3578,10 +3610,6 @@ prędkości</translation>
         <translation>&amp;Plik</translation>
     </message>
     <message>
-        <source>Write the solid stored in the open project, the risers of the panel Risers, or both to a STEP file (available when there is a solid or a complete riser)</source>
-        <translation>Zapisz do pliku STEP bryłę przechowywaną w otwartym projekcie, nadlewy z panelu Nadlewy albo jedno i drugie (dostępne, gdy jest bryła lub kompletny nadlew)</translation>
-    </message>
-    <message>
         <source>&amp;Quit</source>
         <translation>&amp;Zakończ</translation>
     </message>
@@ -3894,6 +3922,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Export S&amp;TEP...</source>
         <translation>Eksportuj S&amp;TEP...</translation>
+    </message>
+    <message>
+        <source>Write the solid stored in the open project, the risers of the panel Risers and the parts of the panel Gating system to a STEP file (available when there is one of them)</source>
+        <translation>Zapisz do pliku STEP bryłę przechowywaną w otwartym projekcie, nadlewy z panelu Nadlewy i elementy z panelu Układ wlewowy (dostępne, gdy jest coś z nich)</translation>
     </message>
     <message>
         <source>Open &amp;model...</source>
@@ -4390,8 +4422,24 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Projekt nie zawiera bryły swojego modelu STEP, więc w pliku będą same nadlewy, bez odlewu.</translation>
     </message>
     <message>
+        <source>The project does not hold the solid of its STEP model, so the file will not hold the casting. What should it hold?</source>
+        <translation>Projekt nie zawiera bryły swojego modelu STEP, więc w pliku nie będzie odlewu. Co ma zawierać plik?</translation>
+    </message>
+    <message>
+        <source>The casting model is not a STEP file, so the project holds only its surface and not its solid. The file will not hold the casting. What should it hold?</source>
+        <translation>Model odlewu nie jest plikiem STEP, więc projekt zawiera tylko jego powierzchnię, a nie jego bryłę. W pliku nie będzie odlewu. Co ma zawierać plik?</translation>
+    </message>
+    <message>
+        <source>The gating system is exported only when every part is complete.</source>
+        <translation>Układ wlewowy jest eksportowany tylko wtedy, gdy każdy element jest kompletny.</translation>
+    </message>
+    <message>
         <source>The risers are exported only when every riser is complete.</source>
         <translation>Nadlewy są eksportowane tylko wtedy, gdy każdy nadlew jest kompletny.</translation>
+    </message>
+    <message>
+        <source>STEP file written: {file} (parts of the gating system: {count}, separate solids)</source>
+        <translation>Zapisano plik STEP: {file} (elementy układu wlewowego: {count}, osobne bryły)</translation>
     </message>
     <message>
         <source>STEP file written: {file}</source>
@@ -4412,6 +4460,38 @@ Pozostaje na liście ostatnich projektów.</translation>
     <message>
         <source>STEP file written: {file} (risers: {count}, without the casting)</source>
         <translation>Zapisano plik STEP: {file} (nadlewy: {count}, bez odlewu)</translation>
+    </message>
+    <message>
+        <source>{file} holds the casting fused with the risers (risers: {risers}) and the gating system (parts: {count}).</source>
+        <translation>{file} zawiera odlew połączony z nadlewami (nadlewy: {risers}) i układ wlewowy (elementy: {count}).</translation>
+    </message>
+    <message>
+        <source>{file} holds the casting and the gating system (parts: {count}).</source>
+        <translation>{file} zawiera odlew i układ wlewowy (elementy: {count}).</translation>
+    </message>
+    <message>
+        <source>{file} holds the risers (risers: {risers}) and the gating system (parts: {count}), without the casting.</source>
+        <translation>{file} zawiera nadlewy (nadlewy: {risers}) i układ wlewowy (elementy: {count}), bez odlewu.</translation>
+    </message>
+    <message>
+        <source>{file} holds the gating system (parts: {count}), without the casting.</source>
+        <translation>{file} zawiera układ wlewowy (elementy: {count}), bez odlewu.</translation>
+    </message>
+    <message>
+        <source>Not all parts are connected. These groups do not touch each other, or only along a line or at a point: {groups}. Check the points and the sizes in the panel Gating system.</source>
+        <translation>Nie wszystkie elementy są ze sobą połączone. Te grupy nie stykają się ze sobą albo stykają się tylko wzdłuż linii lub w punkcie: {groups}. Sprawdź punkty i wymiary w panelu Układ wlewowy.</translation>
+    </message>
+    <message>
+        <source>Each part of the gating system is a separate solid, not fused with anything. Where two solids overlap, both hold the common volume, so the sum of the volumes counts it twice.</source>
+        <translation>Każdy element układu wlewowego jest osobną bryłą, z niczym niepołączoną. Gdzie dwie bryły się przenikają, wspólna objętość należy do obu, więc suma objętości liczy ją dwa razy.</translation>
+    </message>
+    <message>
+        <source>The filter is a box, and nothing is cut out of the runner around it.</source>
+        <translation>Filtr jest prostopadłościanem, a z belki wlewowej nic wokół niego nie wycięto.</translation>
+    </message>
+    <message>
+        <source>It was not checked whether the gating system touches the casting, because the project does not hold the solid of the casting.</source>
+        <translation>Nie sprawdzono, czy układ wlewowy styka się z odlewem, bo projekt nie zawiera bryły odlewu.</translation>
     </message>
     <message>
         <source>The STEP file {name} could not be written:
@@ -8428,6 +8508,41 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Warnings: {count}</source>
         <translation>Ostrzeżenia: {count}</translation>
+    </message>
+</context>
+<context>
+    <name>StepContentsDialog</name>
+    <message>
+        <source>Export STEP</source>
+        <translation>Eksport pliku STEP</translation>
+    </message>
+    <message>
+        <source>The file will hold the casting. What else should it hold?</source>
+        <translation>Plik będzie zawierał odlew. Co jeszcze ma zawierać?</translation>
+    </message>
+    <message>
+        <source>Risers, each as a separate solid</source>
+        <translation>Nadlewy, każdy jako osobna bryła</translation>
+    </message>
+    <message>
+        <source>Risers, fused with the casting into one solid</source>
+        <translation>Nadlewy, połączone z odlewem w jedną bryłę</translation>
+    </message>
+    <message>
+        <source>Gating system, each part as a separate solid</source>
+        <translation>Układ wlewowy, każdy element jako osobna bryła</translation>
+    </message>
+    <message>
+        <source>Whether the gating system touches the casting cannot be checked without the solid of the casting.</source>
+        <translation>Bez bryły odlewu nie można sprawdzić, czy układ wlewowy styka się z odlewem.</translation>
+    </message>
+    <message>
+        <source>With nothing chosen, the file will hold the solid stored in the project.</source>
+        <translation>Jeśli nic nie wybierzesz, plik będzie zawierał bryłę przechowywaną w projekcie.</translation>
+    </message>
+    <message>
+        <source>Choose the file...</source>
+        <translation>Wybierz plik...</translation>
     </message>
 </context>
 <context>

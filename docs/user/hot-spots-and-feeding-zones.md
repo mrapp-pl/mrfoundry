@@ -641,7 +641,9 @@ spot also the neck with the largest deficit on its route, "Zone 1, worst neck be
   its own riser, pad the necks by that much, or put a chill on it." This warning is given for
   every fed zone whose route crosses no gap, because two touching zones are always two hot spots
   whose neck is thinner than the lower one. It is not a pass/fail test; its number is how much
-  padding the weakest neck would need. When a riser stands at this zone without
+  padding the weakest neck would need. `mrf hot-spots` and the assistant give one warning for all zones
+  with the same worst neck: it names the zones and the neck, and its number is the largest one. Only a
+  zone next to a riser that does not touch the casting keeps its own. The app lists every zone. When a riser stands at this zone without
   touching the casting, the app adds: "But zone N, which carries a riser, lies behind a gap of N mm at N; N;
   N mm between two separate bodies. If it is meant to feed this casting, do not pad a neck: merge
   them in CAD and repeat the analysis." `mrf hot-spots` says the same. When a zone farther from the riser on the route is thicker

@@ -150,7 +150,12 @@ Warnings (rule 11)
   is every fed zone of a :func:`find_hot_spots` analysis, unless its route crosses a gap): the
   message names the worst neck and its voxel, the inversion, if any (or an undecided one), a riser
   that the grid kept apart, if any, before the advice to pad a neck, and how much larger the
-  deficit can be because of the grid (step 5), if that is bounded.
+  deficit can be because of the grid (step 5), if that is bounded. Every route keeps its own. When
+  several zones have the same worst neck, the list for the casting has one warning for all of them,
+  because that neck is what the engineer changes (issue #3204). It names every one of these zones,
+  its value is the largest of their deficits, and it says when padding this neck is not enough. A
+  zone next to a riser that the grid kept apart stays on its own there, for the advice that only it
+  has, and so does one whose route crosses a gap.
 
 The warnings are recorded in the provenance of every route and of the whole analysis, in the
 same form as those of :mod:`.hot_spots`.
@@ -163,7 +168,7 @@ from __future__ import annotations
 import itertools
 import math
 import operator
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Final, NamedTuple
@@ -222,7 +227,7 @@ __all__ = [
 FEEDING_METHOD: Final = "mrfoundry.analysis.feeding.widest_path_heuvers"
 """Name of the feeding-route method recorded in the provenance."""
 
-FEEDING_METHOD_VERSION: Final = "6"
+FEEDING_METHOD_VERSION: Final = "7"
 """Version of the method. Bump it whenever the same hot spot analysis and risers would give
 different routes, checks or warnings."""
 
@@ -441,7 +446,8 @@ class FeedingAnalysis:
         inversion_tolerance_m: A difference of the hot spot radii not larger than this is
             undecided, not an inversion: half a voxel diagonal, or on the field of a bare grid
             ``analysis.min_prominence_m``, at most its default (module docstring).
-        warnings: All warnings of the routes, then those of the riser zones (rule 11).
+        warnings: The warnings of the routes, with one for all isolated hot spots that have the
+            same worst neck (module docstring), then those of the riser zones (rule 11).
         riser_gaps: Gaps between separate bodies at riser zones that no route names (module
             docstring, step 7).
         joined_bodies: The pairs of separate bodies of the mesh that the grid joined, by the labels
@@ -890,6 +896,121 @@ def _across_gap_text(
     )
 
 
+def _worst_neck(necks: Iterable[NeckCheck]) -> NeckCheck:
+    """The check with the largest deficit, the first of equal ones."""
+    return max(necks, key=lambda check: check.deficit_m)
+
+
+def _neck_place_text(neck: NeckCheck) -> str:
+    x, y, z = (value * 1e3 for value in neck.position_m)
+    return (
+        f"between zones {neck.far_zone} and {neck.near_zone} at voxel {neck.far_index} "
+        f"({x:.1f}, {y:.1f}, {z:.1f}) mm"
+    )
+
+
+def _measured_text_mm(difference_m: float) -> str:
+    return f"{difference_m * 1e3:.2f}"
+
+
+def _grid_error_text(error_m: float | None, routes: str) -> str:
+    if error_m is None:
+        return ""
+    return (
+        f" (because of the voxel grid the deficit on {routes} can be larger, by at most "
+        f"{deficit_error_mm(error_m):.2f} mm)"
+    )
+
+
+def _same_neck_warning(routes: Sequence[FeedingRoute], tolerance_m: float) -> RuleWarning:
+    """The one warning for isolated hot spots whose routes have the same worst neck."""
+
+    def on_routes(some: Sequence[FeedingRoute]) -> str:
+        if len(some) == len(routes):
+            return "on all of these routes"
+        zones = [route.zone for route in some]
+        others = [route.zone for route in routes if route.zone not in zones]
+        if len(others) < len(zones):  # the shorter list
+            return "on all of these routes except " + (
+                f"that of zone {others[0]}"
+                if len(others) == 1
+                else f"those of zones {', '.join(map(str, others))}"
+            )
+        if len(zones) == 1:
+            return f"on the route of zone {zones[0]}"
+        return f"on the routes of zones {', '.join(map(str, zones))}"
+
+    worst = _worst_neck(_worst_neck(route.necks) for route in routes)
+    largest_m = worst.deficit_m
+    neck_text, peak_text = _neck_texts_mm(worst.neck_radius_m, worst.far_peak_radius_m)
+    message = (
+        f"zones {', '.join(str(route.zone) for route in routes)} have no riser of their own and "
+        f"are isolated hot spots: from the riser on zone {routes[0].riser_zone} they can only be "
+        "fed through necks thinner than the hot spot behind them (Heuvers criterion); the worst "
+        f"neck is the same for all of them, {_neck_place_text(worst)}, and has a radius of "
+        f"{neck_text} mm against up to {peak_text} mm of hot spot {worst.far_peak_zone}"
+    )
+    if more := [r for r in routes if sum(neck.deficit_m > 0.0 for neck in r.necks) > 1]:
+        message += f"; {on_routes(more)} other necks are too thin as well"
+    if inverted := [r for r in routes if r.inversion is not None]:
+        most = max(inverted, key=lambda route: route.inversion_m)
+        assert most.inversion is not None
+        message += (
+            f"; {on_routes(inverted)} a zone farther from the riser is thicker than a nearer one, "
+            f"by up to {_difference_text_mm(most.inversion_m)} mm (zone {most.inversion[0]} "
+            f"against zone {most.inversion[1]}), so padding the necks alone is not enough"
+        )
+    if undecided := [r for r in routes if _measured_text_mm(r.undecided_inversion_m) != "0.00"]:
+        most = max(undecided, key=lambda route: route.undecided_inversion_m)
+        assert most.undecided_inversion is not None
+        message += (
+            f"; {on_routes(undecided)} a zone farther from the riser measures thicker than a "
+            f"nearer one, by up to {_measured_text_mm(most.undecided_inversion_m)} mm (zone "
+            f"{most.undecided_inversion[0]} against zone {most.undecided_inversion[1]}), "
+            "too little for this voxel grid to tell which is thicker (limit "
+            f"{_measured_text_mm(tolerance_m)} mm); if it is "
+            "thicker, padding the necks alone is not enough"
+        )
+    message += (
+        ": give each of these zones its own riser, pad the necks on their routes by up to "
+        f"{_difference_text_mm(largest_m)} mm of radius, or put a chill on each"
+    )
+    bounds = [
+        route.max_deficit_m + route.max_deficit_error_m
+        for route in routes
+        if route.max_deficit_error_m is not None
+    ]
+    message += _grid_error_text(max(bounds) - largest_m if bounds else None, "these routes")
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=FEEDING_HEUVERS_DEFICIT_QUANTITY,
+        value=largest_m,
+        message=message,
+    )
+
+
+def _casting_warnings(routes: Sequence[FeedingRoute], tolerance_m: float) -> list[RuleWarning]:
+    """The warnings of the routes, with one for the isolated hot spots behind the same worst neck,
+    at the place of the first (module docstring)."""
+    groups: dict[tuple[int, int], list[FeedingRoute]] = {}
+    keys: dict[int, tuple[int, int]] = {}
+    for route in routes:
+        alone = route.kept_apart is not None or not route.necks
+        if alone or [w.quantity for w in route.warnings] != [FEEDING_HEUVERS_DEFICIT_QUANTITY]:
+            continue
+        worst = _worst_neck(route.necks)
+        keys[route.zone] = (worst.far_zone, worst.near_zone)
+        groups.setdefault(keys[route.zone], []).append(route)
+    listed: list[RuleWarning] = []
+    for route in routes:
+        same = groups[keys[route.zone]] if route.zone in keys else [route]
+        if len(same) == 1:
+            listed.extend(route.warnings)
+        elif route is same[0]:
+            listed.append(_same_neck_warning(same, tolerance_m))
+    return listed
+
+
 def deficit_error_mm(error_m: float) -> float:
     """``error_m`` (:attr:`FeedingRoute.max_deficit_error_m`) in millimeters, rounded up to two
     decimals: a text says "at most"."""
@@ -908,7 +1029,8 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
 
     Returns:
         The routes of the zones without a riser, with their Heuvers checks and warnings:
-        one warning for every zone without a riser, and one for every gap at the riser zones that
+        one warning for every zone without a riser, joined in the list for the casting where
+        isolated hot spots have the same worst neck, and one for every gap at the riser zones that
         no route names (module docstring).
 
     Raises:
@@ -956,7 +1078,6 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
     checks_by_peak: dict[tuple[int, int], NeckCheck] = {}
 
     routes: list[FeedingRoute] = []
-    all_warnings: list[RuleWarning] = []
     for zone in range(1, zone_count + 1):
         if zone in risers:
             continue
@@ -972,7 +1093,6 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                     + ("" if near is None else _kept_apart_text(near, contact_m))
                 ),
             )
-            all_warnings.append(warning)
             routes.append(
                 FeedingRoute(
                     zone=zone,
@@ -1039,15 +1159,13 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                 )
             )
         elif max_deficit_m > 0.0:
-            worst = max(checks, key=lambda check: check.deficit_m)  # first of equal ones
-            x, y, z = (value * 1e3 for value in worst.position_m)
+            worst = _worst_neck(checks)
             neck_text, peak_text = _neck_texts_mm(worst.neck_radius_m, worst.far_peak_radius_m)
             message = (
                 f"zone {zone} has no riser of its own and is an isolated hot spot: from the "
                 f"riser on zone {path[-1]} it can only be fed through necks thinner than the "
-                f"hot spot behind them (Heuvers criterion); the worst, between zones "
-                f"{worst.far_zone} and {worst.near_zone} at voxel {worst.far_index} "
-                f"({x:.1f}, {y:.1f}, {z:.1f}) mm, has a radius of "
+                f"hot spot behind them (Heuvers criterion); the worst, "
+                f"{_neck_place_text(worst)}, has a radius of "
                 f"{neck_text} mm against {peak_text} mm of hot spot {worst.far_peak_zone}"
             )
             if inversion is not None:
@@ -1056,7 +1174,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                     f"{inversion[1]} by {_difference_text_mm(excess_m)} mm, so padding the "
                     f"necks alone is not enough"
                 )
-            elif undecided is not None and f"{excess_m * 1e3:.2f}" != "0.00":
+            elif undecided is not None and _measured_text_mm(excess_m) != "0.00":
                 message += (
                     f"; zone {undecided[0]}, farther from the riser, measures {excess_m * 1e3:.2f} "
                     f"mm thicker than zone {undecided[1]}, too little for this voxel grid to "
@@ -1069,11 +1187,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                 " give the zone its own riser, pad the necks on its route by up to "
                 f"{_difference_text_mm(max_deficit_m)} mm of radius, or put a chill on it"
             )
-            if max_deficit_error_m is not None:
-                message += (
-                    f" (because of the voxel grid the deficit on this route can be larger, by at "
-                    f"most {deficit_error_mm(max_deficit_error_m):.2f} mm)"
-                )
+            message += _grid_error_text(max_deficit_error_m, "this route")
             warnings.append(
                 RuleWarning(
                     code=WarningCode.OUT_OF_RANGE,
@@ -1082,7 +1196,6 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                     message=message,
                 )
             )
-        all_warnings.extend(warnings)
         routes.append(
             FeedingRoute(
                 zone=zone,
@@ -1101,6 +1214,7 @@ def feeding_routes(analysis: HotSpotAnalysis, riser_zones: Iterable[int]) -> Fee
                 kept_apart=kept_apart.get(zone),
             )
         )
+    all_warnings = _casting_warnings(routes, inversion_tolerance_m)
     all_warnings.extend(
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,

@@ -12,7 +12,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from OCP.BRep import BRep_Builder
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.TopAbs import TopAbs_SOLID
 from OCP.TopExp import TopExp_Explorer
@@ -21,6 +20,7 @@ from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape, TopoDS_Solid
 from mrfoundry.cad.solids import (
     Vector3,
     _occt_errors,
+    compound_of,
     fuse_with_casting,
     is_valid,
     make_cylindrical_riser,
@@ -112,15 +112,6 @@ def _build_and_check_overlaps(
     return solids
 
 
-def _compound_of(solids: Sequence[TopoDS_Solid]) -> TopoDS_Compound:
-    compound = TopoDS_Compound()
-    builder = BRep_Builder()
-    builder.MakeCompound(compound)
-    for solid in solids:
-        builder.Add(compound, solid)
-    return compound
-
-
 def riser_solids(risers: Sequence[CylinderRiserGeometry]) -> TopoDS_Compound:
     """Build the risers as separate solids in one compound, in the order given.
 
@@ -133,7 +124,7 @@ def riser_solids(risers: Sequence[CylinderRiserGeometry]) -> TopoDS_Compound:
         RuntimeError: OCCT built a riser invalid or with the wrong volume, or an OCCT
             boolean operation fails; the message names the riser indices.
     """
-    return _compound_of(_build_and_check_overlaps(risers, _index_names(len(risers))))
+    return compound_of(_build_and_check_overlaps(risers, _index_names(len(risers))))
 
 
 def casting_with_risers(
@@ -261,4 +252,4 @@ def riser_solids_from_specs(specs: Sequence[RiserSpec]) -> TopoDS_Compound:
             boolean operation fails; the message names the riser by its ``id``.
     """
     geometries, names = _geometries_and_names(specs)
-    return _compound_of(_build_and_check_overlaps(geometries, names))
+    return compound_of(_build_and_check_overlaps(geometries, names))

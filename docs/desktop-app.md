@@ -133,7 +133,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Save as...** | Writes the open project to a new file, or creates a project from a model opened with Open model. Enabled with a project or a model open. See [Save as](#save-as). |
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
 | **Export report with gating calculation...** | Writes the same report with the gating calculation that the panel "Gating calculation" shows. Disabled without a result; the tool tip and the status bar then say why. See [Report](#report). |
-| **Export STEP...** | Writes the solid stored in the open project to a STEP file, with the risers of the panel [Risers](#risers) if you want. Enabled when the project holds a solid or the panel a complete riser. See [STEP solid](#step-solid). |
+| **Export STEP...** | Writes the solid stored in the open project to a STEP file, with the risers of the panel [Risers](#risers) and the parts of the panel [Gating system](#gating-system) if you want. Enabled when the project holds a solid, or one of the panels a complete riser or part. See [STEP solid](#step-solid). |
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Foundry profile** | **Choose directory...** chooses the foundry profile directory, **Forget directory** stops using it. See [Foundry profile](#foundry-profile). |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
@@ -1173,8 +1173,9 @@ enter a sprue, a runner, ingates and a filter and see them on the casting. It ne
   with lengths in meters, angles in radians and a version number. Only complete parts are saved.
 - The app asks about unsaved parts before another file, model or project replaces them, and before the window
   closes. Another model or project empties the panel.
-- The app does not check whether the parts touch each other or the casting, and does not use them anywhere
-  else yet.
+- **File > Export STEP...** can write the parts to a STEP file, each as a separate solid (see
+  [STEP solid](#step-solid)). Only this export checks whether they touch each other and the casting. The app does
+  not use the parts anywhere else yet.
 
 The fields and the file are described in [user/gating-parts.md](user/gating-parts.md).
 
@@ -1447,7 +1448,8 @@ window lists analyses, the message says to save the project under another name f
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
 without a project, for a project without a solid (an STL import, a solid that could not be
 stored, or a project made by an app version that did not store one) unless the panel
-[Risers](#risers) holds a complete riser, and while the app is working.
+[Risers](#risers) holds a complete riser or the panel [Gating system](#gating-system) a complete part, and
+while the app is working.
 
 When the panel Risers holds risers, the app first asks whether to export the casting "With risers" or
 "Without risers". With risers, the file holds one solid, the casting fused with every riser of the list;
@@ -1460,6 +1462,16 @@ casting)". A riser with a missing or wrong value, one that does not touch the ca
 overlap are refused with a message that names the riser, and nothing is written. A casting of several
 separate solids is refused too. The casting passes the
 checks above first. It is the same function as `mrf risers -o` (see [cli.md](cli.md#mrf-risers)).
+
+When the panel Gating system holds parts, one dialog asks for both instead: a check box for the risers, if there
+are any, and one for the gating system. Each part becomes a separate solid beside the casting; nothing is fused
+with it, and nothing is cut out of the runner around the filter. The suggested name ends in `-with-gating.step` or
+`-with-risers-and-gating.step`, or without the casting in `-gating.step` or `-risers-and-gating.step`. A part that
+is not complete, cannot be built or touches nothing, and a casting that no part touches, are refused with a
+message that names the part, and nothing is written. A gap between two groups of parts is not refused. A
+message after the export says what the file holds, names such groups, and for a project without a solid of the casting that the contact with
+the casting was not checked. The rules are in
+[user/gating-parts.md](user/gating-parts.md#export-the-parts-as-step).
 
 ## Replacing files
 
