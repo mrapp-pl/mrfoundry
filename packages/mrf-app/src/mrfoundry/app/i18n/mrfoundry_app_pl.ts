@@ -1223,6 +1223,10 @@
         <translation>Moduł krzepnięcia: nieokreślony (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
     <message>
+        <source>Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²); not for a riser, see the warning</source>
+        <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²); nie do doboru nadlewu, zobacz ostrzeżenie</translation>
+    </message>
+    <message>
         <source>Solidification modulus: {modulus} mm (V = {volume} cm³, A = {area} cm²)</source>
         <translation>Moduł krzepnięcia: {modulus} mm (V = {volume} cm³, A = {area} cm²)</translation>
     </message>
@@ -1627,12 +1631,12 @@
         <translation>Moduły wielu stref zasilania obejmują też ich cieńsze części (ścianki, pręty lub zwężenie): sama gruba część ma moduł większy nawet o {percent} %. Nadlew dobrany według modułu strefy może zakrzepnąć przed grubą częścią, więc dobierz go według modułu grubej części. Zwykle jest to po bezpiecznej stronie: nadlew może wyjść większy, niż potrzeba, a dużo większy tam, gdzie ścianki dochodzą do grubej części z kilku stron. Objętość do zasilenia to nadal cała strefa. Cieńsze części między strefami siatka wokselowa dzieli między te strefy, więc objętość jednej strefy może być za mała lub za duża; ten podział nie zmienia łącznej objętości stref, które te części łączą. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
-        <source>The modulus of a feeding zone, {modulus} mm, is larger than the radius of its largest sphere, at most {radius} mm. Where the zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, and that of its thick part if one is given, with those of the zones around it before you size a riser from it.</source>
-        <translation>Moduł strefy zasilania, {modulus} mm, jest większy niż promień jej największej kuli wpisanej, najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj ten moduł, a także moduł grubej części, jeśli jest podany, z modułami sąsiednich stref.</translation>
+        <source>The modulus of a feeding zone, {modulus} mm, is larger than the radius of its largest sphere, at most {radius} mm. Where the zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, or the one for its thick part or its riser if another warning gives one, with those of the zones around it before you size a riser.</source>
+        <translation>Moduł strefy zasilania, {modulus} mm, jest większy niż promień jej największej kuli wpisanej, najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj ten moduł, albo moduł grubej części lub moduł dla nadlewu, jeśli podaje go inne ostrzeżenie, z modułami sąsiednich stref.</translation>
     </message>
     <message>
-        <source>The moduli of many feeding zones are larger than the radius of their largest sphere. The largest of these moduli is {modulus} mm, with a radius of at most {radius} mm. Where a zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, and that of its thick part if one is given, with those of the zones around it before you size a riser from it. The last column of the zone table shows the text for each zone when you point at it.</source>
-        <translation>Moduły wielu stref zasilania są większe niż promienie ich największych kul wpisanych. Największy z tych modułów to {modulus} mm, przy promieniu najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj taki moduł, a także moduł grubej części, jeśli jest podany, z modułami sąsiednich stref. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
+        <source>The moduli of many feeding zones are larger than the radius of their largest sphere. The largest of these moduli is {modulus} mm, with a radius of at most {radius} mm. Where a zone joins other zones or bodies it has no cooling surface, which raises its modulus. This need not be an error, but compare the modulus, or the one for its thick part or its riser if another warning gives one, with those of the zones around it before you size a riser. The last column of the zone table shows the text for each zone when you point at it.</source>
+        <translation>Moduły wielu stref zasilania są większe niż promienie ich największych kul wpisanych. Największy z tych modułów to {modulus} mm, przy promieniu najwyżej {radius} mm. Tam, gdzie strefa łączy się z innymi strefami lub bryłami, nie ma powierzchni oddawania ciepła, a to zwiększa jej moduł. Nie musi to być błąd, ale zanim dobierzesz nadlew, porównaj taki moduł, albo moduł grubej części lub moduł dla nadlewu, jeśli podaje go inne ostrzeżenie, z modułami sąsiednich stref. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą.</translation>
     </message>
     <message>
         <source>Surface of many feeding zones lies in gaps between bodies that are no wider than the error of the facets of this model. They count as contact, so this surface is not in the cooling area. If the gaps are real, the moduli of these zones are too large: with that surface each is lower by its share, by up to {share} %. A zone without other surface has no modulus. Join bodies that touch into one in the CAD program. The last column of the zone table shows the text for each zone when you point at it.</source>
@@ -1825,6 +1829,22 @@
     <message>
         <source>Not every ingate lies at the reference gate level: the farthest is {offset} mm away from it. The effective head and the choke are those of the reference gate level alone.</source>
         <translation>Nie wszystkie wlewy doprowadzające leżą na poziomie odniesienia: najdalszy jest od niego oddalony o {offset} mm. Efektywną wysokość ciśnienia metalostatycznego i zwężkę obliczono tylko dla poziomu odniesienia wlewów doprowadzających.</translation>
+    </message>
+    <message>
+        <source>Size no riser on this voxel grid, also not from the solidification modulus: {share} % of the metal has no voxel (at most {limit} % allowed), so the grid cannot tell the modulus of the thick part. Give a finer voxel spacing, or none: the program then chooses it from the thinnest wall.</source>
+        <translation>Na tej siatce wokselowej nie dobieraj nadlewu, także według modułu krzepnięcia: {share} % metalu nie ma woksela (dopuszczalne najwyżej {limit} %), więc siatka nie pozwala określić modułu grubej części. Podaj mniejszy rozmiar woksela albo żaden: program dobierze go wtedy do najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Size no riser from the solidification modulus: more than {limit} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. The feeding zones give a modulus for each riser where the grid allows it. Give a finer voxel spacing.</source>
+        <translation>Nie dobieraj nadlewu według modułu krzepnięcia: ponad {limit} % powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później, niż wynika z V/A. Moduł dla każdego nadlewu podają strefy zasilania, jeśli siatka na to pozwala. Podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>The moduli V/A of many feeding zones are too small for a riser: more than {limit} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. Size each riser from the modulus that the text for its zone names, or more; it is up to {percent} % higher than V/A. Beside many such walls it can be less than half of the right one. The last column of the zone table shows the text for each zone when you point at it. Give a finer voxel spacing, or none: the program then chooses it from the thinnest wall.</source>
+        <translation>Moduły V/A wielu stref zasilania są za małe do doboru nadlewu: ponad {limit} % powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później, niż wynika z V/A. Dobierz każdy nadlew według modułu, który podaje tekst dla jego strefy, lub większego; jest on większy od V/A nawet o {percent} %. Przy wielu takich ściankach może być mniejszy niż połowa właściwego. Ostatnia kolumna tabeli stref pokazuje tekst dla każdej strefy po wskazaniu myszą. Podaj mniejszy rozmiar woksela albo żaden: program dobierze go wtedy do najcieńszej ścianki.</translation>
+    </message>
+    <message>
+        <source>Size a riser from {without} mm or more, not from the solidification modulus V/A = {modulus} mm: more than {limit} % of the cooling surface is on walls that the voxel grid does not resolve, and a thick part beside them freezes later than V/A says. Beside many such walls the first value can be less than half of the right one. Give a finer voxel spacing, or none: the program then chooses it from the thinnest wall.</source>
+        <translation>Dobierz nadlew według {without} mm lub więcej, a nie według modułu krzepnięcia V/A = {modulus} mm: ponad {limit} % powierzchni oddawania ciepła leży na ściankach, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później, niż wynika z V/A. Przy wielu takich ściankach pierwsza wartość może być mniejsza niż połowa właściwej. Podaj mniejszy rozmiar woksela albo żaden: program dobierze go wtedy do najcieńszej ścianki.</translation>
     </message>
     <message>
         <source>The solidification modulus may be too large: up to {share} % of its cooling surface has no voxel of the casting nearby and is not counted, so the modulus can be up to {share} % lower. Give a finer voxel spacing.</source>
@@ -4820,6 +4840,10 @@ wall [mm]</source>
     <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong. Run the analysis again.</source>
         <translation>Zapisano, zanim program zaczął odwracać przy imporcie trójkąty o złej orientacji; moduł może być błędny. Uruchom analizę ponownie.</translation>
+    </message>
+    <message>
+        <source>Size no riser from this modulus: it counts walls that the voxel grid does not resolve, and a thick part beside them freezes later. The feeding zones give a modulus for each riser where the grid allows it.</source>
+        <translation>Nie dobieraj nadlewu według tego modułu: uwzględnia on ścianki, których siatka wokselowa nie odwzorowuje, a gruba część obok nich krzepnie później. Moduł dla każdego nadlewu podają strefy zasilania, jeśli siatka na to pozwala.</translation>
     </message>
     <message>
         <source>Stored before the program turned triangles that face the wrong way at import; the modulus can be wrong.</source>

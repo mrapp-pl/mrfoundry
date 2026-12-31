@@ -258,11 +258,13 @@ how the volume was taken
 ([How the volume is taken](user/hot-spots-and-feeding-zones.md#how-the-volume-is-taken)):
 
 - `exact, from the part of every voxel that is metal`. Where bodies overlap, this is also said of a
-  volume with an estimated error of at most 0.1 %. Walls thinner than a voxel can still be
-  missing from the cooling area. A `modulus interval:` line then gives the two ends between which
-  the modulus lies, and how much of the surface is missing.
+  volume with an estimated error of at most 0.1 %. If more than 1 % of the cooling surface is on
+  walls that the grid does not resolve, the `modulus:` line ends with `not for a riser, see the
+  warning`: a riser sized from it can be too small. `mrf hot-spots` gives a modulus for each riser
+  where the grid allows it. An analysis stored before modulus method version 21 has a
+  `modulus interval:` line instead, with the two ends between which the modulus lies.
 - `from the part of every voxel that is metal, estimated where bodies overlap (see the warnings)`.
-  A warning gives the accuracy.
+  A warning gives the accuracy. Walls that the grid does not resolve are treated as above.
 - `counted in whole voxels (...)`, with the reason in brackets. A `modulus voxel volume deviation:`
   line then gives the difference from the volume of the model, an error that the modulus carries. A
   warning says what to do.
@@ -987,13 +989,15 @@ another surface, the line says that the uncertainty is not known. A value that i
 as `-`: zone 1 above has no prominence, and the same holds for `M` and `k` when they cannot be
 determined. `k = r / M` is a number for comparison only, not a classification of the shape. A zone
 that warns about its thick part also has `M thick part = ... mm` after `M`, the modulus to use for
-its riser. A zone of a STEP model that warns about surface in narrow gaps between bodies has
-`M with the gaps = ... mm` right after `M`: the modulus of the whole zone if the gaps are real.
-`M thick part` leaves such surface out too where it lies at the thick part, and is then also too
-large. A zone that warns about
-undecided metal has `V undecided = ... % (could be in: ...)`: the
-share of its volume that could as well belong to those zones
-([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With `--convergence`, `undecided:` lines
+its riser. A zone with walls that the grid does not resolve has `M for a riser >= ... mm` instead:
+size the riser from that value and not from `M`. `M not for a riser (see the warning)`
+means that the grid is too coarse for any such value: use a finer voxel spacing. A zone of a STEP
+model that warns about surface in narrow gaps between bodies has `M with the gaps = ... mm` right
+after `M`: the modulus of the whole zone if the gaps are real. `M thick part` leaves such surface
+out too where it lies at the thick part, and is then also too large. A zone that warns
+about undecided metal has `V undecided = ... % (could be in: ...)`: the share of its volume that
+could as well belong to those zones ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). With
+`--convergence`, `undecided:` lines
 give the same for the zones at h/2 when one warning stands for more than four of them. The
 `volumes:` line says whether the volumes are exact, estimated in part or counted in whole voxels,
 as the `modulus volume:` line of `mrf analyze` does. A neck line gives the two zones it joins and the
@@ -1036,9 +1040,10 @@ zone now counts such gaps as contact; it then says that a new analysis tells whe
 left, or names the current analysis when the project holds one, as above. When more than four
 zones warn about their thick part, one warning stands for all of them; it names the first eight
 zones and the largest value, and each `zone` line has the value of its zone. The same holds for
-undecided metal, for surface in narrow gaps between bodies that counts as contact, and for zones
-whose modulus is larger than the radius of their largest sphere
-([warnings](user/hot-spots-and-feeding-zones.md#warnings)). Too few voxels across the thinnest wall are also reported once: when the hot spot
+undecided metal, for surface in narrow gaps between bodies that counts as contact, for walls that
+the grid does not resolve, and for zones whose modulus is larger than the radius of their largest
+sphere ([warnings](user/hot-spots-and-feeding-zones.md#warnings)). Too few voxels across the
+thinnest wall are also reported once: when the hot spot
 step finds the same as the analysis, only its own warning is printed. The `warnings:` line counts
 the printed warnings, while the number at the end of a `zone` line counts only the warnings of that
 zone, so it can be 0 when there are warnings about the whole casting or its grid. The coarse spacing
@@ -1171,7 +1176,8 @@ source key for a value that is not given is a usage error.
   thinner parts of the zone, so for a boss on a thin wall it is too low, and the riser can freeze
   before the boss. `mrf hot-spots` warns when the thick part alone has a modulus more than 10 %
   higher, and gives it: enter that one here, but keep the volume of the whole zone in
-  `--fed-volume-cm3`. It does not warn when the wall is more than about half as thick as the thick
+  `--fed-volume-cm3`. When the grid does not resolve walls of the zone, it gives `M for a riser`
+  instead: enter that one or more. It does not warn when the wall is more than about half as thick as the thick
   part, nor where walls or ribs of similar thickness cross
   ([limits](user/hot-spots-and-feeding-zones.md#warnings)). This command does not know the casting,
   so it cannot warn. The contact with the riser takes cooling surface from the zone, so with the
