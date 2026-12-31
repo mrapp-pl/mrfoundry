@@ -269,6 +269,32 @@ def test_the_ingate_markers(window: "MainWindow", view: "View3D", changes: Chang
 
 
 @pytest.mark.gui
+def test_the_risers(window: "MainWindow", view: "View3D", changes: Changes) -> None:
+    from mrfoundry.app.riser_picking import RiserPicker
+    from mrfoundry.core.risers import RiserDimensions, RiserPlacement, RiserSpec
+
+    assert window._model_actor is not None
+    top_m = 0.5 * _BOX_M[2]
+    spec = RiserSpec(
+        id="riser_1",
+        kind="open",
+        dimensions=RiserDimensions(body_d_m=0.02, body_h_m=0.03, neck=None),
+        placement=RiserPlacement(base_m=(0.0, 0.0, top_m), axis=(0.0, 0.0, 1.0)),
+    )
+    picker = RiserPicker(view, window._model_actor)
+    with changes("the mark of a riser without a size"):
+        picker.show_risers([(0.0, 0.0, top_m)], [None], None)
+    with changes("a riser with its sizes"):
+        picker.show_risers([(0.0, 0.0, top_m)], [spec], None)
+    with changes("another place"):
+        picker.show_risers([(0.01, 0.0, top_m)], [spec], None)
+    with changes("the selected riser"):
+        picker.show_risers([(0.01, 0.0, top_m)], [spec], 1)
+    with changes("no riser"):
+        picker.show_risers([], [], None)
+
+
+@pytest.mark.gui
 def test_the_parts_of_the_gating_system(window: "MainWindow", changes: Changes) -> None:
     from mrfoundry.app.gating_part_record import PartKind
 
@@ -368,6 +394,10 @@ _RENDERED_BY_CALLER = {
     "last_places_page._disc": "the caller of LastPlaceMarkers.show",
     "last_places_page._label": "the caller of LastPlaceMarkers.show",
     "main_window.MainWindow.__init__": "show_surface",
+    "riser_picking.RiserPicker._draw": "show_risers at its end",
+    "riser_picking.RiserPicker._new_solid": "show_risers, after _draw",
+    "riser_picking.RiserPicker._resize_spheres": "whoever moves the camera; show_risers, after "
+    "_draw",
     "main_window.MainWindow.show_surface": "show_standard_view at its end",
     "main_window.MainWindow.reset_view": "reset_camera of pyvista, which renders by default",
     "main_window_analysis.remove_slice": "show_slice; show_standard_view after clear_field in "

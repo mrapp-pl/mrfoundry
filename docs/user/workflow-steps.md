@@ -19,6 +19,9 @@ step the program does not cover says so in the last column.
 | 10 | STEP | **File > Export STEP...** and `mrf export-step` write the solid stored in the project (AP214 or AP242) after a validity check; the file is read back and compared with the solid. | Only a project made from a STEP model has a solid, and only when the import could store it. |
 | 11 | Report | **File > Export report...** and `mrf report` write an HTML report or a draft PDF of the saved project: project data (with the alloy, or not set), model import with mold top and parting plane, the stored analyses with their warnings, assumptions, sources and validity ranges, software versions and hashes. | The PDF is a draft. Hot spots, feeding zones and risers are not in the report. A gating calculation with its yield is there only when you [choose it](gating.md#put-the-calculation-into-the-project-report). |
 
+The filling of the mold is not a step of its own. [`mrf fill`](filling-preview.md) shows an
+approximate preview of the order in which the casting fills.
+
 ## The workflow steps panel
 
 With a project open, the desktop app shows the same eleven steps in the "Workflow steps" panel

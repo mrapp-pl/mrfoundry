@@ -40,6 +40,15 @@ from mrfoundry.analysis.feeding_convergence import (
     FEEDING_GAP_ON_ONE_GRID_QUANTITY,
     FEEDING_ROUTES_UNCHECKED_QUANTITY,
 )
+from mrfoundry.analysis.fill_order import (
+    FILL_FALL_QUANTITY,
+    FILL_FLAT_QUANTITY,
+    FILL_INGATES_QUANTITY,
+    FILL_JET_QUANTITY,
+    FILL_JET_UNKNOWN_QUANTITY,
+    FILL_REFUSED_QUANTITY,
+    FILL_UNREACHED_QUANTITY,
+)
 from mrfoundry.analysis.fill_profile import FILL_HEAD_ERROR_QUANTITY, FILL_VOLUME_QUANTITY
 from mrfoundry.analysis.gating_inputs import CASTING_HEIGHT_ABOVE_GATE_QUANTITY
 from mrfoundry.analysis.hot_spot_convergence import (
@@ -1922,6 +1931,48 @@ class FieldPanel(QDockWidget):
                 "total volume of the zones they join. The last "
                 "column of the zone table shows the text for each zone when you point at it."
             ).format(percent=self.number(f"{warning.value * 100.0:.0f}"))
+        if warning.quantity == FILL_UNREACHED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "No metal reaches {share} % of the casting in the preview of the filling: it is "
+                "not joined to an ingate, or only over the edges of voxels. Give it an ingate, "
+                "or use a finer voxel spacing if a thin wall leads to it."
+            ).format(share=self.number(f"{warning.value * 100.0:.2g}"))
+        if warning.quantity == FILL_REFUSED_QUANTITY and warning.value is not None:
+            return self.tr(
+                "In the preview of the filling, {share} % of the metal found no room: an ingate "
+                "went on after everything joined to it was full. The split of the flow between "
+                "the ingates does not fit the casting."
+            ).format(share=self.number(f"{warning.value * 100.0:.2g}"))
+        if warning.quantity == FILL_INGATES_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The preview of the filling divides the flow between {count} ingates by a "
+                "simple rule. The real split depends on speed and losses, so do not rely on "
+                "where their metal meets."
+            ).format(count=self.number(f"{warning.value:.0f}"))
+        if warning.quantity == FILL_FALL_QUANTITY and warning.value is not None:
+            return self.tr(
+                "In the preview of the filling, metal falls or runs down by up to {height} mm "
+                "from the point of an ingate or from a rim. The preview lets it "
+                "arrive at once and without splashing."
+            ).format(height=self.mm(warning.value))
+        if warning.quantity == FILL_FLAT_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The casting is flat as it lies in the mold: its height is {ratio} of its "
+                "width. Metal can shoot over the floor, which the preview of the filling does "
+                "not show. The limit comes from our own study, without a source."
+            ).format(ratio=self.number(f"{warning.value:.2g}"))
+        if warning.quantity == FILL_JET_QUANTITY and warning.value is not None:
+            return self.tr(
+                "The ingates are fast for the height of the casting (S = {ratio}). The metal "
+                "jets and splashes, and the real order of filling can be quite different from "
+                "the preview. The limit comes from our own study, without a source."
+            ).format(ratio=self.number(f"{warning.value:.2g}"))
+        if warning.quantity == FILL_JET_UNKNOWN_QUANTITY:
+            return self.tr(
+                "It was not checked whether the ingates are too fast for the preview of the "
+                "filling. That needs the area of every ingate and the gravitational "
+                "acceleration."
+            )
         if warning.quantity == ZONE_ABOVE_RADIUS_QUANTITY and warning.value is not None:
             modulus, radius = self._above_mm(warning.value, warning.valid_max)
             return self.tr(
