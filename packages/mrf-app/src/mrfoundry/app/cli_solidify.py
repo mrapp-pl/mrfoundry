@@ -299,7 +299,9 @@ def add_solidify_parser(commands: argparse._SubParsersAction[argparse.ArgumentPa
         metavar="N",
         help=(
             "do not start a run that is estimated to need more memory, in MB (10^6 bytes); making "
-            "the voxel grid of thin walls can take nearly twice as much before the run is refused"
+            "the voxel grid of thin walls can take nearly twice as much before the run is refused, "
+            "and the memory for the triangles of the casting and the bodies is not counted: with "
+            "more than a million it can be gigabytes"
         ),
     )
     parser.add_argument(
@@ -961,7 +963,7 @@ class _ProgressLine:
         row = progress_row(progress)
         text = (
             f"{row.solid_percent} % solid at {row.time.seconds} s, "
-            f"at most {_time(row.remaining)} left (Ctrl-C stops)"
+            f"at most about {_time(row.remaining)} left (Ctrl-C stops)"
         )[: self._columns() - 1]  # a line that wraps could not be written again
         # The spaces cover the rest of a longer line before.
         self._write("\r" + text.ljust(self._width))
@@ -1005,7 +1007,10 @@ def _stage_text(stage: str) -> str:
 
 
 def _time(cell: TimeCell) -> str:
-    return f"{cell.seconds} s" + (f" ({cell.minutes} min)" if cell.minutes is not None else "")
+    for number, unit in ((cell.minutes, "min"), (cell.hours, "h"), (cell.days, "days")):
+        if number is not None:
+            return f"{cell.seconds} s ({number} {unit})"
+    return f"{cell.seconds} s"
 
 
 def _shown(value: float) -> str:
@@ -1086,6 +1091,8 @@ def input_lines(
         f"input end time: {_shown(given.end_time_s)} s"
         + (", or when all metal is solid" if given.stop_when_solid else ""),
     ]
+    if not given.metal_contents:
+        lines.append("input metal contents: off, every metal voxel counts as full")
     if given.mold_above_open_top_m is not None:  # takes the place of the sand thickness there
         height = _shown(m_to_mm(given.mold_above_open_top_m))
         lines.insert(3, f"input mold above the open top: {height} mm")
@@ -1208,22 +1215,22 @@ def estimate_lines(rows: EstimateRows, *, may_end_earlier: bool) -> list[str]:
 
 
 def _grid_volume(prepared: PreparedSolidification) -> str:
-    """The volume of the voxels of the casting, and how far it is from that of its model."""
+    """The volume of the voxels of the casting, how far it is from that of its model, and the volume
+    that the run counts when that is another one."""
     from mrfoundry.app.mesh_numbers import format_quantity
     from mrfoundry.app.modulus_text import deviation_percent
-    from mrfoundry.workflow.solidification import CASTING_BODY_NAME
 
-    # The grid ends outside all metal, and no other body takes a cell from the casting.
-    (casting,) = (body for body in prepared.domain.bodies if body.name == CASTING_BODY_NAME)
-    volume_m3 = casting.cell_count * prepared.domain.domain.cell_volume_m3
+    volume_m3 = prepared.casting_voxel_volume_m3
     # Written as in the line "casting:" of the result, the model volume as mrf info writes it.
     text = f"{format_significant(m3_to_cm3(volume_m3), _RESULT_DIGITS)} cm3"
+    in_run = f"{format_significant(m3_to_cm3(prepared.casting_volume_m3), _RESULT_DIGITS)} cm3"
+    counted = "" if in_run == text else f"; the run counts {in_run} of metal"
     model_m3 = prepared.model_volume_m3
     if model_m3 is None or model_m3 <= 0.0:  # as mrf info withholds it
-        return f"{text}; volume of the model not available (see the warnings)"
+        return f"{text}; volume of the model not available (see the warnings){counted}"
     deviation = deviation_percent((volume_m3 - model_m3) / model_m3, limit=None)
     model = f"{format_quantity(m3_to_cm3(model_m3))} cm3"
-    return f"{text}, {deviation} % from the model volume of {model}"
+    return f"{text}, {deviation} % from the model volume of {model}{counted}"
 
 
 def _outcome(rows: SolidificationRows) -> str:

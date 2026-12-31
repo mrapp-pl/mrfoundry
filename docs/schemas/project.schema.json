@@ -59,6 +59,20 @@
           "$ref": "#/$defs/AnalysisInputRef",
           "description": "The casting model analyzed."
         },
+        "max_distance_error_m": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How much larger than max_distance_m the radius of the largest sphere can be at most; None when it was not searched between the voxel centers, as in older analyses.",
+          "title": "Max Distance Error M"
+        },
         "max_distance_m": {
           "description": "Radius of the largest sphere inside the casting, searched between the voxel centers; without sampled_max_distance_m the largest value of the distance field.",
           "minimum": 0.0,
@@ -437,7 +451,7 @@
         },
         "unattributed_area_m2": {
           "default": 0.0,
-          "description": "Casting surface area with no region voxel near it.",
+          "description": "Casting surface area that belongs to no region.",
           "minimum": 0.0,
           "title": "Unattributed Area M2",
           "type": "number"

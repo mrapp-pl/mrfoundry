@@ -56,7 +56,8 @@ when an interaction failed (one ``error:`` line on stderr and no result), 2 for 
 (checked before anything runs). The app reports a failed interaction in a modal message box,
 which would hold the event loop, and so the tool, until someone closes it. During the
 measurement such a box returns at once, and its text and technical detail become the
-``error:`` line. A job that exceeds the time limit (600 s) still ends in a ``TimeoutError``.
+``error:`` line. A job that exceeds the time limit (600 s) still ends in a ``TimeoutError``;
+on Windows a temporary folder with the files that this job still has open can then stay behind.
 """
 
 from __future__ import annotations
@@ -493,7 +494,9 @@ def measure(
         view_3d = view_3d_available()
     resolution = AnalysisResolution(spacing_mm=spacing_mm)
     runs: list[Run] = []
-    with tempfile.TemporaryDirectory(prefix="mrf-bench-gui-") as tmp:
+    # After a TimeoutError the job still runs. Windows then does not delete a file that the job has
+    # open, and that error would hide the TimeoutError.
+    with tempfile.TemporaryDirectory(prefix="mrf-bench-gui-", ignore_cleanup_errors=True) as tmp:
         for index in range(repeat):
             directory = Path(tmp) / str(index)
             directory.mkdir()
@@ -618,7 +621,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--spacing-mm", type=_positive_float, help="voxel size of the analysis, mm")
     args = parser.parse_args(argv)
     view_3d = False if args.no_3d else None
-    with tempfile.TemporaryDirectory(prefix="mrf-bench-gui-model-") as tmp:
+    # As in measure(): a job that still runs can have the model open.
+    with tempfile.TemporaryDirectory(
+        prefix="mrf-bench-gui-model-", ignore_cleanup_errors=True
+    ) as tmp:
         model = args.model
         if args.generate is not None:
             model = Path(tmp) / f"block_{triangle_count(args.generate)}.stl"

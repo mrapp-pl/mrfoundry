@@ -36,7 +36,12 @@ from PySide6.QtCore import QCoreApplication, Qt
 from PySide6.QtWidgets import QMessageBox
 
 from mrfoundry.app import background_jobs
-from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
+from mrfoundry.app.error_texts import (
+    describe_error,
+    describe_write_error,
+    log_error,
+    show_error_dialog,
+)
 from mrfoundry.app.file_suffix import file_stem, file_suffix
 from mrfoundry.app.main_window_analysis import named_analyses
 from mrfoundry.app.main_window_settings import changed_settings, conflict_text
@@ -47,8 +52,9 @@ from mrfoundry.app.main_window_unsaved import (
     note_file_error,
     note_file_read,
     only_analyses_in_doubt,
-    other_model_question,
     save_as_button_text,
+    save_as_question,
+    save_is_refused,
     with_earlier_analyses_note,
 )
 from mrfoundry.app.path_checks import path_is_file
@@ -114,9 +120,9 @@ def export_report_dialog(window: "MainWindow") -> bool:
     top, parting plane, alloy) would be missing too, and so would earlier analyses that the file may
     lack (``MainWindow._file_may_lack_analyses``). With either, or both, the user is asked one
     question next: save and export, export the saved version, or cancel
-    (see :func:`_ask_export_with_unsaved_changes`). When the file holds another casting model, a
-    save would be refused: the question then offers File > Save as, and this function starts again
-    with the new file. Saving runs as a background job and the
+    (see :func:`_ask_export_with_unsaved_changes`). When the file holds another casting model or
+    cannot be read as a project, a save would be refused: the question then offers File > Save as,
+    and this function starts again with the new file. Saving runs as a background job and the
     export starts once it has succeeded (``then`` of ``MainWindow.save_current_project``);
     when the save fails, its error dialog shows and nothing is exported. The file is
     asked for after that question, so a cancelled file dialog saves nothing. The format
@@ -140,7 +146,7 @@ def export_report_dialog(window: "MainWindow") -> bool:
         answer = _ask_export_with_unsaved_changes(window, path)
         if answer is None:
             return False
-        if answer and window._file_holds_another_model:
+        if answer and save_is_refused(window):
             # The report is then made from the new file, so its name is suggested from that one.
             return window._save_as_then(window.export_report_dialog)
         save_first = answer
@@ -200,11 +206,12 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
 
     That is the unsaved changes, earlier analyses that the file may lack, or both. Returns
     ``True`` to save and export, ``False`` to export the saved version, ``None`` to cancel. When
-    the file holds another casting model, ``True`` means to save the project to another file.
+    the file holds another casting model or cannot be read as a project, ``True`` means to save the
+    project to another file.
     """
     save_text = QCoreApplication.translate("MainWindow", "Save and export")
-    if window._file_holds_another_model:
-        text = other_model_question(window, path)
+    if save_is_refused(window):
+        text = save_as_question(window, path)
         save_text = save_as_button_text()
     elif not only_analyses_in_doubt(window):
         text = QCoreApplication.translate(
@@ -228,7 +235,7 @@ def _ask_export_with_unsaved_changes(window: "MainWindow", path: Path) -> bool |
     box.setText(text)
     save_button = box.addButton(save_text, QMessageBox.ButtonRole.AcceptRole)
     saved_button = None
-    if not window._file_holds_another_model:  # that export would be refused
+    if not save_is_refused(window):  # that export would be refused
         saved_button = box.addButton(
             QCoreApplication.translate("MainWindow", "Export saved version"),
             QMessageBox.ButtonRole.ActionRole,
@@ -508,7 +515,9 @@ def _show_export_error(
             "MainWindow", "The report {name} could not be written:\n{reason}"
         ).format(
             name=output.name,
-            reason=describe_error(error, window_holds_analyses=holds_earlier_analyses(window)),
+            reason=describe_write_error(
+                error, output, window_holds_analyses=holds_earlier_analyses(window)
+            ),
         )
     show_error_dialog(
         window, QCoreApplication.translate("MainWindow", "Cannot export report"), text, error

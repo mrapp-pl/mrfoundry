@@ -718,7 +718,8 @@ def test_the_volume_on_the_grid_stands_beside_that_of_mrf_info(
     bench: Bench, radius_mm: float, height_mm: float, spacing_m: float
 ) -> None:
     # The voxels make the round bar larger or smaller than it is drawn. The larger one holds more
-    # than 10000 cm3, where mrf info writes more digits than the result does.
+    # than 10000 cm3, where mrf info writes more digits than the result does. The run counts the
+    # metal of the model, and full voxels only when the file asks for them.
     _import(bench, trimesh.creation.cylinder(radius=radius_mm, height=height_mm, sections=64))
     given = bench.inputs.read_text(encoding="utf-8")
     assert "spacing_m = 0.005" in given
@@ -729,17 +730,28 @@ def test_the_volume_on_the_grid_stands_beside_that_of_mrf_info(
     )
     lines = _lines(bench.solidify("--no-file", "--yes")[1])
     grid, text = lines["casting volume on the voxel grid"].split(" cm3, ")
+    text, counted = text.removesuffix(" of metal").split("; the run counts ")
     deviation, model = text.split(" % from the model volume of ")
     code, info, err = bench.main("info", bench.project)
     assert code == cli.EXIT_OK, err
     assert f"volume: {model}" in [line.strip() for line in info.splitlines()]
-    assert lines["casting"].endswith(f"volume {grid} cm3")
+    assert lines["casting"].endswith(f"volume {counted}")
+    assert float(counted.removesuffix(" cm3")) == pytest.approx(
+        float(model.removesuffix(" cm3")), rel=1e-3
+    )
     expected = 100.0 * (float(grid) / float(model.removesuffix(" cm3")) - 1.0)
     assert abs(expected) > 1.0
     assert float(deviation) == pytest.approx(expected, abs=0.1)
     # The estimate alone says it too, before any time is spent on the run.
     estimate = _lines(bench.solidify("--estimate-only")[1])
     assert estimate["casting volume on the voxel grid"] == lines["casting volume on the voxel grid"]
+    assert "input metal contents" not in estimate
+
+    bench.write("metal_contents = false\n" + bench.inputs.read_text(encoding="utf-8"))
+    full = _lines(bench.solidify("--no-file", "--yes")[1])
+    assert full["input metal contents"] == "off, every metal voxel counts as full"
+    assert full["casting volume on the voxel grid"] == f"{grid} cm3, {text}"
+    assert full["casting"].endswith(f"volume {grid} cm3")
 
 
 def test_a_model_without_a_known_volume_has_no_comparison(bench: Bench) -> None:
@@ -1337,6 +1349,33 @@ def test_ctrl_c_keeps_the_result_so_far_and_ends_as_interrupted(
     assert signal.getsignal(signal.SIGINT) is before
 
 
+def test_ctrl_c_after_the_last_metal_was_solid_says_that_the_result_is_whole(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop_when_solid(self: object, progress: RunProgress) -> None:
+        if progress.solid_share == 1.0:
+            signal.raise_signal(signal.SIGINT)
+
+    # A report after every step, so that one comes between the last metal and the end of the run.
+    monkeypatch.setattr("mrfoundry.workflow.solidification.PROGRESS_INTERVAL_S", 0.0)
+    monkeypatch.setattr(cli_solidify._ProgressLine, "show", stop_when_solid)
+    bench.write("stop_when_solid = false\n" + INPUTS)
+    code, out, err = bench.solidify("-o", bench.results, "--yes")
+    assert code == 130
+    assert err.splitlines()[-1] == "error: interrupted"
+    lines = _lines(out)
+    assert lines["result"] == (
+        "all metal was solid, but the run was stopped by Ctrl-C before its end time"
+    )
+    assert "INCOMPLETE" not in out
+    assert out.endswith(f"wrote {bench.results}\n")
+    stored = load_solidification_result(bench.results)
+    assert stored.stopped_by_caller
+    solid_after_s = float(np.nanmax(stored.solidification_time_s))
+    assert lines["all metal solid after"].startswith(f"{solid_after_s:.4g} s")
+    assert solid_after_s <= stored.end_time_s < 1000.0
+
+
 def test_an_ignored_ctrl_c_stays_ignored(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # as in a background job of a shell
     monkeypatch.setattr(
@@ -1896,7 +1935,8 @@ def test_the_progress_line_fits_the_terminal(monkeypatch: pytest.MonkeyPatch) ->
         line.show(RunProgress(2.0, 98765.4, 10, 20, 0.5, 1.0))
         first, second = err.getvalue().split("\r")[1:]
         assert len(first) == len(second) < columns  # the second covers the first
-        assert first.startswith("12.3 % solid at 1235 s, at mo")
+        whole = "12.3 % solid at 1235 s, at most about 123500 s (34.3 h) left (Ctrl-C stops)"
+        assert first == whole[: columns - 1]
 
 
 # --- the documentation --------------------------------------------------------------------
@@ -1968,7 +2008,7 @@ def test_the_template_with_all_keys_has_every_key_of_the_file(tmp_path: Path) ->
     template = page.split("## All keys\n")[1].split("```toml\n")[1].split("```")[0]
     assert not re.search(r"= *[0-9]", template)  # no made-up number to copy
     text = re.sub(r"^#", "", template, flags=re.MULTILINE)
-    booleans = ("stop_when_solid", "open_casting_top", "open_top")
+    booleans = ("stop_when_solid", "metal_contents", "open_casting_top", "open_top")
     text = re.sub(rf"^({'|'.join(booleans)}) = \.\.\.", r"\1 = true", text, flags=re.MULTILINE)
     text = text.replace('role = "..."', 'role = "riser"').replace('unit = "..."', 'unit = "mm"')
     text = text.replace("[..., ...] ", "[1, 2] ").replace('"..."', '"Fake2000"')

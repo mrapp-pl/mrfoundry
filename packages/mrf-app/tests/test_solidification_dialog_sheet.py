@@ -52,6 +52,8 @@ class Answers:
         self.filter = 0
         """The index of the file type that is chosen."""
         self.questions: list[str] = []
+        self.defaults: list[object] = []
+        """The default button of every question, which Enter presses."""
         self.messages: list[tuple[str, str]] = []
         self.details: list[str] = []
         self.starts: list[str] = []
@@ -59,10 +61,13 @@ class Answers:
         monkeypatch.setattr(QMessageBox, "exec", lambda box: self._message(box))
         monkeypatch.setattr(QFileDialog, "getSaveFileName", self._save_file)
 
-    def _question(self, _parent: object, _title: str, text: str, *_args: object) -> object:
+    def _question(
+        self, _parent: object, _title: str, text: str, _buttons: object, default: object
+    ) -> object:
         from PySide6.QtWidgets import QMessageBox
 
         self.questions.append(text)
+        self.defaults.append(default)
         return getattr(QMessageBox.StandardButton, self.answer)
 
     def _message(self, box: Any) -> None:
@@ -453,7 +458,7 @@ def test_the_only_record_of_a_run_is_not_dropped_without_a_question(
     answers: Answers,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from PySide6.QtWidgets import QFileDialog
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
 
     folder = str(bench.profile)
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_args: folder)
@@ -475,6 +480,7 @@ def test_the_only_record_of_a_run_is_not_dropped_without_a_question(
         assert not drop()
         assert len(answers.questions) == count
         assert GO_ON in answers.questions[-1]
+        assert answers.defaults[-1] == QMessageBox.StandardButton.No  # Enter keeps the sheet
         assert unsaved._outcome is outcome
         assert not unsaved.is_busy
     assert unsaved.inputs_edit.text() == str(bench.inputs)
@@ -610,6 +616,197 @@ def test_a_run_with_a_results_file_is_dropped_without_a_question(
     assert answers.questions == []
 
 
+# -- when the results file was written, and is gone or changed since ----------------------------
+
+LOST = {
+    "en": "The results file out.h5 was changed, moved or deleted after the last simulation, and "
+    "its sheet is not saved. The sheet cannot be made later. Go on without it?",
+    "pl": "Plik wyników out.h5 został zmieniony, przeniesiony lub usunięty po ostatniej "
+    "symulacji, a jej karta nie jest zapisana. Karty nie da się utworzyć później. Kontynuować "
+    "bez niej?",
+}
+
+
+def _lose(results: Path, how: str) -> None:
+    """Do to the results file what another program or the user can do after the run."""
+    if how == "deleted":
+        results.unlink()
+    elif how == "folder deleted":
+        shutil.rmtree(results.parent)
+    elif how == "replaced":
+        results.write_bytes(OLD)
+    else:
+        status = results.stat()
+        os.utime(results, ns=(status.st_atime_ns, status.st_mtime_ns + 2_000_000_000))
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize("how", ["deleted", "replaced", "new time"])
+def test_a_lost_results_file_makes_the_sheet_the_only_record(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    answers: Answers,
+    switcher: LanguageSwitcher,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    language: str,
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    folder = str(bench.profile)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *_args: folder)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(bench.inputs), ""))
+    _run(qapp, dialog, bench)
+    dialog._form_project = dialog._files_project  # as after New file...
+    outcome, summary = dialog._outcome, dialog.details_text.toPlainText()
+    switcher.set_language(language)
+    qapp.processEvents()
+    answers.questions.clear()
+    _lose(bench.results, how)
+
+    drops: tuple[Callable[[], object], ...] = (
+        dialog.estimate,
+        dialog.start,
+        dialog.choose_inputs,
+        dialog.choose_profile,
+        dialog.choose_public_materials,
+        dialog.close_input_form,
+        dialog.may_drop_result,
+        lambda: dialog.may_take_profile(bench.folder / "other profile"),
+        lambda: dialog._on_inputs_saved(bench.folder / "other.toml"),
+    )
+    for count, drop in enumerate(drops, start=1):
+        assert not drop()
+        assert answers.questions == [LOST[language]] * count
+        assert answers.defaults[-1] == QMessageBox.StandardButton.No  # Enter keeps the sheet
+        assert dialog._outcome is outcome
+        assert not dialog.is_busy
+    assert dialog.inputs_edit.text() == str(bench.inputs)
+    assert language != "en" or dialog.details_text.toPlainText() == summary
+    assert dialog.save_sheet_button.isEnabled()
+
+    dialog.close()  # only hidden, with its result
+    assert len(answers.questions) == len(drops)
+    answers.answer = "Yes"
+    assert dialog.estimate()
+    helpers.wait_until(qapp, lambda: not dialog.is_busy)
+    assert len(answers.questions) == len(drops) + 1
+    assert dialog._outcome is None
+
+
+def test_a_saved_sheet_needs_no_question_after_the_results_file_is_lost(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, answers: Answers
+) -> None:
+    _run(qapp, dialog, bench)
+    answers.save_as = bench.folder / "sheet.html"
+    assert dialog.save_sheet()
+    bench.results.unlink()
+
+    assert dialog.close_input_form()
+    assert dialog.may_drop_result()
+    assert answers.questions == []
+
+
+def test_the_file_that_the_run_wrote_counts_and_not_the_one_for_the_next_run(
+    qapp: QApplication, dialog: SolidificationDialog, bench: Any, answers: Answers
+) -> None:
+    _run(qapp, dialog, bench)
+    dialog._results = bench.folder / "second.h5"  # does not exist
+
+    assert dialog.may_drop_result()
+    assert answers.questions == []
+    bench.results.unlink()
+    assert not dialog.may_drop_result()
+    assert answers.questions == [LOST["en"]]
+
+
+def test_the_results_file_is_looked_at_only_when_the_sheet_would_go(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.app import solidification_dialog
+
+    looks: list[Path] = []
+
+    def is_lost(results: Path, _mark: object) -> bool:
+        looks.append(results)
+        return False
+
+    _run(qapp, dialog, bench)
+    monkeypatch.setattr(solidification_dialog, "_is_lost", is_lost)
+
+    _set_state(dialog, bench)  # comes again and again from the main window
+    dialog.retranslate_ui()
+    dialog._update()
+    assert looks == []
+
+    assert dialog.may_drop_result()
+    assert looks == [bench.results]
+
+
+@pytest.mark.parametrize("place", ["file", "folder", "link"])
+def test_a_results_file_that_is_not_there_is_lost(tmp_path: Path, place: str) -> None:
+    from mrfoundry.app.solidification_dialog import _is_lost
+
+    results = tmp_path / "runs" / "out.h5"
+    results.parent.mkdir()
+    results.write_bytes(OLD)
+    mark = solidification_job.file_mark(results)
+    path = results
+    if place == "link":
+        path = tmp_path / "link.h5"
+        try:
+            path.symlink_to(results)
+        except OSError:
+            pytest.skip("this user cannot make links")
+    assert not _is_lost(path, mark)
+    assert not _is_lost(path, None)  # nothing to compare with
+
+    _lose(results, "folder deleted" if place == "folder" else "deleted")
+
+    assert _is_lost(path, mark)
+    assert _is_lost(path, None)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [PermissionError(errno.EACCES, "no access"), OSError(errno.ETIMEDOUT, "no answer")],
+    ids=["no access", "no answer"],
+)
+def test_a_results_file_that_cannot_be_reached_is_not_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: OSError
+) -> None:
+    from mrfoundry.app.solidification_dialog import _is_lost
+
+    results = tmp_path / "out.h5"
+    results.write_bytes(OLD)
+    mark = solidification_job.file_mark(results)
+
+    def stat(_path: Path, **_options: object) -> os.stat_result:
+        raise error
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", stat)
+        assert not _is_lost(results, mark)
+
+
+def test_a_share_that_windows_does_not_find_is_not_a_deleted_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows gives ``ENOENT`` for the file and for the root of a share that does not answer."""
+    from mrfoundry.app.solidification_dialog import _is_lost
+
+    def stat(path: Path, **_options: object) -> os.stat_result:
+        raise FileNotFoundError(errno.ENOENT, "not found", str(path))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", stat)
+        assert not _is_lost(tmp_path / "out.h5", None)
+
+
 # -- errors ------------------------------------------------------------------------------------
 
 
@@ -701,7 +898,11 @@ def test_every_refused_place_has_a_message_and_no_question(
     [
         (PdfQtMissingError("no libEGL"), "cannot write a PDF"),
         (PdfFontsMissingError("no fonts"), "Save the sheet as HTML."),
-        (OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)), "A file operation failed"),
+        (
+            OSError(errno.ENOSPC, os.strerror(errno.ENOSPC)),
+            "There is not enough free disk space for the sheet.",
+        ),
+        (OSError(errno.EIO, os.strerror(errno.EIO)), "A file operation failed"),
         (MemoryError(), "Not enough memory."),
     ],
 )

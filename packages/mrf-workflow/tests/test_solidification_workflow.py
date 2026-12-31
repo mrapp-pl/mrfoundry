@@ -63,11 +63,18 @@ from mrfoundry.mesh import (
 from mrfoundry.mesh.errors import CellLimitError
 from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, PLACE_RESOLVED
 from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
     MIN_VOXELS_ACROSS_WALL,
     SECTION_RESOLVED,
 )
-from mrfoundry.project import AnalysisWarning, MoldOrientation, load_project, save_project
+from mrfoundry.project import (
+    AnalysisWarning,
+    MoldOrientation,
+    ProvenanceStep,
+    load_project,
+    save_project,
+)
 from mrfoundry.solid import (
     Adiabatic,
     ConductionProblem,
@@ -89,14 +96,18 @@ from mrfoundry.solid import (
     SymmetryPlane,
     ThermalState,
     Thermocouple,
+    UpdateStep,
     UpdateStepFactory,
     load_solidification_result,
     save_solidification_result,
     save_xdmf_description,
     simulate_solidification,
 )
+from mrfoundry.solid.cell_box import BoxHeat, CellBox, SplitStep
 from mrfoundry.solid.liquid_regions import OPEN_REGIONS_QUANTITY
+from mrfoundry.solid.long_steps import LongStepPlan, plan_long_steps
 from mrfoundry.solid.niyama import NIYAMA_TEMPERATURE_QUANTITY
+from mrfoundry.solid.solver import METAL_CONTENTS_ASSUMPTION
 from mrfoundry.workflow import (
     RISER_COMPARISON_LIMITS,
     STAGE_GRID_GENERATION,
@@ -830,6 +841,16 @@ def test_two_castings_in_one_model_give_a_warning() -> None:
     assert len(warnings(low, apart, bodies=(runner,))) == 1
     # A gap of 0.01 mm that a CAD export can leave.
     assert len(warnings(low, box((0.02001, 0.0, 0.0), (0.04, 0.04, 0.04)))) == 1
+    # In a model from a STEP file, a gap that its tessellation can leave does not count (#2673).
+    for deflection_m, count in ((0.00002, 0), (0.000005, 1)):
+        step = ProvenanceStep(
+            name="import",
+            timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+            parameters={"reader_linear_deflection_m": deflection_m},
+        )
+        two = joined("two", BodyRole.CASTING, low, box((0.02001, 0.0, 0.0), (0.04, 0.04, 0.04)))
+        prepared = prepare_solidification(two.surface_mesh.with_import("mm", step), inputs())
+        assert [w.quantity for w in prepared._warnings].count(SEPARATE_CASTINGS_QUANTITY) == count
     # A casting with a cavity is one body.
     hole = box((0.005, 0.01, 0.01), (0.015, 0.03, 0.03))
     cavity = SurfaceMesh.from_arrays(hole.vertices_m, hole.faces[:, ::-1], merge_vertices=False)
@@ -935,6 +956,7 @@ def test_every_input_reaches_the_grid_the_domain_and_the_solver() -> None:
         grid.grid,
         sand_thickness_m=0.02,
         sand_material=SAND,
+        with_metal_contents=True,
     )
     direct = simulate_solidification(
         domain,
@@ -1052,22 +1074,20 @@ def test_an_insulated_open_top_is_the_middle_of_a_plate_twice_as_thick() -> None
 
 def test_a_round_riser_freezes_later_with_an_insulated_open_top() -> None:
     # Every surface that cools has h = 3 W/(m2*K) towards 300 K, so the riser cools as one lump
-    # in t = V/(h*A) * (C*ln(700/500) + rho*L_f/500 K), with the volume and the area of its cells.
+    # in t = V/(h*A) * (C*ln(700/500) + rho*L_f/500 K), with the top of its cells and the volume and
+    # the round side of the real riser, not those of its cells.
     # The insulated top takes its share out of A, and an open one that cools like the mold does
     # not change the time. The resistance of the metal is left out; it adds 2.5 to 3.4 % here, and
     # 1.0 to 1.5 % at a third of the h.
     solid = t0.cylinder(0.02, 0.04)
     spacing_m = 0.005
     mask = generate_voxel_grid(solid.mesh, spacing_m).grid.mask
-    side_faces = sum(
-        int(np.count_nonzero(np.diff(np.pad(mask, 1).astype(np.int8), axis=axis)))
-        for axis in (0, 1)
-    )
+    side_faces = 2 * math.pi * 0.02 * 0.04 / spacing_m**2
     top_faces = int(np.count_nonzero(mask.any(axis=2)))
-    volume_m3 = np.count_nonzero(mask) * spacing_m**3
+    volume_m3 = solid.mesh.volume_m3
     heat = 1e5 * math.log(700.0 / 500.0) + 5e7 / 500.0
 
-    def by_hand_s(faces: int) -> float:
+    def by_hand_s(faces: float) -> float:
         return float(volume_m3 / (3.0 * faces * spacing_m**2) * heat)
 
     def simulated_s(**changes: Any) -> tuple[float, SolidificationRun]:
@@ -1854,9 +1874,89 @@ def test_a_near_side_at_the_mold_temperature_reaches_the_result() -> None:
     assert "outer_mold_temperature_rise_k" not in found
 
 
-def test_the_staircase_area_reaches_the_result() -> None:
-    found = _warned(t0.sphere(0.03).mesh, spacing_m=0.005)
-    assert "voxel_interface_area_ratio" in found
+def test_a_ball_shown_too_coarsely_reaches_the_result() -> None:
+    assert "contact_area_ratio" not in _warned(t0.sphere(0.03).mesh, spacing_m=0.005)
+    assert "contact_area_ratio" in _warned(t0.sphere(0.015).mesh, spacing_m=0.005)
+
+
+def test_a_run_counts_the_metal_of_the_model_unless_it_asks_for_full_voxels() -> None:
+    ball = t0.sphere(0.021)
+    settings = RunSettings(end_time_s=2000.0, stop_when_solid=True)
+    given = inputs(settings=settings, spacing_m=0.005)
+    prepared = prepare_solidification(ball.mesh, given)
+    true = prepared.run()
+    full_prepared = prepare_solidification(ball.mesh, replace(given, metal_contents=False))
+    full = full_prepared.run()
+
+    true_m3 = ball.mesh.volume_m3
+    assert prepared.casting_volume_m3 == pytest.approx(true_m3, rel=1e-12)
+    assert true.bodies[0].volume_m3 == true.regions[0].volume_m3 == prepared.casting_volume_m3
+    assert prepared.casting_voxel_volume_m3 == full_prepared.casting_voxel_volume_m3
+    assert full_prepared.casting_volume_m3 == full_prepared.casting_voxel_volume_m3
+    assert full.bodies[0].volume_m3 == full_prepared.casting_volume_m3
+    assert full.bodies[0].volume_m3 != pytest.approx(true_m3, rel=0.02)
+    assert true.provenance["inputs"]["metal_contents"] is True
+    assert full.provenance["inputs"]["metal_contents"] is False
+    assert "metal_contents" in true.result.provenance["domain"]["generation"]
+    assert "metal_contents" not in full.result.provenance["domain"]["generation"]
+    assert METAL_CONTENTS_ASSUMPTION in true.result.assumptions
+    assert METAL_CONTENTS_ASSUMPTION not in full.result.assumptions
+
+    # More metal than on the grid freezes later.
+    true_s, full_s = (run.regions[0].last_solidification_time_s for run in (true, full))
+    assert true_s is not None
+    assert full_s is not None
+    assert (true_s > full_s) == (true_m3 > full_prepared.casting_volume_m3)
+    with pytest.raises(TypeError, match="metal_contents"):
+        inputs(metal_contents="no")
+
+
+def test_the_volume_of_a_body_before_the_run_is_that_of_the_result() -> None:
+    # A riser that joins the casting inside a voxel: such a voxel holds metal of both.
+    low, high = CUBE.mesh.bounds_m
+    riser = MoldAssemblyBody(
+        "riser", BodyRole.RISER, box((low[0], low[1], high[2]), (high[0], high[1], high[2] + 0.018))
+    )
+    given = inputs(bodies=(riser,), spacing_m=0.0064)
+    prepared = prepare_solidification(CUBE.mesh, given)
+    run = prepared.run()
+    assert [body.name for body in run.bodies] == ["casting", "riser"]
+    assert run.bodies[0].volume_m3 == pytest.approx(prepared.casting_volume_m3, rel=1e-12)
+    total_m3 = CUBE.mesh.volume_m3 + riser.surface_mesh.volume_m3
+    assert sum(body.volume_m3 for body in run.bodies) == pytest.approx(total_m3, rel=1e-9)
+
+
+def test_the_warning_about_the_volume_on_the_grid_says_what_the_run_counts() -> None:
+    ball = t0.sphere(0.006).mesh  # its voxels hold a third more
+    note = "the run counts the metal that the model has"
+
+    def on_volume(**changes: Any) -> list[str]:
+        run = run_solidification(ball, inputs(spacing_m=0.005, **changes))
+        found = [w.message for w in run.warnings if w.quantity == "voxel_volume_deviation"]
+        assert found
+        return found
+
+    assert all(note in message for message in on_volume())
+    assert not any(note in message for message in on_volume(metal_contents=False))
+
+
+def test_metal_that_the_contents_leave_open_reaches_the_result() -> None:
+    # Two balls that overlap: their surfaces cross in the same voxels.
+    ball = t0.sphere(0.03).mesh
+    moved = SurfaceMesh.from_arrays(ball.vertices_m + np.array((0.02, 0.0, 0.0)), ball.faces)
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, moved)
+    given: dict[str, Any] = {"bodies": (riser,), "spacing_m": 0.005}
+    assert "metal_undecided_volume_m3" in _warned(ball, **given)
+    assert "metal_undecided_volume_m3" not in _warned(ball, **given, metal_contents=False)
+
+
+def test_unknown_metal_contents_reach_the_result() -> None:
+    faces = np.array(CUBE.mesh.faces)
+    faces[0] = faces[0][::-1]  # one triangle turned around
+    turned = SurfaceMesh.from_arrays(CUBE.mesh.vertices_m + np.array((0.0, 0.0, 0.05)), faces)
+    riser = MoldAssemblyBody("riser", BodyRole.RISER, turned)
+    assert "metal_contents" in _warned(bodies=(riser,), spacing_m=0.005)
+    assert "metal_contents" not in _warned(bodies=(riser,), spacing_m=0.005, metal_contents=False)
 
 
 def test_moisture_and_sleeves_reach_the_result() -> None:
@@ -1913,6 +2013,100 @@ def test_the_estimate_gives_the_steps_the_run_takes() -> None:
     assert run.result.time_step.step_count == 12
     assert run.result.time_step.time_step_s == estimate.time_step_s
     assert estimate.limiting_material == run.result.time_step.limiting_material
+
+
+def in_much_sand(**settings: Any) -> SolidificationInputs:
+    """Enough slow sand around the cube for longer steps in it, which begin after 300 steps."""
+    return inputs(
+        materials=by_id(alloy(), mold(c_p=1000.0), contact(1000.0)),
+        sand_thickness_m=8.0 * SPACING_M,
+        settings=RunSettings(end_time_s=700.0 / 12.0, **settings),
+    )
+
+
+def test_the_run_takes_the_longer_steps_in_the_mold_that_the_estimate_counts() -> None:
+    prepared = prepare_solidification(CUBE.mesh, in_much_sand())
+    steps = prepared.estimate.time_steps
+    result = prepared.run().result
+    assert result.time_step.step_count == steps
+    record = result.provenance["time_step"]["long_mold_steps"]
+    assert record is not None
+    plan = LongStepPlan(
+        CellBox(tuple(record["box_lower"]), tuple(record["box_upper"])), record["ratio"]
+    )
+    assert steps is not None
+    assert record["step_count"] == plan.count(steps).around > 0
+    equal = prepare_solidification(CUBE.mesh, in_much_sand(long_mold_steps=False)).run().result
+    assert equal.provenance["time_step"]["long_mold_steps"] is None
+
+
+def test_the_duration_counts_the_time_of_both_kinds_of_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Clock:
+        now_s = 0.0
+
+        def perf_counter(self) -> float:
+            return self.now_s
+
+    clock = Clock()
+    plans: list[CellBox] = []
+
+    class Slow(NumpyUpdateStep):
+        def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
+            clock.now_s += 5.0
+            return super().advance(old, new, time_step_s)
+
+        def split(self, box: CellBox) -> SplitStep:
+            plans.append(box)
+            return SlowSplit()
+
+    class SlowSplit:
+        def advance_box(
+            self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+        ) -> float:
+            clock.now_s += 2.0
+            return 0.0
+
+        def advance_around(
+            self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+        ) -> float:
+            clock.now_s += 3.0
+            return 0.0
+
+    monkeypatch.setattr(time, "perf_counter", clock.perf_counter)
+    kept: list[ConductionProblem] = []
+
+    def factory(problem: ConductionProblem) -> UpdateStep:
+        kept.append(problem)
+        return Slow(problem)
+
+    estimate = prepare_solidification(CUBE.mesh, in_much_sand(), update_step=factory).estimate
+    plan = plan_long_steps(kept[0], (1,))
+    assert plan is not None
+    assert plans == [plan.box]
+    assert estimate.time_steps is not None
+    count = plan.count(estimate.time_steps)
+    assert count.around > 0
+    assert estimate.duration_s == pytest.approx(
+        5.0 * count.whole + 2.0 * count.box + 3.0 * count.around
+    )
+
+
+def test_a_run_can_be_cancelled_within_a_long_step() -> None:
+    class Cancelled(Exception):
+        pass
+
+    calls = iter(range(10_000))
+
+    def check() -> None:
+        if next(calls) == 600:
+            raise Cancelled
+
+    prepared = prepare_solidification(CUBE.mesh, in_much_sand(), check_cancelled=check)
+    with pytest.raises(Cancelled):
+        prepared.run(check_cancelled=check)
+    assert next(calls) == 601
 
 
 def test_the_duration_is_the_median_step_times_the_steps(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2097,6 +2291,68 @@ def test_the_memory_of_the_estimate_is_that_of_the_run(
     # fraction, which an enthalpy table does not need, is counted all the same.
     unused = 8 * prepared.estimate.cells if step is NativeUpdateStep and model == "enthalpy" else 0
     assert 0.96 * peak <= prepared.estimate.memory_bytes <= 1.04 * peak + unused
+
+
+@pytest.mark.parametrize("step", [NumpyUpdateStep, NativeUpdateStep])
+def test_the_memory_with_longer_steps_in_the_mold_is_that_of_the_estimate(
+    step: UpdateStepFactory,
+) -> None:
+    """In the estimate itself too: it must not need more than the run that it speaks about."""
+    given = inputs(
+        materials=by_id(alloy(), mold(c_p=1000.0), contact(1000.0)),
+        sand_thickness_m=0.15,
+        settings=RunSettings(end_time_s=310.0 / 12.0, output_times_s=(25.7,)),
+    )
+    tracemalloc.start()
+    try:
+        prepared = prepare_solidification(t0.cube(0.3).mesh, given, update_step=step)
+        prepare_peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.reset_peak()
+        result = prepared.run().result
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    record = result.provenance["time_step"]["long_mold_steps"]
+    assert record is not None
+    assert record["step_count"] > 0
+    cells = prepared.estimate.cells
+    assert peak / prepared.estimate.memory_bytes == pytest.approx(1.0, abs=0.08), peak / cells
+    assert prepare_peak <= 1.02 * prepared.estimate.memory_bytes, prepare_peak / cells
+
+
+def test_the_memory_of_the_estimate_counts_the_metal_contents() -> None:
+    ball = t0.sphere(0.02).mesh
+    counted, full = (
+        prepare_solidification(ball, inputs(spacing_m=0.004, metal_contents=on))
+        for on in (True, False)
+    )
+    contents = counted.domain.metal_contents
+    assert contents is not None
+    # Those of the domain and those of the solver; other steps can need a little more too.
+    assert counted.estimate.memory_bytes - full.estimate.memory_bytes >= 2 * (
+        contents.cells.nbytes + contents.contents.nbytes
+    )
+
+
+@pytest.mark.parametrize("step", [NumpyUpdateStep, NativeUpdateStep])
+def test_the_memory_with_metal_contents_is_that_of_the_estimate(step: UpdateStepFactory) -> None:
+    """The run ends before the metal is solid: the volume that is left is its peak."""
+    prepared = prepare_solidification(
+        t0.cylinder(0.3, 0.6).mesh,
+        inputs(sand_thickness_m=0.01, settings=RunSettings(end_time_s=0.25)),
+        update_step=step,
+    )
+    contents = prepared.domain.metal_contents
+    assert contents is not None
+    assert len(contents.cells) > 0
+    tracemalloc.start()
+    try:
+        prepared.run()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    # Measured: 0.1 % low to 1.6 % high.
+    assert 0.96 * peak <= prepared.estimate.memory_bytes <= 1.04 * peak
 
 
 def test_the_memory_of_the_estimate_counts_the_bodies_of_the_cells() -> None:
@@ -2575,6 +2831,41 @@ def test_a_given_spacing_ignores_the_cell_budget() -> None:
     prepared = prepare_solidification(CUBE.mesh, inputs(spacing_m=0.01))
     assert prepared.spacing_source == "given"
     assert prepared.domain.domain.spacing_m == pytest.approx((0.01, 0.01, 0.01))
+
+
+def test_the_warnings_about_a_given_spacing_do_not_ask_for_the_thinnest_wall() -> None:
+    """Issue #3247: next to a given spacing the thinnest wall does not change the grid."""
+    plate = _boxes(((0.0, 0.0, 0.0), (0.12, 0.08, 0.015)))
+    # The step has fewer than 4 voxels, and its thickness is left out of the estimate.
+    step = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02)))
+    quantities = set()
+    for mesh, spacing_m in ((plate, 0.005), (step, 0.006)):
+        given = inputs(spacing_m=spacing_m)
+        prepared = prepare_solidification(mesh, given)
+        walled = prepare_solidification(mesh, replace(given, thinnest_wall_m=0.01))
+        assert walled.domain.domain.spacing_m == prepared.domain.domain.spacing_m
+        for run in (prepared, walled):
+            # The solver gives those of the domain again, and the record keeps those of the grid.
+            texts = [(w.quantity, w.message) for w in run.warnings]
+            texts += [(w.quantity, w.message) for w in run.domain.warnings]
+            recorded = run._provenance["grid"]["generation"]["warnings"]
+            assert recorded
+            texts += [(w["quantity"], w["message"]) for w in recorded]
+            for quantity, text in texts:
+                assert not re.search("(give|as|or) the thinnest wall", text)
+                if "give a finer voxel spacing" in text:
+                    quantities.add(quantity)
+    assert quantities >= {
+        "voxels_across_thinnest_wall",
+        "thin_section_fraction",
+        NARROW_PLACE_QUANTITY,
+    }
+
+
+def test_the_warnings_about_an_automatic_spacing_still_ask_for_the_thinnest_wall() -> None:
+    ledge = _boxes(((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.0, 0.0), (0.097, 0.002, 0.002)))
+    prepared = prepare_solidification(ledge, inputs(spacing_m=None))
+    assert any(EXPLICIT_INPUT_ADVICE in w.message for w in prepared.warnings)
 
 
 def test_an_automatic_spacing_that_fits_with_the_sand_is_kept() -> None:

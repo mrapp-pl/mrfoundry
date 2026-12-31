@@ -80,6 +80,14 @@ def kind_text(category: MaterialCategory) -> str:
 
 def time_text(cell: TimeCell) -> str:
     """A time with its units."""
+    if cell.days is not None:
+        return QCoreApplication.translate(
+            "SolidificationTexts", "{seconds} s ({days} days)"
+        ).format(seconds=cell.seconds, days=cell.days)
+    if cell.hours is not None:
+        return QCoreApplication.translate("SolidificationTexts", "{seconds} s ({hours} h)").format(
+            seconds=cell.seconds, hours=cell.hours
+        )
     if cell.minutes is None:
         return QCoreApplication.translate("SolidificationTexts", "{seconds} s").format(
             seconds=cell.seconds
@@ -116,7 +124,7 @@ def progress_text(row: ProgressRow) -> str:
     """One line for the progress of the run."""
     return QCoreApplication.translate(
         "SolidificationTexts",
-        "Simulated: {time}. Solid metal: {percent} %. Time left: at most {remaining}.",
+        "Simulated: {time}. Solid metal: {percent} %. Time left: at most about {remaining}.",
     ).format(
         time=time_text(row.time), percent=row.solid_percent, remaining=time_text(row.remaining)
     )

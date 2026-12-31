@@ -6,6 +6,7 @@ not cool. The reference is the same shape as one solid, a union of boxes.
 
 import itertools
 import math
+import re
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -16,9 +17,9 @@ import pytest
 from mrfoundry.analysis.modulus import (
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     attribute_surface,
 )
-from mrfoundry.core.units import format_significant
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.material_surface import material_surface
 from mrfoundry.geometry.self_crossing import crossed_shells
@@ -419,20 +420,22 @@ def test_lost_surface_and_surface_without_metal_each_have_a_warning_with_their_s
     mesh = _joined(SurfaceMesh.from_arrays(solid.vertices, solid.faces), _inverted(void))
     modulus = analyze_casting_model(mesh, 0.004).modulus
     warnings = {warning.quantity: warning for warning in modulus.warnings}
-    lost = warnings[MODULUS_UNATTRIBUTED_SURFACE_QUANTITY]
+    assert MODULUS_UNATTRIBUTED_SURFACE_QUANTITY not in warnings
+    walls = warnings[MODULUS_UNRESOLVED_WALLS_QUANTITY]
     bare = warnings[MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY]
-    assert lost.value is not None
     assert bare.value is not None
     assert modulus.modulus_m is not None
-    # The fin, 30 mm wide and 16 mm long, without the 4 mm that lie within a voxel of the block, and
-    # the 40 mm of the void in the air.
+    # The fin, 30 mm wide and 16 mm long, without the 4 mm that lie within a voxel of the block, is
+    # in the cooling area; the 40 mm of the void in the air are not.
     fin_m2 = 2 * 0.03 * 0.012 + 0.0005 * (0.03 + 2 * 0.012)
     void_m2 = 4 * 0.04 * 0.02 + 0.02**2
-    assert lost.value == pytest.approx(fin_m2 / (modulus.cooling_area_m2 + fin_m2), rel=0.1)
+    percent = re.search(r"([0-9.]+)% of its cooling surface is on walls", walls.message)
+    assert percent is not None
+    share = float(percent[1]) / 100.0
+    assert share == pytest.approx(fin_m2 / modulus.cooling_area_m2, rel=0.1)
+    assert modulus.unattributed_area_m2 == pytest.approx(void_m2, rel=0.2)
     total_m2 = modulus.cooling_area_m2 + modulus.unattributed_area_m2
     assert bare.value == pytest.approx(void_m2 / total_m2, rel=0.2)
-    low_mm = format_significant(1e3 * modulus.modulus_m * (1.0 - lost.value), 4)
-    assert f"V/(A+U) = {low_mm} mm" in lost.message
 
 
 def test_a_sound_body_in_an_inside_out_part_does_not_refine_the_grid() -> None:

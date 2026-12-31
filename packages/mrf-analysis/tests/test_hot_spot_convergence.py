@@ -905,7 +905,7 @@ def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubt
 
 
 def test_the_check_does_not_search_for_the_largest_sphere() -> None:
-    # In a sleeve the search takes longer than the check, and ends with a warning (issue #1068).
+    # In a sleeve the search takes longer than the check, and can end early (issue #1068).
     tube = trimesh.creation.annulus(r_min=0.04, r_max=0.05, height=0.12, sections=64)
     sleeve = SurfaceMesh.from_arrays(tube.vertices, tube.faces)
     result = hot_spot_convergence(sleeve, 0.0025)

@@ -492,7 +492,7 @@ class ModulusRecord(_FiniteFrozenModel):
         default=0.0, description="Contact area with neighboring regions (not cooling)."
     )
     unattributed_area_m2: _NonNegativeNumber = Field(
-        default=0.0, description="Casting surface area with no region voxel near it."
+        default=0.0, description="Casting surface area that belongs to no region."
     )
     reference_volume_m3: _PositiveNumber | None = Field(
         default=None,
@@ -543,6 +543,13 @@ class AnalysisRecord(_FiniteFrozenModel):
         description=(
             "Largest value of the distance field, which has one value per voxel center, when "
             "max_distance_m was searched between them; None otherwise, as in older analyses."
+        ),
+    )
+    max_distance_error_m: _NonNegativeNumber | None = Field(
+        default=None,
+        description=(
+            "How much larger than max_distance_m the radius of the largest sphere can be at most; "
+            "None when it was not searched between the voxel centers, as in older analyses."
         ),
     )
     thinnest_wall_m: _PositiveNumber | None = Field(

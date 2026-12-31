@@ -463,6 +463,13 @@ def test_the_near_bodies_are_listed_with_gap_place_and_state() -> None:
     assert "If the gaps are meant" in two
     # The grid keeps them apart already and the distances are right.
     assert "If the gaps are meant" not in wide
+    # The narrowest gap is within the error of the facets of a STEP model.
+    contact = near_bodies_warning(pairs[:2], (0.002, 0.002, 0.002), contact_gap_m=5.2e-4)
+    assert contact is not None
+    text = panel.warning_message(stored(pairs[:2]).model_copy(update={"message": contact.message}))
+    assert "Where a gap is at most 0.52 mm wide, the error of the facets of this model" in text
+    assert "counts as contact" not in two
+    assert "takes it for contact" not in two
     # A warning stored by an earlier version, which named only bodies that the grid joins.
     earlier = AnalysisWarning(
         code="out_of_range",
@@ -677,7 +684,7 @@ def test_no_text_advises_a_finer_spacing_at_the_cell_limit(
     # The comparison of two grids does not run at the limit: h/2 would exceed it.
     names -= {name for name in names if "convergence" in name or "offset" in name}
     # That of the grid of casting and mold, which has a limit of its own.
-    names.discard("voxel_interface_area_ratio_uncertainty")
+    names.discard("contact_area_ratio")
     translator = QTranslator()
     if language == "pl":
         assert translator.load(str(translation_binary("pl")))

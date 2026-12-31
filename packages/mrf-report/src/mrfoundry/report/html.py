@@ -14,6 +14,9 @@ This first version covers what exists today: the project, the import provenance 
 distance analyses. The plan also asks for the source key and validity range of every
 number; where no source key is known the report says so (``TODO(source)``) instead of
 inventing one.
+
+A project does not store a gating calculation. The caller can pass one
+(:class:`ReportedGating`); it is then a section of its own, which says that it is not stored.
 """
 
 import errno
@@ -30,7 +33,7 @@ from decimal import ROUND_HALF_UP, Context, Decimal
 from importlib import metadata
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from mrfoundry.core.units import (
     LENGTH_ZERO_BELOW_M,
@@ -43,18 +46,32 @@ from mrfoundry.core.units import (
     m_to_mm,
 )
 from mrfoundry.project import (
+    UNIT_LENGTH_TOLERANCE,
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
     LoadedProject,
     ModulusRecord,
+    MoldOrientation,
     ProvenanceStep,
     load_project_bytes,
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
 from mrfoundry.report.digits import format_with_uncertainty_mm
 
-__all__ = ["SOURCE_KEYS", "escape_bidi_closed", "render_html", "render_project_file"]
+# The gating section imports the helpers of this module, and the workflow package takes time to
+# load, so both are imported only when a report has a gating calculation.
+if TYPE_CHECKING:
+    from mrfoundry.core.validity import Result
+    from mrfoundry.workflow.gating import GatingCalculation, GatingInputs
+
+__all__ = [
+    "SOURCE_KEYS",
+    "ReportedGating",
+    "escape_bidi_closed",
+    "render_html",
+    "render_project_file",
+]
 
 # Source key (an entry of docs/theory/refs.bib) per method-derived quantity, keyed by
 # ``(quantity, method id)``. The method id is the stable identifier of the method and its
@@ -83,10 +100,17 @@ pre{background:#f5f5f5;padding:.5rem;overflow-x:auto}
 """
 
 # Screen only: text may wrap anywhere (``overflow-wrap`` above), so on a narrow screen a fixed
-# label column would squeeze the value column to a few characters. Left out of the print
-# variant because Qt's QTextDocument applies a ``screen`` media rule without its width test,
-# which would change the PDF.
-_SCREEN_CSS = "@media screen and (max-width:40rem){th{width:auto}}\n"
+# label column would squeeze the value column to a few characters. Without any width a long value
+# squeezes the labels instead, until they break inside a word. So a label, the only ``<th>`` of its
+# row, keeps the width of its longest usual word, and its value, the only ``<td>``, that of a usual
+# number: the label would take the width from it, until a number breaks between its digits. Longer
+# text, such as a file name, still wraps anywhere and cannot widen the page.
+# Left out of the print variant because Qt's QTextDocument applies a ``screen`` media rule without
+# its width test, which would change the PDF.
+_SCREEN_CSS = (
+    "@media screen and (max-width:40rem){th{width:auto}"
+    "th:only-of-type{min-width:7.5rem}td:only-of-type{min-width:5rem}}\n"
+)
 
 # Browser print only (a browser's own "Print" of the HTML report): a table row or a single warning
 # is not split across pages, and a heading stays on the page of the content after it. A red warning
@@ -153,6 +177,32 @@ _MEMBER_DIGESTS: ContextVar[dict[str, str] | None] = ContextVar(
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class ReportedGating:
+    """A gating calculation that the report shows beside what the project stores.
+
+    The calculation does not record its model or the mold top, so the caller names both.
+    """
+
+    inputs: "GatingInputs"
+    """The inputs the calculation was made with."""
+    result: "Result[GatingCalculation]"
+    """What :func:`~mrfoundry.workflow.gating.calculate_gating` returned for ``inputs``."""
+    input_file: str | None
+    """The name of the input file the inputs come from; ``None`` for the open window of the app."""
+    mold_top: MoldOrientation
+    """The mold-top direction the levels were measured along."""
+    gate_level_source: str
+    """Where the reference gate level comes from, as text: it can be the parting plane of the
+    project instead of the input file or the window."""
+    model_sha256: str
+    """SHA-256 (hex, lower case) of the model file the calculation was made with."""
+    model_length_unit: str
+    """The length unit that file was read in, for example ``"mm"``."""
+    model_scale_to_m: float
+    """Length of one ``model_length_unit`` in meters."""
+
+
 def render_project_file(
     path: str | os.PathLike[str],
     *,
@@ -163,11 +213,12 @@ def render_project_file(
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
     predates_grid_checks: Callable[[AnalysisRecord], bool] | None = None,
     current_analysis_number: int | None = None,
+    gating: ReportedGating | None = None,
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print``, the versions, ``predates_triangle_repair``,
-    ``predates_grid_checks`` and ``current_analysis_number`` are passed to :func:`render_html`.
+    ``for_print``, the versions, ``predates_triangle_repair``, ``predates_grid_checks``,
+    ``current_analysis_number`` and ``gating`` are passed to :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
     the same bytes, so a file replaced during the call cannot make them disagree.
@@ -179,6 +230,7 @@ def render_project_file(
             program holds it locked).
         ProjectFileError: The file is not a valid project (see
             :func:`mrfoundry.project.load_project`).
+        ValueError, TypeError: ``gating`` does not fit, see :func:`render_html`.
     """
     source = Path(path)
     # Checked up front because Windows reports opening a directory as PermissionError.
@@ -195,6 +247,7 @@ def render_project_file(
         predates_triangle_repair=predates_triangle_repair,
         predates_grid_checks=predates_grid_checks,
         current_analysis_number=current_analysis_number,
+        gating=gating,
     )
 
 
@@ -209,6 +262,7 @@ def render_html(
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
     predates_grid_checks: Callable[[AnalysisRecord], bool] | None = None,
     current_analysis_number: int | None = None,
+    gating: ReportedGating | None = None,
 ) -> str:
     """Return the HTML report of ``loaded``.
 
@@ -243,6 +297,15 @@ def render_html(
     The versions and ``predates_triangle_repair`` also tell which analyses an older program
     ran; those do not replace the import warnings of the import step. What is ``None`` is not
     checked.
+
+    ``gating`` is a gating calculation to show with its yield. The project does not store it, and
+    its section says so. ``None`` (the default) leaves the report as it is without this option.
+
+    Raises:
+        ValueError: ``gating`` was calculated for another model file than the one stored in the
+            project, or for that file read in another length unit; or its result was not calculated
+            from its inputs (see :func:`~mrfoundry.report.gating_section.render_gating_section`).
+        TypeError: See the same function.
     """
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
@@ -253,7 +316,7 @@ def render_html(
     number_token = _CURRENT_ANALYSIS_NUMBER.set(current_analysis_number)
     digests_token = _MEMBER_DIGESTS.set({})
     try:
-        return _render(loaded, project_sha256)
+        return _render(loaded, project_sha256, gating)
     finally:
         _MEMBER_DIGESTS.reset(digests_token)
         _CURRENT_ANALYSIS_NUMBER.reset(number_token)
@@ -265,14 +328,18 @@ def render_html(
         _FOR_PRINT.reset(token)
 
 
-def _render(loaded: LoadedProject, project_sha256: str) -> str:
+def _render(loaded: LoadedProject, project_sha256: str, gating: ReportedGating | None) -> str:
     project = loaded.project
+    if gating is not None:
+        _check_gating_model(gating, loaded)
     parts = [
         _document_start(f"{_e(project.name)} - mrFOUNDRY report"),
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
-        f"the stored records of the project and are not recomputed. {_NOT_STORED_NOTE} "
+        "the stored records of the project and are not recomputed"
+        f"{'. ' + _NOT_STORED_NOTE if gating is None else _NOT_STORED_NOTE_WITH_GATING} "
         + _units_note()
+        + ("" if gating is None else _STORED_VALUES_NOTE_WITH_GATING)
         + "</p>",
         _summary_section(loaded),
         _import_section(loaded),
@@ -284,10 +351,12 @@ def _render(loaded: LoadedProject, project_sha256: str) -> str:
         )
     else:
         parts.append("<h2>Analyses</h2><p>No analysis is stored in this project.</p>")
+    if gating is not None:
+        parts.append(_gating_section(gating, loaded))
     parts.extend(
         [
             _assumptions_section(loaded),
-            _sources_section(project.analyses),
+            _sources_section(project.analyses, gating),
             _versions_section(loaded),
             _hash_section(loaded, project_sha256),
         ]
@@ -302,6 +371,18 @@ _NOT_STORED_NOTE: Final = (
     "The report holds only what the project stores: hot spots, feeding zones, necks, feeding "
     "routes, solidification times, riser sizes, gating results and the casting yield are not "
     "stored in the project and are therefore not in this report."
+)
+# Follows "... and are not recomputed" when the report shows a gating calculation.
+_NOT_STORED_NOTE_WITH_GATING: Final = (
+    ', except those of the section "Gating calculation", which the project does not store. Apart '
+    "from that section the report holds only what the project stores: hot spots, feeding zones, "
+    "necks, feeding routes, solidification times and riser sizes are not stored in the project "
+    "and are therefore not in this report."
+)
+
+# Follows the note about the units, which speaks of stored values.
+_STORED_VALUES_NOTE_WITH_GATING: Final = (
+    ' The section "Gating calculation" holds no stored values and has a note of its own.'
 )
 
 _DOCUMENT_END: Final = "</body></html>\n"
@@ -360,7 +441,7 @@ def _import_section(loaded: LoadedProject) -> str:
             )
             + " per original unit",
         ),
-        ("Mold top direction", _orientation(reference)),
+        ("Mold top direction", _orientation(reference.mold_orientation)),
         ("Parting plane", _parting_plane(reference)),
     ]
     rows.extend((_cad_label(name), _cad_file(loaded, name)) for name in loaded.cad_files)
@@ -906,8 +987,13 @@ _UNRESOLVED_SOLID_QUANTITIES = frozenset(
 # mrf-analysis); a test in mrf-app keeps them equal.
 _FIRST_EXACT_VOLUME_VERSION = "8"
 _VOLUME_COUNTED_QUANTITY_PREFIX = "modulus_volume_counted_"
+# Mirrors mrfoundry.analysis.modulus.MODULUS_VOLUME_SAMPLED_QUANTITY; the same test keeps it equal.
+_VOLUME_SAMPLED_QUANTITY = "modulus_volume_uncertain_share"
 # Mirrors mrfoundry.mesh.near_bodies.NEAR_BODIES_QUANTITY; a test in mrf-app keeps it equal.
 _NEAR_BODIES_QUANTITY = "near_body_pairs"
+# Mirrors mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY; a test in mrf-app keeps it
+# equal.
+_UNRESOLVED_WALLS_QUANTITY = "modulus_unresolved_walls"
 # The first modulus method version whose every analysis counts the overlap of bodies on the grid
 # once in the reference volume (issue #1941). Version 4 was in use before and after that change.
 _FIRST_UNION_REFERENCE_VERSION = "5"
@@ -1055,13 +1141,96 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
     ]
 
 
+def _check_gating_model(gating: ReportedGating, loaded: LoadedProject) -> None:
+    """Raise when ``gating`` was calculated for another casting than that of the project.
+
+    The SHA-256 is that of the file: one STL file read in millimeters and in inches has one hash,
+    but gives two castings. So the unit and its scale are compared too.
+    """
+    reference = loaded.project.casting_model
+    if reference is None:
+        raise ValueError("the project has no casting model, so it cannot show a gating calculation")
+    stored = _member_sha256(loaded, reference.path)
+    if gating.model_sha256 != stored:
+        raise ValueError(
+            "the gating calculation was made with another model file (SHA-256 "
+            f"{gating.model_sha256}) than the one stored in the project (SHA-256 {stored})"
+        )
+    # Within rounding, as the workflow compares the scale when it reads the stored model again.
+    same_scale = math.isclose(gating.model_scale_to_m, reference.scale_to_m)
+    if not same_scale or gating.model_length_unit != reference.original_units:
+        raise ValueError(
+            "the gating calculation was made with the model read in "
+            f"{gating.model_length_unit!r} (scale to meters {gating.model_scale_to_m!r}), but the "
+            f"project stores it in {reference.original_units!r} (scale to meters "
+            f"{reference.scale_to_m!r})"
+        )
+
+
+def _gating_section(gating: ReportedGating, loaded: LoadedProject) -> str:
+    """The section of the gating calculation, with where it comes from under its heading."""
+    from mrfoundry.report.gating_page import (
+        _EXACT_VALUE_NOTE,
+        _EXACT_VALUE_NOTE_PRINT,
+        _length_unit,
+    )
+    from mrfoundry.report.gating_section import render_gating_section
+
+    source = (
+        "the open window of the app"
+        if gating.input_file is None
+        else f"the input file <code>{_e(gating.input_file)}</code>"
+    )
+    exact_note = _EXACT_VALUE_NOTE_PRINT if _FOR_PRINT.get() else _EXACT_VALUE_NOTE
+    reference = loaded.project.casting_model
+    stored_top = None if reference is None else reference.mold_orientation
+    mold_top = _orientation(gating.mold_top)
+    if stored_top is None:
+        mold_top += "; <strong>the project stores no mold top</strong>"
+    elif math.dist(stored_top.up, gating.mold_top.up) > UNIT_LENGTH_TOLERANCE:
+        mold_top += "; <strong>the project stores another mold top</strong>"
+    intro = (
+        f'<p class="note">This calculation comes from {source}. It is not stored in the project: '
+        "the report shows it as it was when the report was written. "
+        f"{exact_note} The values in the small print of a warning are in SI, unconverted.</p>"
+    ) + _table(
+        [
+            ("Calculation from", source),
+            ("Calculated with model SHA-256", f"<code>{_e(gating.model_sha256)}</code>"),
+            (
+                "Calculated with length unit",
+                _length_unit(gating.model_length_unit, gating.model_scale_to_m, assumed=False),
+            ),
+            ("Calculated with mold top", mold_top),
+            ("Calculated with gate level from", _e(gating.gate_level_source)),
+        ]
+    )
+    # Other sections of the report can have warnings, so "No warnings." alone would mislead.
+    return render_gating_section(
+        gating.inputs, gating.result, has_other_warnings=True, mold_top_shown=True, intro=intro
+    )
+
+
+def _gating_sources(gating: ReportedGating) -> str:
+    """The source keys of the gating calculation, for the list of sources."""
+    from mrfoundry.report.gating_section import _keys
+
+    return (
+        "<p><strong>Gating calculation</strong> (not stored in the project), source keys: "
+        f"{_keys(gating.result.source_keys)}. Its section names the source of each input, or "
+        "<code>TODO(source)</code> where none is recorded, and the validity ranges.</p>"
+    )
+
+
 _OWN_METHOD = (
     "Our own method, not taken from the literature; no literature source applies "
     "(documented in the <code>mrfoundry.mesh.resolution</code> module docstring)"
 )
 
 
-def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
+def _sources_section(
+    analyses: Iterable[AnalysisRecord], gating: ReportedGating | None = None
+) -> str:
     """Literature source and method with validation of every method-derived number.
 
     Two separate notions: the *literature source* (an entry of ``refs.bib``, or
@@ -1069,6 +1238,7 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
     version, as stored in the record). The thinnest-wall estimate and its uncertainty are our
     own numerical method, so they have no literature source and are not ``TODO(source)``. A
     source key comes only from :data:`SOURCE_KEYS`; no key or range is derived or guessed.
+    The keys of ``gating`` are those of its result and follow the table.
     """
     rows: list[str] = []
     for number, record in enumerate(analyses, start=1):
@@ -1083,6 +1253,12 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
                 f"<tr><td>{number}</td><td>{_e(quantity)}</td><td>{source}</td>"
                 f"<td>{_e(method)}</td><td>none recorded</td></tr>"
             )
+    ranges = (
+        "attached to the warnings above"
+        if gating is None
+        else "attached to the warnings of the analyses above. The section &quot;Gating "
+        "calculation&quot; shows validity ranges of its own, which are not stored"
+    )
     out = [
         "<h2>Sources and validity ranges</h2>",
         "<p>Volume, area, grid size, spacings and hashes are measured from the stored "
@@ -1091,7 +1267,7 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
         "(<code>TODO(source)</code> where none is recorded); the method and "
         "validation is the method name and version stored in the record. A validity "
         "range is shown only where one is stored; the only stored ranges are those "
-        "attached to the warnings above.</p>",
+        f"{ranges}.</p>",
     ]
     if rows:
         out.append(
@@ -1111,6 +1287,8 @@ def _sources_section(analyses: Iterable[AnalysisRecord]) -> str:
         )
     else:
         out.append("<p>No method-derived number is stored in this project.</p>")
+    if gating is not None:
+        out.append(_gating_sources(gating))
     return "".join(out)
 
 
@@ -1285,15 +1463,16 @@ def _units_note() -> str:
         return (
             "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact "
             "stored SI value (m, m2 or m3) of each converted number is printed in "
-            "parentheses after it. The parameters of the workflow steps, the warnings "
-            "(messages and values) and the grid provenance are stored values and are shown "
-            "in SI, unconverted."
+            "parentheses after it. The parameters of the workflow steps, the values of the "
+            "warnings and the grid provenance are stored values and are shown in SI, "
+            "unconverted. The message of a warning names its own units."
         )
     return (
         "Lengths are shown in millimeters, areas in cm2 and volumes in cm3; the exact SI "
         "value (m, m2 or m3) is in the <code>data-si</code> attribute and the tooltip of "
-        "each value. The parameters of the workflow steps, the warnings (messages and "
-        "values) and the grid provenance are stored values and are shown in SI, unconverted."
+        "each value. The parameters of the workflow steps, the values of the warnings and the "
+        "grid provenance are stored values and are shown in SI, unconverted. The message of a "
+        "warning names its own units."
     )
 
 
@@ -1477,9 +1656,8 @@ def _mm(length_m: float, *, number: str | None = None) -> str:
     return _scaled(length_m, m_to_mm(length_m), "m", "mm", number=number)
 
 
-def _orientation(reference: CastingModelRef) -> str:
-    """The stored mold-top direction (model coordinates), or "not set" in older projects."""
-    orientation = reference.mold_orientation
+def _orientation(orientation: MoldOrientation | None) -> str:
+    """A mold-top direction (model coordinates), or "not set" in older projects."""
     if orientation is None:
         return "not set"
     vector = ", ".join(
@@ -1640,11 +1818,19 @@ def _volume_is_counted(modulus: ModulusRecord, warnings: Iterable[AnalysisWarnin
 
 
 def _modulus_volume_method(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning]) -> str:
-    """Whether the stored volume is exact or counted in whole voxels, with where the reason is."""
+    """Whether the stored volume is exact, estimated in part or counted in whole voxels.
+
+    The last two say where the reason is.
+    """
     if modulus.is_older_than(_FIRST_EXACT_VOLUME_VERSION):
         return "counted in whole voxels"
     if _volume_is_counted(modulus, warnings):
         return "counted in whole voxels (the warnings give the reason)"
+    if any(w.quantity == _VOLUME_SAMPLED_QUANTITY for w in warnings):
+        return (
+            "from the part of every voxel that is metal, estimated where bodies overlap (see the "
+            "warnings)"
+        )
     return "exact, from the part of every voxel that is metal"
 
 
@@ -1672,6 +1858,7 @@ def _modulus_rows(
     modulus: ModulusRecord | None, warnings: Iterable[AnalysisWarning]
 ) -> list[tuple[str, str]]:
     """Rows of the stored solidification modulus; every value is as stored, not recomputed."""
+    warnings = tuple(warnings)
     if modulus is None:
         return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
     current = _CURRENT_MODULUS_VERSION.get()
@@ -1690,11 +1877,18 @@ def _modulus_rows(
     volume_method: list[tuple[str, str]] = []
     if modulus.volume_m3 > 0.0:
         volume_method.append(("Modulus volume method", _modulus_volume_method(modulus, warnings)))
+    # Beside the modulus, because a riser sized from V/A alone can be too small (issue #2528).
+    riser = (
+        [("Modulus for a riser", "not V/A: see the warnings")]
+        if any(w.quantity == _UNRESOLVED_WALLS_QUANTITY for w in warnings)
+        else []
+    )
     return [
         (
             "Solidification modulus",
             "undefined" if modulus.modulus_m is None else _mm(modulus.modulus_m),
         ),
+        *riser,
         ("Modulus method", f"{_e(modulus.method)} v{_e(modulus.version)}, {_e(modulus.region)}"),
         *note,
         ("Modulus volume V", _volume(modulus.volume_m3)),

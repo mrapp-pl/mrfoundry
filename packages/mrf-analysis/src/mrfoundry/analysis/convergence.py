@@ -23,20 +23,22 @@ ratio is not exactly 2).
 
 Neither value depends on the grid placement: the radius is that of the largest sphere inside the
 surface mesh, within a proven bound, and the volume is that of the metal inside it, up to rounding
-(of overlapping bodies, that of their union). The references have to be those of the surface mesh
-too, which are smaller than those of a round solid (ADR 0015). Only a counted volume depends on the
-placement: it is exact where the flat faces lie on voxel faces, and its error need not decrease
-with every single placement.
+(of overlapping bodies, that of their union, partly estimated from sample lines). The references
+have to be those of the surface mesh too, which are smaller than those of a round solid (ADR 0015).
+Only a counted volume depends on the placement: it is exact where the flat faces lie on voxel
+faces, and its error need not decrease with every single placement.
 
-An error counts as zero when it is within the rounding error of the computation. The volume
-and its fractions are computed in float64 (:data:`ZERO_ERROR_RTOL`), but a surface within the
-coordinate band of a grid plane counts as lying on it, which matters far from the origin
-(:func:`_volume_zero_rtol`). The distance field is stored
-with float32 precision; the bound of its rounding error is taken from the analysis on each grid
+An error counts as zero when it is within the rounding error of the computation. The volume and its
+fractions are computed in float64 (:data:`ZERO_ERROR_RTOL`), but a surface within the coordinate
+band of a grid plane counts as lying on it, which matters far from the origin
+(:func:`_volume_zero_rtol`). The distance field is stored with float32 precision; the bound of its
+rounding error is taken from the analysis on each grid
 (:meth:`~mrfoundry.analysis.edt_field.DistanceField.rounding_rtol`). An error of the radius within
-its proven bound (:attr:`~.inscribed_radius.InscribedRadius.max_error_m`) is zero as well: the
-search ends there and tells nothing smaller. When both grids are exact,
-the study reports the error as zero at both spacings and as decreased, with no observed order.
+the tolerance of the search (:attr:`~.inscribed_radius.InscribedRadius.tolerance_m`) is zero as
+well, because the search ends there and tells nothing smaller. After a search that ended early it is
+not: the study can then report an error, or none that decreased, that is only the bound of the
+search. When both grids are exact, the study reports the error as zero at both spacings and as
+decreased, with no observed order.
 
 The two grids can get different kinds of distance field: bodies less than one voxel diagonal apart
 at h may be further apart than that at h / 2 (:mod:`.edt_field`). Part of the difference
@@ -61,7 +63,7 @@ from mrfoundry.analysis.distance_analysis import DistanceAnalysis, analyze_dista
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment, generate_voxel_grid
 from mrfoundry.mesh.alignment import coordinate_band_voxels
-from mrfoundry.mesh.volume_attribution import VolumeMethod, attribute_volume
+from mrfoundry.mesh.volume_attribution import VolumeAttribution, VolumeMethod, attribute_volume
 
 if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -342,8 +344,8 @@ def _radius_zero_rtol(analysis: DistanceAnalysis) -> float:
     radius_m = analysis.max_distance_m
     rounding = max(ZERO_ERROR_RTOL, analysis.field.rounding_rtol(radius_m))
     found = analysis.inscribed
-    if found is None or found.warnings:
-        return rounding  # a wide bound has a warning and must not hide an error
+    if found is None or not found.within_tolerance:
+        return rounding  # a wide bound must not hide an error, with a warning or without one
     # Relative to the reference, which is not below the radius found.
     return max(rounding, found.tolerance_m / radius_m)
 
@@ -364,6 +366,13 @@ def _volume_zero_rtol(analysis: DistanceAnalysis, surface_mesh: SurfaceMesh) -> 
     largest_m = float(np.abs(surface_mesh.vertices_m).max())
     band_m = float((coordinate_band_voxels(largest_m, grid.spacing_m) * grid.spacing_m).max())
     return max(ZERO_ERROR_RTOL, math.sqrt(3.0) * band_m * surface_mesh.area_m2 / volume_m3)
+
+
+def _uncertain_share(volume: VolumeAttribution) -> float:
+    """Estimated error of the volume as a share of it: overlapping bodies are partly sampled."""
+    if volume.total_cells <= 0.0:
+        return 0.0
+    return sum(volume.uncertain_by_label.values()) / volume.total_cells
 
 
 def convergence_study(
@@ -469,10 +478,11 @@ def convergence_study(
         if all(volume.fallback is None for volume in volumes):
             coarse_m3, fine_m3 = (volume.attributed_volume_m3 for volume in volumes)
             volume_method = VolumeMethod.CUT_CELL_FRACTIONS
-            volume_zero_rtol = (
-                _volume_zero_rtol(coarse, surface_mesh),
-                _volume_zero_rtol(fine, surface_mesh),
+            coarse_rtol, fine_rtol = (
+                _volume_zero_rtol(level, surface_mesh) + _uncertain_share(volume)
+                for level, volume in zip((coarse, fine), volumes, strict=True)
             )
+            volume_zero_rtol = (coarse_rtol, fine_rtol)
         else:
             volume_warnings = (_COUNTED_VOLUME,)
 

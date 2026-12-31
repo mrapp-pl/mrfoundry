@@ -142,6 +142,15 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | TODO(term) | radius limit | `NeckComparison.limit_m` | The largest change of the widest way between two zones from h to h/2 with which both grids allow the same true radius. A change within it does not show that a radius is accurate. |
 | TODO(term) | deficit limit | `RouteComparison.limit_m` | The largest change of the largest deficit of a zone from h to h/2 that is no difference. On the same route: the change with which both grids allow the same true deficit. On another route: how much more than the smaller deficit its own grid allows at most. |
 
+## Mold filling simulation
+
+| Polish | English | Identifier | Notes |
+|---|---|---|---|
+| wypełnianie formy | mold filling | `mrfoundry.flow` | Calculated flow of the liquid metal into the mold. Not the fill volume profile of the gating calculation, which has no flow. |
+| TODO(term) | fill (of a cell) | `FillingState.fill` | Share of a cell that holds metal, 0 to 1. |
+| powierzchnia swobodna | free surface | `mrfoundry.flow.surface_planes` | Surface of the metal toward empty space. |
+| TODO(term) | reference solver | `ReferenceFillingSolver` | Slow solver for small grids that a faster one has to agree with. Not a validated one. |
+
 ## Gating
 
 | Polish | English | Identifier | Notes |
@@ -186,6 +195,7 @@ The check that finds the hot spots again on a grid with half the voxel spacing (
 | TODO(term) | material ID | `material_ids`, `MaterialTable` | A number from 0 to 255 in each cell of a material domain; 0 is outside the domain. Not the `id` text of a material in the materials data: the material table of the run maps one to the other. |
 | grubość masy (wokół odlewu) | sand thickness | `sand_thickness_m` | Sand between the metal cells and each side of the material domain. Always given by the user; there is no default. Above an open top `mold_above_open_top_m` can replace it. |
 | TODO(term) | voxel interface area ratio | `MetalInterface.area_ratio` | Area of the voxel faces between metal and mold over the area of the metal surface. 1 for a surface along the grid, up to √3 for an oblique one. |
+| TODO(term) | contact area factor | `ContactAreaFactors`, `contact_area` | Factor for the heat transfer coefficient of one voxel face between metal and mold: the area of the metal surface near the face over the area of the voxel faces that show it. 1 along the grid, down to 1/√3 on an oblique surface. |
 | rozmiar woksela | voxel spacing | `spacing_m` | Edge length of a voxel along each axis. |
 | pole odległości | distance field | `DistanceField`, `distance_m` | Distance from the center of each voxel inside the solid to the surface of the casting, 0 outside (for a voxel grid without a surface mesh, or with separate bodies less than a voxel diagonal apart or meeting in a sharp notch: to the center of the nearest voxel outside). Not the modulus. |
 | najcieńsza ścianka | thinnest wall | `thinnest_wall_m` | Thickness of the thinnest relevant wall, given or estimated on the voxel grid. |

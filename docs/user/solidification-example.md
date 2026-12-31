@@ -323,9 +323,9 @@ warning: the heat that evaporates moisture in invented_sand is not modeled; ...
 result: all metal is solid
 model: simulation of the heat flow, not compared with measured castings
 ...
-all metal solid after: 169.5 s (2.824 min)
-casting: solid after 150.7 s (2.512 min), volume 135 cm3
-body riser: riser, solid after 169.5 s (2.824 min), volume 121.5 cm3
+all metal solid after: 169.4 s (2.824 min)
+casting: solid after 150.7 s (2.511 min), volume 135 cm3
+body riser: riser, solid after 169.4 s (2.824 min), volume 121.5 cm3
 last place to freeze: x 37.5, y 37.5, z 42.5 mm, in the riser
 warnings: 7, 6 of them printed before the run
 warning: the grid is coarse for the heat that invented_sand takes up: ...
@@ -383,9 +383,9 @@ estimate cells: 338000, 9500 of them metal
 result: all metal is solid
 model: simulation of the heat flow, not compared with measured castings
 ...
-all metal solid after: 165.2 s (2.754 min)
-casting: solid after 147.8 s (2.464 min), volume 135 cm3
-body riser: riser, solid after 165.2 s (2.754 min), volume 121.5 cm3
+all metal solid after: 165.2 s (2.753 min)
+casting: solid after 147.8 s (2.463 min), volume 135 cm3
+body riser: riser, solid after 165.2 s (2.753 min), volume 121.5 cm3
 last place to freeze: x 37.5, y 37.5, z 40.5 mm, in the riser
 warnings: 4, 4 of them printed before the run
 wrote fine.h5
@@ -403,8 +403,8 @@ Look at these lines, in this order:
    was not yet solid when the last of the casting froze, as it should be.
 3. **`last place to freeze`** is in the riser, at a height of 40.5 mm. The top of the plate is at 15 mm, so this
    place is 25.5 mm above the casting. That is where you want it.
-4. **The two runs.** With 5 mm the casting took 150.7 s, with 3 mm 147.8 s. The riser took 169.5 s and 165.2 s.
-   The smaller voxels changed the times by 2.9 s and 4.3 s, much less than the 17.4 s between casting and riser. So
+4. **The two runs.** With 5 mm the casting took 150.7 s, with 3 mm 147.8 s. The riser took 169.4 s and 165.2 s.
+   The smaller voxels changed the times by 2.9 s and 4.2 s, much less than the 17.4 s between casting and riser. So
    the riser is last with both. If the order changed with the voxels, you could not tell from these runs which one
    freezes last.
 
@@ -428,10 +428,11 @@ Use the files that you have made. The input file has the voxels of 3 mm now.
    change. For a casting of your own, "New file..." opens it empty.
 5. Press "Estimate". The window shows the voxels, the warnings, the inputs and the material values.
 6. Press "Start simulation" and give the results file a new name, for example `app.h5`. At the end the window
-   shows "All metal is solid after 165.2 s (2.754 min)", the times of the casting and of the riser, and the same
+   shows "All metal is solid after 165.2 s (2.753 min)", the times of the casting and of the riser, and the same
    four warnings.
 7. Press "View results". The results window shows the metal in 3D at the end of the run, when all of it is
-   solid. Choose "Temperature" or "Solid fraction" under "Quantity:". To see times in between, add for example
+   solid. Choose "Temperature" or "Solid fraction" under "Quantity:". "Solidification time" shows
+   [when each place froze](solidification.md#when-each-place-froze). To see times in between, add for example
    `output_times_s = [50.0, 100.0, 150.0]` to the input file, above `[[bodies]]`, and run it again.
 
 ## Next: your own casting

@@ -148,6 +148,7 @@ Provenance of one analysis run. Records hold plain JSON values only; array resul
 | `spacing_m` | 3 floats, each > 0 | m | Voxel edge lengths along x, y and z. |
 | `max_distance_m` | float, >= 0 | m | Radius of the largest sphere inside the casting, searched between the voxel centers. Without `sampled_max_distance_m`: the largest value of the distance field. |
 | `sampled_max_distance_m` | float, >= 0, or null | m | Largest value of the distance field (one value per voxel center), when `max_distance_m` was searched between them. Null in analyses of distance analysis version 6 and older, and where bodies nearly touch. |
+| `max_distance_error_m` | float, >= 0, or null | m | How much larger than `max_distance_m` the radius of the largest sphere can be at most. Above 0.05 of a voxel edge the analysis also has a warning. Null where `sampled_max_distance_m` is null. |
 | `thinnest_wall_m` | float, > 0, or null | m | Thinnest-wall thickness used for the resolution check. |
 | `thinnest_wall_source` | `"given"`, `"estimated"` or null | n/a | Whether the thinnest wall was given or estimated. |
 | `thinnest_wall_uncertainty_m` | float >= 0 or null | m | Stated uncertainty (plus or minus) of an estimated thinnest wall; null for a given wall, for an estimate of fewer than four voxels or with a warning about a narrow place (no uncertainty is stated), and in analyses stored before it was recorded. |
@@ -173,7 +174,7 @@ Solidification modulus `M = V/A` of a region of the voxel grid (ADR 0005). In M0
 | `volume_m3` | float, >= 0 | m^3 | Volume of the region, from the exact volume fractions of its voxels or, for some models and up to method version 7, the number of its voxels times the voxel volume. From version 8 on, the parameters `modulus_volume_method` (`cut_cell_fractions` or `voxel_count`) and `modulus_volume_fallback` (why it is a voxel count, or null) of the `analysis` provenance step say which. |
 | `cooling_area_m2` | float, >= 0 | m^2 | Area of the casting surface attributed to the region. |
 | `contact_area_m2` | float, >= 0 | m^2 | Contact area with neighboring regions (not cooling). Default 0. |
-| `unattributed_area_m2` | float, >= 0 | m^2 | Casting surface area with no region voxel near it. Default 0. |
+| `unattributed_area_m2` | float, >= 0 | m^2 | Casting surface area that belongs to no region. Before modulus method version 21 also the surface with no region voxel near it. Default 0. |
 | `reference_volume_m3` | float, > 0, or null | m^3 | Volume enclosed by the surface mesh, for the check. Where separate bodies overlap, the overlap counts once. |
 
 ### 3.5 `AnalysisInputRef`

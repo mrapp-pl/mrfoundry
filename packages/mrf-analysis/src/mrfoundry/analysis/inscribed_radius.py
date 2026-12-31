@@ -16,7 +16,8 @@ more than the tolerance. Blocks of voxels are tried before single voxels, which 
 walls quickly. Then the cubes with the largest bounds are halved in every direction first, and a
 climb from the most promising of them raises ``r``. The search ends when no cube is left, or when
 a number of cubes has needed a linear program (below). The limit counts cubes, not time, so the
-result does not depend on the computer.
+result does not depend on the computer. A search that ends at the limit gives a warning when the
+error can be above :data:`INSCRIBED_RADIUS_WARNING_VOXELS`; the bound is known in every case.
 
 **Two bounds**, for a cube with center ``c`` and half diagonal ``e``. Both are derived here, not
 taken from the literature.
@@ -73,6 +74,7 @@ if TYPE_CHECKING:
 __all__ = [
     "INSCRIBED_RADIUS_ERROR_QUANTITY",
     "INSCRIBED_RADIUS_TOLERANCE_VOXELS",
+    "INSCRIBED_RADIUS_WARNING_VOXELS",
     "MAX_PROGRAM_CUBES",
     "ROUNDING_EPS64",
     "InscribedRadius",
@@ -85,6 +87,13 @@ INSCRIBED_RADIUS_TOLERANCE_VOXELS: Final = 1e-3
 """Error of the radius, in voxels, at which the search ends (ADR 0015, test 1b). A numerical
 tolerance, not a physical constant."""
 
+INSCRIBED_RADIUS_WARNING_VOXELS: Final = 0.05
+"""Possible error of the radius, in voxels, above which there is a warning (rule 11). Our own
+choice, not a physical constant and not from the literature: at the work limit two sleeves, a pipe
+and two plates split into small triangles had 0.002 to 0.042 voxels
+(``docs/measurements/largest-sphere.md``; a longer pipe with more sides can pass the limit), far
+below the error of up to half a voxel diagonal of the largest value at a voxel center."""
+
 MAX_PROGRAM_CUBES: Final = 40_000
 """Number of cubes after which the search ends that needed a linear program for the second
 bound. A software limit, not a physical constant: such a cube takes 0.2 to 0.4 ms, and every
@@ -94,7 +103,8 @@ comes before the limit; it takes about 14 us for each voxel that no block settle
 voxel needs no program and does not count either."""
 
 INSCRIBED_RADIUS_ERROR_QUANTITY: Final = "inscribed_radius_error_voxels"
-"""Quantity of the warning about a radius whose error can be above the tolerance."""
+"""Quantity of the warning about a radius whose error can be above
+:data:`INSCRIBED_RADIUS_WARNING_VOXELS`."""
 
 ROUNDING_EPS64: Final = 256.0
 """Allowance for rounding in the upper bound, in float64 epsilons of the largest coordinate.
@@ -145,7 +155,8 @@ class InscribedRadius:
         examined_cubes: Number of cubes examined; a voxel left by the first pass counts twice, and
             a block of voxels once.
         program_cubes: Number of them that needed a linear program.
-        warnings: Warning when the error can be above the tolerance (rule 11).
+        warnings: Warning when the error can be above :data:`INSCRIBED_RADIUS_WARNING_VOXELS`, or
+            above the tolerance where that is larger (rule 11).
     """
 
     radius_m: float
@@ -160,6 +171,15 @@ class InscribedRadius:
     def max_error_m(self) -> float | None:
         """How much larger than :attr:`radius_m` the radius can be at most."""
         return None if self.upper_bound_m is None else self.upper_bound_m - self.radius_m
+
+    @property
+    def within_tolerance(self) -> bool:
+        """Whether the error is proven to be at most :attr:`tolerance_m`. A search that ended early
+        can miss it without a warning."""
+        return (
+            self.upper_bound_m is not None
+            and self.upper_bound_m <= self.radius_m + self.tolerance_m
+        )
 
 
 def inscribed_radius(
@@ -302,8 +322,9 @@ def inscribed_radius(
     upper_m = max(upper_m, reach_m + mask_step_m)
     warnings: tuple[RuleWarning, ...] = ()
     error_voxels = (upper_m - radius_m) / grid.max_spacing_m
-    if upper_m > radius_m + tolerance_m:
-        warnings = (_error_warning(radius_m, upper_m, error_voxels, tolerance_voxels),)
+    limit_voxels = max(tolerance_voxels, INSCRIBED_RADIUS_WARNING_VOXELS)
+    if upper_m > radius_m + limit_voxels * grid.max_spacing_m:
+        warnings = (_error_warning(radius_m, upper_m, error_voxels, limit_voxels),)
     return InscribedRadius(
         radius_m,
         None if center_m is None else _point(center_m),
@@ -322,7 +343,7 @@ def _centers_m(field: DistanceField, voxels: NDArray[np.intp]) -> _Floats:
 
 
 def _error_warning(
-    radius_m: float, upper_m: float, error_voxels: float, tolerance_voxels: float
+    radius_m: float, upper_m: float, error_voxels: float, limit_voxels: float
 ) -> RuleWarning:
     # No advice for a finer voxel spacing: on a curved wall of constant thickness it would not end
     # the warning.
@@ -330,7 +351,7 @@ def _error_warning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=INSCRIBED_RADIUS_ERROR_QUANTITY,
         value=error_voxels,
-        valid_range=ValidityRange(min=0.0, max=tolerance_voxels, unit="1"),
+        valid_range=ValidityRange(min=0.0, max=limit_voxels, unit="1"),
         message=(
             f"the radius of the largest sphere inside the casting, {radius_m * 1e3:.6g} mm, can "
             f"be too small by up to {(upper_m - radius_m) * 1e3:.3g} mm ({error_voxels:.2g} "

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+import trimesh
 
 from mrfoundry.app import child_jobs, cli
 from mrfoundry.app.analysis_resolution import AnalysisResolution
@@ -24,6 +25,7 @@ from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.flat_walls_text import flat_walls_text, percent_text
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import better_spacing, flat_walls
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -191,7 +193,7 @@ def test_the_panel_has_the_figures_of_the_command(
     lines = _panel_lines(panel.info_text())
 
     _assert_lines(lines, *templates)
-    command = _flat_walls_lines(ran.result.analysis.grid, mesh)
+    command = _flat_walls_lines(ran.result.analysis.grid, mesh, ran.result.analysis.warnings)
     assert _numbers("\n".join(lines), language[1]) == _numbers("\n".join(command))
     axes = [re.findall(r"\b([xyzXYZ]) = ", text) for text in ("\n".join(lines), "\n".join(command))]
     assert [axis.lower() for axis in axes[0]] == axes[1]
@@ -268,6 +270,55 @@ def test_the_window_shows_the_lines_of_the_command_until_a_stored_analysis_is_sh
 
     assert window.show_stored_analysis(0)
     _assert_lines(_panel_lines(window.field_panel.info_label.text()), _NOT_KNOWN)
+
+
+def _write_two_bodies_mm(path: Path, gap_mm: float) -> None:
+    """The model of issue #3197: a casting and a riser above it, with a gap between them."""
+    casting = trimesh.creation.box(bounds=[(0.0, 0.0, 0.0), (60.0, 60.0, 33.0)])
+    riser = trimesh.creation.box(bounds=[(10.0, 10.0, 33.0 + gap_mm), (50.0, 50.0, 71.0 + gap_mm)])
+    joined = trimesh.util.concatenate([casting, riser])
+    assert isinstance(joined, trimesh.Trimesh)
+    joined.export(path)
+
+
+@pytest.mark.parametrize(
+    ("gap_mm", "given_mm", "spacing_mm"),
+    [
+        # A grid of 5 mm fits the walls better, but joins the bodies. The given spacings are
+        # coarse enough for that.
+        pytest.param(2.0, 6.408, None, id="could join them"),
+        # Bodies that nearly touch on the grid, and a proposal of less than half the gap.
+        pytest.param(6.0, 5.714, "2.962", id="keeps them apart"),
+    ],
+)
+@pytest.mark.parametrize("with_project", [False, True], ids=["model", "project"])
+def test_no_spacing_is_proposed_that_could_join_bodies(
+    window: "MainWindow",
+    tmp_path: Path,
+    gap_mm: float,
+    given_mm: float,
+    spacing_mm: str | None,
+    with_project: bool,
+) -> None:
+    """The error of the walls is there in both cases. The same for the command: ``test_cli.py``."""
+    stl, project = tmp_path / "two.stl", tmp_path / "two.mrcast"
+    _write_two_bodies_mm(stl, gap_mm)
+    assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(project)]) == 0
+    assert window.open_project(project) if with_project else window.load_model(stl, "mm")
+    _finish_job(window)
+    assert window.start_analysis(AnalysisResolution(spacing_mm=given_mm))
+    _finish_job(window)
+
+    shown = window.shown_analysis
+    assert shown is not None
+    assert [w.quantity for w in shown.warnings].count(NEAR_BODIES_QUANTITY) == 1
+    lines = _panel_lines(window.field_panel.info_label.text())
+    proposal = () if spacing_mm is None else (_ERROR_LEFT,)
+    assert len(lines) == 1 + len(proposal), lines
+    assert lines[0].startswith(_TITLE + "largest thickness error ")
+    _assert_lines(lines[1:], *proposal)
+    if spacing_mm is not None:
+        assert f"An explicit voxel spacing of {spacing_mm} mm would leave" in lines[1]
 
 
 def test_the_window_shows_them_without_a_project(window: "MainWindow", u_profile_stl: Path) -> None:
@@ -347,7 +398,7 @@ def test_the_proposed_spacing_uses_the_text_that_is_rounded_up() -> None:
         mesh, AnalysisResolution(spacing_mm=4.0), lambda _stage: None
     ).result.analysis.grid
     proposed = better_spacing(flat_walls(grid, mesh), grid, mesh)
-    better = flat_walls_text(grid, mesh).better
+    better = flat_walls_text(grid, mesh, ()).better
     assert proposed is not None
     assert better is not None
     assert better.error_percent is not None

@@ -217,7 +217,7 @@ def test_the_radius_is_that_of_the_mesh_on_both_default_grids(name: str) -> None
         tolerance_m = tool.RADIUS_TOLERANCE_VOXELS * level.grid.max_spacing_m
         assert -tolerance_m <= error_m <= 1e-12
         assert level.inscribed is not None
-        assert level.inscribed.warnings == ()
+        assert level.inscribed.within_tolerance
         # The largest value at a voxel center is not above it, up to the float32 rounding.
         assert level.sampled_max_distance_m <= radius_m * (1.0 + 1e-6)
 

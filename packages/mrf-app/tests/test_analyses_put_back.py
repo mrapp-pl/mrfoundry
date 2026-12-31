@@ -7,8 +7,10 @@ new one, or names them when that fails.
 
 import dataclasses
 import errno
+import json
 import re
 import time
+import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,7 +22,12 @@ from mrfoundry.app import analysis_worker, background_jobs, child_jobs, cli
 from mrfoundry.app.analysis_resolution import AnalysisResolution
 from mrfoundry.app.model_readers import build_reader_registry
 from mrfoundry.app.solver_process import JobCrashedError
-from mrfoundry.project import LoadedProject, load_project, save_project
+from mrfoundry.project import (
+    CURRENT_SCHEMA_VERSION,
+    LoadedProject,
+    load_project,
+    save_project,
+)
 from mrfoundry.workflow import load_distance_field, run_distance_analysis
 
 if TYPE_CHECKING:
@@ -93,13 +100,13 @@ _NOTE = _SAVE_KEEPS.strip()
 _SAVE_AND_EXPORT = "Save and export"
 _EXPORT_SAVED = "Export saved version"
 
-_NOT_RUN = "Analysis not run"
+_NO_NEW = "No new analysis"
 _NO_REPORT = "Cannot export report"
 _NOT_MERGED = "Analyses not merged"
 _REPORT_NOT_WRITTEN = "The report {name} could not be written:\n{reason}"
 _OTHER_MODEL = (
-    "The project file now holds another casting model than the one shown, so the analysis was not "
-    "stored."
+    "The project file now holds another casting model than the one shown, so there is no new "
+    "analysis."
 )
 _FILE_REPLACED = "The project file was replaced by another program."
 _DROPS_THEM = "Opening the project again without that drops them."
@@ -225,7 +232,7 @@ def _replace_by_another_model(project: Path) -> bytes:
 
 def _start_refused(window: "MainWindow", title: str, report: Path) -> None:
     """Start the job that the replaced file refuses with the dialog ``title``."""
-    if title == _NOT_RUN:
+    if title == _NO_NEW:
         assert window.start_analysis(_COARSE)
     else:
         assert window.export_report(report)
@@ -240,7 +247,7 @@ def _replaced_text(tr: Callable[[str], str], title: str, report: Path, *, analys
         " To keep the analyses listed in this window, first save the project under another name "
         "(File > Save as), then {again} again. " + _DROPS_THEM
     )
-    if title == _NOT_RUN:
+    if title == _NO_NEW:
         advice = (
             keep.format(again="analyze")
             if analyses
@@ -824,20 +831,20 @@ def test_another_failed_save_does_not_make_the_analyses_an_unsaved_change(
     monkeypatch: pytest.MonkeyPatch,
     replaced: bool,
 ) -> None:
-    """Without an unread result, also after "Analysis not run", a failed save changes nothing."""
+    """Without an unread result, also after "No new analysis", a failed save changes nothing."""
     _analyze(window, _COARSE)
     if replaced:
         _replace_by_another_model(project)
-        _start_refused(window, _NOT_RUN, project.with_name("r.html"))
+        _start_refused(window, _NO_NEW, project.with_name("r.html"))
         _save(window)
     else:
         _save_fails(window, monkeypatch)
 
-    assert [shown for shown, _text in dialogs] == [_NOT_RUN] * replaced + [_SAVE_FAILED]
+    assert [shown for shown, _text in dialogs] == [_NO_NEW] * replaced + [_SAVE_FAILED]
     assert not window.is_modified
 
 
-@pytest.mark.parametrize("title", [_NOT_RUN, _NO_REPORT])
+@pytest.mark.parametrize("title", [_NO_NEW, _NO_REPORT])
 def test_the_advice_after_another_model_replaced_the_file_keeps_the_analyses(
     window: "MainWindow",
     project: Path,
@@ -869,7 +876,7 @@ def test_the_advice_after_another_model_replaced_the_file_keeps_the_analyses(
         assert load_distance_field(stored, record).grid.spacing_m == record.spacing_m
     assert project.read_bytes() == other  # the file of the other program stays as it is
 
-    if title == _NOT_RUN:
+    if title == _NO_NEW:
         _analyze(window, AnalysisResolution(spacing_mm=3.0))
         assert _spacings_mm(load_project(kept)) == [5.0, 4.0, 3.0]
     else:
@@ -878,7 +885,7 @@ def test_the_advice_after_another_model_replaced_the_file_keeps_the_analyses(
     assert len(dialogs) == 2
 
 
-@pytest.mark.parametrize("title", [_NOT_RUN, _NO_REPORT])
+@pytest.mark.parametrize("title", [_NO_NEW, _NO_REPORT])
 def test_without_analyses_the_replaced_file_is_only_to_be_opened_again(
     window: "MainWindow",
     project: Path,
@@ -1144,7 +1151,13 @@ def boxes(monkeypatch: pytest.MonkeyPatch) -> _Boxes:
         return QMessageBox.StandardButton[boxes.answer]
 
     monkeypatch.setattr(QMessageBox, "exec", click)
+
+    def warning(_parent: object, title: str, text: str, *_args: object) -> object:
+        boxes.shown.append((title, text))
+        return QMessageBox.StandardButton.Ok
+
     monkeypatch.setattr(QMessageBox, "question", question)
+    monkeypatch.setattr(QMessageBox, "warning", warning)
     return boxes
 
 
@@ -1504,7 +1517,7 @@ def test_a_refused_save_does_not_block_the_next_analysis(
     assert not window.is_modified
     _use_the_file(window, monkeypatch, _ANALYZE)
 
-    assert boxes.titles == [_DIFFERS, _SAVE_FAILED, _NOT_RUN]
+    assert boxes.titles == [_DIFFERS, _SAVE_FAILED, _NO_NEW]
     assert not _leave(window, monkeypatch, "close")
 
 
@@ -1540,6 +1553,13 @@ def test_the_export_does_not_name_analyses_the_user_was_asked_about(
     ]
 
 
+def _export_no_solid(
+    path: Path, _held: LoadedProject, _output: Path, _schema: str, _report_stage: object
+) -> LoadedProject:
+    """Read the project as ``background_jobs.export_step`` does, but write no STEP file."""
+    return load_project(path)
+
+
 def test_a_step_export_that_worked_has_found_the_right_casting_model(
     window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1549,8 +1569,657 @@ def test_a_step_export_that_worked_has_found_the_right_casting_model(
     _use_the_file(window, monkeypatch, _ANALYZE)
     project.write_bytes(complete)
     # The box has no solid: the job is replaced, its handler is the real one.
-    monkeypatch.setattr(background_jobs, "export_step", lambda _p, _h, output, _s, _r: output)
+    monkeypatch.setattr(background_jobs, "export_step", _export_no_solid)
+    boxes.shown.clear()
     _use_the_file(window, monkeypatch, _STEP)
+    assert _leave(window, monkeypatch, "open project")
+    _finish_job(window)
+    assert boxes.shown == []
+    assert _rows(window) == 1
+
+
+def test_the_window_asks_once_a_step_export_has_read_an_older_state(
+    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #3282: the export read the file and said nothing about the missing analysis."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    monkeypatch.setattr(background_jobs, "export_step", _export_no_solid)
+    _use_the_file(window, monkeypatch, _STEP)
+    assert boxes.shown == []
+    assert "solid.step" in window.statusBar().currentMessage()
+
+    assert not _leave(window, monkeypatch, "open project")
+    assert boxes.shown == [(_UNSAVED, _IN_DOUBT.format(name=project.name))]
+    boxes.answer = "Save"
+    assert _leave(window, monkeypatch, "open project")
+    _finish_job(window)  # the save
+    _finish_job(window)  # the project again
+    assert _rows(window) == 1
+    assert _spacings_mm(load_project(project)) == [5.0]
+
+
+_NO_PROJECT_QUESTION = (
+    "The project file {name} can no longer be read as a project, so perhaps only this window still "
+    "holds the analyses it lists. Save the project under another name to keep them?"
+)
+_NO_PROJECT_CHANGES = (
+    "The project {name} has unsaved changes, and its file can no longer be read as a project. Save "
+    "the project under another name to keep the changes?"
+)
+_REOPEN_IT = "open again"
+_DAMAGED, _FOLDER, _NEWER = "damaged", "folder", "newer"
+
+
+def _spoil(project: Path, how: str) -> None:
+    """Another program leaves something under the name of the project that is no project."""
+    if how == _DAMAGED:
+        project.write_bytes(project.read_bytes()[:200])
+    elif how == _NEWER:
+        with zipfile.ZipFile(project) as archive:
+            entries = {name: archive.read(name) for name in archive.namelist()}
+        content = json.loads(entries["project.json"])
+        content["schema_version"] = CURRENT_SCHEMA_VERSION + 1
+        entries["project.json"] = json.dumps(content).encode()
+        with zipfile.ZipFile(project, "w") as archive:
+            for name, data in entries.items():
+                archive.writestr(name, data)
+    else:
+        project.unlink()
+        project.mkdir()
+
+
+def _find_it(window: "MainWindow", monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    if action != _REOPEN_IT:
+        _use_the_file(window, monkeypatch, action)
+        return
+    assert window.project_path is not None
+    assert window.open_project(window.project_path)
+    _finish_job(window)
+
+
+@pytest.mark.parametrize("how", [_DAMAGED, _FOLDER, _NEWER])
+@pytest.mark.parametrize("action", [_ANALYZE, _REPORT, _PDF, _STEP, _FILE_SAVE, _REOPEN_IT])
+def test_the_window_asks_once_it_has_found_no_readable_project(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    action: str,
+) -> None:
+    """Issue #3282: the window reported the damaged file, then dropped the analyses silently."""
+    _analyze(window, _COARSE)
+    _spoil(project, how)
+    _find_it(window, monkeypatch, action)
+    assert len(boxes.shown) == 1  # why the action failed
+    boxes.shown.clear()
+
+    for way in ("close", "open project", "new project"):
+        assert not _leave(window, monkeypatch, way)
+    assert boxes.shown == [(_UNSAVED, _NO_PROJECT_QUESTION.format(name=project.name))] * 3
+    assert "Save as..." in boxes.buttons
+
+    boxes.answer = "Save as..."
+    kept = project.with_name("kept.mrcast")
+    _choose_file(monkeypatch, kept)
+    assert _leave(window, monkeypatch, "new project")
+    _finish_job(window)  # Save as
+    _finish_job(window)  # the new project
+    assert _spacings_mm(load_project(kept)) == [5.0]
+    assert _rows(window) == 0
+    assert not window._could_lose_changes
+
+
+_STORED_THEN_SPOILED = (
+    "The analysis finished and was stored in the project {name}, but the project could not be read "
+    "back:\n{reason}\n"
+    "File > Save would be refused now, so save the project under another name (File > Save as). "
+    "The new file holds all that this window lists, but not the new analysis: run the analysis "
+    "again there."
+)
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("how", [_DAMAGED, _FOLDER, _NEWER])
+@pytest.mark.parametrize("earlier", [True, False])
+def test_the_advice_after_a_result_in_a_spoiled_file_is_save_as(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    how: str,
+    earlier: bool,
+) -> None:
+    """Issue #3295: the dialog advised File > Save, which is refused for such a file."""
+    from mrfoundry.app.error_texts import describe_error
+
+    if earlier:
+        _analyze(window, _COARSE)
+    errors: list[Exception] = []
+
+    def spoil_and_load(path: Path) -> LoadedProject:
+        _spoil(path, how)
+        try:
+            return load_project(path)
+        except Exception as error:
+            errors.append(error)
+            raise
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis_worker, "load_project", spoil_and_load)
+        assert window.start_analysis(_FINE)
+        _finish_job(window)
+    text = tr(_STORED_THEN_SPOILED).format(name=project.name, reason=describe_error(errors[0]))
+    assert boxes.shown == [(tr(_NOT_SHOWN), text)]
+
+    # The advice works.
+    kept = project.with_name("kept.mrcast")
+    assert window.save_project_as(kept)
+    _finish_job(window)
+    assert window.project_path == kept
+    _analyze(window, _FINE)
+    assert _spacings_mm(load_project(kept)) == ([5.0, 4.0] if earlier else [4.0])
+
+
+@pytest.mark.usefixtures("child_jobs_in_thread")
+@pytest.mark.parametrize("title", [_NOT_SHOWN, _MAYBE_STORED])
+def test_the_advice_forgets_a_damage_that_was_repaired_before_the_analysis(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    title: str,
+) -> None:
+    from mrfoundry.app.error_texts import describe_error
+
+    _analyze(window, _COARSE)
+    complete = project.read_bytes()
+    _spoil(project, _DAMAGED)
+    _use_the_file(window, monkeypatch, _REPORT)
+    project.write_bytes(complete)
+    boxes.shown.clear()
+
+    error = _analyze_without_reading_back(window, monkeypatch, title)
+
+    text = _UNREAD_TEXTS[title] + _SAVE_AND_REOPEN[title]
+    assert boxes.shown == [(title, text.format(name=project.name, reason=describe_error(error)))]
     boxes.shown.clear()
     assert not _leave(window, monkeypatch, "close")
     assert boxes.shown == [(_UNSAVED, _IN_DOUBT.format(name=project.name))]
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_the_questions_say_that_the_file_is_no_readable_project(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    changed: bool,
+) -> None:
+    _analyze(window, _COARSE)
+    _spoil(project, _DAMAGED)
+    _use_the_file(window, monkeypatch, _FILE_SAVE)
+    assert not window.is_modified  # the next analysis would first try the refused save
+    text = tr(_NO_PROJECT_QUESTION)
+    if changed:
+        assert window.set_mold_top("+z")
+        text = f"{tr(_NO_PROJECT_CHANGES)}\n\n{tr(_NOTE)}"
+    boxes.shown.clear()
+
+    assert not _leave(window, monkeypatch, "close")
+    assert not window.export_report_dialog()
+    assert boxes.shown == [(tr(_UNSAVED), text.format(name=project.name))] * 2
+    assert tr(_SAVE_AS).replace("&", "") in boxes.buttons
+    assert tr(_EXPORT_SAVED) not in boxes.buttons  # that export would be refused
+
+
+@pytest.mark.parametrize("recent", [False, True])
+def test_the_window_asks_after_the_missing_project_was_opened_again(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    recent: bool,
+) -> None:
+    _analyze(window, _COARSE)
+    project.unlink()
+    if recent:  # File > Open recent finds the missing file itself
+        assert not window.open_recent_project(project)
+        assert boxes.titles == ["Project not found"]
+    else:
+        _find_it(window, monkeypatch, _REOPEN_IT)
+    boxes.shown.clear()
+
+    assert not _leave(window, monkeypatch, "close")
+    assert boxes.shown == [(_UNSAVED, _IN_DOUBT.format(name=project.name))]
+    boxes.answer = "Save"
+    assert _leave(window, monkeypatch, "new project")
+    _finish_job(window)  # the save
+    _finish_job(window)  # the new project
+    assert _spacings_mm(load_project(project)) == [5.0]
+
+
+@pytest.mark.parametrize("how", [_DAMAGED, _FOLDER, "missing"])
+def test_a_failed_attempt_to_open_another_project_changes_nothing(
+    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    _analyze(window, _COARSE)
+    other = project.with_name("other.mrcast")
+    if how != "missing":
+        other.write_bytes(project.read_bytes())
+        _spoil(other, how)
+    assert window.open_project(other)
+    _finish_job(window)
+    assert len(boxes.shown) == 1
+    if how == "missing":
+        assert not window.open_recent_project(other)
+        del boxes.shown[1:]
+    assert not window._could_lose_changes
+    assert not window._file_is_no_project
+    assert window.project_path == project
+    assert _leave(window, monkeypatch, "open project")
+    _finish_job(window)
+    assert len(boxes.shown) == 1
+
+
+@pytest.mark.parametrize("how", [_DAMAGED, _FOLDER])
+@pytest.mark.parametrize("action", [_ANALYZE, _FILE_SAVE, _REOPEN_IT])
+def test_without_analyses_a_file_that_is_no_project_leads_to_no_question(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    action: str,
+) -> None:
+    _spoil(project, how)
+    _find_it(window, monkeypatch, action)
+    boxes.shown.clear()
+    assert not window._could_lose_changes
+    assert _leave(window, monkeypatch, "new project")
+    _finish_job(window)
+    assert boxes.shown == []
+
+
+@pytest.mark.parametrize("action", [_REPORT, _FILE_SAVE, _REOPEN_IT])
+def test_nothing_is_asked_once_the_damaged_file_was_put_back_and_read(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    _analyze(window, _COARSE)
+    complete = project.read_bytes()
+    _spoil(project, _DAMAGED)
+    _use_the_file(window, monkeypatch, _ANALYZE)
+    project.write_bytes(complete)
+    boxes.shown.clear()
+    _find_it(window, monkeypatch, action)
+    assert _leave(window, monkeypatch, "open project")
+    _finish_job(window)
+    assert boxes.shown == []
+    assert _rows(window) == 1
+
+
+@pytest.mark.parametrize("action", [_ANALYZE, _REPORT, _FILE_SAVE, _REOPEN_IT])
+def test_a_file_that_cannot_be_reached_says_nothing_about_its_content(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    _analyze(window, _COARSE)
+
+    def no_access(*_args: Any, **_kwargs: Any) -> None:
+        raise PermissionError(errno.EACCES, "Permission denied", str(project))
+
+    with monkeypatch.context() as patch:
+        for name in ("load_project", "read_project_once"):
+            patch.setattr(background_jobs, name, no_access)
+        patch.setattr(child_jobs, "run_distance_analysis", no_access)
+        _find_it(window, monkeypatch, action)
+    assert len(boxes.shown) == 1
+    assert not window._could_lose_changes
+
+
+def test_a_project_too_large_to_write_says_nothing_about_a_readable_file(
+    window: "MainWindow", project: Path
+) -> None:
+    """The size errors are project file errors too, but here not about what is in the file."""
+    from mrfoundry.app.main_window_unsaved import note_file_error
+    from mrfoundry.project import ArchiveTooLargeError
+    from mrfoundry.workflow import AnalysisTooLargeToStoreError
+
+    _analyze(window, _COARSE)
+    size = project.stat().st_size
+    note_file_error(window, AnalysisTooLargeToStoreError(3 * 10**9, 2 * 10**9))
+    note_file_error(window, ArchiveTooLargeError("too large", size_bytes=9, limit_bytes=10**9))
+    assert not window._could_lose_changes
+    assert not window._file_is_no_project
+
+    # The same error from reading: the file itself is over the limit.
+    note_file_error(window, ArchiveTooLargeError("too large", size_bytes=size, limit_bytes=1))
+    assert window._could_lose_changes
+    assert window._file_is_no_project
+
+
+_MENU, _RECENT, _LINK = "open project", "open recent", "link"
+_ANOTHER_MODEL, _OLDER_STATE = "another model", "older state"
+
+
+def _replace(project: Path, how: str, old: LoadedProject) -> None:
+    """Another program replaces the project; the window has not found out about it."""
+    if how == _ANOTHER_MODEL:
+        _replace_by_another_model(project)
+    else:
+        _write(old, project)
+
+
+def _open_same_again(window: "MainWindow", monkeypatch: pytest.MonkeyPatch, way: str) -> Path:
+    """Open the project of the window again and wait for the job; return the path used."""
+    from PySide6.QtWidgets import QFileDialog
+
+    path = window.project_path
+    assert path is not None
+    if way == _LINK:
+        link = path.with_name("link.mrcast")
+        if not link.is_symlink():
+            try:
+                link.symlink_to(path)
+            except OSError:
+                pytest.skip("the system does not allow symbolic links")
+        path = link
+    if way == _RECENT:
+        assert window.open_recent_project(path)
+    else:
+        with monkeypatch.context() as patch:
+            patch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(path), ""))
+            window.open_project_dialog()
+    _finish_job(window)
+    return path
+
+
+@pytest.mark.parametrize("way", [_MENU, _RECENT, _LINK])
+@pytest.mark.parametrize("how", [_ANOTHER_MODEL, _OLDER_STATE])
+def test_opening_the_same_project_again_asks_before_the_analyses_go(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    tr: Callable[[str], str],
+    how: str,
+    way: str,
+) -> None:
+    """Issue #3294: the window found out only by opening the file, and dropped them silently."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    held = window._loaded_project
+    _replace(project, how, old)
+    on_disk = project.read_bytes()
+    finished: list[tuple[str, bool]] = []
+    window.job_finished.connect(lambda kind, succeeded: finished.append((kind, succeeded)))
+
+    _open_same_again(window, monkeypatch, way)
+
+    text = _OTHER_MODEL_QUESTION if how == _ANOTHER_MODEL else _IN_DOUBT
+    question = (tr(_UNSAVED), tr(text).format(name=project.name))
+    assert boxes.shown == [question]
+    # Cancel keeps the project that the window shows, and the window still knows about the file.
+    assert finished == [("open_project", False)]
+    assert window._loaded_project is held
+    assert window.project_path == project
+    assert _rows(window) == 1
+    assert not window.is_modified
+    assert project.read_bytes() == on_disk
+    assert not _leave(window, monkeypatch, "close")
+    assert boxes.shown == [question] * 2
+
+
+@pytest.mark.parametrize("way", [_MENU, _RECENT, _LINK])
+@pytest.mark.parametrize("how", [_ANOTHER_MODEL, _OLDER_STATE])
+def test_discard_opens_the_replaced_project_that_was_read(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+    way: str,
+) -> None:
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _replace(project, how, old)
+    on_disk = project.read_bytes()
+    reads: list[Path] = []
+
+    def read(path: Path) -> LoadedProject:
+        reads.append(path)
+        return load_project(path)
+
+    monkeypatch.setattr(background_jobs, "load_project", read)
+    [boxes.answer] = _buttons_of_question(window) if how == _ANOTHER_MODEL else ["Discard"]
+
+    opened = _open_same_again(window, monkeypatch, way)
+
+    assert boxes.titles == [_UNSAVED]
+    assert reads == [opened]
+    assert window.project_path == opened
+    assert _rows(window) == 0
+    assert not window._could_lose_changes
+    assert not window._file_holds_another_model
+    assert project.read_bytes() == on_disk
+
+
+@pytest.mark.parametrize("way", [_MENU, _RECENT, _LINK])
+def test_save_puts_the_analyses_into_the_older_state_and_opens_it(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    way: str,
+) -> None:
+    _analyze(window, _COARSE)
+    old = load_project(project)
+    _analyze(window, _FINE)
+    _write(old, project)
+    boxes.answer = "Save"
+
+    opened = _open_same_again(window, monkeypatch, way)  # ends with the save
+    _finish_job(window)  # the project again
+
+    assert boxes.shown == [(_UNSAVED, _IN_DOUBT.format(name=project.name))]
+    assert _spacings_mm(load_project(project)) == [5.0, 4.0]
+    assert window.project_path == opened
+    assert _rows(window) == 2
+    assert not window._could_lose_changes
+
+
+@pytest.mark.parametrize("way", [_MENU, _RECENT, _LINK])
+def test_save_as_keeps_the_analyses_and_opens_the_other_casting_model(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    way: str,
+) -> None:
+    _analyze(window, _COARSE)
+    other = _replace_by_another_model(project)
+    boxes.answer = "Save as..."
+    kept = project.with_name("kept.mrcast")
+
+    _choose_file(monkeypatch, "")  # Save as is canceled: nothing is opened or dropped
+    held = window._loaded_project
+    finished: list[tuple[str, bool]] = []
+    window.job_finished.connect(lambda kind, succeeded: finished.append((kind, succeeded)))
+    _open_same_again(window, monkeypatch, way)
+    assert window._loaded_project is held
+    assert window.project_path == project
+    assert finished == [("open_project", False)]
+    assert boxes.titles == [_UNSAVED]
+
+    # The window knows about the file now and would ask before it reads the file again. Forget that:
+    # this test is about the question that comes after the file was read.
+    window._file_may_lack_analyses = window._file_holds_another_model = False
+    _choose_file(monkeypatch, kept)
+    opened = _open_same_again(window, monkeypatch, way)  # ends with Save as
+    _finish_job(window)  # the other casting model
+    assert boxes.titles == [_UNSAVED, _UNSAVED, _NOT_MERGED]
+    assert _spacings_mm(load_project(kept)) == [5.0]
+    assert project.read_bytes() == other
+    assert window.project_path == opened
+    assert _rows(window) == 0
+
+
+def test_save_opens_the_saved_file_when_a_hard_link_keeps_the_older_state(
+    window: "MainWindow", project: Path, boxes: _Boxes
+) -> None:
+    """Saving replaces the file, so the link is then another file, without the analyses."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    older = project.with_name("older.mrcast")
+    _write(old, older)
+    project.write_bytes(older.read_bytes())
+    link = project.with_name("hard.mrcast")
+    try:
+        link.hardlink_to(project)
+    except OSError:
+        pytest.skip("the file system has no hard links")
+    boxes.answer = "Save"
+
+    assert window.open_recent_project(link)
+    _finish_job(window)  # ends with the save
+    _finish_job(window)  # the project again
+
+    assert boxes.titles == [_UNSAVED]
+    assert _spacings_mm(load_project(project)) == [5.0]
+    assert window.project_path == project
+    assert _rows(window) == 1
+
+
+def test_a_failed_save_from_the_question_keeps_the_open_project(
+    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    _write(old, project)
+    boxes.answer = "Save"
+
+    def disk_full(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device", str(project))
+
+    monkeypatch.setattr(background_jobs, "write_project", disk_full)
+    _open_same_again(window, monkeypatch, _MENU)
+    assert boxes.titles == [_UNSAVED, _SAVE_FAILED]
+    assert not window.is_busy
+    assert _rows(window) == 1
+    assert window.is_modified
+
+
+@pytest.mark.parametrize("how", [_ANOTHER_MODEL, _OLDER_STATE])
+def test_discarded_settings_do_not_give_up_the_analyses(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    """The first question is only about the settings: the window does not know of the file yet."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    assert window.set_mold_top("+z")
+    _replace(project, how, old)
+    answers = iter(["Discard", "Cancel"])
+    ask = window._ask_save_changes
+
+    def answer_next(path: Path) -> object:
+        boxes.answer = next(answers)
+        return ask(path)
+
+    monkeypatch.setattr(window, "_ask_save_changes", answer_next)
+    _open_same_again(window, monkeypatch, _MENU)
+
+    text = _CHANGES if how == _OLDER_STATE else _OTHER_MODEL_CHANGES
+    assert boxes.shown == [
+        (_UNSAVED, _CHANGES.format(name=project.name)),
+        (_UNSAVED, f"{text}\n\n{_NOTE}".format(name=project.name)),
+    ]
+    assert _rows(window) == 1
+    assert window.is_modified
+
+
+def test_save_after_discarded_settings_saves_them_with_the_analyses(
+    window: "MainWindow", project: Path, boxes: _Boxes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second question says that the project has unsaved changes, so Save writes them."""
+    old = load_project(project)
+    _analyze(window, _COARSE)
+    assert window.set_mold_top("+z")
+    _write(old, project)
+    answers = iter(["Discard", "Save"])
+    ask = window._ask_save_changes
+
+    def answer_next(path: Path) -> object:
+        boxes.answer = next(answers)
+        return ask(path)
+
+    monkeypatch.setattr(window, "_ask_save_changes", answer_next)
+    _open_same_again(window, monkeypatch, _MENU)  # ends with the save
+    _finish_job(window)  # the project again
+
+    stored = load_project(project)
+    assert _spacings_mm(stored) == [5.0]
+    assert stored.project.casting_model is not None
+    assert stored.project.casting_model.mold_orientation is not None
+    assert _rows(window) == 1
+    assert not window._could_lose_changes
+
+
+@pytest.mark.parametrize("way", [_MENU, _RECENT, _LINK])
+def test_nothing_is_asked_when_the_file_holds_all_listed_analyses(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    way: str,
+) -> None:
+    _analyze(window, _COARSE)
+    run_distance_analysis(
+        project, 0.004, registry=build_reader_registry()
+    )  # another program adds one
+    opened = _open_same_again(window, monkeypatch, way)
+    assert boxes.shown == []
+    assert window.project_path == opened
+    assert _rows(window) == 2
+
+
+@pytest.mark.parametrize("how", [_ANOTHER_MODEL, _OLDER_STATE])
+def test_nothing_is_asked_when_the_window_lists_no_analyses(
+    window: "MainWindow",
+    project: Path,
+    boxes: _Boxes,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    _replace(project, how, load_project(project))
+    held = window._loaded_project
+    _open_same_again(window, monkeypatch, _MENU)
+    assert boxes.shown == []
+    assert window._loaded_project is not held
+
+
+def test_opening_another_project_without_the_analyses_asks_nothing(
+    window: "MainWindow", project: Path, boxes: _Boxes
+) -> None:
+    other = project.with_name("other.mrcast")
+    other.write_bytes(project.read_bytes())
+    _analyze(window, _COARSE)
+    assert window.open_recent_project(other)
+    _finish_job(window)
+    assert boxes.shown == []
+    assert window.project_path == other
+    assert _rows(window) == 0

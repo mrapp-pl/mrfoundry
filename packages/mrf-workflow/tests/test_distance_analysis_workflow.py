@@ -20,7 +20,7 @@ from mrfoundry.analysis.distance_analysis import (
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
-    MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
 )
@@ -116,6 +116,11 @@ def test_run_on_a_t0_plate_stores_an_entry_with_si_values(tmp_path: Path) -> Non
     assert record.voxels_across_thinnest_wall >= record.min_voxels_across_wall
     assert record.max_distance_m == pytest.approx(PLATE_THICKNESS_M / 2, rel=1e-3)
     assert record.sampled_max_distance_m == run.analysis.field.max_m
+    assert run.analysis.inscribed is not None
+    assert record.max_distance_error_m is not None
+    assert record.max_distance_error_m == run.analysis.inscribed.max_error_m
+    stored = load_project(run.project_path).project.analyses[-1]
+    assert stored.max_distance_error_m == record.max_distance_error_m
     assert set(record.timings_s) == {
         STAGE_MODEL_IMPORT,
         STAGE_GRID_GENERATION,
@@ -418,7 +423,7 @@ def test_the_modulus_does_not_advise_a_finer_spacing_at_the_cell_limit(
     for spacing_m, possible in ((None, False), (0.004, True)):
         warnings = {w.quantity: w for w in analyze_casting_model(mesh, spacing_m).warnings}
         assert (CELL_LIMIT_QUANTITY in warnings) != possible
-        message = warnings[MODULUS_UNATTRIBUTED_SURFACE_QUANTITY].message
+        message = warnings[MODULUS_UNRESOLVED_WALLS_QUANTITY].message
         assert message.endswith("; give a finer voxel spacing") == possible
         assert message.endswith(f"; {FINER_NOT_POSSIBLE}") != possible
 
@@ -435,7 +440,11 @@ def test_the_zones_of_a_grid_at_the_cell_limit_repeat_no_warning_with_other_advi
     from a stored analysis. No warning at all advises a finer grid."""
     if name == "fin":
         solid: Any = t0.boxes_union_mesh(FIN)
-    else:  # two bodies that overlap
+    else:  # two bodies that overlap, counted in voxels as a model without usable fractions
+        monkeypatch.setattr(
+            "mrfoundry.mesh.volume_attribution._fraction_source",
+            lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+        )
         solid = trimesh.util.concatenate([trimesh.creation.box(bounds=box) for box in OVERLAP])
     solid.vertices = solid.vertices * MM_PER_M
     stl = tmp_path / "limit.stl"
@@ -459,7 +468,7 @@ def test_the_zones_of_a_grid_at_the_cell_limit_repeat_no_warning_with_other_advi
     advising = [m for m in messages if "finer" in m.replace(FINER_NOT_POSSIBLE, "")]
     assert [m for m in advising if "a finer one is not possible for this model" not in m] == []
     quantity = {
-        "fin": MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
+        "fin": MODULUS_UNRESOLVED_WALLS_QUANTITY,
         "overlap": MODULUS_VOLUME_DEVIATION_QUANTITY,
     }[name]
     (stored,) = [w.message for w in record.warnings if w.quantity == quantity]

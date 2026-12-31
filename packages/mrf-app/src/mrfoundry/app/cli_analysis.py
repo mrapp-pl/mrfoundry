@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     # The modules of the analysis are imported in the functions that use them: they load
     # trimesh and SciPy, which ``mrf --help`` and the commands without a model do not need.
     from mrfoundry.analysis.distance_analysis import DistanceAnalysis
+    from mrfoundry.core.validity import RuleWarning
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
     from mrfoundry.mesh import VoxelGrid
     from mrfoundry.mesh.errors import CellLimitError
@@ -49,7 +51,7 @@ __all__ = [
 
 # By the value of the VolumeFallback, whose module this one does not import at the top.
 _COUNT_REASONS: Final = {
-    "undetermined_cells": "surfaces of two bodies pass through the same voxel",
+    "undetermined_cells": "overlapping bodies or voids have surfaces in the same voxel",
     "count_out_of_range": "a body encloses part of the space twice or inside out",
     "open_surface": "the surface is not closed, or bodies cannot be told apart",
     "unknown_orientation": "the triangles are not consistently oriented",
@@ -261,7 +263,9 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         bodies = separate_bodies_line(analysis.field.surface_mesh, codes)
         if bodies is not None:
             print(bodies, file=out)
-        for line in _flat_walls_lines(analysis.grid, analysis.field.surface_mesh):
+        for line in _flat_walls_lines(
+            analysis.grid, analysis.field.surface_mesh, analysis.warnings
+        ):
             print(line, file=out)
     timings = ", ".join(
         f"{stage} {format_seconds(seconds)} s" for stage, seconds in record.timings_s.items()
@@ -272,12 +276,15 @@ def _analyze(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     return EXIT_OK
 
 
-def _flat_walls_lines(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> list[str]:
+def _flat_walls_lines(
+    grid: VoxelGrid, surface_mesh: SurfaceMesh, warnings: Iterable[RuleWarning]
+) -> list[str]:
     """The thickness of the flat walls on the grid (:mod:`mrfoundry.app.flat_walls_text`).
 
-    A number without a limit, so no warning. The first line says how much of the surface it covers,
-    so that a model with curved or oblique walls is not taken for an exact one. A second line names
-    the walls that the grid misses, when there are any. The desktop app shows the same figures.
+    A number and no warning; only the proposal has a limit. The first line says how much of the
+    surface it covers, so that a model with curved or oblique walls is not taken for an exact one. A
+    second line names the walls that the grid misses, when there are any. The desktop app shows the
+    same figures.
     """
     from mrfoundry.app.flat_walls_text import FlatWallText, flat_walls_text
 
@@ -285,7 +292,7 @@ def _flat_walls_lines(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> list[str]:
         return f"from {wall.axis} = {wall.start_mm} to {wall.end_mm} mm"
 
     title = "flat walls along the grid axes"
-    walls = flat_walls_text(grid, surface_mesh)
+    walls = flat_walls_text(grid, surface_mesh, warnings)
     lines = []
     if walls.share_percent is None:
         lines.append(f"{title}: none found, so no thickness error is stated")
@@ -327,6 +334,14 @@ def _spacing_given(args: argparse.Namespace | None) -> bool:
     return args is not None and args.spacing_mm is not None
 
 
+def _wall_no_help(args: argparse.Namespace | None) -> str:
+    """The remark of a hint about a gap that a thinnest wall does not help, or an empty text.
+
+    Without ``--spacing-mm`` a thin enough wall makes the grid finer, so it can open or close a gap.
+    """
+    return " (the thinnest wall does not change this)" if _spacing_given(args) else ""
+
+
 def _print_analysis_notes(
     record: AnalysisRecord,
     err: TextIO,
@@ -340,7 +355,8 @@ def _print_analysis_notes(
     exception is a section next to a thicker one, or a narrow place, that has enough voxels: a finer
     spacing often does not remove that warning, and its thickness does next to ``--spacing-mm``.
     Without ``--spacing-mm`` neither needs a hint: the thickness would change the grid,
-    which the warning calls fine enough.
+    which the warning calls fine enough. For the same reason the hints about a closed gap say only
+    with ``--spacing-mm`` that the thinnest wall does not change it.
 
     ``grid`` is the grid of the analysis. With it, no hint advises a voxel spacing for a gap between
     bodies that the cell limit would refuse (:mod:`mrfoundry.app.near_bodies_advice`).
@@ -396,8 +412,7 @@ def _print_analysis_notes(
         remedy = (
             f"{FINER_NOT_POSSIBLE} for this model"
             if at_cell_limit
-            else "if it is real, give a finer voxel spacing with --spacing-mm (the thinnest wall "
-            "does not change this)"
+            else f"if it is real, give a finer voxel spacing with --spacing-mm{_wall_no_help(args)}"
         )
         print(
             f"hint: a gap narrower than a voxel is closed on the voxel grid; {remedy}; if "
@@ -442,8 +457,8 @@ def _print_analysis_notes(
             otherwise = f"{FINER_NOT_POSSIBLE} for this model"
         else:
             otherwise = (
-                "otherwise give a voxel spacing smaller than the narrowest gap with --spacing-mm "
-                "(the thinnest wall does not change this)"
+                "otherwise give a voxel spacing smaller than the narrowest gap with "
+                f"--spacing-mm{_wall_no_help(args)}"
             )
         print(
             "hint: separate bodies nearly touch; if they belong together, close the gap and merge "
@@ -610,20 +625,30 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
 
 
 def _modulus_text(record: AnalysisRecord) -> str:
-    """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus."""
+    """``"7.143 mm (V = 200 cm3, A = 280 cm2)"``, or why there is no modulus. With a note
+    when V/A counts surface on walls that the grid does not resolve."""
     from mrfoundry.app.modulus_text import modulus_texts
 
     if record.modulus is None:
         return "not computed (analysis stored before the modulus was added)"
-    texts = modulus_texts(record.modulus)
+    texts = modulus_texts(record.modulus, warnings=record.warnings)
     parts = f"(V = {texts.volume_cm3} cm3, A = {texts.area_cm2} cm2)"
     if texts.modulus_mm is None:
         return f"undefined {parts}"
+    if texts.not_for_riser:
+        parts += "; not for a riser, see the warning"
     return f"{texts.modulus_mm} mm {parts}"
 
 
-def volume_method_text(counted: bool, reason: VolumeFallback | None) -> str:
+def volume_method_text(
+    counted: bool, reason: VolumeFallback | None, *, sampled: bool = False
+) -> str:
     """How the volume of a modulus was taken, as the ``modulus volume:`` line says it."""
+    if not counted and sampled:
+        return (
+            "from the part of every voxel that is metal, estimated where bodies overlap (see the "
+            "warnings)"
+        )
     if not counted:
         return "exact, from the part of every voxel that is metal"
     if reason is None:
@@ -641,12 +666,17 @@ def _print_modulus_volume(record: AnalysisRecord, out: TextIO, indent: str) -> N
         modulus_texts,
         volume_count_reason,
         volume_is_counted,
+        volume_is_sampled,
     )
 
     if record.modulus is None or not has_volume(record.modulus):
         return
     counted = volume_is_counted(record.modulus, record.warnings)
-    text = volume_method_text(counted, volume_count_reason(record.warnings))
+    text = volume_method_text(
+        counted,
+        volume_count_reason(record.warnings),
+        sampled=volume_is_sampled(record.warnings),
+    )
     print(f"{indent}modulus volume: {text}", file=out)
     texts = modulus_texts(record.modulus, counted=counted, warnings=record.warnings)
     interval = texts.interval

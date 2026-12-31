@@ -7,11 +7,12 @@ import importlib
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from mrfoundry.app import solidification_preview
+from mrfoundry.app import solidification_job, solidification_preview
 from mrfoundry.app.solidification_job import (
     SolidificationRequest,
     solidification_estimate_job,
@@ -64,6 +65,40 @@ def test_the_estimate_is_that_of_the_estimate_job(bench: Any) -> None:
     assert [body.name for body in preview.given.bodies] == ["riser 1", "plate"]
     assert preview.body_sizes_m[0] == pytest.approx((0.02, 0.02, 0.02))
     assert preview.body_sizes_m[1] == pytest.approx((0.01, 0.02, 0.02))
+
+
+def test_the_time_of_the_preparation_covers_reading_and_preparing(
+    bench: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now_s = [100.0]
+    read, prepare = solidification_job._read, solidification_job._prepare
+
+    def slow_read(*args: Any) -> Any:
+        now_s[0] += 3.0
+        return read(*args)
+
+    def slow_prepare(*args: Any) -> Any:
+        now_s[0] += 40.0
+        return prepare(*args)
+
+    monkeypatch.setattr(
+        solidification_preview, "time", SimpleNamespace(perf_counter=lambda: now_s[0])
+    )
+    monkeypatch.setattr(solidification_preview, "_read", slow_read)
+    monkeypatch.setattr(solidification_preview, "_prepare", slow_prepare)
+    monkeypatch.setattr(solidification_preview, "_name_temporary_paths", lambda *_args: None)
+
+    def report(_stage: Any) -> None:
+        pass
+
+    def preparation_s() -> float | None:
+        job: Any = solidification_preview._preview_job
+        preview: SolidificationPreview = job(report, _request(bench), None)
+        return preview.preparation_s
+
+    assert preparation_s() == 43.0
+    bench.write(fake.INPUTS.replace("end_time_s", "# "))
+    assert preparation_s() is None  # nothing was prepared
 
 
 def test_the_values_of_every_material_and_contact(bench: Any) -> None:
@@ -134,6 +169,20 @@ def test_missing_inputs_leave_the_rest_of_the_file(bench: Any) -> None:
     assert preview.prepared is None
     assert preview.given.end_time_s is None
     assert preview.given.sand_material == fake.SAND
+
+
+def test_a_missing_contact_that_only_the_grid_shows_is_named(bench: Any) -> None:
+    (bench.profile / "materials" / f"contact_{fake.CHILL}.toml").unlink()
+
+    preview = _preview(bench)
+
+    assert preview.estimate.missing == (
+        f"interface of {fake.ALLOY} and {fake.CHILL}: heat_transfer_coefficient_w_per_m2_k",
+    )
+    assert preview.estimate.estimate is None
+    assert preview.prepared is None
+    # Those of the grid are not known; the one of the riser model is.
+    assert [warning.message[:9] for warning in preview.estimate.warnings] == ["riser 1: "]
 
 
 def test_a_contact_that_the_metal_does_not_have_is_left_out(bench: Any) -> None:

@@ -1,0 +1,19 @@
+[project]
+name = "mrf-flow"
+version = "0.0.0"
+description = "Mold filling simulation on a voxel grid: free-surface flow of the metal."
+requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "numpy>=2.2",
+    "scipy>=1.14",
+    "mrf-core",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mrfoundry"]

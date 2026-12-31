@@ -32,6 +32,14 @@ are all smaller than the gap (by 1 %, see below) joins them directly, and none w
 smaller than the narrowest gap joins any. Every pair joined directly is a near one. A coarser grid
 may or may not join two bodies, depending on where its voxel centers lie.
 
+**Which spacing gives the right distances.** Where two bodies face each other across less than one
+voxel diagonal, the distances can be too large even on a grid that keeps the bodies apart
+(:mod:`mrfoundry.mesh.shell_gaps`, "The width"). When all voxel edges are below the narrowest gap
+already, the warning advises a voxel diagonal below it instead (:func:`only_diagonal_too_long`,
+issue #3253). It gives the voxel spacing for that, a little below the gap divided by ``sqrt(3)``:
+the diagonal of the present grid can be just below the gap as measured, but not surely below the
+true one.
+
 **What it costs.** The two sampled points lie within one voxel edge of the surfaces of both bodies.
 Only voxels in such places are looked at: blocks of voxels that are farther from one of the two
 bodies are dropped as a whole, and the others are divided. The cost follows the area over which two
@@ -61,6 +69,12 @@ some others at any width, for a caller that has a reason to ask (:mod:`mrfoundry
 Not covered. Voxels that touch only at an edge or a corner do not join two bodies, because the hot
 spot analysis does not take them for a contact (:mod:`mrfoundry.analysis.hot_spots`, "Bodies"). A
 body so thin that it has no voxel is never joined; it is listed as kept apart.
+
+**Gaps that count as contact.** No metal flows across a gap, so bodies kept apart do not feed each
+other. But the modulus takes a gap no wider than the error of the facets of an imported model for
+contact, whose surface is no cooling surface (:mod:`mrfoundry.mesh.contact_gaps`). The warning says
+both where a listed gap is that narrow (:func:`contact_note`). It speaks of the modulus only: in a
+simulation such a gap cools where the grid leaves it open (:mod:`mrfoundry.mesh.material_domain`).
 """
 
 from __future__ import annotations
@@ -96,6 +110,7 @@ if TYPE_CHECKING:
     from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
+    "GAP_DIAGONAL_NOT_POSSIBLE",
     "GAP_SPACING_NOT_POSSIBLE",
     "JOINED_BODIES_QUANTITY",
     "MAX_LISTED_PAIRS",
@@ -105,11 +120,14 @@ __all__ = [
     "NearBodies",
     "NearBodiesText",
     "closed_gap_share_within_bodies",
+    "contact_note",
+    "counts_as_contact",
     "gap_spacing_exceeds_limit",
     "narrowest_gap_mm",
     "near_bodies",
     "near_bodies_warning",
     "nearest_bodies",
+    "only_diagonal_too_long",
     "read_near_bodies_message",
 ]
 
@@ -159,6 +177,12 @@ GAP_SPACING_NOT_POSSIBLE: Final = (
 """Takes the place of the advice to give voxel edges smaller than the narrowest gap when such a grid
 has more cells than the limit (issue #3155)."""
 
+GAP_DIAGONAL_NOT_POSSIBLE: Final = (
+    "if the gaps are meant, no voxel spacing within the cell limit is sure to have a voxel "
+    "diagonal smaller than the narrowest one, so this error of the distances can remain"
+)
+"""The same for the advice to give a voxel diagonal smaller than the narrowest gap (issue #3253)."""
+
 _DIAGONAL_DIGITS: Final = 4
 """Significant digits of the voxel diagonal in the message."""
 
@@ -179,6 +203,9 @@ _OLD_COUNT: Final = re.compile(r"joins separate bodies of the casting model \(([
 """The pairs and their number in a warning about :data:`JOINED_BODIES_QUANTITY`."""
 
 _COUNTS: Final = re.compile(rf"\(([0-9]+) {_JOINED}, ([0-9]+) {_KEPT_APART}\)")
+_CONTACT_WIDTH: Final = re.compile(
+    r"where a gap is at most ([0-9.]+) mm wide, the error of the facets of this model"
+)
 _DIAGONAL: Final = re.compile(r"one voxel diagonal \(([0-9.]+) mm\)")
 
 _ROUNDING: Final = 1e-6
@@ -699,6 +726,26 @@ def _state(pair: NearBodies) -> str:
     return _JOINED if pair.joined else _KEPT_APART
 
 
+def counts_as_contact(gap_m: float, contact_gap_m: float) -> bool:
+    """Whether a gap between two bodies can count as contact in the modulus.
+
+    ``gap_m`` is the smallest distance between the two, as in :class:`NearBodies`, and
+    ``contact_gap_m`` the width of :func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`. Where the
+    bodies are farther apart than that, their surface counts as cooling all the same.
+    """
+    return gap_m * (1.0 - _GAP_TOLERANCE) <= contact_gap_m
+
+
+def contact_note(contact_gap_m: float) -> str:
+    """What a gap that counts as contact means, for a message about feeding across it."""
+    width = format_significant(m_to_mm(contact_gap_m), _GAP_DIGITS)
+    return (
+        f"where a gap is at most {width} mm wide, the error of the facets of this model, the "
+        "modulus takes it for contact: its surface does not count as cooling surface, but no metal "
+        "flows across it"
+    )
+
+
 def gap_spacing_exceeds_limit(
     gap_mm: str,
     bounds_m: NDArray[np.float64],
@@ -706,6 +753,7 @@ def gap_spacing_exceeds_limit(
     *,
     padding_voxels: int = 1,
     max_cells: int,
+    diagonal: bool = False,
 ) -> bool:
     """Whether a voxel spacing just below a gap needs more cells than the limit.
 
@@ -719,8 +767,12 @@ def gap_spacing_exceeds_limit(
         alignment: The alignment of the grid.
         padding_voxels: Empty layers of the grid around the model.
         max_cells: The cell limit.
+        diagonal: Ask about the spacing that the warning advises to get a voxel diagonal just below
+            the gap, instead of voxel edges just below it.
     """
     spacing_m = _BELOW_GAP * mm_to_m(float(gap_mm))
+    if diagonal:
+        spacing_m = mm_to_m(float(_diagonal_spacing_mm(gap_mm)))
     try:
         layout = layout_voxel_grid(bounds_m, spacing_m, alignment, padding_voxels=padding_voxels)
     except ValueError:
@@ -738,6 +790,31 @@ def narrowest_gap_mm(pairs: tuple[NearBodies, ...]) -> str:
     return _gap_mm(min(pair.gap_m for pair in pairs))
 
 
+def only_diagonal_too_long(
+    pairs: tuple[NearBodies, ...], spacing_m: tuple[float, float, float]
+) -> bool:
+    """Whether the grid joins none of the pairs and its voxel edges are all below the narrowest gap,
+    but its voxel diagonal is not. Then only the distances can be wrong, and a spacing below the
+    gap, which the grid has already, does not change that."""
+    if not pairs or any(pair.joined for pair in pairs):
+        return False
+    gap_m = min(pair.gap_m for pair in pairs)
+    return max(spacing_m) < gap_m and _diagonal_too_long(gap_m, spacing_m)
+
+
+def _diagonal_too_long(gap_m: float, spacing_m: tuple[float, float, float]) -> bool:
+    # The measured gap can be too wide by this much, and the field looks at the true one.
+    return gap_m * (1.0 - _GAP_TOLERANCE) < math.hypot(*spacing_m)
+
+
+def _diagonal_spacing_mm(gap_mm: str) -> str:
+    """The voxel spacing whose voxel diagonal is just below a gap (above 0) that is written like
+    this, rounded down to the digits of the gap."""
+    spacing_mm = _BELOW_GAP * float(gap_mm) / math.sqrt(3.0)
+    step_mm = 10.0 ** (math.floor(math.log10(spacing_mm)) + 1 - _GAP_DIGITS)
+    return format_significant(math.floor(spacing_mm / step_mm) * step_mm, _GAP_DIGITS)
+
+
 def _gap_mm(gap_m: float) -> str:
     return format_significant(m_to_mm(gap_m), _GAP_DIGITS)
 
@@ -748,13 +825,16 @@ def near_bodies_warning(
     *,
     finer_possible: bool = True,
     gap_spacing_possible: bool = True,
+    contact_gap_m: float = 0.0,
 ) -> RuleWarning | None:
     """The one warning about all pairs, the narrowest gap first; ``None`` without a pair.
 
     With ``finer_possible=False`` the cell limit set the grid: the warning then says so instead of
     the advice to give a finer spacing. With ``gap_spacing_possible=False`` a finer grid is
-    possible, but not one with voxel edges smaller than the narrowest gap
-    (:func:`gap_spacing_exceeds_limit`).
+    possible, but not one with voxel edges smaller than the narrowest gap, or with a voxel diagonal
+    smaller than it where that is the advice (:func:`only_diagonal_too_long`). The caller finds this
+    out with :func:`gap_spacing_exceeds_limit`. ``contact_gap_m`` is the width up to which the
+    modulus takes a gap for contact, 0 when it takes none (:func:`counts_as_contact`).
     """
     if not pairs:
         return None
@@ -778,24 +858,32 @@ def near_bodies_warning(
         )
     if joined < len(pairs):
         follows.append("bodies kept apart do not feed each other")
+    if counts_as_contact(listed[0].gap_m, contact_gap_m):
+        follows.append(contact_note(contact_gap_m))
     advice = [
         "if bodies belong together, such as a riser and its casting, close the gap and merge them "
         "in CAD"
     ]
-    diagonal_m = math.hypot(*spacing_m)
-    # The measured gap can be too wide by this much, and the field looks at the true one.
-    distances_affected = listed[0].gap_m * (1.0 - _GAP_TOLERANCE) < diagonal_m
+    diagonal_mm = format_significant(m_to_mm(math.hypot(*spacing_m)), _DIAGONAL_DIGITS)
+    distances_affected = _diagonal_too_long(listed[0].gap_m, spacing_m)
+    only_diagonal = only_diagonal_too_long(pairs, spacing_m)
     if distances_affected:
         follows.append(
             "where two bodies face each other across less than one voxel diagonal "
-            f"({format_significant(m_to_mm(diagonal_m), _DIAGONAL_DIGITS)} mm), the distances in "
+            f"({diagonal_mm} mm), the distances in "
             "the whole casting can be too large by up to about that, and by more next to the gap"
         )
     if joined or distances_affected:
         if not finer_possible:
             advice.append(FINER_NOT_POSSIBLE)
         elif not gap_spacing_possible:
-            advice.append(GAP_SPACING_NOT_POSSIBLE)
+            advice.append(GAP_DIAGONAL_NOT_POSSIBLE if only_diagonal else GAP_SPACING_NOT_POSSIBLE)
+        elif only_diagonal:
+            advice.append(
+                "if the gaps are meant, a voxel spacing of at most "
+                f"{_diagonal_spacing_mm(_gap_mm(listed[0].gap_m))} mm makes the voxel diagonal "
+                "smaller than the narrowest one, which removes this error of the distances"
+            )
         else:
             advice.append(
                 "if the gaps are meant, voxel edges smaller than the narrowest one keep the bodies "
@@ -834,12 +922,15 @@ class NearBodiesText:
         kept_apart: Number of the other pairs.
         listed: The pairs that the message lists.
         diagonal_mm: The voxel diagonal, when the message says that distances can be too large.
+        contact_mm: The width up to which a gap counts as contact in the modulus, when a listed one
+            is that narrow.
     """
 
     joined: int
     kept_apart: int
     listed: tuple[ListedPair, ...]
     diagonal_mm: str | None
+    contact_mm: str | None = None
 
 
 def read_near_bodies_message(message: str) -> NearBodiesText | None:
@@ -863,6 +954,7 @@ def read_near_bodies_message(message: str) -> NearBodiesText | None:
     if counts is None:
         return None
     diagonal = _DIAGONAL.search(message)
+    contact = _CONTACT_WIDTH.search(message)
     return NearBodiesText(
         joined=int(counts[1]),
         kept_apart=int(counts[2]),
@@ -871,4 +963,5 @@ def read_near_bodies_message(message: str) -> NearBodiesText | None:
             for gap, x, y, z, state in _LISTED_PAIR.findall(message)
         ),
         diagonal_mm=None if diagonal is None else diagonal[1],
+        contact_mm=None if contact is None else contact[1],
     )

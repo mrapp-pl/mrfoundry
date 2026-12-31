@@ -14,10 +14,12 @@ contact between them and half of N, one after the other. The resistances of a fa
 
     K = A / (d_P / k_P + R + d_N / k_N)
 
-with ``d`` half the cell width across the face, ``k`` the conductivity of the cell and ``R``
-the contact resistance: ``1 / h`` on a face between metal and mold, zero elsewhere, and
-infinite towards a cell outside the domain, which makes ``K`` zero. An outer face at the
-temperature ``T_b`` has one half cell only::
+with ``d`` half the cell width across the face, ``k`` the conductivity of the cell and ``R`` the
+contact resistance: ``1 / (f * h)`` on a face between metal and mold, zero elsewhere, and
+infinite towards a cell outside the domain, which makes ``K`` zero. The factor ``f`` is 1 on a
+wall along the grid and smaller on a curved or oblique one, whose voxel faces have more area
+than the wall (:mod:`mrfoundry.mesh.contact_area`). Only the contact gets it, not the two half
+cells. An outer face at the temperature ``T_b`` has one half cell only::
 
     K_b = A / (d_P / k_P + R_b)
 
@@ -56,7 +58,7 @@ lies before it.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import Final
@@ -64,6 +66,8 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
+from mrfoundry.mesh.contact_area import ContactAreaFactors
+from mrfoundry.mesh.metal_contents import MetalContents
 from mrfoundry.solid.enthalpy import EnthalpyTable
 
 __all__ = [
@@ -143,6 +147,12 @@ class ConductionProblem:
             for ID 0.
         outer_faces: the outer faces that let heat pass.
         temperature_range_k: lowest and highest initial and outer temperature.
+        contact_area: the factors of the contact conductance (module docstring); ``None`` stands
+            for 1 on every face.
+        metal_contents: how much metal the metal cells hold, in cell volumes
+            (:mod:`mrfoundry.mesh.metal_contents`); ``None`` stands for full cells. The enthalpy
+            stays that of a unit volume of metal, so a cell with the content ``c`` needs ``c`` times
+            the heat of a full one, and its step limit is ``c`` times as long.
     """
 
     material_ids: NDArray[np.uint8]
@@ -152,6 +162,20 @@ class ConductionProblem:
     contact_resistance_m2_k_per_w: FloatArray
     outer_faces: tuple[OuterFaces, ...]
     temperature_range_k: tuple[float, float]
+    contact_area: ContactAreaFactors | None = None
+    metal_contents: MetalContents | None = None
+
+    def __post_init__(self) -> None:
+        if self.metal_contents is not None and self.metal_contents.shape != self.shape:
+            raise ValueError(
+                f"the metal contents are for a grid of {self.metal_contents.shape} cells, but the "
+                f"material IDs have {self.shape}"
+            )
+        if self.contact_area is not None and self.contact_area.shape != self.shape:
+            raise ValueError(
+                f"the contact area factors are for a grid of {self.contact_area.shape} cells, but "
+                f"the material IDs have {self.shape}"
+            )
 
     @property
     def shape(self) -> tuple[int, int, int]:
@@ -164,6 +188,18 @@ class ConductionProblem:
         """Volume of one cell."""
         dx, dy, dz = self.spacing_m
         return dx * dy * dz
+
+    def volume_of_m3(self, cells: NDArray[np.integer]) -> float:
+        """Volume of the material in the cells with these flat indices.
+
+        A volume of metal counts the contents of its cells; a number of cells counts voxels.
+        """
+        count: float = cells.size
+        if self.metal_contents is not None:
+            above_one = self.metal_contents.at(cells)
+            above_one -= 1.0  # in place: a run calls this at the peak of its memory
+            count += float(np.sum(above_one))
+        return count * self.cell_volume_m3
 
     def face_area_m2(self, axis: int) -> float:
         """Area of a cell face normal to ``axis``."""
@@ -181,7 +217,23 @@ class ConductionProblem:
         Not kept here: only a step that wants the array should hold its memory.
         """
         ids = self.material_ids
-        return self.contact_resistance_m2_k_per_w[ids[lower_cells(axis)], ids[upper_cells(axis)]]
+        result: FloatArray = self.contact_resistance_m2_k_per_w[
+            ids[lower_cells(axis)], ids[upper_cells(axis)]
+        ]
+        cells, resistances = self.reduced_contacts(axis)
+        result[np.unravel_index(cells, self.shape)] = resistances
+        return result
+
+    def reduced_contacts(self, axis: int) -> tuple[NDArray[np.int64], FloatArray]:
+        """The faces along ``axis`` with a contact area factor below 1: flat index of the cell on
+        their lower side, ascending, and their contact resistance."""
+        if self.contact_area is None:
+            return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.float64)
+        cells, factors = self.contact_area.cells[axis], self.contact_area.factors[axis]
+        stride = (self.shape[1] * self.shape[2], self.shape[2], 1)[axis]
+        ids = self.material_ids.reshape(-1)
+        full = self.contact_resistance_m2_k_per_w[ids[cells], ids[cells + stride]]
+        return cells, full / factors
 
     def per_cell(self, value: Callable[[int, IndexArray], FloatArray | float]) -> FloatArray:
         """An array over all cells from ``value(material ID, flat indices of its cells)``.
@@ -200,6 +252,17 @@ class ConductionProblem:
         return self.per_cell(
             lambda number, cells: self.enthalpy_tables[number].temperature_k(flat[cells])
         )
+
+    def temperature_of_block_k(
+        self, block: tuple[slice, slice, slice], enthalpy_j_per_m3: FloatArray
+    ) -> FloatArray:
+        """The same for a block of cells alone, from the enthalpy of these cells."""
+        ids = self.material_ids[block]
+        result = np.zeros(ids.shape, dtype=np.float64)
+        for number, table in self.enthalpy_tables.items():
+            cells = ids == number
+            result[cells] = table.temperature_k(enthalpy_j_per_m3[cells])
+        return result
 
     def conductivity_w_per_m_k(self, temperature_k: FloatArray) -> FloatArray:
         """Conductivity of each cell; zero outside the domain."""
@@ -248,30 +311,39 @@ class StepLimit:
 
 
 def step_limit(problem: ConductionProblem) -> StepLimit:
-    """The step limit of ``problem`` (module docstring, "Step limit").
+    """The step limit of ``problem`` (module docstring, "Step limit")."""
+    shortest = StepLimit(float("inf"), None)
+    for begin, limits_s in step_limits_by_planes(problem):
+        own_s = limits_s.reshape(-1)
+        cell = int(np.argmin(own_s))
+        if own_s[cell] < shortest.time_step_s:
+            ids = problem.material_ids[begin : begin + len(limits_s)].reshape(-1)
+            shortest = StepLimit(float(own_s[cell]), int(ids[cell]))
+    return shortest
 
-    It works on a few planes along x at a time: its arrays would take more memory for the whole
-    grid than the time steps do.
+
+def step_limits_by_planes(problem: ConductionProblem) -> Iterator[tuple[int, FloatArray]]:
+    """The longest step that each cell allows, for a few planes along x at a time.
+
+    The arrays behind it would take more memory for the whole grid than the time steps do.
+
+    Yields:
+        The index of the first of the planes, and the limits of their cells: infinite where no heat
+        can flow and outside the domain.
     """
     planes, height, depth = problem.shape
     at_once = max(1, _LIMIT_BLOCK_CELLS // (height * depth))
-    shortest = StepLimit(float("inf"), None)
     for begin in range(0, planes, at_once):
         end = min(begin + at_once, planes)
         # With the planes next to them, whose cells take part in the conductances.
         first, last = max(begin - 1, 0), min(end + 1, planes)
         limits_s = _cell_step_limits_s(_planes_of(problem, first, last))
-        own_s = limits_s[begin - first : end - first].reshape(-1)
-        cell = int(np.argmin(own_s))
-        if own_s[cell] < shortest.time_step_s:
-            ids = problem.material_ids[begin:end].reshape(-1)
-            shortest = StepLimit(float(own_s[cell]), int(ids[cell]))
-    return shortest
+        yield begin, limits_s[begin - first : end - first]
 
 
 _LIMIT_BLOCK_CELLS: Final = 250_000
-"""Cells that :func:`step_limit` works on at a time, as far as whole planes allow. A software
-parameter: it changes the memory and no bit of the result."""
+"""Cells that :func:`step_limits_by_planes` works on at a time, as far as whole planes allow. A
+software parameter: it changes the memory and no bit of the result."""
 
 
 def _planes_of(problem: ConductionProblem, begin: int, end: int) -> ConductionProblem:
@@ -284,7 +356,14 @@ def _planes_of(problem: ConductionProblem, begin: int, end: int) -> ConductionPr
     for group in problem.outer_faces:
         cells = group.cells[(group.cells >= low) & (group.cells < high)]
         faces.append(replace(group, cells=cells - low))
-    return replace(problem, material_ids=problem.material_ids[begin:end], outer_faces=tuple(faces))
+    contact_area, contents = problem.contact_area, problem.metal_contents
+    return replace(
+        problem,
+        material_ids=problem.material_ids[begin:end],
+        outer_faces=tuple(faces),
+        contact_area=None if contact_area is None else contact_area.of_planes(begin, end),
+        metal_contents=None if contents is None else contents.of_planes(begin, end),
+    )
 
 
 def _cell_step_limits_s(problem: ConductionProblem) -> FloatArray:
@@ -310,6 +389,8 @@ def _cell_step_limits_s(problem: ConductionProblem) -> FloatArray:
         problem.outer_faces, problem.outer_conductances_w_per_k(conductivity), strict=True
     ):
         flat[faces.cells] += conductance
+    if problem.metal_contents is not None:
+        capacity.reshape(-1)[problem.metal_contents.cells] *= problem.metal_contents.contents
     limits_s = np.full(problem.shape, np.inf)
     np.divide(problem.cell_volume_m3 * capacity, total, out=limits_s, where=total > 0.0)
     return limits_s

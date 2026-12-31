@@ -7,7 +7,7 @@ does the same for its necks (:class:`~mrfoundry.analysis.hot_spots.ZoneConnectio
 module has no Qt, no ``tr()`` and no state: the column headers and every sentence around
 the numbers are translated by the panel that shows the table. :func:`without_old_volume_check` and
 :func:`without_repeated_wall` pick the stored warnings that the panel and the ``mrf hot-spots``
-command list with a result.
+command list with a result, :func:`convergence_warnings` those of a convergence check.
 
 Units (rule 1): the result is in SI; the lengths (position, inscribed radius, prominence,
 modulus, neck radius) are shown in millimeters, the volume in cubic centimeters and the
@@ -49,7 +49,14 @@ from mrfoundry.analysis.hot_spots import (
     ZoneConnection,
     zone_list_text,
 )
-from mrfoundry.analysis.modulus import MODULUS_VOLUME_DEVIATION_QUANTITY
+from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
+    MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+    MODULUS_VOLUME_COUNTED_QUANTITIES,
+    MODULUS_VOLUME_DEVIATION_QUANTITY,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
+)
 from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.app.modulus_text import outdated_modulus_version
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
@@ -64,13 +71,24 @@ from mrfoundry.core.units import (
     m3_to_cm3,
     m_to_mm,
 )
+from mrfoundry.mesh.narrow_places import (
+    NARROW_PLACE_QUANTITY,
+    PLACE_RESOLVED,
+    narrow_place_warning_on,
+)
 from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY, read_near_bodies_message
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    SECTION_RESOLVED,
+    VOXELS_ACROSS_WALL_QUANTITY,
+    hidden_section_warning_on,
+)
 from mrfoundry.project import AnalysisWarning, ModulusRecord
 from mrfoundry.workflow import FeedingZone
 
 if TYPE_CHECKING:
     from mrfoundry.analysis.hot_spot_convergence import HotSpotConvergence, NeckComparison
+    from mrfoundry.core.validity import RuleWarning
 
 __all__ = [
     "MISSING",
@@ -79,11 +97,13 @@ __all__ = [
     "NeckComparisonRow",
     "NeckRow",
     "ZoneRow",
+    "convergence_warnings",
     "grids_joining_bodies",
     "length_mm_text",
     "neck_comparison_rows",
     "neck_rows",
     "position_mm_texts",
+    "warning_count_at_h",
     "without_old_volume_check",
     "without_repeated_wall",
     "zone_row",
@@ -128,7 +148,15 @@ class ZoneRow:
             number for comparison, not a classification.
         warning_count: Number of warnings of the zone.
         thick_part_modulus_mm: Modulus of the thick part of the zone when the zone warns about
-            it, else ``None``. Not a cell of the table.
+            it, else ``None``; also ``None`` when ``riser_modulus_mm`` is larger. Not a cell of the
+            table.
+        riser_modulus_mm: Modulus to size a riser from when the zone warns about walls that the
+            voxel grid does not resolve, else ``None``; also ``None`` when that of the thick part
+            is as large or larger. Not a cell of the table.
+        riser_modulus_unknown: The zone warns that this grid gives no modulus for its riser. Not a
+            cell of the table.
+        modulus_with_gaps_mm: Modulus with the surface in gaps between bodies that counts as
+            contact, when the zone warns about it, else ``None``. Not a cell of the table.
         undecided_percent: Share of the volume that could as well belong to other zones when the
             zone warns about it, else ``None``. Not a cell of the table.
         undecided_with: Those other zones, else empty. Not a cell of the table.
@@ -145,6 +173,9 @@ class ZoneRow:
     shape_factor: str
     warning_count: str
     thick_part_modulus_mm: str | None = None
+    riser_modulus_mm: str | None = None
+    riser_modulus_unknown: bool = False
+    modulus_with_gaps_mm: str | None = None
     undecided_percent: str | None = None
     undecided_with: str = ""
 
@@ -290,6 +321,10 @@ def undecided_percent_text(share: float, decimal_point: str = C_DECIMAL_POINT) -
     return localize_number(text, decimal_point)
 
 
+def _not_above(value: float, other: float) -> bool:
+    return value <= other or math.isclose(value, other)
+
+
 def zone_row(
     zone: FeedingZone,
     spacing_m: tuple[float, float, float],
@@ -303,6 +338,14 @@ def zone_row(
     """
     warned = {warning.quantity: warning.value for warning in zone.warnings}
     thick_part_m = warned.get(ZONE_BLOCK_MODULUS_QUANTITY)
+    riser_m = warned.get(MODULUS_UNRESOLVED_WALLS_QUANTITY)
+    if thick_part_m is not None and riser_m is not None:
+        # One value for a riser: the larger one.
+        if _not_above(riser_m, thick_part_m):
+            riser_m = None
+        else:
+            thick_part_m = None
+    with_gaps_m = warned.get(MODULUS_CONTACT_GAPS_QUANTITY)
     undecided = warned.get(HOT_SPOT_UNDECIDED_VOLUME_QUANTITY)
     return ZoneRow(
         zone=str(zone.zone),
@@ -318,6 +361,13 @@ def zone_row(
         thick_part_modulus_mm=None
         if thick_part_m is None
         else length_mm_text(thick_part_m, decimal_point, missing),
+        riser_modulus_mm=None
+        if riser_m is None
+        else length_mm_text(riser_m, decimal_point, missing),
+        riser_modulus_unknown=MODULUS_FOR_RISER_UNKNOWN_QUANTITY in warned,
+        modulus_with_gaps_mm=None
+        if with_gaps_m is None
+        else length_mm_text(with_gaps_m, decimal_point, missing),
         undecided_percent=None
         if undecided is None
         else undecided_percent_text(undecided, decimal_point),
@@ -387,16 +437,21 @@ def _wall_count_key(warning: AnalysisWarning) -> tuple[str | None, float | None]
 def without_old_volume_check(
     stored: Iterable[AnalysisWarning], modulus: ModulusRecord | None
 ) -> list[AnalysisWarning]:
-    """``stored`` without the check of the voxel volume by an older modulus method.
+    """``stored`` without what an older modulus method says about its volume.
 
-    ``stored`` and ``modulus`` belong to one stored analysis. The warning gives the error of that
-    modulus, which is not among the results of the hot spot step. The step checks the volume of
-    its own moduli with the current method and warns itself when it is off, so the old warning
-    would give an error that these moduli do not have.
+    ``stored`` and ``modulus`` belong to one stored analysis. The warnings give the error of that
+    modulus, or say that its volume is counted in whole voxels. It is not among the results of the
+    hot spot step, which takes the volume of its own moduli with the current method and warns
+    itself, so the old warnings would give errors that these moduli do not have.
     """
     if outdated_modulus_version(modulus) is None:
         return list(stored)
-    return [w for w in stored if w.quantity != MODULUS_VOLUME_DEVIATION_QUANTITY]
+    old = {
+        MODULUS_VOLUME_DEVIATION_QUANTITY,
+        MODULUS_VOLUME_SAMPLED_QUANTITY,
+        *MODULUS_VOLUME_COUNTED_QUANTITIES.values(),
+    }
+    return [w for w in stored if w.quantity not in old]
 
 
 def without_repeated_wall(
@@ -440,3 +495,55 @@ def grids_joining_bodies(result: HotSpotConvergence) -> tuple[str, ...]:
             for warning in warnings
         )
     )
+
+
+_RESOLVED_ENDINGS: Final = {
+    HIDDEN_SECTION_QUANTITY: SECTION_RESOLVED,
+    NARROW_PLACE_QUANTITY: PLACE_RESOLVED,
+}
+"""The warnings that the thinnest-wall estimate is too large, and how each ends when the grid has
+enough voxels there. Then only the estimate is concerned and nothing has to be done."""
+
+
+def _asks_for_nothing(warning: RuleWarning) -> bool:
+    ending = _RESOLVED_ENDINGS.get(warning.quantity)
+    return ending is not None and warning.message.endswith(ending)
+
+
+def _resolved_on(warning: RuleWarning, spacing_m: float) -> bool:
+    """Whether a grid with this voxel edge has enough voxels at the section or place too."""
+    on_grid = (
+        hidden_section_warning_on
+        if warning.quantity == HIDDEN_SECTION_QUANTITY
+        else narrow_place_warning_on
+    )
+    return _asks_for_nothing(on_grid(warning, spacing_m))
+
+
+def convergence_warnings(result: HotSpotConvergence) -> tuple[RuleWarning, ...]:
+    """The warnings of the check to list: ``result.warnings`` without the repeated ones at h/2.
+
+    A warning that only the thinnest-wall estimate is concerned is left out for h/2 when the grid
+    at h has one of the same quantity that says so too, and enough voxels at the place named for
+    h/2 (issue #3248). One grid can name two narrow places, and h can resolve only one of them.
+    """
+    coarse, fine = result.grid_warnings
+    named_at_h = {warning.quantity for warning in coarse if _asks_for_nothing(warning)}
+    spacing_m = result.study.coarse.field.grid.max_spacing_m
+    repeated = {
+        id(warning)
+        for warning in fine
+        if warning.quantity in named_at_h
+        and _asks_for_nothing(warning)
+        and _resolved_on(warning, spacing_m)
+    }
+    return tuple(warning for warning in result.warnings if id(warning) not in repeated)
+
+
+def warning_count_at_h(result: HotSpotConvergence) -> int:
+    """How many warnings of the grid at h to name next to an agreement of the two grids.
+
+    One that only the thinnest-wall estimate is concerned is no doubt about that grid, so it does
+    not count (issue #3248).
+    """
+    return sum(not _asks_for_nothing(warning) for warning in result.grid_warnings[0])

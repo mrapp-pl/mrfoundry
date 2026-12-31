@@ -15,7 +15,8 @@ gradients of a sand mold.
 
 ``cylinder`` freezes a long cylinder in sand, whose wall is a staircase on the grid. All cells at
 one distance from the axis should have one value. The tool gives how far each cell is from the mean
-of its ring, one cell wide, by ``surface_layer``.
+of its ring, one cell wide, by ``surface_layer``, without and with the factors of the contact area
+(:mod:`mrfoundry.mesh.contact_area`).
 
 All materials are fictitious. The results are in ``docs/measurements/niyama.md``.
 """
@@ -27,6 +28,7 @@ import itertools
 import math
 import sys
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +37,17 @@ from numpy.typing import NDArray
 from scipy.integrate import solve_ivp
 
 from mrfoundry.core.materials import Layer, Material, ResolvedEntry, ResolvedMaterial
-from mrfoundry.mesh import MaterialCategory, MaterialDomain, MaterialEntry, MaterialTable
+from mrfoundry.geometry import t0
+from mrfoundry.mesh import (
+    DomainBody,
+    GeneratedMaterialDomain,
+    MaterialCategory,
+    MaterialDomain,
+    MaterialEntry,
+    MaterialTable,
+    generate_material_domain,
+    generate_voxel_grid,
+)
 from mrfoundry.solid import (
     Adiabatic,
     EvaluationSolidFraction,
@@ -55,7 +67,7 @@ type Array = NDArray[np.float64]
 type FlatCase = tuple[dict[float, float], float] | tuple[dict[float, float], float, float, float]
 
 # Fictitious materials: every number here is made up.
-METAL, SAND = 1, 2
+METAL = 1
 DENSITY_KG_PER_M3 = 1000.0
 SPECIFIC_HEAT_J_PER_KG_K = 100.0
 LATENT_HEAT_J_PER_KG = 50000.0
@@ -191,26 +203,25 @@ def _materials(freezing: dict[float, float]) -> dict[str, ResolvedMaterial]:
     return {m.id: m for m in (metal, sand, contact)}
 
 
+def _flat_domain() -> MaterialDomain:
+    table = MaterialTable((MaterialEntry(METAL, "fictitious_alloy", MaterialCategory.CASTING),))
+    ids = np.full((round(FLAT_DEPTH_M / CELL_M), 2, 2), METAL, dtype=np.uint8)
+    return MaterialDomain(ids, (0.0, 0.0, 0.0), (CELL_M, CELL_M, CELL_M), table)
+
+
 def _run(
-    ids: NDArray[np.uint8],
-    dx_m: float,
+    domain: MaterialDomain | GeneratedMaterialDomain,
     freezing: dict[float, float],
     at_solid_fraction: float,
     pour_k: float,
     held_k: dict[Side, float],
     end_s: float,
 ) -> NiyamaResult:
-    table = MaterialTable(
-        (
-            MaterialEntry(METAL, "fictitious_alloy", MaterialCategory.CASTING),
-            MaterialEntry(SAND, "fictitious_sand", MaterialCategory.SAND),
-        )
-    )
     sides: dict[Side, OuterCondition] = {side: Adiabatic() for side in Side}
     sides |= {side: PrescribedTemperature(value) for side, value in held_k.items()}
     observer = Niyama(EvaluationSolidFraction(at_solid_fraction, SOURCE))
     simulate_solidification(
-        MaterialDomain(ids, (0.0, 0.0, 0.0), (dx_m, dx_m, dx_m), table),
+        domain,
         _materials(freezing),
         initial=InstantFill(pour_k, 300.0),
         settings=RunSettings(end_time_s=end_s, stop_when_solid=True),
@@ -282,8 +293,7 @@ def _flat_table(cases: Iterable[FlatCase], *, by_ratio: bool = True) -> list[str
     ratios, errors, by_case = [], [], []
     for freezing, at, *conditions in cases:
         face_k, pour_k = conditions or (FACE_K, POUR_K)
-        ids = np.full((round(FLAT_DEPTH_M / CELL_M), 2, 2), METAL, dtype=np.uint8)
-        result = _run(ids, CELL_M, freezing, at, pour_k, {Side.X_MIN: face_k}, FLAT_END_S)
+        result = _run(_flat_domain(), freezing, at, pour_k, {Side.X_MIN: face_k}, FLAT_END_S)
         value = result.niyama_sqrt_k_sqrt_s_per_m[:, 0, 0]
         known = np.isfinite(value)
         error = value[known] / exact_flat_value(freezing, at, face_k, pour_k) - 1.0
@@ -339,35 +349,48 @@ def flat() -> list[str]:
     ]
 
 
+def _ring_deviations(domain: GeneratedMaterialDomain, cells: int) -> dict[int, Array]:
+    """Deviation of the cells from the mean of their ring, for each surface layer."""
+    result = _run(domain, CYLINDER_FREEZING, 0.9, CYLINDER_POUR_K, {}, CYLINDER_END_S)
+    value = result.niyama_sqrt_k_sqrt_s_per_m[:, :, 0]
+    layer = result.surface_layer[:, :, 0]
+    center = np.arange(len(value)) + 0.5 - len(value) / 2
+    radius = np.hypot(center[:, None], center[None, :])  # in cells
+    # Near the axis the value itself changes within a ring: the gradient ends at zero there.
+    known = np.isfinite(value) & (radius > cells / 3)
+    deviation = np.full(value.shape, np.nan)
+    ring = np.floor(cells - radius)
+    for number in np.unique(ring[known]):
+        inside = known & (ring == number)
+        deviation[inside] = value[inside] / value[inside].mean() - 1.0
+    return {number: deviation[known & (layer == number)] for number in (1, 2, 3, 4, 0)}
+
+
 def cylinder() -> list[str]:
-    """Deviation from the mean of the ring, by surface layer."""
+    """Deviation from the mean of the ring, by surface layer, without and with the factors."""
     lines = [
         "| cells in the radius | surface layer | cells | lowest | highest | std. deviation |",
         "|---|---|---|---|---|---|",
     ]
     for cells in CYLINDER_CASES:
         dx_m = CYLINDER_RADIUS_M / cells
-        side = 2 * cells + 2 * round(SAND_M / dx_m)
-        center = np.arange(side) + 0.5 - side / 2
-        radius = np.hypot(center[:, None], center[None, :])  # in cells
-        ids = np.where(radius <= cells, METAL, SAND).astype(np.uint8)[:, :, None].repeat(2, axis=2)
-        result = _run(ids, dx_m, CYLINDER_FREEZING, 0.9, CYLINDER_POUR_K, {}, CYLINDER_END_S)
-        value = result.niyama_sqrt_k_sqrt_s_per_m[:, :, 0]
-        layer = result.surface_layer[:, :, 0]
-        # Near the axis the value itself changes within a ring: the gradient ends at zero there.
-        known = np.isfinite(value) & (radius > cells / 3)
-        deviation = np.full(value.shape, np.nan)
-        ring = np.floor(cells - radius)
-        for number in np.unique(ring[known]):
-            inside = known & (ring == number)
-            deviation[inside] = value[inside] / value[inside].mean() - 1.0
-        for number in (1, 2, 3, 4, 0):
-            of_layer = deviation[known & (layer == number)]
-            if of_layer.size:
-                name = "deeper" if number == 0 else str(number)
+        mesh = t0.cylinder(CYLINDER_RADIUS_M, 2 * dx_m).mesh
+        domain = generate_material_domain(
+            [DomainBody("cylinder", MaterialCategory.CASTING, "fictitious_alloy", mesh)],
+            generate_voxel_grid(mesh, dx_m).grid,
+            sand_thickness_m=((SAND_M, SAND_M), (SAND_M, SAND_M), (0.0, 0.0)),
+            sand_material="fictitious_sand",
+        )
+        plain = _ring_deviations(replace(domain, contact_area=None), cells)
+        corrected = _ring_deviations(domain, cells)
+        for number, before in plain.items():
+            after = corrected[number]
+            if before.size:
                 lines.append(
-                    f"| {cells} | {name} | {of_layer.size} | {of_layer.min():+.0%} | "
-                    f"{of_layer.max():+.0%} | {of_layer.std():.1%} |"
+                    f"| {cells} | {number or 'deeper'} | {before.size} | "
+                    f"{before.min():+.0%} -> {after.min():+.0%} | "
+                    f"{before.max():+.0%} -> {after.max():+.0%} | "
+                    f"{before.std():.1%} -> {after.std():.1%} |"
                 )
     return lines
 

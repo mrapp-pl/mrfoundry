@@ -42,7 +42,9 @@ numbers of the metal cells, which the domain holds already, and of the observers
 how much it holds at most (:class:`EstimatedObserver`). The sum is as a rule somewhat too high,
 because the solver and the observers do not need their most at the same time. The *duration* is
 measured: the first :data:`TRIAL_STEPS` steps are computed without observers, timed and thrown away.
-An observer with a method ``step_duration_s(domain)``, such as
+Where the run takes longer steps in the mold (:mod:`mrfoundry.solid.long_steps`), the two kinds of
+steps are timed as well and counted up to the end time. An observer with a method
+``step_duration_s(domain)``, such as
 :class:`~mrfoundry.solid.LiquidRegions`, adds the most time it takes per step; the time of the
 others is not counted. The duration depends on the machine and on what else runs on it.
 
@@ -164,7 +166,7 @@ from mrfoundry.core.units import m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import metal_bodies
-from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.surface_mesh import SurfaceMesh, contact_gap_m
 from mrfoundry.mesh import (
     DomainBody,
     GeneratedMaterialDomain,
@@ -176,6 +178,7 @@ from mrfoundry.mesh import (
 )
 from mrfoundry.mesh.alignment import COUNT_RTOL
 from mrfoundry.mesh.errors import CellLimitError
+from mrfoundry.mesh.fill_check import FINER_INPUT_ADVICE, VOLUME_DEVIATION_QUANTITY
 from mrfoundry.mesh.generate import (
     CELL_LIMIT_QUANTITY,
     FILL_BYTES_PER_CELL,
@@ -184,7 +187,12 @@ from mrfoundry.mesh.generate import (
     finer_spacing_possible,
 )
 from mrfoundry.mesh.material_domain import OUTSIDE_DOMAIN_ID, fitting_spacing_m
-from mrfoundry.mesh.narrow_places import NARROW_PLACE_QUANTITY, narrow_place_warning_on
+from mrfoundry.mesh.metal_contents import MetalContents
+from mrfoundry.mesh.narrow_places import (
+    NARROW_PLACE_QUANTITY,
+    PLACE_WALL_ADVICE,
+    narrow_place_warning_on,
+)
 from mrfoundry.mesh.resolution import (
     EXPLICIT_INPUT_ADVICE,
     EXPLICIT_WALL_ADVICE,
@@ -214,7 +222,10 @@ from mrfoundry.solid import (
     UpdateStepFactory,
     simulate_solidification,
 )
+from mrfoundry.solid.cell_box import BoxHeat, CellBox, SplitStep
 from mrfoundry.solid.conduction import step_limit
+from mrfoundry.solid.long_steps import LongStepPlan, plan_long_steps
+from mrfoundry.solid.update_step import split_step
 from mrfoundry.workflow.distance_analysis import (
     STAGE_MODEL_IMPORT,
     StageReporter,
@@ -279,8 +290,9 @@ __all__ = [
 ]
 
 WORKFLOW_NAME: Final = "mrfoundry.workflow.run_solidification"
-WORKFLOW_VERSION: Final = "2"
-"""Version of this step. Bump it whenever the same input would give other results."""
+WORKFLOW_VERSION: Final = "3"
+"""Version of this step. Bump it whenever the same input would give other results. Since version 3 a
+voxel at the surface of the metal holds the metal that the model has there."""
 
 STAGE_MATERIAL_DOMAIN: Final = "material_domain"
 """Timing key of building the domain of casting and mold."""
@@ -307,7 +319,9 @@ outputs. A numerical parameter.
 The peak lies inside a time step, where the solver holds the output states stored so far. Measured
 with ``tracemalloc`` on blocks of metal in sand of 512 000 to 1 000 000 cells, 3 % to 100 % of
 them metal, with 0 and 2 output times: 122 bytes per cell, 33 more per metal cell and 8 per cell
-and stored field describe all of them within 1 %. A step of the caller can take less or more."""
+and stored field describe all of them within 1 %. With longer steps in the mold the NumPy step took
+up to 9 % more, most where the box of the short steps is large. A step of the caller can take less
+or more."""
 
 NATIVE_RUN_BYTES_PER_CELL: Final = 75
 """The same with the native step. A numerical parameter.
@@ -349,14 +363,20 @@ TRIAL_STEPS: Final = 3
 """Steps that are timed for the estimate of the duration. A numerical parameter: the median
 leaves out the first step, which also warms up the caches."""
 
+TRIAL_PART_CALLS: Final = 3
+"""Calls that are timed for each kind of step where the run takes longer steps in the mold. A
+numerical parameter, for the same reason."""
+
 AUTO_SPACING_CELL_BUDGET: Final = 500_000
 """Cells, with the mold, that an automatic voxel spacing uses even where the thinnest wall needs
 fewer.
 
 A software parameter, not a physical constant: a compromise between error and run time, chosen from
-runs of 11 castings with invented materials. Four voxels across the thinnest wall alone gave a last
-solidification time that was up to 27 % too long on small compact castings, after less than a
-second. With this many cells it was 2 to 4 % for the same ones, in about a minute. It is a
+runs of 11 castings with invented materials: the ten of the table in #3057, and a T with a thin rib.
+Four voxels across the thinnest wall alone gave a last solidification time that was up to 27 % too
+long on small compact castings, after less than a second. (The table gives 22 %: there the grid has
+somewhat more than four voxels, because a whole number of them spans the casting.) With this many
+cells it was 2 to 4 % for the same ones, in about a minute. It is a
 number of cells and not a time, so that the same input gives the same result on every computer.
 """
 
@@ -492,6 +512,9 @@ class SolidificationInputs:
             level. It replaces the sand thickness on that side. Left out, the sand thickness sets
             the height of the mold, and the run warns.
         thermocouples: points where the temperature of every step is recorded.
+        metal_contents: whether a voxel at the surface of the metal holds the metal that the model
+            has there (:mod:`mrfoundry.mesh.metal_contents`). Without it every metal voxel counts
+            as full, as up to solver version 6.
     """
 
     settings: RunSettings
@@ -510,9 +533,11 @@ class SolidificationInputs:
     open_casting_top: bool = False
     up: ArrayLike | None = None
     mold_above_open_top_m: float | None = None
+    metal_contents: bool = True
 
     def __post_init__(self) -> None:
         _require_bool("open_casting_top", self.open_casting_top)
+        _require_bool("metal_contents", self.metal_contents)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -702,11 +727,12 @@ class RegionTimes:
 
     Attributes:
         category: casting, riser or gating.
-        volume_m3: volume of its cells.
+        volume_m3: volume of the metal in its cells, as the run counts it: with
+            :attr:`SolidificationInputs.metal_contents` a cell at the surface is not always full.
         last_solidification_time_s: when its last cell became fully solid; ``None`` when part of
             it was not solid at the end of the run. If the run ended before all metal was solid, a
             region that was solid by then can still have melted again later.
-        unfinished_volume_m3: volume of the cells that were not fully solid at the end.
+        unfinished_volume_m3: that of the cells that were not fully solid at the end.
     """
 
     category: MaterialCategory
@@ -720,19 +746,20 @@ class BodyTimes:
     """When one metal body froze, such as one of several risers.
 
     The body has the cells it keeps in the domain: a cell where bodies overlap counts only for the
-    body that got it. The volume is that of these cells. It is not the volume of the drawn body,
-    and two overlapping bodies do not count their common part twice. Bodies that come in one file,
-    such as two risers in one mesh, are one body with one time.
+    body that got it. The volume is that of the metal in these cells, with all metal of a cell where
+    two bodies meet. It is not the volume of the drawn body, and two overlapping bodies do not count
+    their common part twice. Bodies that come in one file, such as two risers in one mesh, are one
+    body with one time.
 
     Attributes:
         name: name of the body; :data:`CASTING_BODY_NAME` for the casting.
         category: casting, riser or gating.
-        volume_m3: volume of its cells; 0 for a body without a cell, which a warning of the domain
-            names.
+        volume_m3: volume of the metal in its cells, as in :class:`RegionTimes`; 0 for a body
+            without a cell, which a warning of the domain names.
         last_solidification_time_s: when its last cell became fully solid, as in
             :class:`RegionTimes`; ``None`` when part of it was not solid at the end of the run, or
             when it has no cell.
-        unfinished_volume_m3: volume of the cells that were not fully solid at the end.
+        unfinished_volume_m3: that of the cells that were not fully solid at the end.
     """
 
     name: str
@@ -1018,6 +1045,28 @@ class PreparedSolidification:
     _timings_s: Mapping[str, float] = field(default_factory=dict)
 
     @property
+    def casting_voxel_volume_m3(self) -> float:
+        """Volume of the voxels of the casting, each counted whole."""
+        # The grid ends outside all metal, and no other body takes a cell from the casting.
+        (casting,) = (body for body in self.domain.bodies if body.name == CASTING_BODY_NAME)
+        return casting.cell_count * self.domain.domain.cell_volume_m3
+
+    @property
+    def casting_volume_m3(self) -> float:
+        """Volume of the casting that the run counts, as in :attr:`BodyTimes.volume_m3`.
+
+        With :attr:`SolidificationInputs.metal_contents` a voxel at the joint of two metal bodies
+        holds metal of both and counts for the body it belongs to."""
+        volume_m3 = self.casting_voxel_volume_m3
+        contents = self.domain.metal_contents
+        if contents is None:
+            return volume_m3
+        names = self.domain.metal_bodies
+        extra = contents.sums(_bodies_of_contents(self.domain, contents), len(names) + 1)
+        number = names.index(CASTING_BODY_NAME) + 1
+        return volume_m3 + float(extra[number]) * self.domain.domain.cell_volume_m3
+
+    @property
     def warnings(self) -> tuple[AnalysisWarning, ...]:
         """What is known before the run: about the import, the inputs, the materials, the grid,
         the bodies in it and the places of the thermocouples. The result has these
@@ -1079,7 +1128,7 @@ class PreparedSolidification:
         keys = (*self._pour.source_keys, *self._mold.source_keys, *result.source_keys)
         run = SolidificationRun(
             result=result,
-            regions=_region_times(result),
+            regions=_region_times(result, self.domain.metal_contents),
             bodies=_body_times(result, self.domain),
             domain=self.domain,
             estimate=self.estimate,
@@ -1293,6 +1342,7 @@ def prepare_solidification(
             finer_possible=source != "cell_limit",
             check_cell_count=check_memory,
             check_body_cells=check_body,
+            with_metal_contents=inputs.metal_contents,
         )
 
     too_large: CellLimitError | None = None
@@ -1326,7 +1376,13 @@ def prepare_solidification(
     )
     stages.stop()
 
+    if source == "given":
+        # Both, before they are compared. The record of the run keeps the warnings of the grid.
+        grid = replace(grid, warnings=tuple(map(_finer_spacing_advised, grid.warnings)))
+        domain = replace(domain, warnings=tuple(map(_finer_spacing_advised, domain.warnings)))
     domain, on_grid = _casting_checked_once(domain, grid.warnings)
+    if domain.metal_contents is not None:
+        domain, on_grid = _true_metal_told(domain, on_grid)
     warnings = [
         *([] if imported is None else [_import_warning(w) for w in imported.warnings]),
         *(_rule_warning(w) for w in (*given.warnings, *on_grid)),
@@ -1465,6 +1521,47 @@ def _casting_checked_once(
             warning = warning.model_copy(update={"message": named})
         warnings.append(warning)
     return replace(domain, warnings=tuple(warnings)), left
+
+
+_TRUE_METAL_NOTE: Final = (
+    ". This compares whole voxels; the run counts the metal that the model has in the voxels at "
+    "the surface"
+)
+
+
+def _true_metal_told(
+    domain: GeneratedMaterialDomain, on_grid: Sequence[RuleWarning]
+) -> tuple[GeneratedMaterialDomain, list[RuleWarning]]:
+    """The warnings that the voxels of a metal body differ in volume from its model, with a note
+    that the run does not use that volume. The record of the grid in the provenance keeps the
+    plain text: it is about the grid alone."""
+    metal = tuple(f"body {name!r}: " for name in domain.metal_bodies)
+
+    def told(warning: RuleWarning, *, is_metal: bool) -> RuleWarning:
+        if warning.quantity != VOLUME_DEVIATION_QUANTITY or not is_metal:
+            return warning
+        return warning.model_copy(update={"message": warning.message + _TRUE_METAL_NOTE})
+
+    warnings = tuple(told(w, is_metal=w.message.startswith(metal)) for w in domain.warnings)
+    # Those of the grid are about the casting.
+    return replace(domain, warnings=warnings), [told(w, is_metal=True) for w in on_grid]
+
+
+_FINER_SPACING_ADVICE: Final = "give a finer voxel spacing"
+"""Advice of a warning about a grid whose spacing was given."""
+
+
+def _finer_spacing_advised(warning: RuleWarning) -> RuleWarning:
+    """``warning`` with the only advice that changes a grid whose spacing was given (issue #3247).
+
+    The checks of the grid also advise to give the thinnest wall or the spacing. Next to a
+    ``spacing_m`` the thinnest wall does not change it. A warning that a given wall is thicker than
+    the model keeps its text: there the wall itself is wrong.
+    """
+    message = warning.message
+    for advice in (EXPLICIT_INPUT_ADVICE, FINER_INPUT_ADVICE, PLACE_WALL_ADVICE):
+        message = message.replace(advice, _FINER_SPACING_ADVICE)
+    return warning.model_copy(update={"message": message})
 
 
 def _coarser_grid(
@@ -2158,6 +2255,30 @@ class _CheckedStep:
             self._check()
         return self._step.advance(old, new, time_step_s)
 
+    def split(self, box: CellBox) -> SplitStep | None:
+        split = split_step(self._step, box)
+        return None if split is None else _CheckedSplitStep(split, self._check)
+
+
+class _CheckedSplitStep:
+    """The step of a box and the cells around it, which can be cancelled before a short step."""
+
+    def __init__(self, step: SplitStep, check_cancelled: CancelCheck | None) -> None:
+        self._step = step
+        self._check = check_cancelled
+
+    def advance_box(
+        self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+    ) -> float:
+        if self._check is not None:
+            self._check()
+        return self._step.advance_box(old, new, time_step_s, heat)
+
+    def advance_around(
+        self, old: ThermalState, new: ThermalState, time_step_s: float, heat: BoxHeat
+    ) -> float:
+        return self._step.advance_around(old, new, time_step_s, heat)
+
 
 class _TrialOver(Exception):
     """Ends the trial once enough steps are timed."""
@@ -2166,20 +2287,70 @@ class _TrialOver(Exception):
 class _Trial:
     """Times the first steps of a run, everything the solver does in a step included."""
 
-    def __init__(self, update_step: UpdateStepFactory, check_cancelled: CancelCheck | None) -> None:
+    def __init__(
+        self,
+        update_step: UpdateStepFactory,
+        check_cancelled: CancelCheck | None,
+        metal_ids: Collection[int],
+    ) -> None:
         self._factory = update_step
         self._check = check_cancelled
+        self._metal_ids = metal_ids
         self.starts: list[float] = []
         self.time_step_s = 0.0
         self.problem: ConductionProblem | None = None
+        self.limiting_id: int | None = None
+        self.plan: LongStepPlan | None = None
+        self.step: UpdateStep | None = None
+        self.split: SplitStep | None = None
+        self.states: tuple[ThermalState, ThermalState] | None = None
         self.input_warnings: tuple[RuleWarning, ...] = ()
 
     def __call__(self, problem: ConductionProblem) -> UpdateStep:
         self.problem = problem
-        return _TimedStep(_CheckedStep(self._factory(problem), self._check), self)
+        # Here and not after the trial, because the states of the trial are not there yet.
+        self.limiting_id = step_limit(problem).material_id
+        self.plan = plan_long_steps(problem, self._metal_ids)
+        self.step = _CheckedStep(self._factory(problem), self._check)
+        return _TimedStep(self.step, self)
 
     def seconds_per_step(self) -> float:
         return statistics.median(np.diff(self.starts).tolist())
+
+    def seconds_of_steps(self, steps: int) -> float:
+        """The time of ``steps`` steps, with the long ones that the run takes."""
+        whole_s = self.seconds_per_step()
+        plan, step, split = self.plan, self.step, self.split
+        # Without a split, the settings or the step do without long steps.
+        if plan is None or split is None or plan.count(steps).around == 0:
+            return steps * whole_s
+        assert self.problem is not None
+        assert step is not None
+        assert self.states is not None
+        old, new = self.states
+        heat = plan.box.no_heat(self.problem.shape)
+        # What the solver does after a step is the same after a short one, so only the steps
+        # themselves differ.
+        apart_s = _seconds(lambda: step.advance(old, new, self.time_step_s))
+        box_s = _seconds(lambda: split.advance_box(old, new, self.time_step_s, heat))
+        no_heat = plan.box.no_heat(self.problem.shape)
+        around_s = _seconds(lambda: split.advance_around(old, new, self.time_step_s, no_heat))
+        count = plan.count(steps)
+        return (
+            count.whole * whole_s
+            + count.box * max(whole_s - apart_s + box_s, box_s)
+            + count.around * around_s
+        )
+
+
+def _seconds(function: Callable[[], object]) -> float:
+    """The median time of a few calls."""
+    times = []
+    for _ in range(TRIAL_PART_CALLS):
+        start = time.perf_counter()
+        function()
+        times.append(time.perf_counter() - start)
+    return statistics.median(times)
 
 
 class _InputWarnings:
@@ -2212,11 +2383,18 @@ class _TimedStep:
     def advance(self, old: ThermalState, new: ThermalState, time_step_s: float) -> float:
         trial = self._trial
         trial.starts.append(time.perf_counter())
+        if trial.split is not None:
+            trial.states = (old, new)
         if len(trial.starts) > TRIAL_STEPS:
             raise _TrialOver
         if len(trial.starts) == 1:
             trial.time_step_s = time_step_s
         return self._step.advance(old, new, time_step_s)
+
+    def split(self, box: CellBox) -> SplitStep | None:
+        # The trial ends long before the first long step, so the solver never uses it.
+        self._trial.split = split_step(self._step, box)
+        return self._trial.split
 
 
 def _estimate(
@@ -2237,6 +2415,7 @@ def _estimate(
         cells * _run_bytes_per_cell(inputs, given, update_step)
         + metal_cells * METAL_BYTES_PER_CELL
         + (0 if domain.body_ids is None else domain.body_ids.nbytes)
+        + _contents_bytes(domain.metal_contents)
         + sum(_observer_memory_bytes(observer, domain.domain) for observer in observers)
     )
     estimate = RunEstimate(cells=cells, metal_cells=metal_cells, memory_bytes=memory)
@@ -2245,7 +2424,7 @@ def _estimate(
     if report_trial is not None:
         report_trial(estimate)
 
-    trial = _Trial(update_step, check_cancelled)
+    trial = _Trial(update_step, check_cancelled, domain.domain.table.metal_ids)
     try:
         _simulate(
             domain,
@@ -2259,8 +2438,7 @@ def _estimate(
         trial.starts.append(time.perf_counter())  # a run of fewer steps than the trial
     except _TrialOver:
         pass
-    assert trial.problem is not None
-    limiting = step_limit(trial.problem).material_id
+    limiting = trial.limiting_id
     steps = _step_count(inputs.settings.end_time_s, trial.time_step_s)
     curves = len(inputs.thermocouples) + 1
     estimate = RunEstimate(
@@ -2270,14 +2448,16 @@ def _estimate(
         time_step_s=trial.time_step_s,
         time_steps=steps,
         limiting_material=None if limiting is None else domain.domain.table[limiting].material,
-        duration_s=steps
-        * (
-            trial.seconds_per_step()
-            + math.fsum(_observer_step_s(observer, domain.domain) for observer in observers)
-        ),
+        duration_s=trial.seconds_of_steps(steps)
+        + steps * math.fsum(_observer_step_s(observer, domain.domain) for observer in observers),
     )
     _refuse_above(estimate, limits, inputs.settings)
     return estimate, trial.input_warnings
+
+
+def _contents_bytes(contents: MetalContents | None) -> int:
+    """Memory of the metal contents: those of the domain and those of the box in the metal."""
+    return 0 if contents is None else 2 * (contents.cells.nbytes + contents.contents.nbytes)
 
 
 def _refuse_large_fill(
@@ -2382,25 +2562,48 @@ def _refuse_above(estimate: RunEstimate, limits: RunLimits, settings: RunSetting
 # --- the result -----------------------------------------------------------------------------
 
 
-def _region_times(result: SolidificationResult) -> tuple[RegionTimes, ...]:
+def _region_times(
+    result: SolidificationResult, contents: MetalContents | None
+) -> tuple[RegionTimes, ...]:
     domain = result.domain
     regions = []
     for category in MaterialCategory:
         if not category.is_metal:
             continue
-        times = result.solidification_time_s[domain.mask_of(category)]
+        mask = domain.mask_of(category)
+        times = result.solidification_time_s[mask]
         if not times.size:
             continue
-        unfinished = int(np.count_nonzero(np.isnan(times)))
+        still_open = np.isnan(times)
+        unfinished = int(np.count_nonzero(still_open))
+        volume_m3 = times.size * domain.cell_volume_m3
+        unfinished_m3 = unfinished * domain.cell_volume_m3
+        if contents is not None:
+            own = mask.reshape(-1)[contents.cells]
+            more = (contents.contents - 1.0)[own]
+            left = np.isnan(result.solidification_time_s.reshape(-1)[contents.cells[own]])
+            volume_m3 += float(np.sum(more)) * domain.cell_volume_m3
+            unfinished_m3 += float(np.sum(more[left])) * domain.cell_volume_m3
         regions.append(
             RegionTimes(
                 category=category,
-                volume_m3=times.size * domain.cell_volume_m3,
+                volume_m3=volume_m3,
                 last_solidification_time_s=None if unfinished else float(np.max(times)),
-                unfinished_volume_m3=unfinished * domain.cell_volume_m3,
+                unfinished_volume_m3=unfinished_m3,
             )
         )
     return tuple(regions)
+
+
+def _bodies_of_contents(
+    generated: GeneratedMaterialDomain, contents: MetalContents
+) -> NDArray[np.int64]:
+    """The number of the metal body of each cell of ``contents``, counted from 1."""
+    if generated.body_ids is None:  # one metal body
+        return np.ones(len(contents.cells), dtype=np.int64)
+    at = np.unravel_index(contents.cells, generated.domain.shape)
+    x, y, z = generated.body_ids_low
+    return generated.body_ids[at[0] - x, at[1] - y, at[2] - z].astype(np.int64)
 
 
 def _body_times(
@@ -2426,16 +2629,23 @@ def _body_times(
         cells += np.bincount(numbers, minlength=cells.size)
         unfinished += np.bincount(numbers[still_open], minlength=cells.size)
         np.maximum.at(last_s, numbers[~still_open], given_s[~still_open])
+    volumes, open_volumes = cells.astype(np.float64), unfinished.astype(np.float64)
+    contents = generated.metal_contents
+    if contents is not None:
+        numbers = _bodies_of_contents(generated, contents)
+        volumes += contents.sums(numbers, cells.size)
+        still_open = np.isnan(result.solidification_time_s.reshape(-1)[contents.cells])
+        open_volumes += contents.sums(np.where(still_open, numbers, 0), cells.size)
     material_ids = {body.name: body.material_id for body in generated.bodies}
     return tuple(
         BodyTimes(
             name=name,
             category=domain.table[material_ids[name]].category,
-            volume_m3=int(cells[number]) * domain.cell_volume_m3,
+            volume_m3=float(volumes[number]) * domain.cell_volume_m3,
             last_solidification_time_s=(
                 float(last_s[number]) if cells[number] and not unfinished[number] else None
             ),
-            unfinished_volume_m3=int(unfinished[number]) * domain.cell_volume_m3,
+            unfinished_volume_m3=float(open_volumes[number]) * domain.cell_volume_m3,
         )
         for number, name in enumerate(names, start=1)
     )
@@ -2559,7 +2769,9 @@ def _separate_bodies_warnings(
 
     A gating system often has several bodies, so it gives no warning (#2699, #3007). Neither does a
     surface that is not consistently oriented, because its bodies cannot be told apart reliably, or
-    a stray sheet without metal (:func:`~mrfoundry.geometry.separate_bodies.metal_bodies`).
+    a stray sheet without metal (:func:`~mrfoundry.geometry.separate_bodies.metal_bodies`). A gap
+    that the tessellation of a STEP file can leave between bodies that touch does not separate them
+    (:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`).
     """
     warnings = []
     for body in bodies:
@@ -2567,7 +2779,10 @@ def _separate_bodies_warnings(
             continue
         if check_cancelled is not None:
             check_cancelled()
-        count = len(metal_bodies(body.surface_mesh, check_cancelled=check_cancelled))
+        mesh = body.surface_mesh
+        count = len(
+            metal_bodies(mesh, contact_gap_m=contact_gap_m(mesh), check_cancelled=check_cancelled)
+        )
         if count < 2:
             continue
         if body.role is BodyRole.CASTING:
@@ -2718,6 +2933,7 @@ def _provenance(
             "open_tops": list(open_tops),
             "up": None if up is None else list(up),
             "mold_above_open_top_m": _plain(inputs.mold_above_open_top_m),
+            "metal_contents": inputs.metal_contents,
             "thermocouples": [
                 {"name": point.name, "position_m": [float(x) for x in point.position_m]}
                 for point in inputs.thermocouples

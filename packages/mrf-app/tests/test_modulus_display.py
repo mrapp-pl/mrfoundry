@@ -15,14 +15,17 @@ from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
 from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
+    MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
     MODULUS_UNATTRIBUTED_UNKNOWN_ORIENTATION_QUANTITY,
     MODULUS_UNATTRIBUTED_WITHOUT_METAL_QUANTITY,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
     MODULUS_VOLUME_COUNTED_QUANTITIES,
     MODULUS_VOLUME_DEVIATION_QUANTITY,
     MODULUS_VOLUME_DEVIATION_RTOL,
+    MODULUS_VOLUME_SAMPLED_QUANTITY,
 )
 from mrfoundry.app.cli_analysis import volume_method_text
 from mrfoundry.app.field_analysis import ShownAnalysis
@@ -36,6 +39,7 @@ from mrfoundry.app.modulus_text import (
     modulus_texts,
     volume_count_reason,
     volume_is_counted,
+    volume_is_sampled,
 )
 from mrfoundry.core.units import format_significant
 from mrfoundry.mesh import VolumeFallback, VoxelGrid
@@ -98,6 +102,15 @@ COUNTED_WARNING = AnalysisWarning(
 )
 
 
+SAMPLED_WARNING = AnalysisWarning(
+    code="out_of_range",
+    message="sampled",
+    quantity=MODULUS_VOLUME_SAMPLED_QUANTITY,
+    value=0.00234,
+    valid_max=0.001,
+)
+
+
 def test_an_exact_volume_has_an_interval_and_no_deviation() -> None:
     # An eighth of the cooling surface is missing: V/(A + U) = 1000 / (525 + 75) = 16.67 mm.
     lost = CUBE_MODULUS.model_copy(
@@ -138,6 +151,32 @@ def test_an_exact_volume_has_an_interval_and_no_deviation() -> None:
     assert modulus_texts(lost, counted=False, warnings=both).interval == expected
 
 
+def _walls_warning(value: float | None) -> AnalysisWarning:
+    return AnalysisWarning(
+        code="out_of_range",
+        message="walls",
+        quantity=MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        value=value,
+    )
+
+
+def test_a_modulus_with_lost_walls_is_not_for_a_riser() -> None:
+    # Issue #2528: V/A counts the walls that the grid does not resolve, and a riser sized from it
+    # can be too small.
+    assert not modulus_texts(CUBE_MODULUS).not_for_riser
+    assert modulus_texts(CUBE_MODULUS, warnings=[_walls_warning(None)]).not_for_riser
+
+
+def test_the_report_says_beside_the_modulus_that_it_is_not_for_a_riser() -> None:
+    from mrfoundry.report.html import _UNRESOLVED_WALLS_QUANTITY, _modulus_rows
+
+    assert _UNRESOLVED_WALLS_QUANTITY == MODULUS_UNRESOLVED_WALLS_QUANTITY
+    rows = _modulus_rows(CUBE_MODULUS, [_walls_warning(None)])
+    assert [name for name, _ in rows][:2] == ["Solidification modulus", "Modulus for a riser"]
+    assert dict(rows)["Modulus for a riser"].startswith("not V/A")
+    assert "Modulus for a riser" not in dict(_modulus_rows(CUBE_MODULUS, []))
+
+
 def test_the_volume_method_follows_from_the_record_and_its_warnings() -> None:
     assert not volume_is_counted(CUBE_MODULUS, [])
     assert volume_is_counted(CUBE_MODULUS, [COUNTED_WARNING])
@@ -146,10 +185,15 @@ def test_the_volume_method_follows_from_the_record_and_its_warnings() -> None:
     older = CUBE_MODULUS.model_copy(update={"version": "7"})
     assert volume_is_counted(older, [])
     assert volume_count_reason([]) is None
+    # Overlapping bodies: estimated in part, but not counted.
+    assert volume_is_sampled([SAMPLED_WARNING])
+    assert not volume_is_counted(CUBE_MODULUS, [SAMPLED_WARNING])
+    assert not volume_is_sampled([COUNTED_WARNING])
 
 
 def test_the_command_line_names_every_reason_of_a_counted_volume() -> None:
     assert volume_method_text(False, None).startswith("exact")
+    assert "estimated where bodies overlap" in volume_method_text(False, None, sampled=True)
     assert volume_method_text(True, None) == "counted in whole voxels"
     texts = {volume_method_text(True, reason) for reason in VolumeFallback}
     assert len(texts) == len(VolumeFallback)
@@ -169,6 +213,9 @@ def test_the_report_mirrors_the_volume_quantities_and_version() -> None:
     assert exact.startswith("exact")
     assert counted == "counted in whole voxels (the warnings give the reason)"
     assert older == "counted in whole voxels"
+    assert html._VOLUME_SAMPLED_QUANTITY == MODULUS_VOLUME_SAMPLED_QUANTITY
+    sampled = html._modulus_volume_method(CUBE_MODULUS, [SAMPLED_WARNING])
+    assert sampled == volume_method_text(False, None, sampled=True)
 
 
 def _deviated(fraction: float) -> ModulusRecord:
@@ -285,6 +332,15 @@ def test_the_field_panel_shows_the_modulus_and_the_comparison(qapp: "QApplicatio
         "has no voxel near it and is missing from A\n"
     ) in panel.info_text()
 
+    # Bodies that overlap: estimated in part.
+    panel.set_result(_shown(_record(warnings=[SAMPLED_WARNING])))
+    sampled = "from the part of every voxel that is metal, estimated where bodies overlap (see"
+    assert f"Volume V: {sampled}" in panel.info_text()
+    assert "exact, from the part" not in panel.info_text()
+    assert panel.warning_message(SAMPLED_WARNING).startswith(
+        "The solidification modulus is typically right within 0.2 %, not exact: bodies"
+    )
+
     # Counted in whole voxels: the deviation the modulus carries (review on #56).
     coarse = CUBE_MODULUS.model_copy(update={"volume_m3": 1.2051e-3})
     panel.set_result(_shown(_record(modulus=coarse, warnings=[COUNTED_WARNING])))
@@ -377,8 +433,8 @@ def test_the_modulus_warnings_are_translated(qapp: "QApplication", polish: None)
     )
     assert unoriented.format(share="10.0") in text
     join = _translated(
-        "The surfaces of two bodies of the model pass through the same voxel, and how "
-        "much metal it holds is not known. Join the bodies into one in the CAD program."
+        "Overlapping bodies or voids of the model have surfaces in the same voxel, and how "
+        "much metal it holds is not known. Join them into one in the CAD program."
     )
     assert join in text
     info = panel.info_text()
@@ -513,6 +569,41 @@ def test_the_panel_gives_both_moduli_of_a_casting_with_closed_gaps(
     )
     expected = text.format(share="20.0", modulus=panel.mm(0.01), joined=panel.mm(0.0125))
     assert expected in panel.warnings_text()
+
+
+@pytest.mark.gui
+def test_the_panel_gives_both_moduli_of_a_casting_with_gaps_that_count_as_contact(
+    qapp: "QApplication", polish: None
+) -> None:
+    from mrfoundry.app.field_panel import FieldPanel
+
+    panel = FieldPanel()
+    warning = AnalysisWarning(
+        code="low_confidence",
+        message="x",
+        quantity=MODULUS_CONTACT_GAPS_QUANTITY,
+        value=0.01,
+        valid_min=0.0125,
+    )
+    panel.set_result(_shown(_record(warnings=[warning])))
+    text = _translated(
+        "{share} % of the surface lies in gaps between bodies that are no wider "
+        "than the error of the facets of this model. They count as contact, so this surface is "
+        "not in the cooling area. If the gaps are real, the solidification modulus of {modulus} "
+        "mm is too large: with that surface it is {with_gaps} mm. Join bodies that touch into "
+        "one in the CAD program."
+    )
+    expected = text.format(share="20.0", modulus=panel.mm(0.0125), with_gaps=panel.mm(0.01))
+    assert expected in panel.warnings_text()
+    # A region whose whole surface lies in such gaps has no modulus, so the warning has no range.
+    panel.set_result(_shown(_record(warnings=[warning.model_copy(update={"valid_min": None})])))
+    text = _translated(
+        "All of the surface here lies in gaps between bodies that are no wider than the error of "
+        "the facets of this model. They count as contact, so there is no cooling area and no "
+        "modulus. If the gaps are real, the solidification modulus is {with_gaps} mm. Join bodies "
+        "that touch into one in the CAD program."
+    )
+    assert text.format(with_gaps=panel.mm(0.01)) in panel.warnings_text()
 
 
 _DEVIATION_WARNING = (

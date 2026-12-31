@@ -16,9 +16,9 @@ given with their module in `packages/mrf-solid/src/mrfoundry/solid/`.
 >   11 % too long on plates and 29 to 66 % too long on a cube at four voxels, and 1 to 3 % and 9 to
 >   22 % too long at eight. The more compact the body, the finer the grid it needs. These values
 >   need a wall that is a whole number of voxels thick; any other wall is up to a layer too thick
->   or too thin on the grid. In plates of 3.5, 3.9, 4.1 and 4.5 voxels the time was between 29 % too
->   short and 62 % too long. The closer the wall is to a whole number of voxels, the larger the
->   error can be.
+>   or too thin on the grid. The solver corrects the metal for that
+>   ([below](#metal-in-the-voxels-at-the-surface)). Without this correction (`metal_contents = false`)
+>   the time was between 29 % too short and 62 % too long in plates of 3.5, 3.9, 4.1 and 4.5 voxels.
 > - **Curved and oblique walls.** Their contact with the mold is too good on any grid, which makes
 >   the time too short: in the cases measured by up to 24 % on a sphere, 12 % on a cylinder and
 >   6 % on a cube turned by 45 degrees. Where the heated layer of the sand was at least 4 voxels
@@ -176,8 +176,9 @@ its own temperature, and `R` the contact resistance in m2 K/W
 - **Same material:** `R = 0`. With equal conductivities `K = A * k / dx`, as expected.
 - **Two mold materials:** `R = 0`. The contact is perfect. The poorer conductor sets most of the
   resistance, and an arithmetic mean of the two conductivities would miss this.
-- **Metal and mold:** `R = 1 / h` with the heat transfer coefficient `h` of the interface
-  (`set_up_run` in `run_setup.py`). The temperature jumps by `q * R` across the face. The two cells
+- **Metal and mold:** `R = 1 / (f * h)` with the heat transfer coefficient `h` of the interface
+  (`set_up_run` in `run_setup.py`). The factor `f` is 1 on a wall along the grid and smaller on a
+  curved or oblique one ([below](#staircase-area-of-curved-walls)). The temperature jumps by `q * R` across the face. The two cells
   hold the temperatures at their centers. The temperatures of the two surfaces are not stored.
 - **A cell outside the domain:** `R` is infinite and `K = 0`.
 
@@ -308,7 +309,8 @@ guarantees it.
 The step is `safety_factor * dt_max`, with a factor of at most 1. The default is
 `DEFAULT_SAFETY_FACTOR = 0.5` in `conditions.py`. The caller can give `time_step_s` instead;
 `_time_step` in `solver.py` refuses one above the limit. All steps have the same length, only the
-last one may be shorter, so that the run ends at the end time. The bounds above already hold at the
+last one may be shorter, so that the run ends at the end time (in the mold away from the metal,
+[several can be taken as one](#longer-steps-in-the-mold)). The bounds above already hold at the
 full limit. The smaller factor is there against **swinging** inside the bounds.
 
 Take an endless row of equal cells whose temperatures alternate between hot and cold. At factor 1
@@ -347,6 +349,38 @@ sand showed no lasting swing, and with steep sand the solidification times chang
 most. The run therefore has no warning for it. If a curve does go up and down from step to step,
 repeat the run with a smaller factor. A finer grid makes the difference between neighbors smaller,
 and with it the added term.
+
+## Longer steps in the mold
+
+The step limit belongs to the cell that conducts best for its heat capacity, which is metal or a
+chill. Sand allows a step about ten times as long, and most cells are sand. Since version 6 the run
+therefore takes its short steps only in a **box** of cells around all metal (with one more layer,
+and with every cell whose own limit is too short), and one **long step** for all cells around the box
+in place of several short ones.
+
+During a long step the box sees the cells just outside it at their temperatures from its start, and
+the heat through the sides of the box is added up. Then the cells around take one step with that
+heat. So no heat is lost at the sides, and the heat balance closes as before.
+
+**The bounds of the temperatures still hold.** In every short step a cell of the box is within the
+proof above, with neighbors that lie in the range. A cell `P` around the box receives in the long
+step `dt` at most `dt * (sum of its largest K) * (T_hi - T_P)`, because its neighbors stay at most at
+`T_hi` the whole time. From there the proof is the same, as long as `dt` is within the limit of `P`.
+The run uses the same safety factor for both kinds of steps.
+
+**The price is a small error in time:** the sand next to the box answers up to one long step late, so
+the metal freezes slightly too early. It matters most early in the run, so a long step is also never
+longer than 1 % of the time since pouring. The [measured](../measurements/long-mold-steps.md)
+difference is below 0.06 % in 14 cases of blocks and thin plates, and up to 0.34 % for thin plates in
+sand that warms through. That is less than the grid error below. No bound is proved for every
+casting.
+
+- Where long steps would save less than 10 % of the work, for example with little sand around the
+  metal, the run takes equal steps as before. `RunSettings(long_mold_steps=False)` always does.
+- An output time does not change the steps. It gets the state of a long step that ends there.
+- The curve of a thermocouple in the sand around the box is a straight line within a long step.
+- The provenance of the result (`time_step.long_mold_steps`) names the box, the number of short steps
+  in a long one, and how many long steps the run took.
 
 ## Heat balance
 
@@ -472,20 +506,81 @@ A_voxel / A = |n_x| + |n_y| + |n_z|        from 1 (along the grid) to sqrt(3)
 times the area. **The voxel spacing does not appear in it.** For a round bar along the grid the mean
 is `4 / pi`, for a sphere 3/2.
 
-Each of these faces gets the full `h` of the interface. When the cells are small, the temperature on
-each side hardly changes from one stair to the next. The wall then passes `h * A_voxel` watts per
-kelvin instead of `h * A`, as if `h` were larger by the ratio. So the run converges to the solution
-of **another problem**, one with a contact that is too good, and the solidification time of a curved
-or oblique wall becomes too short. The conduction in the sand and in the metal behind the contact
+Were each of these faces to get the full `h` of the interface, the wall would pass too much heat.
+When the cells are small, the temperature on each side hardly changes from one stair to the next. The
+wall then passes `h * A_voxel` watts per kelvin instead of `h * A`, as if `h` were larger by the
+ratio. The run converges to the solution of **another problem**, one with a contact that is too
+good, and the solidification time of a curved or oblique wall becomes too short. This is how solver
+versions 1 to 4 worked. The conduction in the sand and in the metal behind the contact
 does not get this factor, and with a perfect contact the area error vanishes. The effect is
 therefore small where the contact is a small part of the whole resistance, that is for a large `h`
 and thick walls.
 
-On a coarse grid this error and the grid error in sand have opposite signs and can hide each other.
-Good agreement at one voxel spacing proves nothing here. The generated domain reports the ratio
-(`MetalInterface.area_ratio` in `mrfoundry.mesh`) and warns about it (`_ratio_warning` in
-`material_domain.py`). The solver does not correct it. Whether it should is open, with measurements,
-in issue [#2408](https://github.com/mrapp-pl/mrfoundry/issues/2408).
+Since version 5 each face between metal and mold has a factor `f` for its `h`. It comes from the
+surface mesh around the face (`contact_area_factors` in `mrfoundry.mesh.contact_area`):
+
+```text
+f = sum(w * A) / sum(w * A * (|n_x| + |n_y| + |n_z|))
+```
+
+The sums go over the pieces of the metal surface up to about 2 voxels away, with the normal `n` and
+the area `A` of each piece and a weight `w` that falls with the distance. What follows from this:
+
+- `f` lies between `1 / sqrt(3)` and 1.
+- On a flat wall `f` is exactly the inverse of the ratio above, away from its edges.
+- On walls along the grid `f` is exactly 1, unless a curved or oblique surface lies within about 2
+  voxels, for example the foot of a round riser or a round core behind a thin web. A casting whose
+  walls all lie along the grid gets the same bits as from version 4.
+- Next to such a surface the factors of a flat wall fall below 1 and those of the other surface rise.
+  The sum over both keeps the right area; only its distribution is less exact.
+- A surface counts only where the domain goes on behind it: not at an open top, and not at a plane
+  where the model is cut. At such a plane the surface is mirrored for the sums.
+- Sand, chills, sleeves and cores are handled alike, because `f` depends on the metal surface only.
+- The half cells of metal and mold do not get the factor. The staircase makes no lasting error there:
+  with a perfect contact the times converge to the right ones.
+
+`GeneratedMaterialDomain.contact_area` holds the factors. A run on a plain `MaterialDomain`, or on a
+metal body whose triangles are not consistently oriented, has none, and then the error above is
+there. The domain warns (`contact_area_ratio`) when the faces of a region with their factors still
+differ from its surface by more than 10 %, which happens when the grid closes a gap or shows a
+region too coarsely.
+
+On a coarse grid the area error and the grid error in sand have opposite signs. Without the factors
+they hid each other in part, so on such a grid the times of version 5 can be farther from the right
+ones than those of version 4. They are too long, as on walls along the grid. The errors before and
+after are [measured](../measurements/contact-area.md).
+
+## Metal in the voxels at the surface
+
+A voxel is metal as a whole or not at all, so a wall that does not fit the grid is up to one layer of
+voxels too thick or too thin, and freezes too late or too early. Since version 7 a run of the workflow
+gives each metal cell at the surface a **content** `c`: the metal that the model has there, in cell
+volumes. The cell takes the metal in it and a share of that in the cells next to it that are not metal,
+so all contents together are the metal of the model (`mrfoundry.mesh.metal_contents`).
+
+```text
+c_i * V * (H_i(new) - H_i(old)) = dt * (sum of the heat flows into cell i)
+```
+
+What follows from this:
+
+- Only the heat of the cell changes. The grid, the heat paths between the centers and the contact stay
+  those of whole voxels. The heat balance is closed with the contents.
+- The largest step of a cell falls with its content. A cell with too little metal therefore takes some
+  from the cells behind it (`MIN_STEP_SHARE`), which moves metal by one cell and loses none. Runs take
+  about a quarter to a half more steps in the box around the metal, and two to three times as many when
+  a corner of a riser fills only a small part of a voxel, also on fine grids.
+- **A wall that fits the grid keeps every bit** of the result of version 6.
+- Every volume of metal in the results counts the contents; every number of cells counts voxels.
+- Where the surfaces of overlapping bodies pass through one voxel, their common volume is not known. The
+  voxel counts as a whole, and the run warns when that can be more than 1 % of the metal
+  (`metal_undecided_volume_m3`).
+- Chills, sleeves and cores keep whole voxels.
+
+`SolidificationInputs.metal_contents = False` switches it off; every metal voxel then counts as full,
+as in version 6. A run of the solver on a domain that `generate_material_domain` made without
+`with_metal_contents=True` has none either. The errors before and after are
+[measured](../measurements/metal-contents.md).
 
 ## Times inside a step
 

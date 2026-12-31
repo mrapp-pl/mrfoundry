@@ -50,6 +50,7 @@ from mrfoundry.app.position_text import format_position_mm
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.mesh import CellLimitError, VolumeFallback, generate_voxel_grid
+from mrfoundry.mesh.narrow_places import PLACE_RESOLVED
 from mrfoundry.project import AnalysisWarning, load_project, save_project
 from mrfoundry.report import render_html
 from mrfoundry.workflow import (
@@ -202,6 +203,16 @@ TWO_BLOCKS_AND_FIN = [
 ]
 
 
+@pytest.fixture
+def counted_volume(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every volume counted in voxels, as for a model without usable volume fractions: surface with
+    no voxel near it stays missing from the modulus then."""
+    monkeypatch.setattr(
+        "mrfoundry.mesh.volume_attribution._fraction_source",
+        lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
+    )
+
+
 def _surface_of(err: str) -> list[str]:
     """What each warning about missing cooling surface is about."""
     return re.findall(r"cooling surface of (.+?) has no voxel", err)
@@ -220,6 +231,7 @@ def _call_the_casting_region_1(project: Path) -> None:
     save_project(loaded.project.model_copy(update={"analyses": [changed]}), project, loaded.files)
 
 
+@pytest.mark.usefixtures("counted_volume")
 def test_a_warning_about_the_modulus_names_the_casting_or_the_zone(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -233,6 +245,7 @@ def test_a_warning_about_the_modulus_names_the_casting_or_the_zone(
             _call_the_casting_region_1(project)
 
 
+@pytest.mark.usefixtures("counted_volume")
 def test_the_warning_of_a_casting_with_one_zone_is_printed_once(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -397,7 +410,7 @@ def test_stored_warnings_come_before_those_of_the_hot_spot_step(
 ) -> None:
     # The volume counted in voxels, as for a model without usable volume fractions.
     monkeypatch.setattr(
-        "mrfoundry.mesh.volume_attribution._fraction_tiles",
+        "mrfoundry.mesh.volume_attribution._fraction_source",
         lambda grid, surface: VolumeFallback.UNDETERMINED_CELLS,
     )
     project = _project(tmp_path, ANGLE, "angle", spacing_mm="9")
@@ -1206,6 +1219,73 @@ def test_many_zones_with_a_thick_part_print_one_warning_and_a_value_each(
     assert values == pytest.approx([exact_mm] * 5, rel=0.02)
 
 
+def test_a_zone_with_a_lost_wall_has_the_modulus_for_a_riser_beside_its_own(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Issue #2528: a block of 60 mm with a fin of 4 mm that has no voxel. V/A counts the fin, and a
+    # riser sized from it would freeze before the block.
+    block = ((0.0, 0.0, 0.0), (0.06, 0.06, 0.06))
+    # The block is far thicker than V/A says with the long fin, and still there is one advice.
+    quantity = "M for a riser >= "
+    for fin_m in (0.02, 0.15):
+        fin = ((0.06, 0.028, 0.0), (0.06 + fin_m, 0.032, 0.06))
+        project = _project(tmp_path, [block, fin], f"fin{fin_m}", spacing_mm="10")
+        capsys.readouterr()
+        assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+        out, err = capsys.readouterr()
+        [zone] = [line for line in out.splitlines() if line.startswith("zone 1: ")]
+        modulus = float(zone.split(", M = ")[1].split(" mm")[0])
+        assert f" mm, {quantity}" in zone.split(", M = ")[1]
+        riser = float(zone.split(quantity)[1].split(" mm")[0])
+        # By hand: the block without its fin, and both together.
+        volume, area = 60.0**3, 6 * 60.0**2 - 4 * 60
+        fin_mm = 1e3 * fin_m
+        both = (volume + 4 * 60 * fin_mm) / (area + 2 * 64 * fin_mm + 4 * 60)
+        assert modulus == pytest.approx(both, rel=0.01)
+        assert riser > max(modulus, 0.95 * volume / area)
+        assert "warning: size a riser for " in err
+        assert "M thick part" not in zone
+
+
+def test_one_zone_with_a_lost_wall_has_one_number_for_a_riser(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The casting and its only zone warn: the first names no number, so they cannot disagree.
+    boxes = [
+        ((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)),
+        ((0.08, 0.025, 0.025), (0.13, 0.055, 0.055)),
+        ((0.025, 0.0285, 0.08), (0.055, 0.0315, 0.2)),
+        ((0.08, 0.0385, 0.055), (0.13, 0.0415, 0.2)),
+    ]
+    project = _project(tmp_path, boxes, "one", spacing_mm="10")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    assert "zones: 1" in out
+    assert err.count("warning: size no riser from the modulus of the casting: ") == 1
+    assert err.count("warning: size a riser for the casting from ") == 1
+
+
+def test_a_zone_whose_modulus_for_a_riser_the_grid_cannot_tell_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    boxes = [((0.0, 0.0, 0.0), (0.06, 0.06, 0.06))]
+    for y in (0.0085, 0.0185, 0.0285, 0.0385):
+        boxes += [
+            ((0.06, y, 0.0), (0.16, y + 0.003, 0.06)),
+            ((-0.1, y, 0.0), (0.0, y + 0.003, 0.06)),
+        ]
+    project = _project(tmp_path, boxes, "ribs", spacing_mm="10")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project)]) == cli.EXIT_OK
+    out, err = capsys.readouterr()
+    [zone] = [line for line in out.splitlines() if line.startswith("zone 1: ")]
+    assert " mm, M not for a riser (see the warning), A cooling = " in zone
+    assert "M thick part" not in zone
+    assert "warning: size no riser for the casting on this voxel grid, " in err
+    assert "size it from the thick part's modulus" not in err
+
+
 def _trays(count: int) -> _Boxes:
     """Separate trays of 160 mm with four equal bosses each: the walls go to one of them."""
     boxes: _Boxes = []
@@ -1350,3 +1430,70 @@ def test_grids_that_agree_but_warn_are_not_called_converged(
     )
     assert "warning: at h/2: the zone of hot spot 1 holds 1 maximum with a" in printed.err
     assert "; it may be a separate hot spot that the grid does not resolve: " in printed.err
+
+
+_AT_H = " (the grid at h has "
+
+
+@pytest.mark.parametrize(
+    ("spacing_mm", "at_h", "at_half", "counted"),
+    [("2", True, None, None), ("4", False, True, "1 warning)"), ("6", False, False, None)],
+    ids=["both grids", "only h/2", "neither grid"],
+)
+def test_a_warning_about_the_estimate_alone_is_not_repeated_for_the_finer_grid(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    spacing_mm: str,
+    at_h: bool,
+    at_half: bool | None,
+    counted: str | None,
+) -> None:
+    # Issue #3248: a block and a pin of 10 x 10 mm, too low to count as its wall. The flags say
+    # whether the warning about that place ends with "only the estimate is concerned" (None: it is
+    # not listed), and the last value how the result counts the warnings at h.
+    pinned = [
+        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.04)),
+        ((0.03, 0.02, 0.04), (0.04, 0.03, 0.0454)),
+    ]
+    project = _project(tmp_path, pinned, "pinned", spacing_mm=spacing_mm)
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    printed = capsys.readouterr()
+    warnings = [line for line in printed.err.splitlines() if line.startswith("warning: ")]
+    assert f"warnings: {len(warnings)}" in printed.out.splitlines()
+    places = [line for line in warnings if "the metal is only about 10 mm thick" in line]
+    fine = [line for line in places if line.startswith("warning: at h/2: ")]
+    (coarse,) = (line for line in places if line not in fine)
+    assert coarse.endswith(PLACE_RESOLVED) is at_h
+    assert [line.endswith(PLACE_RESOLVED) for line in fine] == (
+        [] if at_half is None else [at_half]
+    )
+    (verdict,) = (line for line in printed.out.splitlines() if line.startswith("result: "))
+    # The result itself does not depend on what is listed.
+    assert verdict.startswith("result: converged") is (at_half is not False)
+    assert verdict.partition(_AT_H)[2] == (counted or "")
+
+
+def test_a_pin_that_only_the_finer_grid_resolves_is_listed_next_to_a_repeated_place(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A block with a slot from below and one across it from above, so that 10 mm of metal are left
+    # where they cross, and a low pin of 6 x 6 mm on top: 3 voxels across the pin at h, 6 at h/2.
+    pinned = [
+        ((0.0, 0.0, 0.0), (0.1, 0.049, 0.02)),
+        ((0.0, 0.051, 0.0), (0.1, 0.1, 0.02)),
+        ((0.0, 0.0, 0.02), (0.1, 0.1, 0.03)),
+        ((0.0, 0.0, 0.03), (0.049, 0.1, 0.06)),
+        ((0.051, 0.0, 0.03), (0.1, 0.1, 0.06)),
+        ((0.017, 0.027, 0.06), (0.023, 0.033, 0.0633)),
+    ]
+    project = _project(tmp_path, pinned, "pinned", spacing_mm="2")
+    capsys.readouterr()
+    assert cli.main(["hot-spots", str(project), "--convergence"]) == cli.EXIT_OK
+    lines = capsys.readouterr().err.splitlines()
+    places = [
+        (line.startswith("warning: at h/2: "), found[1], line.endswith(PLACE_RESOLVED))
+        for line in lines
+        if (found := re.search(r"the metal is only about (\S+) mm thick", line))
+    ]
+    assert places == [(False, "10", True), (False, "6", False), (True, "6", True)]

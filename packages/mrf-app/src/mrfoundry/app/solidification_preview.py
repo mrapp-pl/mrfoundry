@@ -15,8 +15,9 @@ from __future__ import annotations
 
 import hashlib
 import tempfile
+import time
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mrfoundry.app.child_jobs import ChildJob, _name_temporary_paths, _temporary_folder
 from mrfoundry.app.cli_solidify import _ONLY_CHECKED, _PROPERTIES
@@ -33,7 +34,7 @@ from mrfoundry.core.materials import ResolvedMaterial, ScalarProperty, TableProp
 from mrfoundry.mesh import MaterialDomain, OpenTop
 from mrfoundry.project import LoadedProject, MoldOrientation
 from mrfoundry.workflow import MissingInputsError, PreparedSolidification
-from mrfoundry.workflow.solidification import CASTING_BODY_NAME, SpacingSource
+from mrfoundry.workflow.solidification import SpacingSource
 
 __all__ = [
     "ALLOY",
@@ -134,6 +135,8 @@ class PreparedValues:
         mold: the temperature of the mold.
         casting_size_m: size of the casting in voxels along x, y and z.
         casting_volume_m3: volume of the voxels of the casting.
+        counted_volume_m3: volume of the casting that the run counts; the same when it counts whole
+            voxels.
         model_volume_m3: volume of the casting model; ``None`` when it is not known.
         spacing_m: size of a voxel along x, y and z.
         spacing_source: what set that size.
@@ -145,6 +148,7 @@ class PreparedValues:
     mold: StartTemperature
     casting_size_m: tuple[float, float, float]
     casting_volume_m3: float
+    counted_volume_m3: float
     model_volume_m3: float | None
     spacing_m: tuple[float, float, float]
     spacing_source: SpacingSource
@@ -196,6 +200,10 @@ class SolidificationPreview:
         body_sizes_m: the size along x, y and z of each body in ``given.bodies``.
         prepared: the rest; ``None`` when inputs are missing.
         casting: what was read from the project.
+        project: the project that was read, without its files.
+        preparation_s: wall-clock time of reading the files and preparing the model, without the
+            start of the child process. A run does the same again before its first time step, and
+            ``estimate`` does not count it. ``None`` when inputs are missing.
     """
 
     estimate: SolidificationEstimate
@@ -203,6 +211,8 @@ class SolidificationPreview:
     body_sizes_m: tuple[tuple[float, float, float], ...]
     prepared: PreparedValues | None
     casting: SimulatedCasting
+    project: LoadedProject
+    preparation_s: float | None
 
 
 def solidification_preview_job(request: SolidificationRequest) -> ChildJob[SolidificationPreview]:
@@ -224,9 +234,11 @@ def _preview_job(
     tempfile.tempdir = temporary_folder
     _name_temporary_paths(report, request.project)
 
+    start_s = time.perf_counter()
     read = _read(request, report)
     warnings = read.bodies.warnings
     prepared: PreparedSolidification | None = None
+    preparation_s: float | None = None
     missing = missing_inputs(
         read.project,
         read.given,
@@ -240,13 +252,13 @@ def _preview_job(
         except MissingInputsError as error:  # a contact, which only the grid shows
             missing = error.missing
         else:
+            preparation_s = time.perf_counter() - start_s
             warnings = (*warnings, *prepared.warnings)
     values = None
     if prepared is not None:
         assert read.resolver is not None  # without one, the materials are missing
         assert read.resolver.materials is not None  # the same
         domain = prepared.domain.domain
-        (casting,) = (body for body in prepared.domain.bodies if body.name == CASTING_BODY_NAME)
         pour, mold = (
             StartTemperature(used.value_k, tuple(used.source_keys), used.origin == "profile")
             for used in (prepared._pour, prepared._mold)
@@ -255,7 +267,8 @@ def _preview_job(
             pour=pour,
             mold=mold,
             casting_size_m=casting_size_m(domain),
-            casting_volume_m3=casting.cell_count * domain.cell_volume_m3,
+            casting_volume_m3=prepared.casting_voxel_volume_m3,
+            counted_volume_m3=prepared.casting_volume_m3,
             model_volume_m3=prepared.model_volume_m3,
             spacing_m=domain.spacing_m,
             spacing_source=prepared.spacing_source,
@@ -275,6 +288,8 @@ def _preview_job(
         body_sizes_m=tuple(_size_m(body.surface_mesh.extent_m) for body in read.bodies.bodies),
         prepared=values,
         casting=simulated_casting(read.project),
+        project=replace(read.project, files={}),
+        preparation_s=preparation_s,
     )
 
 

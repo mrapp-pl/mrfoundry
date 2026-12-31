@@ -10,13 +10,15 @@ so the desktop app makes it in the job of the analysis (:mod:`mrfoundry.app.chil
 stored in a project. This module does not import Qt, and it loads the mesh modules only for the
 comparison itself.
 
-They are numbers without a limit, so nothing here is a warning. :attr:`FlatWallsText.share_percent`
-belongs next to the error: curved and oblique walls are not compared.
+Nothing here is a warning; only the proposal of a better spacing has a limit.
+:attr:`FlatWallsText.share_percent` belongs next to the error: curved and oblique walls are
+not compared.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
@@ -24,6 +26,7 @@ from mrfoundry.app.wall_text import format_length_mm
 from mrfoundry.core.units import format_significant, m2_to_cm2, m_to_mm
 
 if TYPE_CHECKING:
+    from mrfoundry.core.validity import RuleWarning
     from mrfoundry.geometry import SurfaceMesh
     from mrfoundry.mesh import FlatWall, VoxelGrid
 
@@ -94,7 +97,8 @@ class FlatWallsText:
         share_percent: The share of the surface that the walls on the grid make up, or ``None``
             when there is no such wall and so no error to state.
         worst: The wall with the largest error, or ``None`` when no wall has one.
-        better: A spacing with a smaller error, or ``None`` when there is none to propose.
+        better: A spacing with a smaller error, or ``None`` when there is none to propose,
+            also because it could join bodies that nearly touch.
         missing_count: The number of walls that the grid misses completely.
         largest_missing: The one of them with the largest area, or ``None`` without any.
     """
@@ -106,9 +110,18 @@ class FlatWallsText:
     largest_missing: FlatWallText | None = None
 
 
-def flat_walls_text(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> FlatWallsText:
-    """Compare the flat walls of ``surface_mesh`` with ``grid``, which was filled from it."""
+def flat_walls_text(
+    grid: VoxelGrid, surface_mesh: SurfaceMesh, warnings: Iterable[RuleWarning]
+) -> FlatWallsText:
+    """Compare the flat walls of ``surface_mesh`` with ``grid``, which was filled from it.
+
+    ``warnings`` are those of the analysis on ``grid``. When one is about bodies that nearly touch,
+    only a spacing that surely keeps them apart is proposed: the walls alone do not tell whether a
+    grid joins two bodies (issue #3197).
+    """
+    from mrfoundry.app.near_bodies_advice import surely_keeps_bodies_apart
     from mrfoundry.mesh import better_spacing, flat_walls
+    from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 
     walls = flat_walls(grid, surface_mesh)
     worst: WallErrorText | None = None
@@ -128,7 +141,11 @@ def flat_walls_text(grid: VoxelGrid, surface_mesh: SurfaceMesh) -> FlatWallsText
             voxels=wall.voxels,
         )
         proposed = better_spacing(walls, grid, surface_mesh)
-        if proposed is not None:
+        if proposed is not None and all(
+            surely_keeps_bodies_apart(proposed.spacing_m, warning.message)
+            for warning in warnings
+            if warning.quantity == NEAR_BODIES_QUANTITY
+        ):
             better = BetterSpacingText(
                 spacing_mm=format_length_mm(proposed.spacing_m),
                 error_percent=(

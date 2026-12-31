@@ -517,7 +517,19 @@ def _analysis_failure(window: "MainWindow", error: BaseException) -> AnalysisFai
 
 
 def _stored_not_shown_text(window: "MainWindow") -> str:
-    """Return the text of ``STORED_NOT_SHOWN``, with ``{name}`` and ``{reason}`` to fill in."""
+    """Return the text of ``STORED_NOT_SHOWN``, with ``{name}`` and ``{reason}`` to fill in.
+
+    Call it after ``note_file_error``, which finds out whether File > Save would be refused.
+    """
+    if window._file_is_no_project:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The analysis finished and was stored in the project {name}, but the project "
+            "could not be read back:\n{reason}\n"
+            "File > Save would be refused now, so save the project under another name "
+            "(File > Save as). The new file holds all that this window lists, but not the new "
+            "analysis: run the analysis again there.",
+        )
     if holds_earlier_analyses(window):
         return QCoreApplication.translate(
             "MainWindow",
@@ -558,15 +570,15 @@ def _project_replaced_text(window: "MainWindow") -> str:
     if holds_earlier_analyses(window):
         return QCoreApplication.translate(
             "MainWindow",
-            "The project file now holds another casting model than the one shown, so the "
-            "analysis was not stored. To keep the analyses listed in this window, first save the "
+            "The project file now holds another casting model than the one shown, so there "
+            "is no new analysis. To keep the analyses listed in this window, first save the "
             "project under another name (File > Save as), then analyze again. Opening the project "
             "again without that drops them.",
         )
     return QCoreApplication.translate(
         "MainWindow",
-        "The project file now holds another casting model than the one shown, so the "
-        "analysis was not stored. Reopen the project, then analyze again.",
+        "The project file now holds another casting model than the one shown, so there "
+        "is no new analysis. Reopen the project, then analyze again.",
     )
 
 
@@ -576,8 +588,11 @@ def on_analysis_failed(
     log_error(_log, "analysis", error)
     failure = _analysis_failure(window, error)
     window._analysis_failure = failure
-    if failure in _FAILURES_WITHOUT_READING_BACK and holds_earlier_analyses(window):
-        window._file_may_lack_analyses = True
+    if failure in _FAILURES_WITHOUT_READING_BACK:
+        # The job has read the file before it stored the result: what was found earlier is over.
+        window._file_holds_another_model = window._file_is_no_project = False
+        if holds_earlier_analyses(window):
+            window._file_may_lack_analyses = True
     note_file_error(window, error)
     window.statusBar().showMessage(window.status_text())
     if isinstance(error, AnalysisTooLargeToStoreError):
@@ -601,7 +616,7 @@ def on_analysis_failed(
     if failure is AnalysisFailure.PROJECT_REPLACED:
         show_error_dialog(
             window,
-            QCoreApplication.translate("MainWindow", "Analysis not run"),
+            QCoreApplication.translate("MainWindow", "No new analysis"),
             _project_replaced_text(window),
             error,
         )

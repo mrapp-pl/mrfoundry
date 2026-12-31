@@ -7,6 +7,14 @@ works and where these errors come from: [How the solidification solver works](..
 > **All materials on this page are fictitious.** They have the size of steel and sand but describe no real material.
 > The page says how well the solver solves its equations. It does not say how well it predicts a real casting.
 
+> **This page measures the solver without the correction for curved and oblique walls**, which it has since version 5.
+> `tools/solid_convergence_study.py` leaves the correction out, so its numbers can be made again. What the correction
+> changes is on [a page of its own](contact-area.md). For walls along the grid it changes nothing.
+> It also measures without the longer steps in the mold, which came with version 6: they shorten the times by less than
+> 0.06 % in most cases and by up to 0.34 % ([measured here](long-mold-steps.md)).
+> And every metal voxel counts as full here. Since version 7 a run counts the true metal in the voxels at the surface,
+> which removes most of the error of walls that are not a whole number of voxels ([measured here](metal-contents.md)).
+
 **In short**, for the last solidification time:
 
 - **The solver solves its equations.** On a flat wall along the grid it converges to a separate one-dimensional
@@ -15,7 +23,7 @@ works and where these errors come from: [How the solidification solver works](..
   too long on a cube** (against the solver itself on finer grids). A sphere, with an independent reference, reaches
   +41 % at four voxels and +61 % at five. With half the sand conductivity the cube reaches +92 %. The 3 to 11 % of
   issue #2409 hold for plates only.
-- **A wall that is not a whole number of voxels can be much worse.** It gets up to one layer too many or too few. At 3.5,
+- **A wall that is not a whole number of voxels can be much worse when every voxel counts as full.** It gets up to one layer too many or too few. At 3.5,
   3.9, 4.1 and 4.5 voxels per wall the time was from 29 % too short to 62 % too long on a plate, and up to 129 % too long
   on a cube. These are not the limits: the closer the wall is to a whole number of voxels, the larger the error can be.
 - **Curved and oblique walls with a contact resistance do not converge to the right time.** With h = 300 W/(m2 K) a
@@ -284,6 +292,8 @@ At 2.5 mm, with other contacts and with h divided by the area ratio of the voxel
 | cube turned by 45 degrees | 1.24 to 1.28 | -5.0 % | +3.1 % | +3.7 % | +5.3 % | +5.9 % |
 | cylinder | 1.27 | -3.7 % | +5.0 % | +3.8 % | +5.5 % | +5.5 % |
 | sphere | 1.55 | -13.0 % | +2.7 % | -0.3 % | +3.2 % | +3.1 % |
+
+Since version 5 the solver corrects each voxel face by itself ([measured here](contact-area.md)).
 
 The larger area acts through the contact resistance only: it shortens the time much at h = 300, by about 3 % on the
 sphere at h = 3000, and not with perfect contact. The corrected errors are about those of the cube along the grid.

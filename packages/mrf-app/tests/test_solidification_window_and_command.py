@@ -147,7 +147,7 @@ def test_the_result_names_the_risers_that_the_command_names(
         assert found == helpers.notes_of(printed, language)
         assert len(found) == 1
         assert "(small)" in found[0]
-        assert ("separate bodies" in found[0] or "osobne bryły" in found[0]) == (castings == 2)
+        assert ("separate bodies" in found[0] or "oddzielne bryły" in found[0]) == (castings == 2)
 
 
 # --- the estimate ---------------------------------------------------------------------------
@@ -180,15 +180,24 @@ def test_the_estimate_compares_the_volume_with_the_model_as_the_command_does(
         _command(bench, capsys, "--estimate-only"), "casting volume on the voxel grid: "
     )
     grid, text = printed.split(" cm3, ")
-    difference, model = text.removesuffix(" cm3").split(" % from the model volume of ")
+    text, counted = text.removesuffix(" cm3 of metal").split(" cm3; the run counts ")
+    difference, model = text.split(" % from the model volume of ")
 
     english, polish = _both(
         bench, switcher, "Casting volume in voxels", "Objętość odlewu w wokselach"
     )
 
-    assert english == f"{grid} cm³, {difference} % from the model volume of {model} cm³"
-    grid, difference, model = (text.replace(".", ",") for text in (grid, difference, model))
-    assert polish == f"{grid} cm³, {difference} % względem objętości modelu {model} cm³"
+    assert english == (
+        f"{grid} cm³, {difference} % from the model volume of {model} cm³; the run counts "
+        f"{counted} cm³ of metal"
+    )
+    grid, difference, model, counted = (
+        text.replace(".", ",") for text in (grid, difference, model, counted)
+    )
+    assert polish == (
+        f"{grid} cm³, {difference} % względem objętości modelu {model} cm³; symulacja liczy "
+        f"{counted} cm³ metalu"
+    )
 
 
 def test_the_estimate_says_that_the_volume_of_the_model_is_not_known(
@@ -227,6 +236,21 @@ def test_a_model_volume_that_mrf_info_withholds_is_not_compared(
     )
 
 
+def test_a_run_that_counts_every_voxel_as_full_says_so(
+    bench: Any, switcher: LanguageSwitcher
+) -> None:
+    for switch, shown in (("", False), ("metal_contents = false\n", True)):
+        bench.write(switch + fake.INPUTS)
+        request = SolidificationRequest(bench.project, bench.inputs, bench.profile)
+        preview = solidification_preview_job(request)(lambda _stage: None)
+        for language, text in (
+            ("en", "Every metal voxel counts as full."),
+            ("pl", "Każdy woksel metalu liczy się jako pełny."),
+        ):
+            switcher.set_language(language)
+            assert any(text in line for line in preview_lines(preview, ".")) is shown
+
+
 @pytest.mark.parametrize(
     ("spacing", "source", "english", "polish"),
     [
@@ -258,6 +282,48 @@ def test_the_estimate_says_what_set_the_voxel_size_as_the_command_does(
 
     assert in_english.endswith(f" mm{english}")
     assert in_polish == in_english.removesuffix(english).replace(".", ",") + polish
+
+
+@pytest.mark.parametrize(
+    ("preparation_s", "english", "polish"),
+    [(7.6, "7.6 s", "7,6 s"), (72.0, "72 s (1.2 min)", "72 s (1,2 min)")],
+)
+def test_the_estimate_says_that_the_preparation_comes_on_top_of_the_duration(
+    bench: Any,
+    switcher: LanguageSwitcher,
+    capsys: pytest.CaptureFixture[str],
+    preparation_s: float,
+    english: str,
+    polish: str,
+) -> None:
+    bench.write(fake.INPUTS)
+    request = SolidificationRequest(bench.project, bench.inputs, bench.profile)
+    preview = solidification_preview_job(request)(lambda _stage: None)
+    changed = replace(preview, preparation_s=preparation_s)
+
+    for language, duration, text, memory in (
+        (
+            "en",
+            "• Duration on this computer: ",
+            "• Before the simulation, the model is prepared again. That comes on top of the "
+            f"duration: about {english}, as for this estimate.",
+            "more than 3 GB for 1.3 million triangles",
+        ),
+        (
+            "pl",
+            "• Czas obliczeń na tym komputerze: ",
+            "• Przed symulacją model jest przygotowywany ponownie. Ten czas trzeba dodać do czasu "
+            f"obliczeń: około {polish}, jak przy tym oszacowaniu.",
+            "ponad 3 GB dla 1,3 miliona trójkątów",
+        ),
+    ):
+        switcher.set_language(language)
+        lines = preview_lines(changed, language_decimal_point(language))
+        assert lines[lines.index(text) - 1].startswith(duration)  # next to it, and apart from it
+        assert len([line for line in lines if memory in line]) == 1
+
+    # The command prepares the model only once.
+    assert not [line for line in _command(bench, capsys, "--estimate-only") if "again" in line]
 
 
 def test_the_window_has_a_text_for_everything_that_can_set_the_voxel_size(

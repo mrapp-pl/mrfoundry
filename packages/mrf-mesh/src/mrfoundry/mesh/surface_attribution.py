@@ -34,7 +34,11 @@ warning.
 A sample point is attributed to the region of the nearest voxel center with a nonzero
 label among the 27 voxels around it. A point with no labeled voxel among them lies on a
 part of the solid the grid does not resolve (a wall thinner than a voxel, compare
-:mod:`mrfoundry.mesh.fill_check`); its area is left unattributed and reported.
+:mod:`mrfoundry.mesh.fill_check`). Its area is reported as unattributed, and
+``far_area_by_label_m2`` says to which region it goes when the volume has the metal of that part
+too: the region of the voxel of the mask that is nearest to the voxel holding the point, the same
+rule as for the metal (:mod:`mrfoundry.mesh.volume_attribution`, issue #2528). Area without metal
+on either side goes to no region.
 
 Separate bodies keep their own surface: only the voxels of the body that the point lies on are
 looked at (:mod:`mrfoundry.mesh.body_parts`, issue #2598).
@@ -43,9 +47,9 @@ A point in the layer of cells just beyond the grid (at most one voxel edge outsi
 each axis) counts as a point of the border voxel next to it: the faces of the casting can
 lie on the border of the grid (the default bounding-box alignment) or a fraction of a voxel
 beyond it. A point farther outside has no voxel of the grid among the 27 around it, so it is
-left unattributed: a surface mesh that does not match the grid (another unit, a shifted or
-transformed model) gives the unattributed-surface warning instead of a modulus that looks
-valid.
+left unattributed and goes to no region: a surface mesh that does not match the grid (another
+unit, a shifted or transformed model) gives the unattributed-surface warning instead of a modulus
+that looks valid.
 
 Internal surface
 ----------------
@@ -61,7 +65,13 @@ the samples of both copies lay inside the other body (issue #2601).
 
 Two bodies that touch along a curved surface, a round neck in its hole for example, leave slits
 between the facets, and both sides of a slit count, as :func:`material_surface` describes under "Not
-covered".
+covered". Where the import recorded the error of its tessellation, a caller can have the gaps that
+are no wider than it count as contact (``contact_gap_m``,
+:func:`~mrfoundry.geometry.surface_mesh.contact_gap_m`; the modulus does, issue #2673), and
+:mod:`mrfoundry.mesh.contact_gaps` finds the sample points in them. Both sides of the gap are
+internal surface, and ``contact_gap_area_by_label_m2`` says how much each region lost. A real gap
+that narrow is lost with them, and so is the strip beside a contact where the two surfaces part at a
+small angle.
 
 For this the bodies must be told apart. A closed surface mesh in which every body has
 vertices of its own, as after an import, gives them: its shells are taken as they are. Bare
@@ -138,7 +148,7 @@ from __future__ import annotations
 import itertools
 import math
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Any, Final
 
@@ -160,6 +170,8 @@ from mrfoundry.geometry.shells import (
 from mrfoundry.geometry.surface_mesh import CONTACT_FRACTION, SurfaceMesh, recorded_deflection_m
 from mrfoundry.geometry.turned_boxes import near_pairs_of_one_shell
 from mrfoundry.mesh.body_parts import body_parts, divides_the_casting
+from mrfoundry.mesh.contact_gaps import ContactGaps
+from mrfoundry.mesh.nearest_voxel import FAR_VOXELS, nearest_labels
 from mrfoundry.mesh.voxel_grid import VoxelGrid
 
 __all__ = [
@@ -344,6 +356,17 @@ class SurfaceAttribution:
         bodies_known: Whether the bodies of the surface could be told apart (module docstring,
             "Internal surface"). If not, the internal surface is part of the areas above. Also
             true for bodies that are apart from each other, which have no internal surface.
+        far_area_by_label_m2: The unattributed area by the region of the nearest voxel of the
+            casting, at any distance, as its metal is given to the regions. It is part of
+            ``unattributed_area_m2``, which also holds what belongs to no region: the area without
+            metal, the area beyond the grid and that nearest to a voxel without a label.
+            :meth:`with_far_surface` gives it to the regions.
+        contact_gap_area_by_label_m2: The part of the internal area that lies in gaps between two
+            bodies that count as contact (module docstring), by the label it would belong to; 0 is
+            for surface with no labeled voxel near it. Empty without such gaps.
+        far_contact_gap_area_by_label_m2: The part of label 0 in ``contact_gap_area_by_label_m2`` by
+            the region of the nearest voxel of the casting, as in ``far_area_by_label_m2``.
+        contact_gap_m: The width up to which a gap counted as contact.
     """
 
     area_by_label_m2: dict[int, float]
@@ -353,6 +376,10 @@ class SurfaceAttribution:
     border_width_voxels: float = 1.0
     bodies_known: bool = True
     unattributed_without_metal_m2: float = 0.0
+    far_area_by_label_m2: dict[int, float] = field(default_factory=dict)
+    contact_gap_area_by_label_m2: dict[int, float] = field(default_factory=dict)
+    far_contact_gap_area_by_label_m2: dict[int, float] = field(default_factory=dict)
+    contact_gap_m: float = 0.0
 
     @property
     def casting_area_m2(self) -> float:
@@ -366,6 +393,30 @@ class SurfaceAttribution:
         if casting <= 0.0:
             return 0.0
         return self.unattributed_area_m2 / casting
+
+    def with_far_surface(self) -> SurfaceAttribution:
+        """The same with the area far from every voxel given to the region of the nearest one.
+
+        Only for a surface that is known to be that of the grid (module docstring).
+        """
+        if not self.far_area_by_label_m2 and not self.far_contact_gap_area_by_label_m2:
+            return self
+        in_gaps = dict(self.contact_gap_area_by_label_m2)
+        if self.far_contact_gap_area_by_label_m2:
+            of_no_region = in_gaps.pop(0, 0.0)
+            in_gaps = _added_up([in_gaps, self.far_contact_gap_area_by_label_m2])
+            rest_m2 = of_no_region - math.fsum(self.far_contact_gap_area_by_label_m2.values())
+            in_gaps[0] = max(rest_m2, 0.0)
+        rest_m2 = self.unattributed_area_m2 - math.fsum(self.far_area_by_label_m2.values())
+        return replace(
+            self,
+            area_by_label_m2=_added_up([self.area_by_label_m2, self.far_area_by_label_m2]),
+            # Not below the part without metal, by the rounding of the sums.
+            unattributed_area_m2=max(rest_m2, self.unattributed_without_metal_m2),
+            far_area_by_label_m2={},
+            contact_gap_area_by_label_m2=in_gaps,
+            far_contact_gap_area_by_label_m2={},
+        )
 
 
 def coarse_samples_warning(attribution: SurfaceAttribution) -> RuleWarning | None:
@@ -1376,6 +1427,8 @@ def attribute_surface(
     surface: SurfaceMesh | ArrayLike,
     *,
     deflection_m: float | None = None,
+    contact_gap_m: float = 0.0,
+    closed_gaps_only: bool = False,
 ) -> SurfaceAttribution:
     """Split the casting surface among the labeled regions (module docstring).
 
@@ -1388,8 +1441,19 @@ def attribute_surface(
             in a mesh that gives each of them vertices of its own.
         deflection_m: As in :func:`~mrfoundry.geometry.self_crossing.crossed_shells`; by default
             what the import of the surface mesh recorded.
+        contact_gap_m: Width up to which a gap between two bodies counts as contact (module
+            docstring); by default none does.
+        closed_gaps_only: Whether such a gap counts only where the grid closes it
+            (:mod:`mrfoundry.mesh.contact_gaps`), for a comparison with the faces of the voxels.
     """
-    return attribute_labels(grid, checked_labels(grid, labels), surface, deflection_m=deflection_m)
+    return attribute_labels(
+        grid,
+        checked_labels(grid, labels),
+        surface,
+        deflection_m=deflection_m,
+        contact_gap_m=contact_gap_m,
+        closed_gaps_only=closed_gaps_only,
+    )
 
 
 def attribute_labels(
@@ -1398,9 +1462,18 @@ def attribute_labels(
     surface: SurfaceMesh | ArrayLike,
     *,
     deflection_m: float | None = None,
+    contact_gap_m: float = 0.0,
+    closed_gaps_only: bool = False,
 ) -> SurfaceAttribution:
     """:func:`attribute_surface` of labels already validated."""
-    return attribute_label_arrays(grid, (label_array,), surface, deflection_m=deflection_m)[0]
+    return attribute_label_arrays(
+        grid,
+        (label_array,),
+        surface,
+        deflection_m=deflection_m,
+        contact_gap_m=contact_gap_m,
+        closed_gaps_only=closed_gaps_only,
+    )[0]
 
 
 def attribute_label_arrays(
@@ -1409,12 +1482,16 @@ def attribute_label_arrays(
     surface: SurfaceMesh | ArrayLike,
     *,
     deflection_m: float | None = None,
+    contact_gap_m: float = 0.0,
+    closed_gaps_only: bool = False,
 ) -> tuple[SurfaceAttribution, ...]:
     """:func:`attribute_labels` of each of ``label_arrays``, in their order.
 
     The results equal those of separate calls. The samples of the surface, the cut
     surface and the voxels around the samples do not depend on the labels and are found once (once
     per body and once for the whole casting when only some of the arrays divide it).
+
+    The arrays are not checked: a negative label gives a wrong result.
     """
     if deflection_m is None:
         # The meshes made from the surface have no record of its import.
@@ -1423,8 +1500,12 @@ def attribute_label_arrays(
         surface if isinstance(surface, SurfaceMesh) else checked_triangles(surface)
     )
     parts = () if joined is None else body_parts(grid, label_arrays, joined[0])
+    # The gaps are those of the whole casting, also where every body is taken on its own: both
+    # sides of a gap then stay with their own body.
+    closed_on = grid if closed_gaps_only else None
+    gaps = None if joined is None else ContactGaps.of(joined[0], contact_gap_m, closed_on)
     if not parts:
-        return _attribute(grid, label_arrays, surface, deflection_m)
+        return _attribute(grid, label_arrays, surface, deflection_m, gaps)
     is_divided = [divides_the_casting(grid, labels) for labels in label_arrays]
     divided = [labels for labels, split in zip(label_arrays, is_divided, strict=True) if split]
     undivided = [
@@ -1432,23 +1513,27 @@ def attribute_label_arrays(
     ]
     by_part = [
         _attribute(
-            part.grid, [part.labels(labels) for labels in divided], part.surface, deflection_m
+            part.grid,
+            [part.labels(labels) for labels in divided],
+            part.surface,
+            deflection_m,
+            gaps,
+            np.flatnonzero(part.in_body),
         )
         for part in parts
     ]
     of_divided = iter([_together(areas) for areas in zip(*by_part, strict=True)])
-    of_undivided = iter(_attribute(grid, undivided, surface, deflection_m) if undivided else ())
+    of_undivided = iter(
+        _attribute(grid, undivided, surface, deflection_m, gaps) if undivided else ()
+    )
     return tuple(next(of_divided if split else of_undivided) for split in is_divided)
 
 
 def _together(areas: Sequence[SurfaceAttribution]) -> SurfaceAttribution:
     """The areas of the bodies of one casting added up."""
-    by_label: dict[int, float] = {}
-    for area in areas:
-        for label, area_m2 in area.area_by_label_m2.items():
-            by_label[label] = by_label.get(label, 0.0) + area_m2
     return SurfaceAttribution(
-        area_by_label_m2=dict(sorted(by_label.items())),
+        area_by_label_m2=_added_up([area.area_by_label_m2 for area in areas]),
+        far_area_by_label_m2=_added_up([area.far_area_by_label_m2 for area in areas]),
         unattributed_area_m2=math.fsum(area.unattributed_area_m2 for area in areas),
         total_area_m2=math.fsum(area.total_area_m2 for area in areas),
         internal_area_m2=math.fsum(area.internal_area_m2 for area in areas),
@@ -1457,7 +1542,22 @@ def _together(areas: Sequence[SurfaceAttribution]) -> SurfaceAttribution:
         unattributed_without_metal_m2=math.fsum(
             area.unattributed_without_metal_m2 for area in areas
         ),
+        contact_gap_area_by_label_m2=_added_up(
+            [area.contact_gap_area_by_label_m2 for area in areas]
+        ),
+        far_contact_gap_area_by_label_m2=_added_up(
+            [area.far_contact_gap_area_by_label_m2 for area in areas]
+        ),
+        contact_gap_m=max(area.contact_gap_m for area in areas),
     )
+
+
+def _added_up(areas: Sequence[dict[int, float]]) -> dict[int, float]:
+    by_label: dict[int, float] = {}
+    for area in areas:
+        for label, area_m2 in area.items():
+            by_label[label] = by_label.get(label, 0.0) + area_m2
+    return dict(sorted(by_label.items()))
 
 
 def _attribute(
@@ -1465,8 +1565,14 @@ def _attribute(
     label_arrays: Sequence[NDArray[np.integer[Any]]],
     surface: SurfaceMesh | ArrayLike,
     deflection_m: float,
+    gaps: ContactGaps | None,
+    face_in_gaps: NDArray[np.int64] | None = None,
 ) -> tuple[SurfaceAttribution, ...]:
-    """:func:`attribute_label_arrays` without telling separate bodies apart."""
+    """:func:`attribute_label_arrays` without telling separate bodies apart.
+
+    ``face_in_gaps`` is the triangle in the mesh of ``gaps`` of every triangle of the joined
+    ``surface``, by default the same one.
+    """
     if isinstance(surface, SurfaceMesh):
         triangles = checked_triangles(surface.triangles_m)
         bodies, bodies_known = _Bodies.of(surface, deflection_m)
@@ -1477,6 +1583,17 @@ def _attribute(
     origin = np.asarray(grid.origin_m)
     shape = np.asarray(grid.shape)
     edge = min(grid.spacing_m) / SURFACE_SAMPLES_PER_VOXEL_EDGE
+    joined_face = np.arange(0)
+    if gaps is not None:
+        if bodies is None:
+            joined = joined_surface(surface if isinstance(surface, SurfaceMesh) else triangles)
+            assert joined is not None  # there are gaps
+            # A triangle that is not in the joined mesh has no area, so its number does not matter.
+            joined_face = np.maximum(np.cumsum(joined[1]) - 1, 0)
+        else:
+            joined_face = bodies.whole[bodies.sampled_part_of]
+        if face_in_gaps is not None:
+            joined_face = face_in_gaps[joined_face]
     total_area = float(math.fsum(_Slenderness.of(triangles).areas))
     if bodies is not None:
         triangles = bodies.sampled
@@ -1486,22 +1603,40 @@ def _attribute(
     # A running sum per owner. Each area is added in the order of the samples, so the sums do
     # not depend on where the blocks begin.
     sums: list[dict[int, float]] = [{} for _ in label_arrays]
+    gap_sums: list[dict[int, float]] = [{} for _ in label_arrays]
     without_metal = [0.0] * len(label_arrays)
+    far = [_FarSurface(grid, labels) for labels in label_arrays]
+    far_gaps = [_FarSurface(grid, labels) for labels in label_arrays]
     for block in samples.blocks(_CHUNK):
-        points = block.points
-        if bodies is None:
-            counted = None
-        else:
-            counted = ~bodies.second_copy(points, block.face)
-            points, faces, weights = points[counted], block.face[counted], block.weights[counted]
+        points, faces, weights = block.points, block.face, block.weights
+        counted = None
+        if bodies is not None:
+            counted = ~bodies.second_copy(points, faces)
+            points, faces, weights = points[counted], faces[counted], weights[counted]
+        in_gap = None if gaps is None else gaps.holds(points, joined_face[faces])
         cells = _SampleCells.of(points, origin, spacing, shape)
         ranges = _label_ranges_around(label_arrays, cells.cells, shape)
         for k, (labels, around, area) in enumerate(zip(label_arrays, ranges, sums, strict=True)):
             owner = _owners(labels, around, points, cells, origin, spacing, shape)
+            if in_gap is not None:
+                for label in np.unique(owner[in_gap]).tolist():
+                    lost_m2 = float(weights[in_gap & (owner == label)].sum())
+                    gap_sums[k][label] = gap_sums[k].get(label, 0.0) + lost_m2
+                far_gap = (in_gap & (owner == 0))[cells.near]
+                far_gaps[k].add(cells.voxel[far_gap], weights[cells.near[far_gap]])
+                owner = np.where(in_gap, _INTERNAL, owner)
+            lost = owner == 0
             if counted is not None and bodies is not None:
-                lost = np.flatnonzero(owner == 0)
-                bare = lost[bodies.without_metal(points[lost], faces[lost])]
+                candidates = np.flatnonzero(lost)
+                bare = candidates[bodies.without_metal(points[candidates], faces[candidates])]
                 without_metal[k] += float(weights[bare].sum())
+                lost[bare] = False
+            lost_near = lost[cells.near]
+            far[k].add(
+                cells.voxel[lost_near],
+                (block.weights if counted is None else weights)[cells.near[lost_near]],
+            )
+            if counted is not None:
                 own = owner
                 owner = np.full(len(counted), _INTERNAL, dtype=np.int64)
                 owner[counted] = own
@@ -1512,28 +1647,93 @@ def _attribute(
     for area in sums:
         area[_INTERNAL] = area.get(_INTERNAL, 0.0) + cut_away
     return tuple(
-        _attribution(grid, labels, area, bare_m2, samples, edge, total_area, bodies, bodies_known)
-        for labels, area, bare_m2 in zip(label_arrays, sums, without_metal, strict=True)
+        replace(
+            _attribution(
+                grid,
+                labels,
+                area,
+                of_gaps,
+                bare_m2,
+                samples,
+                edge,
+                total_area,
+                bodies,
+                bodies_known,
+                gaps,
+            ),
+            far_area_by_label_m2=far_surface.by_label(),
+            far_contact_gap_area_by_label_m2=far_gap_surface.by_label(),
+        )
+        for labels, area, of_gaps, bare_m2, far_surface, far_gap_surface in zip(
+            label_arrays, sums, gap_sums, without_metal, far, far_gaps, strict=True
+        )
     )
+
+
+class _FarSurface:
+    """Surface without a labeled voxel around it, by the region of the nearest voxel of the mask."""
+
+    def __init__(self, grid: VoxelGrid, labels: NDArray[np.integer[Any]]) -> None:
+        self._grid = grid
+        self._labels = labels
+        self._cells: list[NDArray[np.int64]] = []
+        self._areas: list[NDArray[np.float64]] = []
+        self._count = 0
+        self._sums: dict[int, float] = {}
+
+    def add(self, voxels: NDArray[np.int64], areas_m2: NDArray[np.float64]) -> None:
+        """Add samples by the voxel that holds each of them, shape ``(n, 3)``."""
+        if not len(voxels):
+            return
+        linear = np.ravel_multi_index(tuple(voxels.T), self._grid.shape)
+        cells, position = np.unique(linear, return_inverse=True)
+        self._cells.append(cells)
+        self._areas.append(np.bincount(position.ravel(), weights=areas_m2))
+        self._count += len(cells)
+        if self._count >= FAR_VOXELS:
+            self._look_up()
+
+    def _look_up(self) -> None:
+        cells, position = np.unique(np.concatenate(self._cells), return_inverse=True)
+        areas = np.bincount(position.ravel(), weights=np.concatenate(self._areas))
+        voxels = np.stack(np.unravel_index(cells, self._grid.shape), axis=1)
+        found, position = np.unique(
+            nearest_labels(self._grid, self._labels, voxels), return_inverse=True
+        )
+        for label, area in zip(
+            found.tolist(), np.bincount(position.ravel(), weights=areas).tolist(), strict=True
+        ):
+            self._sums[label] = self._sums.get(label, 0.0) + area
+        self._cells, self._areas, self._count = [], [], 0
+
+    def by_label(self) -> dict[int, float]:
+        """The area of each label; that nearest to a voxel without a label is left out."""
+        if self._count:
+            self._look_up()
+        return {label: area for label, area in sorted(self._sums.items()) if label != 0}
 
 
 def _attribution(
     grid: VoxelGrid,
     label_array: NDArray[np.integer[Any]],
     sums: dict[int, float],
+    gap_sums: dict[int, float],
     without_metal_m2: float,
     samples: _SurfaceSamples,
     edge: float,
     total_area: float,
     bodies: _Bodies | None,
     bodies_known: bool,
+    gaps: ContactGaps | None,
 ) -> SurfaceAttribution:
     """The result for one label array from the area ``sums`` per owner."""
     internal_area = sums.pop(_INTERNAL, 0.0)
     unattributed = sums.pop(0, 0.0)
     border_width = 1.0
     if samples.edge_m > edge and (
-        (bodies is not None and bodies.has_borders) or divides_the_casting(grid, label_array)
+        (bodies is not None and bodies.has_borders)
+        or gap_sums
+        or divides_the_casting(grid, label_array)
     ):
         border_width = samples.edge_m / edge
     return SurfaceAttribution(
@@ -1544,6 +1744,8 @@ def _attribution(
         border_width_voxels=border_width,
         bodies_known=bodies_known,
         unattributed_without_metal_m2=min(without_metal_m2, unattributed),
+        contact_gap_area_by_label_m2=dict(sorted(gap_sums.items())),
+        contact_gap_m=0.0 if gaps is None else gaps.width_m,
     )
 
 
@@ -1649,28 +1851,34 @@ def _label_ranges_around(
     of ``label_arrays``.
 
     The highest is 0 when no voxel around the cell is labeled. The 27 neighbors are visited
-    one after the other, so the memory is a few arrays of the cells (see "Memory").
+    one after the other, so the memory is a few arrays of the cells (see "Memory"). The labels
+    must not be negative.
     """
-    ranges = [
-        (
-            np.zeros(len(cells), dtype=np.int64),
-            np.full(len(cells), np.iinfo(np.int64).max, dtype=np.int64),
-        )
-        for _ in label_arrays
-    ]
-    grid_shape = (int(shape[0]), int(shape[1]), int(shape[2]))
+    strides = np.array([shape[1] * shape[2], shape[2], 1])
+    linear = cells @ strides
+    # Only a cell on the border of the grid has neighbors beyond it.
+    border = np.flatnonzero(np.any((cells == 0) | (cells == shape - 1), axis=1))
     flat = [labels.ravel() for labels in label_arrays]
+    unsigned = [np.dtype(f"u{labels.itemsize}") for labels in flat]
+    highest = [np.zeros(len(cells), dtype=kind) for kind in unsigned]
+    # The lowest label minus one: a 0 wraps to the largest number and so never is the lowest.
+    lowest = [np.full(len(cells), np.iinfo(kind).max, dtype=kind) for kind in unsigned]
     for offset in _NEIGHBOR_OFFSETS:
-        neighbor = cells + offset
-        beyond = np.flatnonzero(np.any((neighbor < 0) | (neighbor >= shape), axis=1))
+        neighbor = linear + offset @ strides
+        at_border = cells[border] + offset
+        beyond = border[np.any((at_border < 0) | (at_border >= shape), axis=1)]
         neighbor[beyond] = 0
-        linear = np.ravel_multi_index((neighbor[:, 0], neighbor[:, 1], neighbor[:, 2]), grid_shape)
-        for labels, (highest, lowest) in zip(flat, ranges, strict=True):
-            label = labels[linear].astype(np.int64)
+        for labels, kind, high, low in zip(flat, unsigned, highest, lowest, strict=True):
+            label = labels[neighbor].astype(kind, copy=False)
             label[beyond] = 0
-            np.maximum(highest, label, out=highest)
-            np.minimum(lowest, label, out=lowest, where=label != 0)
-    return ranges
+            np.maximum(high, label, out=high)
+            label -= 1
+            np.minimum(low, label, out=low)
+    none = np.iinfo(np.int64).max
+    return [
+        (high.astype(np.int64), np.where(high == 0, none, low.astype(np.int64) + 1))
+        for high, low in zip(highest, lowest, strict=True)
+    ]
 
 
 def _nearest_label(
