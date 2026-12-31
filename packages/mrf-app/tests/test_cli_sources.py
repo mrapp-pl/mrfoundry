@@ -46,7 +46,7 @@ def test_one_value_reads_as_one_and_an_unknown_one_keeps_its_text() -> None:
 
 @pytest.mark.parametrize(
     "names",
-    [cli_size_riser._SOURCE_OPTIONS, cli_gating._source_fields(), cli_solidify._SOURCE_FIELDS],
+    [cli_size_riser.SOURCE_OPTIONS, cli_gating._source_fields(), cli_solidify._SOURCE_FIELDS],
 )
 def test_the_lines_have_no_name_of_the_code_beside_the_field(
     names: dict[str, tuple[str, str]],

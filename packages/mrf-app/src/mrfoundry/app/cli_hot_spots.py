@@ -125,7 +125,14 @@ if TYPE_CHECKING:
     from mrfoundry.geometry.surface_mesh import ImportWarning
     from mrfoundry.mesh.errors import CellLimitError
 
-__all__ = ["add_hot_spots_parser", "run_hot_spots"]
+__all__ = [
+    "add_analysis_options",
+    "add_hot_spots_parser",
+    "hot_spot_position_text",
+    "run_hot_spots",
+    "without_reworded_import",
+    "zone_number",
+]
 
 _POSITION_SEPARATOR: Final = ", "
 """Joins the three coordinates in the line of a zone (the table cell uses ``"; "``)."""
@@ -153,21 +160,7 @@ def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
         ),
     )
     parser.add_argument("project", help="the .mrcast project file")
-    parser.add_argument(
-        "--analysis",
-        type=_analysis_number,
-        metavar="N",
-        help=(
-            "number of the stored analysis as 'mrf info' lists it "
-            "(default: the last one that stored a distance field)"
-        ),
-    )
-    parser.add_argument(
-        "--min-prominence-mm",
-        type=_non_negative_length,
-        metavar="X",
-        help="prominence a maximum needs to be a hot spot, in mm (default: one voxel diagonal)",
-    )
+    add_analysis_options(parser, default_analysis="the last one that stored a distance field")
     parser.add_argument(
         "--convergence",
         action="store_true",
@@ -178,7 +171,7 @@ def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
     )
     parser.add_argument(
         "--riser-zone",
-        type=_zone_number,
+        type=zone_number,
         action="append",
         metavar="N",
         help=(
@@ -188,6 +181,24 @@ def add_hot_spots_parser(commands: argparse._SubParsersAction[argparse.ArgumentP
         ),
     )
     parser.set_defaults(handler=run_hot_spots)
+
+
+def add_analysis_options(parser: argparse.ArgumentParser, *, default_analysis: str) -> None:
+    """``--analysis`` and ``--min-prominence-mm``, also for ``mrf propose-risers``."""
+    parser.add_argument(
+        "--analysis",
+        type=_analysis_number,
+        metavar="N",
+        help=(
+            f"number of the stored analysis as 'mrf info' lists it (default: {default_analysis})"
+        ),
+    )
+    parser.add_argument(
+        "--min-prominence-mm",
+        type=_non_negative_length,
+        metavar="X",
+        help="prominence a maximum needs to be a hot spot, in mm (default: one voxel diagonal)",
+    )
 
 
 def _non_negative_length(text: str) -> float:
@@ -210,7 +221,7 @@ def _analysis_number(text: str) -> int:
     return value
 
 
-def _zone_number(text: str) -> int:
+def zone_number(text: str) -> int:
     """A whole number; whether it is a zone of the analysis is checked by the routes job."""
     try:
         return int(text)
@@ -383,7 +394,7 @@ def run_hot_spots(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         old_analysis,
         newer_distance_analysis_warnings(record),
         grid_checks,
-        _without_reworded_import(
+        without_reworded_import(
             without_repeated_wall(
                 without_old_volume_check(stored, record.modulus), result.warnings
             ),
@@ -561,8 +572,8 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
     for match in comparison.matches:
         print(
             f"match: zone {match.coarse_zone} at h = zone {match.fine_zone} at h/2: "
-            f"position ({_position(match.coarse_position_m, coarse_spacing)}) mm -> "
-            f"({_position(match.fine_position_m, fine_spacing)}) mm, "
+            f"position ({hot_spot_position_text(match.coarse_position_m, coarse_spacing)}) mm -> "
+            f"({hot_spot_position_text(match.fine_position_m, fine_spacing)}) mm, "
             f"shift {_mm(match.shift_m)} mm, offset {_mm(match.offset_m)} mm "
             f"(limit {_mm(match.offset_limit_m)} mm), "
             f"r = {_mm(match.coarse_inscribed_radius_m)} -> "
@@ -573,7 +584,7 @@ def _print_convergence(result: HotSpotConvergence, out: TextIO) -> None:
         grid, spacing = ("h", coarse_spacing) if spot.grid == "coarse" else ("h/2", fine_spacing)
         print(
             f"unmatched: zone {spot.zone} at {grid}: "
-            f"position ({_position(spot.position_m, spacing)}) mm, "
+            f"position ({hot_spot_position_text(spot.position_m, spacing)}) mm, "
             f"r = {_mm(spot.inscribed_radius_m)} mm",
             file=out,
         )
@@ -824,7 +835,7 @@ def _route_comparison_lines(route: RouteComparison) -> list[str]:
     ]
 
 
-def _without_reworded_import(
+def without_reworded_import(
     stored: Iterable[AnalysisWarning], current: Iterable[ImportWarning]
 ) -> list[AnalysisWarning]:
     """``stored`` without the import warnings that ``current`` gives again in other words.
@@ -851,7 +862,9 @@ def _distinct_messages(*sources: Iterable[_HasMessage]) -> list[str]:
     return list(dict.fromkeys(warning.message for source in sources for warning in source))
 
 
-def _position(position_m: tuple[float, float, float], spacing_m: tuple[float, float, float]) -> str:
+def hot_spot_position_text(
+    position_m: tuple[float, float, float], spacing_m: tuple[float, float, float]
+) -> str:
     """The position of a hot spot found on a grid with the voxel spacing ``spacing_m``."""
     from mrfoundry.app.feeding_zone_rows import MISSING_ASCII, position_mm_texts
 

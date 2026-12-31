@@ -28,8 +28,11 @@ from mrfoundry.rules.riser import (
     TIME_MARGIN_QUANTITY,
     CylindricalRiser,
     FeedVolumeCheck,
+    RiserDiameterRange,
     cylinder_modulus_m,
+    modulus_under_riser_m,
     required_riser_modulus_m,
+    riser_diameters_on_zone,
     riser_feed_volume_check,
     size_cylindrical_riser,
 )
@@ -1224,3 +1227,105 @@ def test_a_nonzero_input_that_rounds_to_zero_is_rejected(
     # Not taken as a zero, not even for shrinkage, which may be zero.
     with pytest.raises(ValueError, match=rf"^{name} = .* is too small for a float: it rounds"):
         call(Fraction(1, 10**400))  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# modulus_under_riser_m and riser_diameters_on_zone
+# ---------------------------------------------------------------------------
+
+
+def on_zone(
+    modulus_m: float, area_m2: float, **changes: object
+) -> Result[RiserDiameterRange | None]:
+    values: dict[str, object] = {
+        "cooling_area_m2": area_m2,
+        "height_to_diameter": 1.0,
+        "height_to_diameter_source_keys": KEY,
+        "top_cools": True,
+        **changes,
+    }
+    return riser_diameters_on_zone(modulus_m, **values)  # type: ignore[arg-type]
+
+
+def test_modulus_under_a_riser_by_hand() -> None:
+    """V = 6, A = 4 and a base of pi / 4 x 2^2 = pi: 6 / (4 - pi)."""
+    result = modulus_under_riser_m(6.0, 4.0, riser_diameter_m=2.0)
+    assert result.value == pytest.approx(6.0 / (4.0 - math.pi))
+    assert (result.unit, result.warnings, result.source_keys) == ("m", (), ())
+
+
+def test_the_base_must_be_smaller_than_the_cooling_surface() -> None:
+    with pytest.raises(ValueError, match="is not smaller than the cooling surface"):
+        modulus_under_riser_m(1.0, math.pi / 4.0, riser_diameter_m=1.0)
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, math.nan, math.inf, 5e-324])
+def test_the_contact_rules_reject_bad_numbers(bad: float) -> None:
+    for call in (
+        lambda: modulus_under_riser_m(bad, 1.0, riser_diameter_m=0.1),
+        lambda: modulus_under_riser_m(1.0, bad, riser_diameter_m=0.1),
+        lambda: modulus_under_riser_m(1.0, 1.0, riser_diameter_m=bad),
+        lambda: on_zone(bad, 1.0),
+        lambda: on_zone(0.1, bad),
+        lambda: on_zone(0.1, 1.0, height_to_diameter=bad),
+    ):
+        with pytest.raises(ValueError, match=r"must be|finite|is not"):
+            call()
+
+
+def test_diameters_on_a_zone_by_hand() -> None:
+    """H = D and a cooling top: the riser has D / 5. With A = pi, the base takes D^2 / 4 of it.
+
+    For D = 1: 1 / 5 x (1 - 1 / 4) = 0.15. The other positive root of D - D^3 / 4 = 0.75 follows
+    from D^3 - 4 D + 3 = (D - 1) (D^2 + D - 3): D = (sqrt(13) - 1) / 2.
+    """
+    result = on_zone(0.15, math.pi)
+    assert result.value is not None
+    assert result.value.smallest_m == pytest.approx(1.0, rel=1e-14)
+    assert result.value.largest_m == pytest.approx((math.sqrt(13.0) - 1.0) / 2.0, rel=1e-14)
+    assert (result.unit, result.warnings, result.source_keys) == ("m", (), KEY)
+
+
+def test_a_top_that_does_not_cool_makes_the_riser_smaller() -> None:
+    """The riser then has D / 4, so 1 / 4 x (1 - 1 / 4) = 0.1875 belongs to D = 1."""
+    result = on_zone(0.1875, math.pi, top_cools=False)
+    assert result.value is not None
+    assert result.value.smallest_m == pytest.approx(1.0)
+
+
+def test_no_diameter_is_enough_above_the_limit() -> None:
+    """D / 5 (1 - D^2 / 4) is largest at D = 2 / sqrt(3): 4 / (15 sqrt(3))."""
+    limit_m = 4.0 / (15.0 * math.sqrt(3.0))
+    below = on_zone(limit_m * (1.0 - 1e-9), math.pi).value
+    assert below is not None
+    assert below.smallest_m < 2.0 / math.sqrt(3.0) < below.largest_m
+    assert on_zone(limit_m * (1.0 + 1e-9), math.pi).value is None
+
+
+def test_the_diameters_without_a_source_of_the_ratio() -> None:
+    for modulus_m in (0.15, 1.0):  # with and without a result
+        result = on_zone(modulus_m, math.pi, height_to_diameter_source_keys=())
+        assert codes(result) == {(WarningCode.MISSING_SOURCE, HEIGHT_TO_DIAMETER_QUANTITY)}
+
+
+@given(share=st.floats(1e-6, 0.999), area_m2=st.floats(1e-6, 1e3), ratio=ratios, top=st.booleans())
+def test_the_diameters_are_where_the_riser_just_outlasts_the_zone(
+    share: float, area_m2: float, ratio: float, top: bool
+) -> None:
+    """At both ends the riser modulus is the one required over the zone under the riser."""
+    best_m = math.sqrt(4.0 * area_m2 / (3.0 * math.pi))
+    limit_m = cylinder_modulus_m(best_m, ratio * best_m, top_cools=top, bottom_cools=False).value
+    modulus_m = share * limit_m * 2.0 / 3.0
+    found = on_zone(modulus_m, area_m2, height_to_diameter=ratio, top_cools=top).value
+    assert found is not None
+    assert found.smallest_m < best_m < found.largest_m
+    for diameter_m in (found.smallest_m, found.largest_m):
+        riser_m = cylinder_modulus_m(
+            diameter_m, ratio * diameter_m, top_cools=top, bottom_cools=False
+        ).value
+        under_m = modulus_under_riser_m(
+            modulus_m * area_m2, area_m2, riser_diameter_m=diameter_m
+        ).value
+        # Near D = L the zone keeps almost no surface, so its modulus is lost in the rounding.
+        base_m2 = math.pi * diameter_m**2 / 4.0
+        assert under_m / riser_m == pytest.approx(1.0, rel=1e-12 * area_m2 / (area_m2 - base_m2))

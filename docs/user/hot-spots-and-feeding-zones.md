@@ -100,6 +100,10 @@ For each zone the step gives:
 
 ### Size a riser from a zone
 
+[`mrf propose-risers`](../cli.md#mrf-propose-risers) does this for all zones of a project: it chooses
+the zones that need a riser and takes their values itself. The rest of this section is about one riser
+by hand.
+
 [`mrf size-riser`](../cli.md#mrf-size-riser) sizes a cylindrical riser. It reads no project, so type
 the values in by hand: the modulus `M` of the zone as `--zone-modulus-mm` and, for the check of the
 feed volume, its volume as `--fed-volume-cm3`. When the riser also feeds other zones, add their
@@ -120,7 +124,7 @@ zone has V = 276 cm³ and M = 9.96 mm.
 The contact with the riser takes cooling surface from the zone, so with the riser on it the zone has a
 higher modulus than the one you enter. The command does not correct for this: the real margin is
 smaller than the one entered (see `--zone-modulus-mm` under
-[`mrf size-riser`](../cli.md#mrf-size-riser)).
+[`mrf size-riser`](../cli.md#mrf-size-riser)). `mrf propose-risers` corrects for it when the riser stands on the zone with its whole base.
 
 ### How the volume is taken
 
@@ -969,9 +973,9 @@ to a user yet:
 - **A setting for the prominence threshold** in the app (see [Settings](#settings)).
 - **Not in the report.** [report.md](../report.md) has no section for hot spots or zones, so the "Geometric
   method" label has not been added to a report yet.
-- **No risers in the app.** [`mrf size-riser`](../cli.md#mrf-size-riser) sizes a cylindrical riser,
-  but it is not connected to the zones: you [type the values in](#size-a-riser-from-a-zone). Riser
-  placement is not done. Feeding routes (above) take the zones that carry a riser as an input from the caller.
+- **No risers in the app.** Risers for the zones come only from the command line, with
+  [`mrf propose-risers`](../cli.md#mrf-propose-risers) or
+  [by hand](#size-a-riser-from-a-zone). Riser placement is not done. Feeding routes (above) take the zones that carry a riser as an input from the caller.
 - **No validation against a casting engineer's hot spots** yet: the acceptance of the method
   (the share of hot spots found where the engineer indicated, within a distance) is still open.
 - **Plate and bar distinction** per zone for feeding-distance rules is not done; it needs
