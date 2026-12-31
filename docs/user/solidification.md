@@ -296,7 +296,8 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    the form, answer Discard and open the file again. When you
    save a file that you wrote by hand, the app asks before its comments are lost.
    The foundry profile is the one of the app; you can choose another one for this window.
-   Thermocouples can be placed with the mouse, see [below](#placing-a-thermocouple-in-the-3d-view).
+   Risers can be [taken from the list](#taking-the-risers-of-the-list) in the panel "Risers", and
+   thermocouples can be placed with the mouse, see [below](#placing-a-thermocouple-in-the-3d-view).
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
    [step 3](#step-3-look-at-the-estimate). The line "Casting volume in voxels" is the line
@@ -384,6 +385,54 @@ profile builds on, because the installation does not contain them. Press **Choos
 take the folder that you give to the commands with `--public-materials`; an empty one is enough when your
 profile has every material of the run. **Material > Alloy** has no alloys to offer there, so set the alloy with
 `mrf set-alloy` as in [step 1](#step-1-make-the-project). [The desktop app](../desktop-app.md#solidification-simulation) describes the window.
+
+### Taking the risers of the list
+
+The risers that you entered in the panel "Risers" ([List of risers](risers.md)) can become bodies of the
+simulation, without exporting models and typing file names:
+
+1. Complete the list in the panel. It need not be saved.
+2. Open the input file in the form with **Edit file...**, or make one with **New file...**.
+3. In the section "Bodies besides the casting", press "Take the risers of the list". Nothing happens without
+   this click.
+4. Save the form, then press **Estimate**.
+
+![The section with the bodies in the form, after the risers were taken](../images/simulation-risers.png)
+
+*An invented block with two risers. The picture was made without a screen.*
+
+**What you get.** Each riser becomes a body of the kind "riser" with its id as the name. Its model is a STEP
+file in the folder of the input file; for `solidify.toml` and the riser `riser_1` it is
+`solidify-riser_1.step`. "The top is open" is set for a riser of the kind "open". Such a riser needs the
+condition of "Open metal surface": the app does not fill it in, and the form says when it is missing.
+
+**What is refused.** Nothing changes, and the message names the riser, when a riser does not touch the
+casting, when two risers overlap, or when the list is empty or not complete. If the casting is a STEP model
+of one closed solid, a riser that meets it only along a line or at a point is refused too. For any other
+casting, such as an STL file, the app has only triangles. It refuses a riser that clearly does not reach
+them, and the form says below the button what it did not check. Look at the place yourself then.
+
+**Before something is replaced.** The app asks before it replaces a file with another content. If you cancel,
+or if a file cannot be written, the files and the bodies stay as they were. If the inputs have no file yet, the
+app asks you to save them first.
+
+**When you press the button again,** the bodies that came from the list are replaced, and bodies that you
+entered yourself stay. After the input file was opened again, or after you changed such a body, the app
+cannot be certain. It then names the bodies and asks whether to replace or keep them. The model file of a
+riser that is no longer in the list stays in the folder; delete it yourself if you do not need it.
+
+**When the list changes later,** the form and the window of the simulation say that the bodies are not
+those of the present list. An estimate made before the change is dropped, and the window says that a result is
+for the risers as they were. The app knows this only until it is closed, because the input file does not hold
+the list. After a new start, the form says that it does not know the list; press the button again then.
+
+**The models are replaced at once, the input file only when you save it.** If you replace the files and then
+discard the new bodies in the form, the saved input file already uses the new models. The same holds for an
+input file that you saved under another name: both use the same models until you press the button again. The
+app says for such a file that its bodies are not those of the present list.
+
+**A sleeve is not taken.** If a riser of the list has a sleeve, the form says so. Add the sleeve as a body with
+a model and a material of its own; without it the riser is simulated bare.
 
 ### Placing a thermocouple in the 3D view
 

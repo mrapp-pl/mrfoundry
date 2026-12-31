@@ -1785,7 +1785,7 @@ Nothing is stored in the project.
 $ mrf fill --help
 usage: mrf fill [-h] --flow-cm3-per-s Q --ingate-mm X Y Z
                 [--ingate-area-cm2 A] [--gravity-m-per-s2 G] [--spacing-mm X]
-                [--thinnest-wall-mm T] [-o PATH] [--force]
+                [--thinnest-wall-mm T] [-o PATH] [--results PATH] [--force]
                 project
 
 Preview the order in which the casting model of the project fills: level pools
@@ -1814,8 +1814,12 @@ options:
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)
   -o, --output PATH     also write the fill times as a ParaView .vti file
-  --force               overwrite the .vti file if it exists
+  --results PATH        also write the results file (HDF5, .h5 or .hdf5)
+  --force               overwrite the .vti and the results file if they exist
 ```
+
+`--results` writes the results file, HDF5, which holds the fields, the last places, what was given and
+the warnings: [the format](filling-results-format.md).
 
 `-o` writes an image data file for ParaView, one cell per voxel, in meters. Its cell arrays are NaN
 outside the metal and where no metal arrives:
