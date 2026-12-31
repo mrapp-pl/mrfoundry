@@ -149,9 +149,11 @@ The numbers a first session needs:
 - "Solidification modulus": the main result, M = V/A of the whole casting. V is the volume of the
   casting, and A is its cooling area: the surface of the model without the faces where its separate
   bodies touch or overlap.
-- "Volume V": exact for most models. If walls are thinner than a voxel, part of the surface can be
-  missing from A; the next line then says between which two values the modulus lies. For models
-  drawn as several bodies V is often counted in whole voxels instead. The line "Voxel volume vs
+  If walls are thinner than a voxel, the line says that it is not for a riser: take the value for a
+  riser from the feeding zones, or give a finer voxel spacing.
+- "Volume V": exact for most models. For models drawn as several bodies that overlap, V can be
+  estimated in part; a warning then says how accurate it is. For a few models V is counted in whole
+  voxels instead. The line "Voxel volume vs
   model volume" then says how far V is from the volume of the model, an error that the modulus
   carries, and a warning says what to do.
 
