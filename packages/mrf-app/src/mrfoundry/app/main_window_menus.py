@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import QDockWidget, QMenu, QToolBar
 
-from mrfoundry.app import main_window_camera, main_window_display
+from mrfoundry.app import main_window_camera, main_window_display, main_window_solidification
 from mrfoundry.app.languages import LANGUAGE_NAMES, SUPPORTED_LANGUAGES
 from mrfoundry.app.project_panel import MOLD_TOP_LABELS
 from mrfoundry.app.shortcuts import WINDOW_SHORTCUTS, key_sequences
@@ -121,6 +121,10 @@ def _add_analysis_menu_and_tool_bar(window: "MainWindow") -> None:
         window.open_solidification_results_dialog
     )
     window.analysis_menu.addAction(window.open_solidification_results_action)
+    window.compare_solidification_results_action.triggered.connect(
+        lambda: main_window_solidification.show_comparison(window)
+    )
+    window.analysis_menu.addAction(window.compare_solidification_results_action)
     window.analysis_menu.addSeparator()
     window.compute_settings_action = QAction(window)
     window.compute_settings_action.triggered.connect(window.choose_compute_settings_dialog)

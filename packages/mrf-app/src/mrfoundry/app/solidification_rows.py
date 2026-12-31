@@ -103,7 +103,7 @@ class BodyRow:
     Attributes:
         name: name of the body in the inputs; that of the casting is fixed.
         category: casting, riser or gating.
-        volume_cm3: volume of its voxels.
+        volume_cm3: volume of its metal, as the run counts it.
         solid_after: when its last voxel became solid; ``None`` when it was not all solid at the
             end of the run, or has no voxel.
         unfinished_percent: share of its volume that was not solid at the end; ``None`` when it has
@@ -155,8 +155,8 @@ class PocketRow:
         cause: why.
         time: when; ``None`` for metal that had no riser from the start.
         position_mm: a place in the middle of it, in millimeters.
-        volume_cm3: volume of its casting voxels that were not solid then.
-        casting_percent: share of this volume in that of the casting.
+        volume_cm3: volume of the metal in its casting voxels that were not solid then.
+        casting_percent: share of these voxels in those of the casting.
         connected_again: when it was connected with a riser again, or ``None``.
     """
 
@@ -215,7 +215,11 @@ class EstimateRows:
 
 @dataclass(frozen=True)
 class ProgressRow:
-    """The display texts of the progress; ``remaining`` is the longest time the run still takes."""
+    """The display texts of the progress.
+
+    ``remaining`` is a projection: the time for all steps that are left, at the mean speed so far.
+    A run that stops when the metal is solid usually ends earlier; one that slows down takes longer.
+    """
 
     time: TimeCell
     end: TimeCell

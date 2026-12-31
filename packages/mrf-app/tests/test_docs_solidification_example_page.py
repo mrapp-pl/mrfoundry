@@ -466,8 +466,9 @@ def test_the_steps_in_the_app(
     assert player.path == folder / "app.h5"
     assert player.quantity_label.text().replace("&", "") == "Quantity:"
     choices = [player.quantity_combo.itemText(n) for n in range(player.quantity_combo.count())]
-    assert choices == ["Temperature", "Solid fraction"]
+    assert choices == ["Temperature", "Solid fraction", "Solidification time"]
     assert '"Temperature" or "Solid fraction" under "Quantity:"' in PROSE
+    assert '"Solidification time" shows' in PROSE
 
 
 def test_the_output_times_of_the_page_are_stored(folder: Path) -> None:

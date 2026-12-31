@@ -17,7 +17,7 @@ What a region is
 * A cell is **not solid** while its enthalpy is above the one at which the alloy is fully solid,
   the same limit as for the solidification time. Casting, riser and gating cells all count. In
   this module "liquid" means these cells, also where they are nearly solid; a volume here is
-  that of whole cells, not of the liquid metal in them.
+  that of all metal in these cells, not of the liquid metal alone.
 * Two such cells are connected when they share a face (connectivity 6, the default). With
   connectivity 26 an edge or a corner is enough. At any one time 6 gives at least as many regions
   as 26, and at least as many without a riser cell, because every region with 26 consists of
@@ -137,10 +137,10 @@ import math
 import statistics
 import time
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Final
+from typing import Any, Final
 
 import numpy as np
 from numpy.typing import NDArray
@@ -190,6 +190,7 @@ _STEPS_TO_NEIGHBOR: Final = {6: 1, 26: 3}
 
 type BoolArray = NDArray[np.bool_]
 type IndexArray = NDArray[np.intp]
+type FloatArray = NDArray[np.float64]
 type LabelArray = NDArray[np.int32]
 
 
@@ -241,7 +242,7 @@ class Isolation:
         seen_s: the last time the state before was seen; ``None`` for a region at time zero.
         time_s: the time of the labeling that showed the region without a riser cell.
         cell_count: number of cells of the region at ``time_s``.
-        volume_m3: volume of these cells.
+        volume_m3: volume of the metal in these cells.
         centroid_m: mean of their centers, in the coordinates of the model.
         casting_cell_count: how many of them are cells of the casting; the others are gating.
         casting_center_m: center of the one of these casting cells that is nearest to the mean of
@@ -267,7 +268,7 @@ class LastToFreeze:
 
     Attributes:
         cells: their linear indices in the grid of the run, increasing; read-only.
-        volume_m3: volume of these cells.
+        volume_m3: volume of the metal in these cells.
         centroid_m: mean of the cell centers, in the coordinates of the model.
         seen_s: the last time these cells were seen not solid.
         solid_by_s: the time by which all of them were solid.
@@ -295,7 +296,7 @@ class LiquidRegion:
         parents: numbers of the regions it came from.
         start_s: the time of the labeling at which it began.
         start_cell_count: number of its cells then.
-        start_volume_m3: volume of these cells.
+        start_volume_m3: volume of the metal in these cells.
         start_centroid_m: mean of their centers, in the coordinates of the model.
         start_riser_cell_count: how many of them were riser cells.
         isolations: when and why it was without a riser cell that was not solid, by time; empty
@@ -408,6 +409,7 @@ class _Track:
     parents: tuple[int, ...]
     start_s: float
     cell_count: int
+    volume_m3: float
     centroid_m: tuple[float, float, float]
     riser_cell_count: int
     isolations: list[Isolation] = field(default_factory=list)
@@ -573,7 +575,6 @@ class LiquidRegions:
         watch = self._watch
         assert watch is not None
         self._label(watch)
-        cell_m3 = watch.run.problem.cell_volume_m3
         regions = tuple(
             LiquidRegion(
                 number=number,
@@ -581,7 +582,7 @@ class LiquidRegions:
                 parents=track.parents,
                 start_s=track.start_s,
                 start_cell_count=track.cell_count,
-                start_volume_m3=track.cell_count * cell_m3,
+                start_volume_m3=track.volume_m3,
                 start_centroid_m=track.centroid_m,
                 start_riser_cell_count=track.riser_cell_count,
                 isolations=tuple(track.isolations),
@@ -689,12 +690,14 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
     begins[still] = begins[0] = False
     if np.any(lost | begins):
         cell_counts, centroids_m = _sizes(watch, new)
+        volumes_m3 = _volumes_m3(watch, new, cell_counts)
         casting = _casting_parts(watch, new, lost | (begins & ~fed_now))
     for label in np.flatnonzero(lost).tolist():
         event = _isolation(
             watch,
             IsolationCause.RISER_FROZE,
             int(cell_counts[label]),
+            float(volumes_m3[label]),
             centroids_m[label],
             casting[label],
         )
@@ -719,6 +722,7 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
             parents=tuple(sorted(int(old.regions[parent]) for parent in parents)),
             start_s=now_s,
             cell_count=int(cell_counts[label]),
+            volume_m3=float(volumes_m3[label]),
             centroid_m=centroids_m[label],
             riser_cell_count=int(new.riser_cells[label]),
         )
@@ -735,7 +739,14 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
             else:
                 cause = IsolationCause.RISER_FROZE
             track.isolations.append(
-                _isolation(watch, cause, track.cell_count, track.centroid_m, casting[label])
+                _isolation(
+                    watch,
+                    cause,
+                    track.cell_count,
+                    track.volume_m3,
+                    track.centroid_m,
+                    casting[label],
+                )
             )
         new.regions[label] = len(watch.tracks)
         watch.tracks.append(track)
@@ -760,7 +771,7 @@ def _follow(watch: _Watch, old: _Labeling, new: _Labeling) -> None:
         cells.setflags(write=False)
         track.last = LastToFreeze(
             cells=cells,
-            volume_m3=cells.size * watch.run.problem.cell_volume_m3,
+            volume_m3=watch.run.problem.volume_of_m3(cells),
             centroid_m=_centroid_m(watch.run, cells),
             seen_s=seen_s,
             solid_by_s=now_s,
@@ -771,6 +782,7 @@ def _isolation(
     watch: _Watch,
     cause: IsolationCause,
     cell_count: int,
+    volume_m3: float,
     centroid_m: tuple[float, float, float],
     casting: tuple[int, tuple[float, float, float] | None],
 ) -> Isolation:
@@ -780,7 +792,7 @@ def _isolation(
         seen_s=watch.seen_s,
         time_s=watch.now_s,
         cell_count=cell_count,
-        volume_m3=cell_count * watch.run.problem.cell_volume_m3,
+        volume_m3=volume_m3,
         centroid_m=centroid_m,
         casting_cell_count=casting[0],
         casting_center_m=casting[1],
@@ -870,6 +882,31 @@ def _sizes(
     return cell_counts, list(zip(*centroids_m, strict=True))
 
 
+def _volumes_m3(watch: _Watch, labeling: _Labeling, cell_counts: IndexArray) -> FloatArray:
+    """The volume of the metal of each label, whose cells ``cell_counts`` gives."""
+    return _metal_m3(watch, labeling.labels, labeling.low, cell_counts)
+
+
+def _metal_m3(
+    watch: _Watch, labels: NDArray[Any], low: Sequence[int], cell_counts: IndexArray
+) -> FloatArray:
+    """The volume of the metal of each value in ``labels``, a block that starts at ``low`` in the
+    box around the metal. It counts the contents of the cells, not the cells."""
+    problem = watch.run.problem
+    contents = problem.metal_contents
+    volumes = cell_counts.astype(np.float64) * problem.cell_volume_m3
+    if contents is None:
+        return volumes
+    at = np.array(np.unravel_index(contents.cells, problem.shape))
+    at -= np.array([part.start + first for part, first in zip(watch.box, low, strict=True)])[
+        :, None
+    ]
+    inside = np.all((at >= 0) & (at < np.array(labels.shape)[:, None]), axis=0)
+    own = np.zeros(len(contents.cells), dtype=np.int64)  # 0 is no region
+    own[inside] = labels[tuple(at[:, inside])]
+    return volumes + contents.sums(own, len(cell_counts)) * problem.cell_volume_m3
+
+
 def _related(old: _Labeling, new: _Labeling) -> tuple[IndexArray, IndexArray]:
     """The pairs of an old and a new label that share a cell, by old and then new label."""
     low = np.maximum(old.low, new.low)
@@ -944,7 +981,9 @@ def _open_warnings(watch: _Watch) -> tuple[RuleWarning, ...]:
     count = watch.labeling.count
     if count == 0:
         return ()
-    volume_m3 = np.count_nonzero(watch.labeled) * watch.run.problem.cell_volume_m3
+    everything = watch.labeling.labels > 0
+    cells = np.array([0, np.count_nonzero(everything)])
+    volume_m3 = float(_metal_m3(watch, everything, watch.labeling.low, cells)[1])
     return (
         RuleWarning(
             code=WarningCode.OUT_OF_RANGE,

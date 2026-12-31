@@ -1,4 +1,4 @@
-"""Solidification simulation and Open solidification results of the Analysis menu.
+"""The simulation, its results and their comparison in the Analysis menu.
 
 A block of :mod:`mrfoundry.app.main_window` in its own module, following the pattern set by
 :mod:`mrfoundry.app.main_window_save_as`: module-level functions that take the window as their
@@ -7,8 +7,9 @@ first argument, ``MainWindow`` imported only for type checking, and translated t
 
 The estimate and the run happen in the window of :mod:`mrfoundry.app.solidification_dialog`, with a
 worker of its own, and a results file is played in that of
-:mod:`mrfoundry.app.solidification_results_window`. This module makes them and keeps the rules that
-need both sides:
+:mod:`mrfoundry.app.solidification_results_window`. Two results files are compared in that of
+:mod:`mrfoundry.app.solidification_comparison_window`. This module makes them and keeps the rules
+that need both sides:
 
 - **One heavy job at a time.** ``MainWindow.is_busy`` is true while the dialog calculates and while
   a results file is read, which takes memory for all its fields. The dialog starts nothing while
@@ -19,9 +20,9 @@ need both sides:
 - **No unsaved input is lost.** The form of the input file is a child of the dialog, which Qt does
   not ask either, so the main window closes it first (:func:`close_input_form`).
 - **The user is asked about a sheet** that is all that is left of a run, because the results file
-  was not written. The main window asks before it closes (:func:`close_input_form`), before it
-  takes another project (:func:`may_drop_result`) or foundry profile (:func:`may_take_profile`).
-  File > Save as keeps the result (:func:`project_saved_as`).
+  was not written, or was changed, moved or deleted since. The main window asks before it closes
+  (:func:`close_input_form`), before it takes another project (:func:`may_drop_result`) or foundry
+  profile (:func:`may_take_profile`). File > Save as keeps the result (:func:`project_saved_as`).
 - **No analysis is lost** when the dialog finds that the project file is gone or holds another
   casting model: the main window notes it as after its own jobs
   (:mod:`mrfoundry.app.main_window_unsaved`), and asks before it drops analyses that only it holds.
@@ -29,10 +30,16 @@ need both sides:
   main window reads it again after a job that found another content or failed
   (:func:`~mrfoundry.app.main_window_profile.check_profile_used`).
 
+- **A thermocouple is placed only on its own casting.** The form of the input file asks for a place
+  in the 3D view (:func:`place_thermocouple`), and its points have markers there
+  (:class:`~mrfoundry.app.thermocouple_picking.ThermocouplePicker`). Both need the casting model
+  for which the inputs were opened, and it has to be that of the project file, which the simulation
+  reads (:func:`_other_model_text`).
+
 The dialog calculates with the number of threads of Analysis > Computation settings
 (:func:`threads_of_run`), which it asks for when a job starts.
 
-Both classes are imported when they are first needed: they load the solver, and the program should
+The classes are imported when they are first needed: they load the solver, and the program should
 not start later for it.
 """
 
@@ -53,9 +60,15 @@ from mrfoundry.app.main_window_unsaved import note_file_error, note_file_read
 from mrfoundry.app.profile_setting import load_profile_dir
 
 if TYPE_CHECKING:
+    from mrfoundry.app.ingate_picking import Point
     from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.solidification_comparison_window import SolidificationComparisonWindow
     from mrfoundry.app.solidification_dialog import SolidificationDialog
+    from mrfoundry.app.solidification_input_form import ThermocoupleRow
+    from mrfoundry.app.solidification_input_panel import SolidificationInputPanel
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
+    from mrfoundry.app.thermocouple_picking import ThermocouplePicker
+    from mrfoundry.app.thermocouple_place import SurfacePlace
     from mrfoundry.project import LoadedProject
 
 __all__ = [
@@ -72,8 +85,10 @@ __all__ = [
     "may_take_profile",
     "open_results",
     "open_results_dialog",
+    "place_thermocouple",
     "project_saved_as",
     "retranslate_actions",
+    "show_comparison",
     "show_dialog",
     "threads_of_run",
     "update_state",
@@ -85,13 +100,25 @@ class SolidificationWindows:
     """The windows of the simulation that the main window has made."""
 
     dialog: SolidificationDialog | None = None
+    comparison: SolidificationComparisonWindow | None = None
     results: list[SolidificationResultsWindow] = field(default_factory=list)
+    form: SolidificationInputPanel | None = None
+    """The form of the input file, once it was opened."""
+    form_is_open: bool = False
+    form_model: tuple[str, float] | None = None
+    """The :func:`_shown_model` for which the inputs in the form were opened."""
+    picker: ThermocouplePicker | None = None
+    placed_row: ThermocoupleRow | None = None
+    """The thermocouple that the next click in the 3D view places."""
+    row_to_return_to: ThermocoupleRow | None = None
+    """The thermocouple whose placing ended last."""
 
 
 def add_actions(window: MainWindow) -> None:
     """Create the menu entries; :mod:`mrfoundry.app.main_window_menus` puts them into its menu."""
     window.solidification_action = QAction(window)
     window.open_solidification_results_action = QAction(window)
+    window.compare_solidification_results_action = QAction(window)
 
 
 def retranslate_actions(window: MainWindow) -> None:
@@ -116,7 +143,18 @@ def retranslate_actions(window: MainWindow) -> None:
             "no project is needed",
         )
     )
+    window.compare_solidification_results_action.setText(
+        QCoreApplication.translate("MainWindow", "Co&mpare solidification results...")
+    )
+    window.compare_solidification_results_action.setStatusTip(
+        QCoreApplication.translate(
+            "MainWindow",
+            "Show the times of two results files of the simulation side by side, and the inputs "
+            "that differ; no project is needed",
+        )
+    )
     _update_open_buttons(window)
+    _update_placing(window)
 
 
 def is_calculating(window: MainWindow) -> bool:
@@ -126,8 +164,11 @@ def is_calculating(window: MainWindow) -> bool:
 
 
 def is_reading(window: MainWindow) -> bool:
-    """Whether a results window reads a file."""
-    return any(player.is_busy for player in window._solidification.results)
+    """Whether a results window or the comparison reads a file."""
+    windows = window._solidification
+    if windows.comparison is not None and windows.comparison.is_busy:
+        return True
+    return any(player.is_busy for player in windows.results)
 
 
 def is_busy(window: MainWindow) -> bool:
@@ -173,6 +214,7 @@ def update_state(window: MainWindow) -> None:
         )
         if window.is_busy:  # when that ends, set_state enables the button again
             dialog.show_results_button.setEnabled(False)
+    _update_placing(window)
 
 
 def _update_open_buttons(window: MainWindow) -> None:
@@ -182,6 +224,8 @@ def _update_open_buttons(window: MainWindow) -> None:
         # A window that reads a file has disabled its button itself.
         player.open_button.setEnabled(not busy)
         player.open_button.setToolTip(_wait_text() if busy else "")
+    if window._solidification.comparison is not None:
+        window._solidification.comparison.set_blocked(_wait_text() if busy else "")
 
 
 def show_dialog(window: MainWindow) -> None:
@@ -206,6 +250,7 @@ def show_dialog(window: MainWindow) -> None:
         dialog.profile_used.connect(
             lambda folder, content: check_profile_used(window, folder, content)
         )
+        dialog.form_opened.connect(lambda form: _on_form_opened(window, form))
         windows.dialog = dialog
     window.parting_plane_panel.commit_pending_input()  # it can change the project
     update_state(window)
@@ -277,9 +322,39 @@ def open_results(window: MainWindow, path: Path) -> SolidificationResultsWindow 
     return player
 
 
+def show_comparison(window: MainWindow) -> SolidificationComparisonWindow:
+    """Show the window that compares two results files, with the files opened in it before."""
+    from mrfoundry.app.main_window import bring_to_front  # it imports this module
+    from mrfoundry.app.solidification_comparison_window import SolidificationComparisonWindow
+
+    window.parting_plane_panel.commit_pending_input()  # its fields are disabled during a job
+    windows = window._solidification
+    if windows.comparison is None:
+
+        def near() -> Path | None:
+            shown = [player.path for player in windows.results if player.path is not None]
+            return shown[-1] if shown else window._project_path
+
+        comparison = SolidificationComparisonWindow(
+            window, decimal_point=window.decimal_point, near=near
+        )
+        comparison.busy_changed.connect(lambda: _on_busy_changed(window))
+        windows.comparison = comparison
+        _update_open_buttons(window)
+    bring_to_front(windows.comparison)
+    return windows.comparison
+
+
 def close_refused_text(window: MainWindow) -> str:
     """Why the main window cannot close because of these windows; empty if it can."""
-    if is_calculating(window):
+    dialog = window._solidification.dialog
+    if dialog is not None and dialog.is_busy:
+        if not dialog.is_running:  # an estimate cannot be stopped, only canceled
+            return QCoreApplication.translate(
+                "MainWindow",
+                "An estimate of the solidification simulation is running. Cancel it in its window, "
+                "then close.",
+            )
         return QCoreApplication.translate(
             "MainWindow",
             "A solidification simulation is running. Stop or cancel it in its window, then close.",
@@ -324,7 +399,181 @@ def project_saved_as(window: MainWindow, project: Path, saved: LoadedProject) ->
 def close_windows(window: MainWindow) -> None:
     """Close the windows before the main window does; each results window frees its 3D view."""
     windows = window._solidification
+    _on_form_closed(window)
     for player in windows.results:
         player.close()
+    if windows.comparison is not None:
+        windows.comparison.close()
     if windows.dialog is not None:
         windows.dialog.close()
+
+
+# -- thermocouples in the 3D view --------------------------------------------------------
+
+
+def _shown_model(window: MainWindow) -> tuple[str, float] | None:
+    """What tells the casting model of the main window from others: its file and its scale."""
+    result = window._import_result
+    return None if result is None else (result.sha256, result.scale_to_m)
+
+
+def _on_form_opened(window: MainWindow, form: SolidificationInputPanel) -> None:
+    """Follow the thermocouples of the form, which has inputs for the open project now."""
+    windows = window._solidification
+    if windows.form is None:
+        windows.form = form
+        form.form.placing_requested.connect(lambda row: place_thermocouple(window, row))
+        form.form.thermocouples_changed.connect(lambda: _update_placing(window))
+        form.opened.connect(lambda: _on_form_opened(window, form))
+        form.closed.connect(lambda: _on_form_closed(window))
+    windows.form_is_open = True
+    model = _shown_model(window)
+    if model != windows.form_model:  # inputs with unsaved changes stay in the form
+        form.form.forget_places()
+    windows.form_model = model
+    _update_placing(window)
+
+
+def _on_form_closed(window: MainWindow) -> None:
+    """Remove the markers until the form opens again."""
+    windows = window._solidification
+    windows.form_is_open = False
+    _remove_picker(window)
+    if windows.form is not None:
+        windows.form.form.set_placing_state("", None)
+
+
+def _remove_picker(window: MainWindow) -> None:
+    windows = window._solidification
+    picker, windows.picker = windows.picker, None
+    windows.placed_row = None
+    if picker is not None:
+        picker.remove()
+
+
+def _other_model_text(window: MainWindow) -> str:
+    """Why the points of the form do not belong to what the 3D view shows; empty if they do."""
+    if window.plotter is None:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The main window has no 3D view on this computer, so type the coordinates.",
+        )
+    if window._project_path is None or not window.has_shown_model:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "To place a thermocouple in the 3D view, open the project of the simulation in the "
+            "main window.",
+        )
+    if window._file_holds_another_model:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The main window shows another casting model than the project file that the simulation "
+            "reads, so no thermocouple can be placed in the 3D view.",
+        )
+    if _shown_model(window) != window._solidification.form_model:
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The main window shows another casting model than the one for which these inputs were "
+            "opened, so no thermocouple can be placed in the 3D view.",
+        )
+    return ""
+
+
+def _must_wait(window: MainWindow) -> bool:
+    """Whether the form is locked by a simulation, or a job runs that ends with another casting."""
+    from mrfoundry.app.main_window_gating import is_loading  # it loads the gating calculation
+
+    return is_calculating(window) or is_loading(window)
+
+
+def _update_placing(window: MainWindow) -> None:
+    """Show the thermocouples of the form as markers, and in the form whether they can be placed."""
+    windows = window._solidification
+    if windows.form is None or not windows.form_is_open or window._closed:
+        return
+    form = windows.form.form
+    obstacle = _other_model_text(window)
+    if obstacle:
+        _remove_picker(window)
+    else:
+        _show_thermocouples(window, form.thermocouple_points())
+        if _must_wait(window):
+            obstacle = _wait_text()
+            _stop_placing(window)
+    form.set_placing_state(obstacle, windows.placed_row)
+
+
+def _show_thermocouples(
+    window: MainWindow, thermocouples: tuple[tuple[str, Point | None], ...]
+) -> None:
+    windows = window._solidification
+    if windows.picker is not None and windows.picker.is_removed:
+        windows.picker = windows.placed_row = None
+    if windows.picker is None and any(point_m is not None for _name, point_m in thermocouples):
+        _make_picker(window)
+    if windows.picker is not None:
+        windows.picker.show_thermocouples(thermocouples)
+
+
+def _make_picker(window: MainWindow) -> ThermocouplePicker:
+    from mrfoundry.app.thermocouple_picking import ThermocouplePicker
+
+    assert window.plotter is not None  # _other_model_text
+    assert window._model_actor is not None
+    assert window._import_result is not None
+    picker = ThermocouplePicker(window.plotter, window._model_actor, window._import_result.mesh)
+    picker.place_clicked.connect(lambda place: _on_place_clicked(window, place))
+    picker.active_changed.connect(lambda active: None if active else _on_placing_ended(window))
+    picker.escaped.connect(lambda: _return_to_form(window))
+    window._solidification.picker = picker
+    return picker
+
+
+def place_thermocouple(window: MainWindow, row: ThermocoupleRow | None) -> None:
+    """Let the next click in the 3D view place ``row`` of the form; ``None`` ends the placing."""
+    from mrfoundry.app.main_window import bring_to_front  # it imports this module
+
+    windows = window._solidification
+    if row is None:
+        _stop_placing(window)
+    elif not _other_model_text(window) and not _must_wait(window):
+        picker = windows.picker
+        if picker is None or picker.is_removed:
+            picker = _make_picker(window)
+        windows.placed_row = row
+        bring_to_front(window)
+        picker.start()
+    _update_placing(window)
+
+
+def _stop_placing(window: MainWindow) -> None:
+    windows = window._solidification
+    windows.placed_row = None  # first: the picker tells that it has stopped
+    if windows.picker is not None:
+        windows.picker.stop()
+
+
+def _on_placing_ended(window: MainWindow) -> None:
+    """Follow the pick mode, which Esc, the placing of ingates or another model can end."""
+    windows = window._solidification
+    windows.row_to_return_to, windows.placed_row = windows.placed_row, None
+    _update_placing(window)
+
+
+def _on_place_clicked(window: MainWindow, place: SurfacePlace) -> None:
+    windows = window._solidification
+    if windows.form is not None and windows.placed_row is not None:
+        windows.form.form.set_place(windows.placed_row, place)
+
+
+def _return_to_form(window: MainWindow) -> None:
+    """After Esc, bring the form back, to the depth of the thermocouple that was placed."""
+    from mrfoundry.app.main_window import bring_to_front  # it imports this module
+
+    windows = window._solidification
+    row, windows.row_to_return_to = windows.row_to_return_to, None
+    if windows.form is None or not windows.form_is_open:
+        return
+    bring_to_front(windows.form)
+    if row is not None and row in windows.form.form.thermocouples.rows:
+        row.depth_below.editor.setFocus()

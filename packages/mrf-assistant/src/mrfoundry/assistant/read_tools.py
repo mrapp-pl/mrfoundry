@@ -24,6 +24,7 @@ from mrfoundry.analysis import hot_spots as analysis_hot_spots
 from mrfoundry.analysis import modulus as analysis_modulus
 from mrfoundry.analysis import stored_analysis as analysis_stored_analysis
 from mrfoundry.analysis import zone_block as analysis_zone_block
+from mrfoundry.analysis import zone_radius as analysis_zone_radius
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ZERO_ERROR_RTOL
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
 from mrfoundry.analysis.feeding import (
@@ -60,6 +61,11 @@ from mrfoundry.analysis.stored_analysis import (
     with_closed_gaps_of_today,
     without_unturned_triangles,
 )
+from mrfoundry.analysis.zone_block import (
+    attribute_zones_and_blocks,
+    block_moduli,
+    with_riser_moduli,
+)
 from mrfoundry.assistant.call_log import CallLog, LoggedWarning, NumberOrigin
 from mrfoundry.assistant.comparison import EVEN_FLOW_CODE, UNKNOWN_ERROR_CODE, comparison_tool
 from mrfoundry.assistant.tool_data import (
@@ -95,6 +101,7 @@ from mrfoundry.geometry.surface_mesh import (
     VOLUME_UNRELIABLE_CODES,
     ImportWarning,
     ImportWarningCode,
+    SurfaceMesh,
 )
 from mrfoundry.mesh import MAX_CELLS, CellLimitError, VoxelGrid
 from mrfoundry.mesh import fill_check as mesh_fill_check
@@ -218,6 +225,7 @@ PROGRAM_QUANTITIES: Final = frozenset(
         analysis_modulus,
         analysis_stored_analysis,
         analysis_zone_block,
+        analysis_zone_radius,
         mesh_fill_check,
         mesh_generate,
         mesh_narrow_places,
@@ -1423,6 +1431,22 @@ def _checked_routes(
     )
 
 
+def _zone_moduli(
+    hot_spots: HotSpotAnalysis, mesh: SurfaceMesh, reference_volume_m3: float | None
+) -> tuple[RegionModulus, ...]:
+    """The zone moduli, with the same modulus for a riser in their warnings about unresolved walls
+    as ``mrf hot-spots``. The warning about thick parts is not among them."""
+    parts = attribute_zones_and_blocks(hot_spots, mesh)
+    moduli = zone_moduli(
+        hot_spots,
+        mesh,
+        reference_volume_m3=reference_volume_m3,
+        attribution=parts.zone_surface,
+        volumes=parts.zone_volumes,
+    )
+    return with_riser_moduli(hot_spots, moduli, block_moduli(hot_spots, mesh, parts))
+
+
 def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridCheck]:
     _model_reference(context)
     limit = context.max_grid_check_voxels
@@ -1457,7 +1481,7 @@ def _grid_check(inputs: AnalysisInput, context: ToolContext) -> ToolResult[GridC
     )
     context.raise_if_cancelled()
     coarse_moduli, fine_moduli = (
-        zone_moduli(one, mesh, reference_volume_m3=volume_m3) for one in (check.coarse, check.fine)
+        _zone_moduli(one, mesh, volume_m3) for one in (check.coarse, check.fine)
     )
     routes = None if feeding is None else compare_feeding_routes(feeding, check.comparison)
 

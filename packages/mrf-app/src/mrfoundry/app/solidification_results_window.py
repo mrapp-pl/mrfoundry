@@ -2,19 +2,26 @@
 
 :class:`SolidificationResultsWindow` opens a results file, lets the user choose the temperature or
 the solid fraction, and plays the metal in a 3D view with
-:class:`~mrfoundry.app.time_series_view.TimeSeriesView`. It also shows the name of the file and when
+:class:`~mrfoundry.app.time_series_view.TimeSeriesView`. A third quantity, the solidification time,
+is one still picture of the whole run. It also shows the name of the file and when
 it was written, which tells apart two windows of files with one name, all warnings in it, that the
-simulation has not been compared with measured castings, and whether the run ended before all metal
-was solid or the user stopped it. It calculates nothing and changes no file.
+simulation has not been compared with measured castings, whether an older version of the solver
+calculated it, and whether the run ended before all metal was solid or the user stopped it. It
+calculates nothing and changes no file.
 
 **Tabs.** The 3D view, the plot of the thermocouples and the table of their values
 (:mod:`mrfoundry.app.thermocouple_curves`) share one place, so the window is no higher than with the
 view alone. The player below them belongs to all three: the marker of the plot and the marked row of
 the table follow it. A computer that cannot show the 3D view has the other two.
 
+**Solidification time.** It has nothing to play, so the controls of the player are off. Metal that
+was not solid at the end of the run has no time and gets a color of its own. The marker of the plot
+and of the table is at the end of the run then, and goes back with the next quantity to the frame
+that was shown before.
+
 **Units.** The series are in SI (:mod:`mrfoundry.app.solidification_series`). The window shows
-degrees Celsius and percent; :class:`_DisplayedSeries` converts each frame when the player asks for
-it, for display only.
+degrees Celsius, percent and seconds; :class:`_DisplayedSeries` converts each frame
+when the player asks for it, for display only.
 
 **Reading.** The file is read in the thread of a :class:`~mrfoundry.app.background_jobs.JobWorker`.
 A child process would have to send the arrays back, which needs memory for a second copy, and all
@@ -70,6 +77,7 @@ from mrfoundry.app.solidification_job import FileMark, file_mark
 from mrfoundry.app.solidification_rows import time_cell
 from mrfoundry.app.solidification_series import (
     SOLID_FRACTION,
+    SOLIDIFICATION_TIME,
     TEMPERATURE,
     FieldSeries,
     SolidificationPlayback,
@@ -77,7 +85,7 @@ from mrfoundry.app.solidification_series import (
 )
 from mrfoundry.app.solidification_texts import time_text
 from mrfoundry.app.thermocouple_curves import ThermocoupleCurvesPage, ThermocoupleTable
-from mrfoundry.app.time_series_view import TimeSeriesView
+from mrfoundry.app.time_series_view import StillPicture, TimeSeriesView
 from mrfoundry.app.window_placement import fit_to_screen
 from mrfoundry.core.units import CELSIUS_ZERO_K
 from mrfoundry.mesh import VoxelGrid
@@ -114,19 +122,24 @@ _NS_PER_S: Final = 1e9
 _VIEW_TAB, _CURVES_TAB, _VALUES_TAB = range(3)
 """The tabs, from left to right."""
 
-_UNITS: Final = {TEMPERATURE: "°C", SOLID_FRACTION: "%"}
+_UNITS: Final = {TEMPERATURE: "°C", SOLID_FRACTION: "%", SOLIDIFICATION_TIME: "s"}
 """The unit that each quantity is shown in."""
+_NOT_SOLID_COLOR: Final = "#d62728"
+"""Red, for metal without a solidification time. The color bar goes from violet over green to
+yellow."""
 
 
 def _shown_values(quantity: str, values: NDArray[np.float64]) -> NDArray[np.float64]:
     """``values`` of a series in the unit of :data:`_UNITS`; NaN stays NaN."""
     if quantity == TEMPERATURE:
         return values - CELSIUS_ZERO_K
-    return values * _PERCENT
+    if quantity == SOLID_FRACTION:
+        return values * _PERCENT
+    return values
 
 
 class _DisplayedSeries:
-    """A series as the player shows it: a translated name, and °C or % instead of the SI unit.
+    """A series as the player shows it: a translated name, and °C or % instead of K or 1.
 
     ``name`` is asked again for every text, so it follows the language.
     """
@@ -219,6 +232,7 @@ class SolidificationResultsWindow(QWidget):
         self._path: Path | None = None
         self._written_at: datetime | None = None
         self._playback: SolidificationPlayback | None = None
+        self._series_frame = 0  # shown before the still picture, and again after it
         self._worker: JobWorker | None = None
         self._reading: Path | None = None
         self._outcome: object = None
@@ -466,7 +480,8 @@ class SolidificationResultsWindow(QWidget):
         """Show another result; when that fails, show the one before again and raise the error."""
         before = (self._path, self._playback, self._written_at)
         quantity = self.quantity_combo.currentIndex()
-        frame = 0 if self.player is None else self.player.frame_index
+        frame = self._shown_series_frame()
+        section = None if self.player is None else self.player.section
         try:
             self._show(path, read.playback, read.written_at)
         except Exception:
@@ -478,7 +493,10 @@ class SolidificationResultsWindow(QWidget):
             if old_path is not None and old_playback is not None:
                 self._show(old_path, old_playback, old_written_at)
                 self.quantity_combo.setCurrentIndex(quantity)
-                if self.player is not None:
+                self._series_frame = frame
+                if self.player is not None and section is not None:
+                    self.player.set_section(section)
+                if self.player is not None and not self.player.is_still:
                     self.player.set_frame(frame)
             raise
 
@@ -488,10 +506,12 @@ class SolidificationResultsWindow(QWidget):
         """Show another result from its first frame, with the quantity chosen before."""
         chosen = self.quantity_combo.currentData()
         self._remove_player()
+        self._series_frame = 0
         self._path, self._playback, self._written_at = path, playback, written_at
         quantities = [TEMPERATURE]
         if playback.solid_fraction is not None:
             quantities.append(SOLID_FRACTION)
+        quantities.append(SOLIDIFICATION_TIME)
         self.quantity_combo.blockSignals(True)
         self.quantity_combo.clear()
         for quantity in quantities:
@@ -519,18 +539,34 @@ class SolidificationResultsWindow(QWidget):
             self.curves_page.set_time(time_s)
             self.values_table.set_time(time_s)
 
+    def _shown_series_frame(self) -> int:
+        """The shown frame; for the still picture the one that was shown before it."""
+        if self.player is None or self.player.is_still:
+            return self._series_frame
+        return self.player.frame_index
+
     def _add_player(self) -> None:
         assert self._playback is not None
-        series = self._playback.temperature
-        if self.quantity_combo.currentData() == SOLID_FRACTION:
+        series, still = self._playback.temperature, None
+        if self.quantity_combo.currentData() == SOLIDIFICATION_TIME:
+            series = self._playback.solidification_time
+            still = StillPicture(
+                reason=self._still_reason,
+                gap_color=_NOT_SOLID_COLOR,
+                gap_meaning=self._not_solid_meaning,
+                gap_count=self._not_solid_count,
+            )
+        elif self.quantity_combo.currentData() == SOLID_FRACTION:
             assert self._playback.solid_fraction is not None  # else it is not offered
             series = self._playback.solid_fraction
-        player = TimeSeriesView(_DisplayedSeries(series, self.quantity_name), self.plotter, self)
+        player = TimeSeriesView(
+            _DisplayedSeries(series, self.quantity_name), self.plotter, self, still
+        )
         player.decimal_point = self._decimal_point
         player.retranslate_ui()
         self._player_place.addWidget(player)
         # A new widget is last in the Tab order, but the player is above the warnings.
-        QWidget.setTabOrder(player.range_label, self.warnings_text)
+        QWidget.setTabOrder(player.gap_label, self.warnings_text)
         self.player = player
         player.frame_changed.connect(self._follow_player)
         self._follow_player()
@@ -549,19 +585,27 @@ class SolidificationResultsWindow(QWidget):
         self.player = None
 
     def _on_quantity_changed(self, _index: int) -> None:
-        """Show the chosen quantity at the same time, speed and camera; go on if playing."""
+        """Show the chosen quantity; the time, speed, section, camera and playing stay.
+
+        The still picture ends the playing. After it the frame before it is shown again.
+        """
         before = self.player
         if before is None:
             return
         frame, speed, playing = (
-            before.frame_index,
+            self._shown_series_frame(),
             before.speed_combo.currentIndex(),
             before.is_playing,
         )
+        section = before.section
+        self._series_frame = frame
         self._remove_player()
         self._add_player()
         assert self.player is not None
         self.player.speed_combo.setCurrentIndex(speed)
+        self.player.set_section(section)  # first, because a section draws a frame faster
+        if self.player.is_still:
+            return
         self.player.set_frame(frame)
         if playing:
             self.player.play()
@@ -588,7 +632,22 @@ class SolidificationResultsWindow(QWidget):
 
     def quantity_name(self, quantity: str) -> str:
         """The name of a quantity of :mod:`mrfoundry.app.solidification_series`."""
-        return self.tr("Temperature") if quantity == TEMPERATURE else self.tr("Solid fraction")
+        if quantity == TEMPERATURE:
+            return self.tr("Temperature")
+        if quantity == SOLID_FRACTION:
+            return self.tr("Solid fraction")
+        return self.tr("Solidification time")
+
+    def _still_reason(self) -> str:
+        return self.tr("One picture for the whole run: there is nothing to play.")
+
+    def _not_solid_meaning(self) -> str:
+        return self.tr("Not solid at the end of the run")
+
+    def _not_solid_count(self, count: int, total: int) -> str:
+        return self.tr("Not solid at the end of the run: {count} of {total}.").format(
+            count=count, total=total
+        )
 
     def message_text(self) -> str:
         """What happens to the file that was asked for last; empty once it is shown."""
@@ -643,11 +702,18 @@ class SolidificationResultsWindow(QWidget):
             self.tr("Simulation of the heat flow, not compared with measured castings."),
             self.tr("The 3D view shows only the metal, without the mold."),
         ]
+        if playback.older_solver:
+            notes.append(
+                self.tr(
+                    "An older version of the solver calculated this run. Its times and "
+                    "temperatures can differ from those of today. Run the simulation again."
+                )
+            )
         if playback.stopped:
             end = time_text(time_cell(playback.end_time_s, self._decimal_point()))
             notes.append(
                 self.tr(
-                    "The run was stopped early, at {time}. The last frame shows that time, not "
+                    "The run was stopped early, at {time}. The result ends there, not at "
                     "the end time that was asked for."
                 ).format(time=end)
             )
