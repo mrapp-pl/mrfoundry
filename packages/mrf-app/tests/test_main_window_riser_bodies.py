@@ -275,8 +275,8 @@ def test_from_the_list_to_a_finished_simulation(make_session: Callable[[str], _S
     volumes = {body["name"]: body["volume_m3"] for body in record["bodies"]}
     for spec in (_PLAIN, _NECKED):
         exact_m3 = volume_m3(geometry_from_spec(spec).solid())
-        # Whole voxels of 2 mm in a circle of 16 mm: 4.5 % too small without a neck, 6.0 % with one.
-        assert volumes[spec.id] == pytest.approx(exact_m3, rel=0.08)
+        # Voxels of 2 mm in a circle of 16 mm: both are 0.6 % too small.
+        assert volumes[spec.id] == pytest.approx(exact_m3, rel=0.02)
     assert "not those of the present list" not in session.dialog.message_label.text()
 
 
