@@ -197,6 +197,38 @@ def test_the_filter_is_named_at_the_click_and_makes_no_body(session: _Session) -
     assert "The filter does not become a body." in session.form.gating_note.text()
     session.show_parts(_PARTS)  # the same bodies without the filter
     assert "not those of the present" not in session.form.gating_note.text()
+    assert "filter" not in session.form.gating_note.text()
+    session.show_parts(_FILTERED)
+    assert "The filter does not become a body." in session.form.gating_note.text()
+
+
+def test_a_sprue_that_the_mold_covers_stays_covered(session: _Session) -> None:
+    session.open()
+    session.show_parts(_PARTS)
+    session.take_gating()
+    session.form.bodies.rows[0].open_top.box.setChecked(False)
+    assert "taken as open" not in session.form.gating_note.text()
+    assert session.panel.save()
+    session.show_parts(_MOVED)
+    session.take_gating("Replace them", "Replace the files")
+    assert session.names() == _NAMES
+    assert not session.form.bodies.rows[0].open_top.box.isChecked()
+    assert "taken as open" not in session.form.gating_note.text()
+
+
+def test_parts_with_a_gap_before_the_casting_are_named(
+    make_session: Callable[[str], _Session],
+) -> None:
+    session = make_session(".step")
+    session.open()
+    apart = tuple(
+        _ingate(x_m).model_copy(update={"runner_point_m": (x_m, -0.014, 0.0)})
+        for x_m in (0.012, 0.048)
+    )
+    session.show_parts(_PARTS.model_copy(update={"ingates": apart}))
+    assert session.take_gating() == []
+    note = session.form.gating_note.text()
+    assert "Not connected to the casting, also not through other parts: Sprue, Runner." in note
 
 
 def test_an_stl_casting_says_what_was_not_checked(session: _Session) -> None:

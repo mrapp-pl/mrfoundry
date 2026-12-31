@@ -5,12 +5,13 @@ of risers; that module has all that the two share. The models come from
 :func:`mrfoundry.app.gating_bodies.build_gating_models`.
 
 **The filter is no body.** The runner goes through it full of metal. The user is told so at the
-click, before anything is built, and below the button as long as the bodies are there. A change of
+click, before anything is built, and below the button while the panel has a filter. A change of
 the filter alone changes no body, so the bodies stay those of the present gating system.
 
 **The top of the sprue is taken as open**, because the metal is poured in there. The form then asks
 for the condition of the open metal surface, and a run without it is refused, so this choice never
-goes unnoticed. The user clears "The top is open" when the mold covers the sprue.
+goes unnoticed. The user clears "The top is open" when the mold covers the sprue, and it stays so
+when the parts are taken again.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from mrfoundry.workflow import BodyRole
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.solidification_input_form import BodyRow
     from mrfoundry.app.solidification_input_panel import SolidificationInputPanel
     from mrfoundry.geometry import SurfaceMesh
     from mrfoundry.project import LoadedProject
@@ -85,11 +87,28 @@ class _GatingSource(BodySource):
                     (name, name == PartKind.SPRUE, content)
                     for name, content in models.contents.items()
                 ],
-                notes=partial(_notes, parts, models.surface_only, models.unattached),
+                notes=partial(_notes, models.surface_only, models.unattached, models.unconnected),
                 project=models.project,
             )
 
         return build
+
+    def keeps_top(self) -> bool:
+        return True
+
+    def form_notes(self, window: MainWindow, rows: Sequence[BodyRow]) -> list[str]:
+        texts = []
+        if window.gating_parts_panel.parts().filter is not None:
+            texts.append(_filter_text())
+        if any(row.name.value == PartKind.SPRUE and row.open_top.box.isChecked() for row in rows):
+            texts.append(
+                QCoreApplication.translate(
+                    "MainWindow",
+                    "The top of the sprue is taken as open to the air, because the metal is poured "
+                    'in there. Clear "The top is open" of that body if the mold covers it.',
+                )
+            )
+        return texts
 
     def refused_text(self, error: BaseException) -> str:
         from mrfoundry.app.gating_bodies import GatingModelError, GatingRefusal
@@ -174,18 +193,16 @@ def _filter_text() -> str:
     )
 
 
-def _notes(parts: GatingParts, surface_only: bool, unattached: Sequence[str]) -> list[str]:
-    """What the form says about the bodies taken from ``parts``."""
+def _notes(surface_only: bool, unattached: Sequence[str], unconnected: Sequence[str]) -> list[str]:
+    """What the form says about the contacts of the bodies."""
     texts = []
-    if parts.filter is not None:
-        texts.append(_filter_text())
-    if parts.sprue is not None:
+    if unconnected:
         texts.append(
             QCoreApplication.translate(
                 "MainWindow",
-                "The top of the sprue is taken as open to the air, because the metal is poured in "
-                'there. Clear "The top is open" of that body if the mold covers it.',
-            )
+                "Not connected to the casting, also not through other parts: {names}. Check the "
+                'positions in the panel "Gating system".',
+            ).format(names=_part_names(unconnected))
         )
     if surface_only:
         texts.append(

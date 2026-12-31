@@ -112,7 +112,7 @@ def test_a_model_reads_back_as_the_solid_of_its_part(tmp_path: Path, kind: str) 
         read = shape_from_step_bytes(models.contents[name], source=name)
         assert volume_m3(read) == pytest.approx(volume_m3(geometry.solid()), rel=1e-9)
     assert models.surface_only == (kind == "stl")
-    assert models.unattached == ()
+    assert models.unattached == models.unconnected == ()
 
 
 @pytest.mark.parametrize("kind", ["step", "stl"])
@@ -154,6 +154,20 @@ def test_one_ingate_alone_is_enough(tmp_path: Path) -> None:
     (tmp_path / "solid").mkdir()
     assert list(_build(tmp_path / "solid", "step", alone).contents) == ["ingate_1"]
     assert _build(tmp_path, "stl", alone).unattached == ("ingate_1",)
+
+
+def test_a_runner_that_is_the_only_part_can_end_in_an_stl_casting(tmp_path: Path) -> None:
+    straight = _RUNNER.model_copy(update={"points_m": ((0.03, -0.05, 0.0), (0.03, 0.004, 0.0))})
+    assert _build(tmp_path, "stl", GatingParts(runner=straight)).unattached == ("runner",)
+
+
+def test_parts_with_a_gap_before_the_casting_are_named(tmp_path: Path) -> None:
+    apart = tuple(
+        _ingate(x_m).model_copy(update={"runner_point_m": (x_m, -0.014, 0.0)})
+        for x_m in (0.012, 0.048)
+    )
+    models = _build(tmp_path, "step", _PARTS.model_copy(update={"ingates": apart}))
+    assert models.unconnected == ("sprue", "runner")
 
 
 def test_a_part_that_cannot_be_built_is_refused_with_its_name(tmp_path: Path) -> None:

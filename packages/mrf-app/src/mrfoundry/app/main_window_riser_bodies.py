@@ -136,6 +136,14 @@ class BodySource(ABC):
     ) -> Callable[[StageReporter], BuiltModels]:
         """The function that checks and builds the models in the background."""
 
+    def keeps_top(self) -> bool:
+        """Whether a body keeps the open or closed top that the user gave it when it is replaced."""
+        return False
+
+    def form_notes(self, window: MainWindow, rows: Sequence[BodyRow]) -> list[str]:
+        """What to say about the bodies ``rows`` as they are in the form now."""
+        return []
+
     @abstractmethod
     def refused_text(self, error: BaseException) -> str:
         """The reason of an error that names a part; empty for any other error."""
@@ -267,7 +275,14 @@ def _note(window: MainWindow, form: SolidificationInputPanel, source: BodySource
     if taken is None:
         return source.unknown_text()
     is_old = taken.is_replaced or taken.made_from != source.present(window)
-    return "\n".join([*([source.outdated_text()] if is_old else []), *taken.notes()])
+    rows = (*form.form.taken_bodies(source.role), *form.form.uncertain_bodies(source.role))
+    return "\n".join(
+        [
+            *([source.outdated_text()] if is_old else []),
+            *source.form_notes(window, rows),
+            *taken.notes(),
+        ]
+    )
 
 
 # -- taking the bodies -------------------------------------------------------------------
@@ -388,7 +403,16 @@ def _on_built(window: MainWindow, source: BodySource, path: Path, models: object
         # The saved inputs use the new models already, also if the user discards the new bodies.
         windows.saved_bodies[source.role].setdefault(_key(path), replace(taken, is_replaced=True))
     _mark_replaced(window, hashes)
-    form.form.put_bodies(_body_files(source, models, list(files)), replaced)
+    tops = {row.name.value: row.open_top.box.isChecked() for row in replaced}
+    form.form.put_bodies(
+        [
+            replace(body, open_top=tops.get(body.name, body.open_top))
+            if source.keeps_top()
+            else body
+            for body in _body_files(source, models, list(files))
+        ],
+        replaced,
+    )
     windows.form_bodies[source.role] = taken
     if not form.is_modified:  # the same names and files as before, so there is nothing to save
         inputs_saved(window, form, path)

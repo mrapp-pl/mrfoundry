@@ -455,15 +455,17 @@ settled yet.
 
 **The top of the sprue is taken as open** to the air, because the metal is poured in there. A run then needs the
 condition of "Open metal surface" and the direction that is up. The app does not fill in the condition, and the
-form says when it is missing. If the mold covers the sprue, clear "The top is open" of that body; when you take the
-parts again, the app asks about this body, and the box is set again.
+form says when it is missing. If the mold covers the sprue, clear "The top is open" of that body. When you take the
+parts again, the app asks about this body, because you changed it: "Replace them" gives it the new model and leaves
+the box clear. "Keep them" is refused while the body uses the file that the new sprue needs.
 
 **What is refused.** Nothing changes, and the message names the parts, when a part cannot be built, when a part
 has a missing or wrong value, or when a part has no contact. Contact means a volume or a part of a face in common; a
 line, a point or a gap is none. If the casting is a STEP model of one closed solid, at least one part must touch
-it. For any other casting, such as an STL file, the parts are checked against each other only. An
+it. If there is a gap elsewhere, for example between the runner and the ingates, the parts are taken, and the form
+names those that are not connected to the casting. For any other casting, such as an STL file, the parts are checked against each other only. An
 ingate that touches no other part is then not refused, because it can still end in the casting; the form names it.
-The same holds for a sprue when there is no runner. Look at these places yourself, and read the warnings of the
+The same holds for a sprue when there is no runner, and for a runner that is the only part. Look at these places yourself, and read the warnings of the
 estimate: one of them names a gating system that has no contact with the casting on the voxels.
 
 **Parts that meet share a volume,** and the metal there counts once. Each voxel belongs to one body: first the

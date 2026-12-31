@@ -639,7 +639,7 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   [Taking the risers of the list](user/solidification.md#taking-the-risers-of-the-list) explains it.
 - **Gating system:** "Take the gating system" does the same with the sprue, the runner and the ingates of the panel
   [Gating system](#gating-system). The filter does not become a body, and the app says so at the click. The app
-  first checks that the parts touch each other and the casting; for a casting that is not one closed STEP solid it
+  first refuses parts without contact and names those that are not connected to the casting; for a casting that is not one closed STEP solid it
   checks only the parts against each other, and says so.
   [Taking the gating system](user/solidification.md#taking-the-gating-system) explains it.
 - **Thermocouples** can be placed on the casting with the mouse: "Place in the 3D view" in the row of the
@@ -1175,8 +1175,8 @@ enter a sprue, a runner, ingates and a filter and see them on the casting. It ne
 - The app asks about unsaved parts before another file, model or project replaces them, and before the window
   closes. Another model or project empties the panel.
 - The [form of the simulation inputs](#the-form-of-the-input-file) takes these parts, without the filter, as
-  bodies when you ask for it, and checks then that they touch each other and the casting. The panel itself does
-  not check that, and nothing else uses the parts yet.
+  bodies when you ask for it, and checks their contacts then. The panel itself does
+  not check them, and nothing else uses the parts yet.
 
 The fields and the file are described in [user/gating-parts.md](user/gating-parts.md).
 

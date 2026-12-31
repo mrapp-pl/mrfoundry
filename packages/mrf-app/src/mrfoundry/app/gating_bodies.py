@@ -13,11 +13,13 @@ Two solids meet as ``mrfoundry.cad.gating_contacts`` says: they have a volume or
 common.
 
 - With a casting that is a single closed STEP solid, a part that meets neither another part nor the
-  casting is refused, and so are parts of which none meets the casting.
+  casting is refused, and so are parts of which none meets the casting. Parts that meet each other
+  but have no way through other parts to the casting are not refused, because a riser can join them;
+  :attr:`GatingModels.unconnected` names them.
 - Any other casting, such as one from an STL file, has only its triangles, so the parts are checked
   against each other only. :attr:`GatingModels.surface_only` says so. An ingate can still end in the
-  casting, and so can a sprue without a runner: they are not refused when they meet no other part,
-  but named in :attr:`GatingModels.unattached`.
+  casting, and so can a sprue without a runner and a runner that is the only part: they are not
+  refused when they meet no other part, but named in :attr:`GatingModels.unattached`.
 
 Parts that meet share a volume, and each file holds its whole part. The simulation gives a voxel to
 one body only, so the metal there counts once.
@@ -93,6 +95,8 @@ class GatingModels:
     """Whether the contact with the casting was not checked, because it has only triangles."""
     unattached: tuple[str, ...]
     """With :attr:`surface_only`, the parts that touch no other part and may end in the casting."""
+    unconnected: tuple[str, ...]
+    """Without :attr:`surface_only`, the parts that no contact joins to the casting."""
     project: LoadedProject
     """The project as read from its file."""
 
@@ -146,6 +150,7 @@ def build_gating_models(
     casting = single_solid(loaded)
     checked = dict(solids) if casting is None else {**solids, _CASTING: casting}
     touching: set[str] = set()
+    joined = {name: {name} for name in checked}  # the group of each one, shared by its members
     # Pair by pair, so that the names are known without reading the text of the error.
     for pair in itertools.combinations(checked, 2):
         try:
@@ -156,6 +161,8 @@ def build_gating_models(
             names = tuple(name for name in pair if name != _CASTING)
             raise GatingModelError(GatingRefusal.NOT_BUILT, names, str(error)) from error
         touching.update(pair)
+        group = joined[pair[0]] | joined[pair[1]]
+        joined.update(dict.fromkeys(group, group))
 
     apart = [name for name in solids if name not in touching]
     unattached: tuple[str, ...] = ()
@@ -169,13 +176,17 @@ def build_gating_models(
         message = "no part has contact with the casting"
         raise GatingModelError(GatingRefusal.CASTING_APART, tuple(solids), message)
 
+    unconnected: tuple[str, ...] = ()
+    if casting is not None:
+        unconnected = tuple(name for name in solids if name not in joined[_CASTING])
+
     contents = {}
     for name, solid in solids.items():
         try:
             contents[name] = shape_to_step_bytes(solid, file_name=f"{name}.step")
         except (StepError, ValueError) as error:
             raise GatingModelError(GatingRefusal.NOT_BUILT, (name,), str(error)) from error
-    return GatingModels(parts, contents, casting is None, unattached, loaded)
+    return GatingModels(parts, contents, casting is None, unattached, unconnected, loaded)
 
 
 def _geometry(
@@ -196,4 +207,4 @@ def _may_end_in_casting(name: str, parts: GatingParts) -> bool:
     """Whether a part that meets no other part can be right, as far as the parts tell."""
     if name == PartKind.SPRUE:
         return parts.runner is None
-    return name != PartKind.RUNNER
+    return name != PartKind.RUNNER or len(metal_parts(parts)) == 1
