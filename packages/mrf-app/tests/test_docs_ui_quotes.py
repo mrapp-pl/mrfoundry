@@ -66,6 +66,7 @@ DOCS = (
     "docs/desktop-app.md",
     "docs/user/computer-resources.md",
     "docs/user/gating.md",
+    "docs/user/gating-parts.md",
     "docs/user/getting-started.md",
     "docs/user/keyboard-shortcuts.md",
     "docs/user/risers.md",

@@ -269,6 +269,28 @@ def test_the_ingate_markers(window: "MainWindow", view: "View3D", changes: Chang
 
 
 @pytest.mark.gui
+def test_the_parts_of_the_gating_system(window: "MainWindow", changes: Changes) -> None:
+    from mrfoundry.app.gating_part_record import PartKind
+
+    panel = window.gating_parts_panel
+    panel.add_part(PartKind.SPRUE)
+    [form] = panel.forms
+    for name, text in (("top_d_m", "20"), ("bottom_d_m", "10"), ("bottom_m", "0")):
+        for entry in form.fields[name]:
+            entry.edit.setText(text)
+    height = form.fields["height_m"][0].edit
+    with changes("a complete part"):
+        height.setText("50")
+    with changes("another size"):
+        height.setText("60")
+    with changes("a missing size"):
+        height.setText("")
+    height.setText("50")
+    with changes("no parts"):
+        panel.clear()
+
+
+@pytest.mark.gui
 def test_the_time_series(view: "View3D", changes: Changes) -> None:
     from mrfoundry.app.time_series_view import InMemoryTimeSeries, TimeSeriesView
     from mrfoundry.mesh import VoxelGrid
@@ -329,6 +351,7 @@ _RENDERED_BY_CALLER = {
     "feeding_zone_view.ZoneMarkerView.clear": "show, also of the new markers in "
     "_on_hot_spots_succeeded; show_slice after clear_feeding_zones in "
     "show_analysis; show_standard_view after clear_field in MainWindow.show_surface",
+    "gating_part_view.GatingPartsView._add": "show, at its end",
     "ingate_picking.IngatePicker.set_points": "_select at its end",
     "ingate_picking.IngatePicker.delete_point": "_select, before the signals",
     "ingate_picking.IngatePicker._new_sphere": "_select in set_points and _add_point",

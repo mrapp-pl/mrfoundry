@@ -2451,6 +2451,421 @@
     </message>
 </context>
 <context>
+    <name>GatingPartsPanel</name>
+    <message>
+        <source>Not drawn: the part reaches so far from the casting that the 3D view cannot show both. Check the numbers and the unit, mm.</source>
+        <translation>Nie narysowano: element sięga tak daleko od odlewu, że widok 3D nie może pokazać obu. Sprawdź liczby i jednostkę, mm.</translation>
+    </message>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>Missing: {fields}.</source>
+        <translation>Brakuje: {fields}.</translation>
+    </message>
+    <message>
+        <source>{field}: enter a number greater than 0.</source>
+        <translation>{field}: wpisz liczbę większą od 0.</translation>
+    </message>
+    <message>
+        <source>{field}: enter a number greater than {limit}.</source>
+        <translation>{field}: wpisz liczbę większą od {limit}.</translation>
+    </message>
+    <message>
+        <source>{field}: the number is too large. Check it and the unit, mm.</source>
+        <translation>{field}: liczba jest za duża. Sprawdź ją i jednostkę, mm.</translation>
+    </message>
+    <message>
+        <source>{field}: enter an angle from 0 to less than 90 degrees.</source>
+        <translation>{field}: wpisz kąt od 0 do mniej niż 90 stopni.</translation>
+    </message>
+    <message>
+        <source>With this draft, width and height no width is left at the top of the section.</source>
+        <translation>Przy tym pochyleniu, szerokości i wysokości górna szerokość przekroju spada do zera.</translation>
+    </message>
+    <message>
+        <source>{field}: x, y and z must not all be 0.</source>
+        <translation>{field}: x, y i z nie mogą wszystkie być równe 0.</translation>
+    </message>
+    <message>
+        <source>The direction of the height must not run along the ingate.</source>
+        <translation>Kierunek wysokości nie może biec wzdłuż wlewu doprowadzającego.</translation>
+    </message>
+    <message>
+        <source>The direction of the face height must not run along that of the metal.</source>
+        <translation>Kierunek wysokości czoła nie może być taki jak kierunek przepływu metalu.</translation>
+    </message>
+    <message>
+        <source>The point on the runner and the point on the casting are the same.</source>
+        <translation>Punkt na belce wlewowej i punkt na odlewie są takie same.</translation>
+    </message>
+    <message>
+        <source>The line needs at least two points.</source>
+        <translation>Linia musi mieć co najmniej dwa punkty.</translation>
+    </message>
+    <message>
+        <source>The points {first} and {second} are the same.</source>
+        <translation>Punkty {first} i {second} są takie same.</translation>
+    </message>
+    <message>
+        <source>The points of the line do not lie in one plane.</source>
+        <translation>Punkty linii nie leżą w jednej płaszczyźnie.</translation>
+    </message>
+    <message>
+        <source>The direction of the height must be perpendicular to every piece of the line.</source>
+        <translation>Kierunek wysokości musi być prostopadły do każdego odcinka linii.</translation>
+    </message>
+    <message>
+        <source>The line turns back on itself at the point {first}.</source>
+        <translation>Linia zawraca po sobie w punkcie {first}.</translation>
+    </message>
+    <message>
+        <source>The line crosses or touches itself: the piece that starts at the point {first} meets the one that starts at the point {second}.</source>
+        <translation>Linia przecina się lub styka sama ze sobą: odcinek od punktu {first} spotyka odcinek od punktu {second}.</translation>
+    </message>
+    <message>
+        <source>The piece from the point {first} to the point {second} is too short for its corners at this width.</source>
+        <translation>Odcinek od punktu {first} do punktu {second} jest za krótki na naroża przy tej szerokości.</translation>
+    </message>
+    <message>
+        <source>At this width two parts of the runner meet away from a corner of the line.</source>
+        <translation>Przy tej szerokości dwie części belki wlewowej stykają się poza narożem linii.</translation>
+    </message>
+    <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
+        <source>The direction is the mold top of the project: {direction}.</source>
+        <translation>Kierunek jest górą formy z projektu: {direction}.</translation>
+    </message>
+    <message>
+        <source>The direction was taken from the mold top {direction}, which the project no longer has. Check the direction.</source>
+        <translation>Kierunek przyjęto z góry formy {direction}, której projekt już nie ma. Sprawdź kierunek.</translation>
+    </message>
+    <message>
+        <source>The direction was taken from the mold top {direction}, but the mold top is now {now}. Check the direction.</source>
+        <translation>Kierunek przyjęto z góry formy {direction}, ale góra formy to teraz {now}. Sprawdź kierunek.</translation>
+    </message>
+    <message>
+        <source>The direction is empty because no mold top is chosen.</source>
+        <translation>Kierunek jest pusty, bo nie wybrano góry formy.</translation>
+    </message>
+    <message>
+        <source>Entered sizes minus calculation: {difference} cm²</source>
+        <translation>Wpisane wymiary minus obliczenie: {difference} cm²</translation>
+    </message>
+    <message>
+        <source>The calculation gives no area for ingate {number}.</source>
+        <translation>Obliczenie nie podaje pola przekroju dla wlewu doprowadzającego {number}.</translation>
+    </message>
+    <message>
+        <source>Area at the bottom from the entered sizes: {area} cm²</source>
+        <translation>Pole przekroju u dołu z wpisanych wymiarów: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Section area from the entered sizes: {area} cm²</source>
+        <translation>Pole przekroju z wpisanych wymiarów: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Area of ingate {number} entered in the panel Gating inputs: {area} cm²</source>
+        <translation>Pole przekroju wlewu doprowadzającego {number} wpisane w panelu Dane układu wlewowego: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Area of ingate {number} of the calculation: {area} cm²</source>
+        <translation>Pole przekroju wlewu doprowadzającego {number} z obliczenia: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Sprue bottom area of the calculation: {area} cm²</source>
+        <translation>Pole przekroju wlewu głównego u dołu z obliczenia: {area} cm²</translation>
+    </message>
+    <message>
+        <source>Runner area of the calculation: {area} cm²</source>
+        <translation>Pole przekroju belki wlewowej z obliczenia: {area} cm²</translation>
+    </message>
+    <message>
+        <source>The gating calculation is outdated, so its areas are not shown. Calculate again.</source>
+        <translation>Obliczenie układu wlewowego jest nieaktualne, więc nie pokazano jego pól przekroju. Oblicz ponownie.</translation>
+    </message>
+    <message>
+        <source>No calculated areas: there is no gating calculation.</source>
+        <translation>Brak obliczonych pól przekroju: nie ma obliczenia układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>No calculated areas: the gating calculation has no pour time.</source>
+        <translation>Brak obliczonych pól przekroju: obliczenie układu wlewowego nie ma czasu zalewania.</translation>
+    </message>
+    <message>
+        <source>Gating system parts (*{suffix})</source>
+        <translation>Elementy układu wlewowego (*{suffix})</translation>
+    </message>
+    <message>
+        <source>Open gating system parts</source>
+        <translation>Otwórz elementy układu wlewowego</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>{name} was not opened. The parts in the panel did not change.</source>
+        <translation>Plik {name} nie został otwarty. Elementy w panelu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>Cannot open gating system parts</source>
+        <translation>Nie można otworzyć elementów układu wlewowego</translation>
+    </message>
+    <message>
+        <source>Save gating system parts</source>
+        <translation>Zapisz elementy układu wlewowego</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>Cannot save gating system parts</source>
+        <translation>Nie można zapisać elementów układu wlewowego</translation>
+    </message>
+    <message>
+        <source>There is no part to save.</source>
+        <translation>Nie ma elementu do zapisania.</translation>
+    </message>
+    <message>
+        <source>The parts are saved only when every one is complete.</source>
+        <translation>Elementy można zapisać dopiero wtedy, gdy każdy jest kompletny.</translation>
+    </message>
+    <message>
+        <source>The first field to correct is: {field}</source>
+        <translation>Pierwsze pole do poprawienia: {field}</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>{name} cannot be read, so changes by another program may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program mogą zostać utracone. Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Another program changed {name} after it was opened or saved here. Saving replaces those changes with the parts in the panel.</source>
+        <translation>Inny program zmienił plik {name} po tym, jak został tu otwarty lub zapisany. Zapis zastąpi te zmiany elementami z panelu.</translation>
+    </message>
+    <message>
+        <source>Cancel writes nothing and keeps the parts in the panel.</source>
+        <translation>Anuluj niczego nie zapisuje i zostawia elementy w panelu.</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zastąp</translation>
+    </message>
+    <message>
+        <source>Choose another file...</source>
+        <translation>Wybierz inny plik...</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The parts of the gating system have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Elementy układu wlewowego mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
+    </message>
+    <message>
+        <source>The parts of the gating system have unsaved changes. Save them?</source>
+        <translation>Elementy układu wlewowego mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>The reason, in English: {reason}</source>
+        <translation>Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>{name} was not saved.</source>
+        <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>Gating system</source>
+        <translation>Układ wlewowy</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: save the parts to a file of their own. The sizes are yours to enter; the program proposes none and does not check whether the parts touch each other or the casting.</source>
+        <translation>Elementy nie są zapisywane w projekcie: zapisz je do osobnego pliku. Wymiary podajesz samodzielnie; program żadnego nie proponuje i nie sprawdza, czy elementy stykają się ze sobą i z odlewem.</translation>
+    </message>
+    <message>
+        <source>Open...</source>
+        <translation>Otwórz...</translation>
+    </message>
+    <message>
+        <source>Save...</source>
+        <translation>Zapisz...</translation>
+    </message>
+    <message>
+        <source>Add a sprue</source>
+        <translation>Dodaj wlew główny</translation>
+    </message>
+    <message>
+        <source>Add a runner</source>
+        <translation>Dodaj belkę wlewową</translation>
+    </message>
+    <message>
+        <source>Add an ingate</source>
+        <translation>Dodaj wlew doprowadzający</translation>
+    </message>
+    <message>
+        <source>Add a filter</source>
+        <translation>Dodaj filtr</translation>
+    </message>
+    <message>
+        <source>Sprue</source>
+        <translation>Wlew główny</translation>
+    </message>
+    <message>
+        <source>Runner</source>
+        <translation>Belka wlewowa</translation>
+    </message>
+    <message>
+        <source>Ingate {number}</source>
+        <translation>Wlew doprowadzający {number}</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>Filtr</translation>
+    </message>
+    <message>
+        <source>Point {number} of the line (mm)</source>
+        <translation>Punkt {number} linii (mm)</translation>
+    </message>
+    <message>
+        <source>Direction of the face height</source>
+        <translation>Kierunek wysokości czoła</translation>
+    </message>
+    <message>
+        <source>Direction of the height</source>
+        <translation>Kierunek wysokości</translation>
+    </message>
+    <message>
+        <source>Diameter at the top (mm)</source>
+        <translation>Średnica u góry (mm)</translation>
+    </message>
+    <message>
+        <source>Diameter at the bottom (mm)</source>
+        <translation>Średnica u dołu (mm)</translation>
+    </message>
+    <message>
+        <source>Height (mm)</source>
+        <translation>Wysokość (mm)</translation>
+    </message>
+    <message>
+        <source>Center of the bottom (mm)</source>
+        <translation>Środek dołu (mm)</translation>
+    </message>
+    <message>
+        <source>Axis from the bottom to the top</source>
+        <translation>Oś od dołu do góry</translation>
+    </message>
+    <message>
+        <source>Width of the base (mm)</source>
+        <translation>Szerokość podstawy (mm)</translation>
+    </message>
+    <message>
+        <source>Draft of each side (degrees)</source>
+        <translation>Pochylenie każdego boku (stopnie)</translation>
+    </message>
+    <message>
+        <source>Line of the runner (mm)</source>
+        <translation>Linia belki wlewowej (mm)</translation>
+    </message>
+    <message>
+        <source>Length inside the runner (mm)</source>
+        <translation>Długość w belce wlewowej (mm)</translation>
+    </message>
+    <message>
+        <source>Length inside the casting (mm)</source>
+        <translation>Długość w odlewie (mm)</translation>
+    </message>
+    <message>
+        <source>Point on the runner, middle of the base (mm)</source>
+        <translation>Punkt na belce wlewowej, środek podstawy (mm)</translation>
+    </message>
+    <message>
+        <source>Point on the casting, middle of the base (mm)</source>
+        <translation>Punkt na odlewie, środek podstawy (mm)</translation>
+    </message>
+    <message>
+        <source>Width of the face (mm)</source>
+        <translation>Szerokość czoła (mm)</translation>
+    </message>
+    <message>
+        <source>Height of the face (mm)</source>
+        <translation>Wysokość czoła (mm)</translation>
+    </message>
+    <message>
+        <source>Thickness (mm)</source>
+        <translation>Grubość (mm)</translation>
+    </message>
+    <message>
+        <source>Center of the box (mm)</source>
+        <translation>Środek prostopadłościanu (mm)</translation>
+    </message>
+    <message>
+        <source>Direction of the metal through the filter</source>
+        <translation>Kierunek przepływu metalu przez filtr</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Delete: {part}</source>
+        <translation>Usuń: {part}</translation>
+    </message>
+    <message>
+        <source>Add a point to the line</source>
+        <translation>Dodaj punkt linii</translation>
+    </message>
+    <message>
+        <source>Delete the point {number} of the line</source>
+        <translation>Usuń punkt {number} linii</translation>
+    </message>
+    <message>
+        <source>Take the point of ingate {number} from Gating inputs</source>
+        <translation>Weź punkt wlewu {number} z danych układu</translation>
+    </message>
+    <message>
+        <source>File: none yet</source>
+        <translation>Plik: jeszcze żaden</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>There is no part yet.</source>
+        <translation>Nie ma jeszcze żadnego elementu.</translation>
+    </message>
+    <message>
+        <source>Parts: {count}.</source>
+        <translation>Liczba elementów: {count}.</translation>
+    </message>
+    <message>
+        <source>No value is missing or wrong.</source>
+        <translation>Nie ma wartości brakujących ani błędnych.</translation>
+    </message>
+    <message>
+        <source>Parts with a missing or wrong value: {names}.</source>
+        <translation>Elementy z brakującą lub błędną wartością: {names}.</translation>
+    </message>
+</context>
+<context>
     <name>GatingResultPanel</name>
     <message>
         <source>Gating calculation</source>
@@ -4416,6 +4831,14 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
     <message>
         <source>Enter the risers of the casting; the list is not saved in the project</source>
         <translation>Wprowadź nadlewy odlewu; lista nie jest zapisywana w projekcie</translation>
+    </message>
+    <message>
+        <source>Ga&amp;ting system</source>
+        <translation>Układ w&amp;lewowy</translation>
+    </message>
+    <message>
+        <source>Enter the sprue, the runner, the ingates and the filter and see them on the casting; they are not saved in the project</source>
+        <translation>Wpisz wlew główny, belkę wlewową, wlewy doprowadzające i filtr i zobacz je na odlewie; nie są zapisywane w projekcie</translation>
     </message>
 </context>
 <context>
