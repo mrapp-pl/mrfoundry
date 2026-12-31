@@ -112,6 +112,7 @@ def test_the_view_menu_lists_the_toggle_action_of_each_panel(window: "MainWindow
         "Gating inputs",
         "Gating calculation",
         "Risers",
+        "Riser proposals",
     ]
     window.set_language("pl")
     # Each entry is the panel title, in the current language.
