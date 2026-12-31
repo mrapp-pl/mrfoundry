@@ -98,6 +98,7 @@ Nothing is written, and an existing file stays as it was, when:
 - a riser has a missing or wrong value: the message gives its number in the panel;
 - a riser does not touch the casting: the message gives its id. It must touch the casting itself, not only
   another riser, and with a face: a line or a point is not enough;
+- the casting has several separate solids, so it cannot become one solid with the risers;
 - two risers overlap: the message gives both ids. Risers that only touch each other do not overlap;
 - the disk is full, or another program holds the file.
 
@@ -105,5 +106,5 @@ Nothing is written, and an existing file stays as it was, when:
 
 From a terminal, [`mrf risers`](../cli.md#mrf-risers) writes the same file from the saved list:
 `mrf risers part.mrcast risers.json -o part-with-risers.step`, with `--risers-only` for a project without
-a solid. A project that holds several solids, for example after `mrf risers` without `-o`, can be exported
-only there: `--solid` chooses the casting.
+a solid. A project can also hold solids that are not the casting, for example the risers that `mrf risers`
+stores without `-o`. The app never fuses risers with those; for the command, `--solid` chooses the casting.

@@ -26,6 +26,7 @@ from mrfoundry.cad import (
     shape_signature,
     write_step,
 )
+from mrfoundry.cad.risers import CylinderRiserGeometry, riser_solids
 from mrfoundry.geometry.t0 import cube
 
 pytestmark = pytest.mark.gui
@@ -208,6 +209,75 @@ def test_the_casting_can_be_exported_without_the_risers(session: _Session) -> No
     assert session.status() == "STEP file written: out.step"
 
 
+@pytest.mark.parametrize("stored", [1, 2])
+def test_risers_stored_in_an_stl_project_are_not_the_casting(
+    session: _Session, stored: int
+) -> None:
+    """``mrf risers --risers-only`` stores solids in ``cad/``: risers are not fused with them."""
+    project = session.open_block(".stl")
+    for base in (_LEFT, _RIGHT)[:stored]:
+        session.add_riser(base)
+    saved = session.folder / "risers.json"
+    assert session.window.riser_panel.save_file(saved)
+    assert main(["risers", str(project), str(saved), "--risers-only"]) == 0
+    assert session.window.open_project(project)
+    session.finish_job()
+    assert session.window.has_step_solid
+    session.add_riser(_LEFT)
+    session.answer = "Export the risers alone"
+
+    session.export()
+
+    assert "Export the stored solid" in session.buttons[-1]
+    assert session.suggested == ["block-risers.step"]
+    written = shape_signature(read_step(session.output))
+    assert written.solids == 1
+    assert written.volume_m3 == pytest.approx(_RISER_M3, rel=STEP_VERIFY_RTOL)
+    assert session.status() == "STEP file written: out.step (risers: 1, without the casting)"
+
+
+def test_the_casting_is_found_among_several_stored_solids(session: _Session) -> None:
+    project = session.open_block()
+    session.add_riser(_LEFT)
+    saved = session.folder / "risers.json"
+    assert session.window.riser_panel.save_file(saved)
+    assert main(["risers", str(project), str(saved)]) == 0
+    assert session.window.open_project(project)
+    session.finish_job()
+    session.add_riser(_RIGHT)
+
+    session.export()
+
+    written = shape_signature(read_step(session.output))
+    assert written.solids == 1
+    assert written.volume_m3 == pytest.approx(_CASTING_M3 + _RISER_M3, rel=STEP_VERIFY_RTOL)
+    assert session.status() == "STEP file written: out.step (risers: 1, fused with the casting)"
+
+
+def test_a_riser_that_cannot_be_built_is_named(session: _Session) -> None:
+    session.open_block()
+    session.add_riser(_LEFT)
+    form = session.window.riser_panel.forms[0]
+    form.body_d.edit.setText("0.00001")
+    assert session.window.riser_panel.is_complete
+    session.export()
+    assert "The riser riser_1 could not be built" in session.boxes[-1][1]
+    assert not session.output.exists()
+
+
+def test_a_casting_of_two_bodies_is_named_as_the_reason(session: _Session) -> None:
+    model = session.folder / "block.step"
+    far = CylinderRiserGeometry(0.1, 0.1, 0.1, 0.0, (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    near = CylinderRiserGeometry(0.1, 0.1, 0.1, 0.0, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    write_step(riser_solids([near, far]), model)
+    assert session.window.create_project(model, None, session.folder / "block.mrcast")
+    session.finish_job()
+    session.add_riser(_LEFT)
+    session.export()
+    assert "The casting has several separate solids" in session.boxes[-1][1]
+    assert not session.output.exists()
+
+
 def test_an_empty_list_asks_nothing(session: _Session) -> None:
     session.open_block()
     session.export()
@@ -302,6 +372,7 @@ def test_a_full_disk_or_a_locked_file_leaves_an_existing_file_as_it_was(
     session.export()
     monkeypatch.undo()
 
+    assert session.suggested == ["block-with-risers.step"]
     assert tried == [session.output]
     assert session.boxes[-1][0] == "Cannot export STEP"
     assert session.output.read_bytes() == _OLD

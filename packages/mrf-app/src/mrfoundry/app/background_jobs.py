@@ -434,7 +434,7 @@ def export_step(
     report_stage: StageReporter,
     *,
     risers: Sequence[RiserSpec] = (),
-    with_casting: bool = True,
+    casting: str | None = None,
 ) -> LoadedProject:
     """Write the solid in the ``cad/`` folder of the project file ``project`` to ``output``.
 
@@ -445,8 +445,8 @@ def export_step(
     project the window shows; the file must hold the same casting model
     (:class:`ProjectReplacedError` otherwise, nothing is written).
 
-    With ``risers`` the file holds these fused with the solid or, without ``with_casting``, alone:
-    ``mrf risers -o`` (``mrfoundry.app.step_export.export_loaded_risers``).
+    With ``risers`` the file holds these, fused with the solid ``casting`` of ``cad/`` or, without
+    it, alone: ``mrf risers -o`` (``mrfoundry.app.step_export.export_loaded_risers``).
     """
     # Imported here: step_export loads OCP (about a second), which is why this runs in the job.
     from mrfoundry.app.step_export import (
@@ -465,7 +465,7 @@ def export_step(
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
     if risers:
-        export_loaded_risers(loaded, output, risers, schema, with_casting=with_casting)
+        export_loaded_risers(loaded, output, risers, schema, casting=casting)
     else:
         export_loaded_solid(loaded, output, schema)
     return loaded

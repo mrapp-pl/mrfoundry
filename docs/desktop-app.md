@@ -1273,12 +1273,14 @@ stored, or a project made by an app version that did not store one) unless the p
 
 When the panel Risers holds risers, the app first asks whether to export the casting "With risers" or
 "Without risers". With risers, the file holds one solid, the casting fused with every riser of the list;
-the suggested name ends in `-with-risers.step`. For a project without a solid the file holds the risers
-alone, each as a solid of its own (`-risers.step`), and the question says why. The list is taken as it is
+the suggested name ends in `-with-risers.step`. For a project without a solid of the casting the file holds
+the risers alone, each as a solid of its own (`-risers.step`), and the question says why. Solids that
+`mrf risers` stored in the project are not the casting; "Export the stored solid" writes such a one. The list is taken as it is
 when you choose the menu entry, saved or not, and nothing is stored in the project. The status bar then
 says "STEP file written: \<file> (risers: 2, fused with the casting)" or "(risers: 2, without the
 casting)". A riser with a missing or wrong value, one that does not touch the casting and two that
-overlap are refused with a message that names the riser, and nothing is written. The casting passes the
+overlap are refused with a message that names the riser, and nothing is written. A casting of several
+separate solids is refused too. The casting passes the
 checks above first. It is the same function as `mrf risers -o` (see [cli.md](cli.md#mrf-risers)).
 
 ## Replacing files

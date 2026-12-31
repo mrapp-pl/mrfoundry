@@ -354,6 +354,17 @@ def _describe_step_error(error: BaseException) -> str | None:
             "The risers {first} and {second} overlap. Correct their base points or sizes in the "
             "panel Risers, then export again.",
         ).format(first=error.first, second=error.second)
+    if isinstance(error, step_export.CastingNotOneSolidError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The casting has several separate solids, so risers cannot be joined with it into one "
+            "solid. It can be exported without the risers.",
+        )
+    if isinstance(error, step_export.RiserBuildError) and error.riser is not None:
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The riser {riser} could not be built or joined with the casting. See the details.",
+        ).format(riser=error.riser)
     if isinstance(error, step_export.RiserBuildError):
         return QCoreApplication.translate(
             "ErrorTexts",
