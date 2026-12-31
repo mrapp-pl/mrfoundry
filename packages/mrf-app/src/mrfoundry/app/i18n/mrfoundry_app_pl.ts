@@ -6255,8 +6255,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Plik: {name}</translation>
     </message>
     <message>
-        <source>The simulation is calculating. Until it has finished, the inputs cannot be changed, and this window does not close with unsaved changes.</source>
-        <translation>Trwają obliczenia symulacji. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi zmianami nie można zamknąć.</translation>
+        <source>A calculation is running. Until it has finished, the inputs cannot be changed, and this window does not close with unsaved changes.</source>
+        <translation>Trwają obliczenia. Do ich zakończenia nie można zmieniać danych, a okna z niezapisanymi zmianami nie można zamknąć.</translation>
     </message>
     <message>
         <source>Another program changed {name} after it was read here.</source>

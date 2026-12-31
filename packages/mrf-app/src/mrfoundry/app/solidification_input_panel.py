@@ -772,11 +772,14 @@ class SolidificationInputPanel(QWidget):
         return "\n".join((text, self.tr("The form shows the inputs from before that change.")))
 
     def _save_text(self) -> str:
-        """Return what keeps the inputs from being saved: a calculation, or values."""
+        """Return what keeps the inputs from being saved: a calculation, or values.
+
+        The calculation can be an estimate, during which no simulation runs.
+        """
         if self._is_blocked:
             return self.tr(
-                "The simulation is calculating. Until it has finished, the inputs cannot be "
-                "changed, and this window does not close with unsaved changes."
+                "A calculation is running. Until it has finished, the inputs cannot be changed, "
+                "and this window does not close with unsaved changes."
             )
         count = len(self.form.problems())
         return self._count_text(count) if count else self.tr("The inputs can be saved.")

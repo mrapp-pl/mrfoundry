@@ -1252,6 +1252,44 @@ def test_the_window_says_only_to_cancel_an_estimate_before_it_closes(
     assert dialog.close()
 
 
+@pytest.mark.real_child_process
+@pytest.mark.parametrize("job", ["estimate", "run"])
+@pytest.mark.parametrize(
+    ("language", "canceling"), [("en", "Canceling..."), ("pl", "Anulowanie...")]
+)
+def test_after_cancel_the_window_no_longer_asks_to_cancel_before_it_closes(
+    qapp: QApplication,
+    dialog: SolidificationDialog,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    switcher: LanguageSwitcher,
+    job: str,
+    language: str,
+    canceling: str,
+) -> None:
+    switcher.set_language(language)
+    if job == "run":
+        _estimate(qapp, dialog, bench)
+        _hold_run(monkeypatch, bench, STAGE_MATERIAL_DOMAIN)
+        dialog._results = bench.results
+        dialog.start()
+    else:
+        _hold_estimate(monkeypatch, bench)
+        dialog.set_inputs(bench.inputs)
+        dialog.estimate()
+    helpers.wait_until(qapp, lambda: _is_held(dialog))
+    assert not dialog.close()
+    assert len(dialog.message_label.text().splitlines()) == 2  # the job, and what to do first
+
+    dialog.cancel()
+
+    assert dialog.message_label.text() == canceling
+    assert not dialog.close()  # the job has not ended yet
+    assert dialog.message_label.text() == canceling
+    _end(qapp, dialog)
+    assert dialog.close()
+
+
 def test_the_window_writes_every_unit_of_the_materials_as_its_form_does() -> None:
     from mrfoundry.app.solidification_dialog_texts import _UNIT_TEXTS
     from mrfoundry.core.materials import PROPERTY_CATALOG

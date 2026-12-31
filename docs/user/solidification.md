@@ -289,7 +289,9 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    The estimate and the run read the saved file. While the form has unsaved changes of the chosen file,
    neither can start: save the changes, or close the form and discard them. After a save that fails, or
    after Cancel in the question before a file is replaced, the form shows "Unsaved changes" even if you changed
-   nothing, if the file that it shows is gone, was changed by another program or cannot be read. If the file is
+   nothing, if the file that it shows is gone, was changed by another program or cannot be read. It also shows
+   this when the app finds that the file is gone or cannot be read at **Edit file...**, **Estimate** or
+   **Start simulation**, or when the estimate or the run has ended. If the file is
    gone, save the inputs again, if needed to another file. To take over the changes of another program, close
    the form, answer Discard and open the file again. When you
    save a file that you wrote by hand, the app asks before its comments are lost.
@@ -326,7 +328,8 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    hold all that the page shows. A new estimate or run, another input file, profile or project, and the end
    of the app drop it; **File > Save as** keeps it. You can also save it after a run that you ended early, and
    after one whose results file could not be written. When the results file
-   could not be written, the app asks before it drops the sheet. If the project or the input file was changed after the run, the sheet is still that
+   could not be written, or was changed, moved or deleted after the run, the app asks before it drops a sheet
+   that you have not saved. If the project or the input file was changed after the run, the sheet is still that
    of the run.
 
 **To look inside the casting**, choose X, Y or Z beside "Section" below the player. The part of the
