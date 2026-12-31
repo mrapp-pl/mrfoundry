@@ -2,7 +2,9 @@
 
 :class:`RiserPanel` lets the engineer enter the cylindrical risers of a casting, one block of fields
 for each :class:`~mrfoundry.app.riser_rows.RiserRow`, and opens and saves them as the JSON file of
-:mod:`mrfoundry.app.riser_file`. It sizes and checks no riser, and nothing is stored in the project.
+:mod:`mrfoundry.app.riser_file`. It sizes and checks no riser, and nothing is stored in the project;
+the window can add risers with the sizes of the panel "Riser proposals"
+(:meth:`RiserPanel.add_sized_risers`).
 Lengths are entered in mm; :mod:`mrfoundry.app.riser_rows` converts them.
 
 A new riser has an id of its own and no size, kind or base point: a value that the engineer has to
@@ -488,6 +490,33 @@ class RiserPanel(QDockWidget):
 
     def add_riser(self) -> None:
         """Add a riser with a free id and, if the project has a mold top, its direction as axis."""
+        form = self._add_new_form()
+        self._on_forms_changed()
+        form.body_d.editor.setFocus()
+
+    def add_sized_risers(self, sizes_m: Sequence[tuple[float, float]]) -> list[QWidget]:
+        """Add a riser as :meth:`add_riser` for each body diameter and height in ``sizes_m``.
+
+        Everything else is left for the user. The focus goes to the first value to enter. Return
+        the forms, which are among :attr:`forms` as long as the user does not delete them.
+        """
+        added = []
+        for diameter_m, height_m in sizes_m:
+            form = self._add_new_form()
+            self._loading = True
+            try:
+                form.body_d.set_value(m_to_mm(diameter_m), self.decimal_point())
+                form.body_h.set_value(m_to_mm(height_m), self.decimal_point())
+            finally:
+                self._loading = False
+            added.append(form)
+        self._on_forms_changed()
+        if added:
+            added[0].kind.editor.setFocus()
+        return list(added)
+
+    def _add_new_form(self) -> _RiserForm:
+        """The form of a new riser with a free id and the axis of the mold top."""
         form = self._add_form()
         self._loading = True
         try:
@@ -496,8 +525,7 @@ class RiserPanel(QDockWidget):
                 form.take_axis(self._mold_top, self.decimal_point())
         finally:
             self._loading = False
-        self._on_forms_changed()
-        form.body_d.editor.setFocus()
+        return form
 
     def _free_id(self) -> str:
         used = {form.id.edit.text().strip() for form in self.forms}
@@ -1120,8 +1148,9 @@ class RiserPanel(QDockWidget):
         self.setWindowTitle(self.tr("Risers"))
         self.stored_label.setText(
             self.tr(
-                "Not stored in the project: save the list to a file of its own. The sizes are "
-                "yours to enter; the program does not size or check the risers."
+                "Not stored in the project: save the list to a file of its own. Enter the sizes, "
+                "or take them from the panel Riser proposals; the program does not check the "
+                "risers of this list."
             )
         )
         self.open_button.setText(self.tr("Open..."))

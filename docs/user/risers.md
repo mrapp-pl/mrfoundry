@@ -5,9 +5,10 @@ save it to a file, and use it in other parts of the program.
 
 Read this first:
 
-- **The program does not size the risers of this list.** You enter every size, or open a file of
-  [`mrf propose-risers -o`](../cli.md#mrf-propose-risers) with sizes and places it proposes. The list does not
-  check whether a riser feeds the casting. Whether a riser touches the casting or overlaps another one is
+- **The program does not check whether a riser of this list feeds the casting.** You enter every size, take it
+  from the [riser proposals](#let-the-program-propose-risers) of the program, or open a file of
+  [`mrf propose-risers -o`](../cli.md#mrf-propose-risers) with sizes and places it proposes. Whether a riser
+  touches the casting or overlaps another one is
   checked only where this page says so.
 - **The list is not stored in the project.** Save it to a file of its own.
 - **The list changes no result by itself.** What you can use it for, and how, is described in the sections
@@ -49,6 +50,61 @@ The length of the vector does not matter, but it cannot be zero. When you leave 
 Enter in one of them, the panel shows the same direction with length 1: `1`, `0`, `1` becomes
 `0.707106781186547`, `0`, `0.707106781186547`. The file holds this unit vector.
 
+## Let the program propose risers
+
+The panel "Riser proposals" proposes cylindrical risers for the feeding zones of the casting, with the zones
+each one feeds and its size by the modulus method. It gives the same results as
+[`mrf propose-risers`](../cli.md#mrf-propose-risers), where the method is described.
+
+1. Analyze the model and use **Analysis > Find hot spots**
+   ([Hot spots and feeding zones](hot-spots-and-feeding-zones.md)).
+2. **Analysis > Propose risers** opens the panel, as a tab beside the panel "Feeding zones".
+3. Fill in the fields. **No value has a default, and the program suggests none:** each depends on your alloy,
+   riser type and foundry practice. What is missing or wrong is named below its field.
+4. Press "Propose risers".
+5. Choose the rows of the risers you want (Ctrl+click for more than one) and press "Take into the list".
+
+| Field | What to enter |
+| --- | --- |
+| "Margin of the riser over the zone" | The safety margin; 1 means no margin. |
+| "The margin multiplies" | "the modulus" or "the solidification time". |
+| "Exponent of Chvorinov's rule" | Only for a margin on the solidification time; otherwise the field is not there. |
+| "Height of the riser over its diameter" | The height divided by the diameter. |
+| "Cooling end faces of the riser" | The end faces that give off heat. The bottom of a riser that stands on the casting with its whole base does not; the ring around a neck does. |
+| "Feed efficiency" | The largest fraction of the riser volume that the shrinkage cavity may take up. |
+| "Volumetric shrinkage" | The shrinkage of the alloy on solidification, as a fraction: 0.05, not 5. |
+| "Source keys, separated by commas" | The BibTeX keys of the source of the value beside it. Without one the value is used, and a warning names it. |
+
+The table has a row for every proposed riser. Choosing a row highlights its zone in the 3D view.
+
+- **Size decided by:** the modulus of the thickest zone it feeds, or the feed volume when the riser had to be
+  enlarged to hold enough metal.
+- **Notes:** the warnings of this riser, or why it has no size. A riser without a size cannot be taken.
+- **In the list:** whether this riser is in the panel "Risers" already. It is not added twice. After you
+  delete it there, you can take it again. In a list opened from a file, a riser with the same diameter and
+  height counts as this one. "with another size" means that you took a riser of another size for the same
+  hot spot before: taking this one too gives two risers there.
+
+Below the table are the zones that no riser feeds, with the reason, and the warnings about the values and the
+feeding routes. The warnings about the zones themselves are in the panel "Feeding zones".
+
+**The feeding distance is not checked,** because the program has no data with a source for it: a zone that is
+listed as fed can be too far from its riser.
+
+A riser that you take gets a free id, the diameter and the height, with the axis of every new riser. Nothing in
+the list is replaced. **The kind, the neck and the base point stay empty:** the hot spot of the zone lies inside
+the metal and is not a place for the riser. Place the riser with the mouse, as the next section describes.
+
+The proposals belong to the zones and the values they were calculated from. When one of them changes, or you
+show another analysis or model, the proposals are removed and a note says so; risers that you took stay in the
+list. The values stay in the panel until you close the program, also for another casting: check them then.
+Neither the values nor the proposals are stored in the project.
+
+No riser is sized from an analysis of another model, of the model in another size or of an older or newer
+method. The panel then gives the reason; except after a newer version of the program, a new analysis helps.
+
+![Panel Riser proposals with two risers, the first one taken into the panel Risers](../images/riser-proposals.png)
+
 ## Risers in the 3D view
 
 The 3D view shows the risers of the list with the numbers of the panel, and follows every change of the
@@ -77,8 +133,8 @@ You can type the base point, or place the riser with the mouse:
 You can still turn the view while you place risers: drag anywhere but on a riser. Where the casting hides
 the base point of a riser, a drag on that riser turns the view too.
 
-A riser that was placed or moved counts as an unsaved change. The program does not propose a size and does
-not check whether the riser touches the casting along its whole base.
+A riser that was placed or moved counts as an unsaved change. The program does not
+check whether the riser touches the casting along its whole base.
 
 What else ends the placing:
 
