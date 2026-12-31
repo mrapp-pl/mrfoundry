@@ -494,7 +494,8 @@ project: save the results file or the sheet to keep the result." [Solidification
 - **Start simulation** starts the run of this estimate. It asks for the results file if none is chosen,
   and before it replaces one, with its name and its folder. If the project, the input file, a model or the profile was changed since
   the estimate, the run does not start and the window says "\<file> was changed after the estimate.
-  Estimate again before you start."
+  Estimate again before you start." The input file is compared before any question, so the result and the
+  sheet of the run before stay then.
 - **Another casting model in the file.** If another program has replaced the project file by a project of
   another casting model, the estimate and the run are refused: "The project file now holds another casting
   model than the one in the main window, so nothing was calculated. Open the project again in the main
@@ -563,6 +564,12 @@ file for the new project. If the casting model, the mold top or the alloy is ano
 the project as it was before." The sheet is still that of the simulation, too: "The sheet of this simulation
 does not show the change either." The warnings, the missing inputs and the reasons of errors are in English, as
 the command prints them.
+
+If another program changes the input file, the result stays, too, and the window says "The input file was changed
+after this simulation. The result is for the inputs as they were before." It looks at the file when you press
+"Edit file...", **Estimate** or **Start simulation**, not in between. If the estimate is of an older content, the
+window drops it and says so as above. When the file has the content of the simulation again, "Edit file..." takes
+the note about the result away. A new comment in the file counts as a change, too.
 
 The installed program has no public materials, on which a foundry profile builds. There the window has
 one more row, "Public materials:", and calculates only after you have chosen their folder with "Choose

@@ -2,6 +2,10 @@
 
 <!-- One topic per PR (AGENTS.md rule 9). -->
 
+## Step of the plan
+
+<!-- The step this belongs to, or which reason of docs/LIMITS.md allows the fix. -->
+
 ## How it was tested
 
 <!-- Paste the output of the AGENTS.md rule 8 commands:
@@ -17,6 +21,10 @@ uv run ruff check, uv run ruff format --check, uv run mypy, uv run pytest -m "no
 - [ ] Results carry units and a validity range; out of range gives a warning
 - [ ] Tool contract changed: both partners agreed
 - [ ] Architectural decision: new ADR in `mrfoundry-internal`
+
+## Left for later
+
+<!-- One line for each thing you noticed and did not do (docs/LIMITS.md), or "nothing". -->
 
 ## Written by
 
