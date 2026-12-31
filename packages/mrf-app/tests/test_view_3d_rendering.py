@@ -317,6 +317,25 @@ def test_the_parts_of_the_gating_system(window: "MainWindow", changes: Changes) 
 
 
 @pytest.mark.gui
+def test_placing_a_part_of_the_gating_system(window: "MainWindow", changes: Changes) -> None:
+    from mrfoundry.app.gating_part_record import PartKind
+
+    panel = window.gating_parts_panel
+    panel.add_part(PartKind.INGATE)
+    [form] = panel.forms
+    with changes("the mark of a point"):
+        form.set_vector("casting_point_m", (0.0, 0.0, 0.5 * _BOX_M[2]), ".")
+    with changes("another place"):
+        form.set_vector("casting_point_m", (0.01, 0.0, 0.5 * _BOX_M[2]), ".")
+    with changes("start the placing"):
+        form.place_button.click()
+    with changes("end the placing"):
+        form.place_button.click()
+    with changes("no parts"):
+        panel.clear()
+
+
+@pytest.mark.gui
 def test_the_time_series(view: "View3D", changes: Changes) -> None:
     from mrfoundry.app.time_series_view import InMemoryTimeSeries, TimeSeriesView
     from mrfoundry.mesh import VoxelGrid

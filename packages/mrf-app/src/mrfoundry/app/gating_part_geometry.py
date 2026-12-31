@@ -42,8 +42,11 @@ __all__ = [
     "check_direction",
     "check_length",
     "circle_area_m2",
+    "level_along_m",
+    "middle_of_runner_m",
     "part_shape",
     "section_area_m2",
+    "seen_in_plane_m",
 ]
 
 _Floats = NDArray[np.float64]
@@ -57,6 +60,10 @@ _PARALLEL_RAD: Final = 1e-12
 
 _LARGEST_M: Final = 1e6
 """A larger number is a typing error. It keeps the squares below far from the float64 limit."""
+
+_LEAST_SLOPE_RAD: Final = math.radians(5.0)
+"""A plane seen at a smaller angle than this takes no click: there one pixel moves the point by more
+than eleven times its size. A limit of the mouse, not of a gating system."""
 
 SPRUE_SIDES: Final = 120
 """Flat sides of a drawn sprue: a multiple of 4, so that a sprue along an axis of the model has the
@@ -172,6 +179,54 @@ def _top_width_m(width_m: float, height_m: float, draft_angle_rad: float) -> flo
     if top_width_m <= SAME_POINT_M:
         raise PartError(PartProblem.CLOSED_SECTION, "draft_angle_rad")
     return top_width_m
+
+
+# -- placing with the mouse --------------------------------------------------------------
+
+
+def level_along_m(point_m: Vector3, direction: Vector3) -> float:
+    """How far ``point_m`` lies along ``direction`` from the origin of the model."""
+    return float(np.array(point_m) @ _unit("direction", direction))
+
+
+def seen_in_plane_m(
+    eye_m: Vector3, way: Vector3, direction: Vector3, level_m: float
+) -> Vector3 | None:
+    """The point that is seen from ``eye_m`` along ``way`` in a plane, if there is one.
+
+    The plane is perpendicular to ``direction`` at ``level_m`` (:func:`level_along_m`). There is no
+    point behind the eye, and none when the plane is seen nearly from the side.
+    """
+    normal, sight = _unit("direction", direction), _unit("way", way)
+    slope = float(sight @ normal)
+    if abs(slope) < math.sin(_LEAST_SLOPE_RAD):
+        return None
+    eye = np.array(eye_m)
+    distance_m = (level_m - float(eye @ normal)) / slope
+    if distance_m <= 0.0:
+        return None
+    point = eye + distance_m * sight
+    point -= (float(point @ normal) - level_m) * normal  # what rounding left
+    x_m, y_m, z_m = point.tolist()
+    return x_m, y_m, z_m
+
+
+def middle_of_runner_m(runner: RunnerPart, point_m: Vector3) -> Vector3:
+    """The middle of the section of ``runner`` that is nearest to ``point_m``.
+
+    That is the point at half the height above the line, where the line comes closest to
+    ``point_m``. The runner is one that :func:`part_shape` accepts.
+    """
+    up = _unit("up", runner.up)
+    point = np.array(point_m)
+    feet = []
+    for first, second in itertools.pairwise(np.array(runner.points_m)):
+        way = second - first
+        share = min(1.0, max(0.0, float((point - first) @ way) / float(way @ way)))
+        feet.append(first + share * way)
+    foot = min(feet, key=lambda foot: math.dist(foot, point))
+    x_m, y_m, z_m = (foot + runner.height_m / 2.0 * up).tolist()
+    return x_m, y_m, z_m
 
 
 # -- the parts ---------------------------------------------------------------------------

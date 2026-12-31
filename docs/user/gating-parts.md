@@ -1,7 +1,7 @@
 # Parts of the gating system
 
 This page explains the panel "Gating system": how to enter a sprue, a runner, ingates and a filter in the
-window, see them on the casting in the 3D view, and save them to a file.
+window, place them on the casting with the mouse, and save them to a file.
 
 Read this first:
 
@@ -101,9 +101,80 @@ Every complete part is drawn at once and follows the numbers of the panel. The c
 **Orientation > Reset view** shows everything. A part with a missing or impossible value is not drawn, and its
 fields say why. A part that reaches farther from the center of the casting than 20 times the diagonal of the
 casting is not drawn either: the 3D view could not show both. The panel says so, and such a part is still saved.
+A part that is not complete has [marks](#marks) at its points.
 
 The parts stay in the 3D view when you close the panel. Points for the ingates and other points on the casting are
 placed through them, as if they were not there.
+
+## Place the parts with the mouse
+
+You can type every point, or set it in the 3D view:
+
+1. Press "Place in the 3D view" in the part. Its heading is highlighted, and the text below the button says what
+   a click does now.
+2. **Set a point:** click as the table below says. Another click moves the point there; for a runner it sets the
+   next point.
+3. **Move a point:** drag its red mark. The point stays on the same surface or in the same plane, and the numbers
+   in the panel follow. Beside the surface it stays at the last place on it.
+4. Press Esc, or the button again, to end the placing. The points stay. To place another part, press its button.
+
+A click sets points only. Sizes and directions are yours to enter, before or after.
+
+| Part | What a click sets |
+| --- | --- |
+| Ingate | On the casting: its point on the casting. On the drawn runner: its point on the runner. Both are the middle of the base of the section, so check the height. |
+| Runner | The next point of its line, in the [plane for the clicks](#the-plane-for-the-clicks). The first clicks fill in the points without a value; then each click adds a point at the end. |
+| Sprue | The center of its bottom: on the drawn runner, or beside it in the plane for the clicks. |
+| Filter | The center of its box, with a click on the drawn runner. |
+
+**The center of a filter** is not the place on the surface that you click. The program takes the section of the
+runner at that place and puts the center in its middle: on the line of the runner, half the height of the runner
+above the base. At a corner it takes the nearest point of the line. If the filter is to stand elsewhere, type its center.
+
+An ingate and a filter need a runner that is drawn, that is, one with all its sizes. While you place a part, you
+see through the parts, because many points lie inside them. Only the runner takes clicks; you click through the
+other parts.
+
+### The plane for the clicks
+
+The points of a runner lie in one plane, perpendicular to the direction of its height. "Level of the plane for the
+clicks, along the height (mm)" says where this plane is: the distance from the origin of the model along that
+direction. With the mold top +z it is the z coordinate of the points. A sprue has the same field, along its axis.
+
+- **Give the level** by typing it. Or leave the field empty and click on the casting: this first click takes the
+  level of that place and sets no point. To take it from another place, empty the field and click again.
+- **Without a level** a click sets no point of the runner, and the panel says so.
+- **Another level does not move the points that are set.** Drag them into the new plane, or type them. While they
+  lie in different planes, the panel says so.
+- The level is not saved. When you open a file, or start to place a runner that has points but no level, the
+  runner gets the level of its first point.
+- The plane itself is not drawn. Where the casting hides it, or where you see it nearly from the side (less than
+  5 degrees), a click does nothing: turn the view.
+
+### Marks
+
+A part with a missing or wrong value is not drawn, but each point that is set has a mark: a yellow one with the
+number of the ingate, or of the point of the runner. So you can place a part before you know its sizes. The marks
+of the part that is being placed are red, also when it is complete.
+
+You can still turn the view while you place a part: drag anywhere but on a red mark. A mark that the casting hides
+cannot be dragged. A click on a red mark sets nothing, also where you see the mark through the runner: click beside
+it, or turn the view.
+
+What else ends the placing:
+
+- **You delete the part, or open another file.** Deleting another part does not end it. The Delete key deletes
+  nothing: use "Delete" in the panel.
+- **You open another model or project, or create a new project.**
+- **You close the panel.** The parts and the marks stay in the 3D view.
+- **You start to place ingates, a riser or a thermocouple.** Only one kind can be placed at a time.
+
+A point that was set with the mouse counts as an unsaved change, like a typed one. Placing needs the mouse; with
+the keyboard, type the coordinates.
+
+![A complete runner that one sees through, the red marks of an ingate and its fields in the panel](../images/gating-parts-placing.png)
+
+*All values in the picture are invented.*
 
 ## Compare the areas
 

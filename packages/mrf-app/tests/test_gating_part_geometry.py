@@ -267,3 +267,35 @@ def test_a_typing_error_far_from_every_size_is_named() -> None:
 def test_the_tolerances_are_those_of_occt() -> None:
     assert Precision.Confusion_s() == geometry.SAME_POINT_M
     assert Precision.Angular_s() == geometry._PARALLEL_RAD
+
+
+# -- placing with the mouse --------------------------------------------------------------
+
+
+def test_a_line_of_sight_meets_the_plane_at_its_level() -> None:
+    up = (0.36, 0.48, 0.8)
+    eye, seen = np.array((0.4, 0.5, 0.9)), np.array((0.1, 0.2, 0.3))
+    level_m = geometry.level_along_m((0.1, 0.2, 0.3), (3.6, 4.8, 8.0))
+    assert level_m == pytest.approx(0.036 + 0.096 + 0.24)
+    way = 3.0 * (seen - eye)
+    found = geometry.seen_in_plane_m(tuple(eye), tuple(way), up, level_m)
+    assert found == pytest.approx(tuple(seen), abs=1e-12)
+    assert geometry.seen_in_plane_m(tuple(eye), tuple(-way), up, level_m) is None, "behind the eye"
+
+
+@pytest.mark.parametrize(("angle_deg", "is_seen"), [(4.9, False), (5.1, True), (-5.1, True)])
+def test_a_plane_seen_from_the_side_has_no_place(angle_deg: float, is_seen: bool) -> None:
+    slope = math.tan(math.radians(angle_deg))
+    level_m = math.copysign(0.1, angle_deg)
+    found = geometry.seen_in_plane_m((0.0, 0.0, 0.0), (1.0, 0.0, slope), _UP, level_m)
+    assert (found is not None) == is_seen
+
+
+def test_the_middle_of_the_runner_is_on_the_nearest_piece() -> None:
+    # Beside the last piece, on the top face; then beyond the start of the line.
+    assert geometry.middle_of_runner_m(_RUNNER, (0.25, 0.09, 0.02)) == pytest.approx(
+        (0.25, 0.08, 0.01)
+    )
+    assert geometry.middle_of_runner_m(_RUNNER, (-0.01, 0.004, 0.0)) == pytest.approx(
+        (0.0, 0.0, 0.01)
+    )

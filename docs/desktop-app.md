@@ -1168,6 +1168,10 @@ enter a sprue, a runner, ingates and a filter and see them on the casting. It ne
 - **No size has a default, and none is proposed.** What is missing or wrong is named below the fields. The
   direction of a new part is the mold top of the project, if one is set, and the panel says so.
 - **Complete parts are drawn in the 3D view** and follow the numbers. They stay there when the panel is closed.
+  The points of the others have marks.
+- **"Place in the 3D view"** sets the points of a part with the mouse: an ingate on the casting and the runner, a
+  runner in a plane at a level that you give, a sprue on the runner or in such a plane, a filter in the middle of
+  the runner. A drag moves a point. No click fills in a size. Esc ends the placing.
 - **Areas:** the area of the entered sizes stands beside the one of a current gating calculation, with the
   difference as a number. An outdated calculation is not shown.
 - **The parts are not stored in the project.** "Save..." and "Open..." write and read a JSON file of their own,
@@ -1182,6 +1186,8 @@ enter a sprue, a runner, ingates and a filter and see them on the casting. It ne
 The fields and the file are described in [user/gating-parts.md](user/gating-parts.md).
 
 ![Panel Gating system with the parts on a box, and the areas of a gating calculation](images/gating-parts-panel.png)
+
+![A complete runner that one sees through, the red marks of an ingate and its fields in the panel](images/gating-parts-placing.png)
 
 ## Warnings
 

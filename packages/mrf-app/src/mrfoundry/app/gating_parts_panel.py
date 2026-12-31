@@ -17,6 +17,16 @@ What others take from here
 became others. The panel draws nothing. A part so far from the casting that the 3D view could not
 show both is not among the shapes, and its row says so.
 
+Placing with the mouse
+----------------------
+
+Every part has a button that asks to place it in the 3D view
+(:attr:`GatingPartsPanel.placing_requested`). The window starts the pick mode and says so with
+:meth:`GatingPartsPanel.set_placing_state`. The points come back through
+:meth:`GatingPartsPanel.set_point` and :meth:`GatingPartsPanel.set_level_of`, which fill in the
+fields as if they were typed; a size is never filled in. :attr:`GatingPartsPanel.marks` are the
+points to mark in the view and :attr:`GatingPartsPanel.placed_part` is what a click needs to know.
+
 Areas
 -----
 
@@ -103,7 +113,14 @@ from mrfoundry.geometry import SurfaceMesh
 from mrfoundry.project import MoldOrientation
 from mrfoundry.workflow import GatingCalculation
 
-__all__ = ["CalculationState", "GatingPartsPanel"]
+__all__ = [
+    "FARTHEST_DIAGONALS",
+    "NEXT_POINT",
+    "CalculationState",
+    "GatingPartsPanel",
+    "PartMark",
+    "PlacedPart",
+]
 
 _log = logging.getLogger(__name__)
 
@@ -113,10 +130,12 @@ _WRAP_WIDTH_PX = 260
 _FILE_SUFFIX = ".json"
 _AREA_DIGITS: Final = 4
 """Significant digits of an area, as in the panel "Gating calculation"."""
-_FARTHEST_DIAGONALS: Final = 20.0
+FARTHEST_DIAGONALS: Final = 20.0
 """A part that reaches farther than this from the center of the casting, in diagonals of the
 casting, is not drawn. With a much larger scene the near plane of the camera, which VTK keeps at
 0.001 of the far one, would cut the casting off. A limit of the drawing, not of a gating system."""
+NEXT_POINT: Final = "points_m"
+"""For :meth:`GatingPartsPanel.set_point`: the first point of the runner that is not set yet."""
 
 
 @dataclass(frozen=True)
@@ -135,6 +154,40 @@ class CalculationState:
     areas_entered: bool = False
 
 
+@dataclass(frozen=True)
+class PartMark:
+    """A point to mark in the 3D view.
+
+    Attributes:
+        kind: The part it belongs to.
+        point_m: The point, in the coordinates of the model.
+        label: Its number: that of the point for a runner and that of the part for an ingate.
+        field: The field of the part that is being placed, or empty for a point of another part.
+    """
+
+    kind: PartKind
+    point_m: Vector3
+    label: str
+    field: str = ""
+
+
+@dataclass(frozen=True)
+class PlacedPart:
+    """What a click in the 3D view needs to know about the part that it is for.
+
+    Attributes:
+        kind: What the part is.
+        direction: The direction that the plane for its points is perpendicular to, if it is valid.
+        level_m: The level of this plane along ``direction``, if it is entered.
+        runner: The runner that is drawn, if one is.
+    """
+
+    kind: PartKind
+    direction: Vector3 | None
+    level_m: float | None
+    runner: RunnerPart | None
+
+
 class GatingPartsPanel(QDockWidget):
     """Dock widget to enter, open and save the parts of a gating system.
 
@@ -145,6 +198,10 @@ class GatingPartsPanel(QDockWidget):
 
     parts_changed = Signal()
     """:meth:`parts` or :meth:`shapes` gives something else than before."""
+    marks_changed = Signal()
+    """:attr:`marks` or :attr:`placed_part` gives something else than before."""
+    placing_requested = Signal(int, bool)
+    """The user wants to start or to stop placing the part with this index in the 3D view."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -170,6 +227,12 @@ class GatingPartsPanel(QDockWidget):
         """The fields that are missing or wrong, by the index of their part."""
         self.forms: list[PartForm] = []
         """The parts in the order of the panel: sprue, runner, ingates, filter."""
+        self._selected: PartForm | None = None
+        """The part that was placed last, or is being placed."""
+        self._can_place = False
+        self._placing = False
+        self._marked: object = None
+        """What :attr:`marks_changed` was sent for last."""
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         """Decimal separator of the UI language (set by the window); a dot by default."""
         self.project_path: Callable[[], Path | None] = lambda: None
@@ -283,6 +346,193 @@ class GatingPartsPanel(QDockWidget):
         self._remove_form(form)
         self._on_forms_changed()
 
+    # -- placing with the mouse ----------------------------------------------------------
+
+    @property
+    def selected_index(self) -> int | None:
+        """Index in :attr:`forms` of the part that a click in the 3D view is for, or ``None``."""
+        return None if self._selected is None else self.forms.index(self._selected)
+
+    def select_part(self, index: int) -> None:
+        """Choose the part that is placed and scroll to it; the focus stays.
+
+        A runner without a level takes the one of its first point, so that a click does not leave
+        the plane of the points that are there.
+        """
+        form = self.forms[index]
+        if form.kind is PartKind.RUNNER and form.level.is_blank:
+            first = next(filter(None, map(form.point_m, form.point_fields)), None)
+            if first is not None:
+                self._loading = True
+                try:
+                    form.set_level_of(first, self.decimal_point())
+                finally:
+                    self._loading = False
+                self._refresh()
+        if form is not self._selected:
+            self._selected = form
+            self._refresh()
+            self.scroll_area.ensureWidgetVisible(form.heading)
+            # Last: in a low window, where not both fit, the button that ends the placing counts.
+            self.scroll_area.ensureWidgetVisible(form.place_button)
+
+    def set_placing_state(self, *, available: bool, active: bool) -> None:
+        """Show whether parts can be placed in the 3D view, and whether the selected one is."""
+        if (available, active) != (self._can_place, self._placing):
+            self._can_place, self._placing = available, active
+            self._refresh()
+
+    def set_point(self, name: str, point_m: Vector3) -> None:
+        """Enter ``point_m`` in the field ``name`` of the selected part.
+
+        :data:`NEXT_POINT` stands for the first point of a runner that is not set; when all are, one
+        is added at the end.
+        """
+        form = self._selected
+        if form is None:
+            return
+        self._loading = True
+        try:
+            count = len(form.point_fields)
+            field = form.free_point() if name == NEXT_POINT else name
+            form.set_vector(field, point_m, self.decimal_point())
+            if len(form.point_fields) != count:
+                self._retranslate_forms()
+                self._set_tab_order()
+        finally:
+            self._loading = False
+        self._refresh()
+
+    def set_level_of(self, point_m: Vector3) -> None:
+        """Take the level of ``point_m`` for the plane in which the selected part is placed."""
+        if self._selected is None:
+            return
+        self._loading = True
+        try:
+            self._selected.set_level_of(point_m, self.decimal_point())
+        finally:
+            self._loading = False
+        self._refresh()
+
+    @property
+    def marks(self) -> tuple[PartMark, ...]:
+        """The points of the parts that are not complete and of the one that is being placed."""
+        marks = []
+        numbers = itertools.count(1)
+        for form in self.forms:
+            part_label = str(next(numbers)) if form.kind is PartKind.INGATE else ""
+            is_placed = self._placing and form is self._selected
+            if form.shape is not None and not is_placed:
+                continue
+            for name in form.point_fields:
+                point_m = form.point_m(name)
+                if point_m is not None:
+                    number = point_number(name)
+                    label = part_label if number is None else str(number)
+                    marks.append(PartMark(form.kind, point_m, label, name if is_placed else ""))
+        return tuple(marks)
+
+    @property
+    def placed_part(self) -> PlacedPart | None:
+        """The part that a click in the 3D view is for, or ``None``."""
+        form = self._selected
+        if form is None:
+            return None
+        return PlacedPart(
+            kind=form.kind,
+            direction=form.direction(),
+            level_m=form.level.value if form.has_level else None,
+            runner=self._parts.runner if PartKind.RUNNER in self._shapes else None,
+        )
+
+    def _placing_note(self, form: PartForm) -> str:
+        """What a click does for ``form``, or why it does nothing."""
+        has_runner = PartKind.RUNNER in self._shapes
+        has_direction, has_level = form.direction() is not None, form.level.value is not None
+        has_plane = form.has_level and has_direction and has_level
+        can_drag = {
+            PartKind.SPRUE: has_runner or has_plane,
+            PartKind.RUNNER: has_plane,
+            PartKind.INGATE: True,
+            PartKind.FILTER: has_runner,
+        }[form.kind]
+        match form.kind:
+            case PartKind.RUNNER if not has_direction:
+                text = self.tr(
+                    "A click sets no point yet: the direction of the height is missing or wrong."
+                )
+            case PartKind.RUNNER if not has_level:
+                text = self.tr(
+                    "A click sets no point yet: the level of the plane is missing. Type it, or "
+                    "click on the casting to take the level of that place."
+                )
+            case PartKind.RUNNER:
+                text = self.tr(
+                    "Each click sets the next point of the line, in the plane at this level."
+                )
+            case PartKind.SPRUE if has_runner and has_plane:
+                text = self.tr(
+                    "Click on the runner, or beside it in the plane at this level, to set the "
+                    "center of the bottom."
+                )
+            case PartKind.SPRUE if has_runner:
+                text = self.tr(
+                    "Click on the runner to set the center of the bottom. A place beside it needs "
+                    "the axis and the level of a plane: type the level, or click on the casting to "
+                    "take the level of that place."
+                )
+            case PartKind.SPRUE if not has_direction:
+                text = self.tr(
+                    "A click sets no point yet: no runner is drawn, and the axis is missing or "
+                    "wrong."
+                )
+            case PartKind.SPRUE if not has_level:
+                text = self.tr(
+                    "A click sets no point yet: no runner is drawn, and the level of the plane is "
+                    "missing. Type it, or click on the casting to take the level of that place."
+                )
+            case PartKind.SPRUE:
+                text = self.tr("A click sets the center of the bottom, in the plane at this level.")
+            case PartKind.INGATE if has_runner:
+                text = self.tr(
+                    "Click on the casting to set the point there, and on the runner to set the "
+                    "point on the runner."
+                )
+            case PartKind.INGATE:
+                text = self.tr(
+                    "Click on the casting to set the point there. The point on the runner needs a "
+                    "runner that is drawn."
+                )
+            case PartKind.FILTER if has_runner:
+                text = self.tr(
+                    "Click on the runner to set the center of the box: the middle of the section "
+                    "of the runner at that place."
+                )
+            case PartKind.FILTER:
+                text = self.tr("A click sets no point yet: no runner is drawn.")
+        dragging = self.tr("Drag a point to move it.") if can_drag else ""
+        return " ".join(filter(None, (text, dragging, self.tr("Esc ends the placing."))))
+
+    def _show_placing(self) -> None:
+        for form in self.forms:
+            active = self._placing and form is self._selected
+            note = _breakable(self._placing_note(form), form.place_note) if active else ""
+            form.show_placing(available=self._can_place, active=active, note=note)
+            level = form.level
+            is_number = level.is_blank or level.value is not None
+            problems: dict[Entry, str] = {} if is_number else {level: self._no_number_text()}
+            reading = self._reading_note(level)
+            notes: dict[Entry, str] = {level: reading} if reading else {}
+            form.level_line.show_messages(problems, notes)
+
+    def _tell_marks(self) -> None:
+        marked = self.marks, self.placed_part
+        if marked != self._marked:
+            self._marked = marked
+            self.marks_changed.emit()
+
+    # -- what the window tells -----------------------------------------------------------
+
     def take_ingate_point(self, number: int) -> None:
         """Take the point of the ingate ``number`` of the gating inputs as its casting point."""
         point_m = self._ingate_point_m(number)
@@ -357,6 +607,9 @@ class GatingPartsPanel(QDockWidget):
         form.edited.connect(self._focus_timer.start)
         form.points_changed.connect(self._on_forms_changed)
         form.delete_button.clicked.connect(lambda: self.delete_part(self.forms.index(form)))
+        form.place_button.clicked.connect(
+            lambda on: self.placing_requested.emit(self.forms.index(form), on)
+        )
         form.take_point_button.clicked.connect(
             lambda: self.take_ingate_point(self.forms_of(PartKind.INGATE).index(form) + 1)
         )
@@ -364,6 +617,8 @@ class GatingPartsPanel(QDockWidget):
 
     def _remove_form(self, form: PartForm) -> None:
         self.forms.remove(form)
+        if form is self._selected:
+            self._selected = None
         self._forms_layout.removeWidget(form)
         form.hide()
         form.deleteLater()
@@ -459,6 +714,8 @@ class GatingPartsPanel(QDockWidget):
         self.calculation_label.setText(self._calculation_text())
         self._width_timer.start()
         self._take(_collected(complete), shapes)
+        self._show_placing()  # after the shapes, which tell whether a runner is drawn
+        self._tell_marks()
 
     def _take(self, parts: GatingParts, shapes: dict[str, PartShape]) -> None:
         changed = parts != self._parts or shapes.keys() != self._shapes.keys()
@@ -474,7 +731,7 @@ class GatingPartsPanel(QDockWidget):
             return False
         center_m, diagonal_m = self._casting
         distances_m = np.linalg.norm(shape.points_m - center_m, axis=1)
-        return float(distances_m.max()) > _FARTHEST_DIAGONALS * diagonal_m
+        return float(distances_m.max()) > FARTHEST_DIAGONALS * diagonal_m
 
     def _show_messages(self, form: PartForm, problems: dict[Entry, str], *, is_far: bool) -> None:
         notes: dict[Entry, str] = {
@@ -497,10 +754,7 @@ class GatingPartsPanel(QDockWidget):
 
     def _problems(self, form: PartForm) -> dict[Entry, str]:
         """The fields of ``form`` that are missing or wrong, each with a sentence that says why."""
-        no_number = self.tr(
-            "Not a number. Type digits with a comma or a dot as the decimal separator, and "
-            "no blanks."
-        )
+        no_number = self._no_number_text()
         problems: dict[Entry, str] = {}
         for line in dict.fromkeys(form.lines.values()):
             blank = [entry for entry in line.entries if entry.is_blank]
@@ -513,6 +767,12 @@ class GatingPartsPanel(QDockWidget):
             text = self._error_text(form, error)
             problems |= {entry: text for entry in form.entries_of(error) if entry not in problems}
         return problems
+
+    def _no_number_text(self) -> str:
+        return self.tr(
+            "Not a number. Type digits with a comma or a dot as the decimal separator, and "
+            "no blanks."
+        )
 
     def _error_text(self, form: PartForm, error: PartError) -> str:
         """Why a part cannot exist, in the UI language."""
@@ -996,7 +1256,7 @@ class GatingPartsPanel(QDockWidget):
         self._loading = True
         try:
             for form in self.forms:
-                for entry in form.entries:
+                for entry in (*form.entries, form.level):
                     entry.show_decimal_point(self.decimal_point())
         finally:
             self._loading = False
@@ -1046,12 +1306,22 @@ class GatingPartsPanel(QDockWidget):
             "direction": self.tr("Direction of the metal through the filter"),
         }[name]
 
+    def _level_text(self, form: PartForm) -> str:
+        if form.kind is PartKind.SPRUE:
+            return self.tr("Level of the plane for the clicks, along the axis (mm)")
+        return self.tr("Level of the plane for the clicks, along the height (mm)")
+
     def _retranslate_forms(self) -> None:
         for form in self.forms:
             part = self._part_text(form)
             form.heading.setText(part)
             form.delete_button.setText(self.tr("Delete"))
             form.delete_button.setAccessibleName(self.tr("Delete: {part}").format(part=part))
+            form.place_button.setText(self.tr("Place in the 3D view"))
+            form.place_button.setAccessibleName(
+                self.tr("Place in the 3D view: {part}").format(part=part)
+            )
+            form.level.set_label(self._level_text(form), part)
             for name, entries in form.fields.items():
                 text = self._field_text(form, name)
                 if len(entries) == 1:

@@ -8,6 +8,10 @@ complete. It holds no user-visible text: the panel sets every one.
 
 A field has the name that the record has for it. The points of the line of a runner have the names
 that :func:`point_name` gives, and their number changes with :meth:`PartForm.add_point`.
+
+Between the sizes and the points stands what belongs to placing the part with the mouse. The level
+of the plane for the clicks is no field of the record: it is in no file, and :meth:`PartForm.state`
+leaves it out.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from collections.abc import Callable, Iterable, Sequence
 from typing import Final, cast
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from mrfoundry.app.gating_part_geometry import (
@@ -28,6 +33,7 @@ from mrfoundry.app.gating_part_geometry import (
     check_direction,
     check_length,
     circle_area_m2,
+    level_along_m,
     part_shape,
     section_area_m2,
 )
@@ -136,6 +142,19 @@ class PartForm(QWidget):
                 self._register(name, line, (entry,))
         self.area_label = self._note()
         layout.addWidget(self.area_label)
+        self.level = NumberEntry(self, to_si=mm_to_m, from_si=m_to_mm, allowed=Allowed.ANY)
+        """Of a sprue and a runner: the level of the plane for the clicks."""
+        self.level_line = _Line(self, self.level)
+        self.level_line.hide()
+        self.level.changed.connect(self.changed)
+        self.level.edited.connect(self.edited)
+        layout.addWidget(self.level_line)
+        self.place_button = QPushButton(self)
+        self.place_button.setCheckable(True)
+        self.place_button.hide()
+        layout.addWidget(self.place_button)
+        self.place_note = self._note()
+        layout.addWidget(self.place_note)
         self._points_layout = QVBoxLayout()
         layout.addLayout(self._points_layout)
         self._point_rows: list[QWidget] = []
@@ -245,6 +264,63 @@ class PartForm(QWidget):
         for button in self.point_buttons:
             button.setEnabled(len(self.point_buttons) > FEWEST_POINTS)
 
+    # -- placing with the mouse ----------------------------------------------------------
+
+    @property
+    def has_level(self) -> bool:
+        """Whether the points of the part can be set in a plane."""
+        return self.kind in (PartKind.SPRUE, PartKind.RUNNER)
+
+    @property
+    def point_fields(self) -> tuple[str, ...]:
+        """The names of the fields that hold a point."""
+        return tuple(
+            name for name, of in self.fields.items() if len(of) > 1 and name not in DIRECTIONS
+        )
+
+    def point_m(self, name: str) -> Vector3 | None:
+        """The point in the field ``name``, or ``None`` while it is missing or wrong."""
+        point_m = self._values(name)
+        if point_m is None or self._field_error(name) is not None:
+            return None
+        return cast(Vector3, point_m)
+
+    def free_point(self) -> str:
+        """The first point of the line that is not set; one is added when all are."""
+        for name in self.point_fields:
+            if self.point_m(name) is None:
+                return name
+        self.add_point()
+        return point_name(len(self._point_rows) - 1)
+
+    def direction(self) -> Vector3 | None:
+        """The direction from the mold top or its replacement, or ``None`` while it is wrong."""
+        name = self.direction_field
+        vector = self._values(name)
+        if vector is None or self._field_error(name) is not None:
+            return None
+        return cast(Vector3, vector)
+
+    def set_level_of(self, point_m: Vector3, decimal_point: str) -> None:
+        """Take the level of ``point_m``; nothing happens without a direction."""
+        direction = self.direction()
+        if direction is not None:
+            self.level.set_value(level_along_m(point_m, direction), decimal_point)
+
+    def show_placing(self, *, available: bool, active: bool, note: str) -> None:
+        """Show whether the part can be placed in the 3D view, and whether that is going on."""
+        self.level_line.setVisible(available and self.has_level)
+        self.place_button.setVisible(available)
+        self.place_button.setChecked(active)
+        self.place_note.setText(note if active else "")
+        self.place_note.setVisible(available and active)
+        # A screen reader gets the note with the button.
+        self.place_button.setAccessibleDescription(self.place_note.text())
+        role = QPalette.ColorRole
+        self.heading.setAutoFillBackground(active)
+        self.heading.setBackgroundRole(role.Highlight if active else role.NoRole)
+        self.heading.setForegroundRole(role.HighlightedText if active else role.NoRole)
+
     # -- values ------------------------------------------------------------------------
 
     def show_part(self, part: GatingPart, decimal_point: str) -> None:
@@ -257,6 +333,8 @@ class PartForm(QWidget):
             values |= {point_name(index): point for index, point in enumerate(part.points_m)}
         for name, value in values.items():
             self._set(name, value if isinstance(value, tuple) else (value,), decimal_point)
+        if isinstance(part, RunnerPart) and part.points_m:
+            self.set_level_of(part.points_m[0], decimal_point)
 
     def set_vector(self, name: str, vector: Vector3, decimal_point: str) -> None:
         """Fill in a point in meters or a direction."""
