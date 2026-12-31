@@ -4,13 +4,16 @@ Usage::
 
     mrf fill <project.mrcast> --flow-cm3-per-s Q --ingate-mm X Y Z [--ingate-mm X Y Z ...]
              [--ingate-area-cm2 A ...] [--gravity-m-per-s2 G]
-             [--spacing-mm X] [--thinnest-wall-mm T] [-o <field.vti>] [--force]
+             [--spacing-mm X] [--thinnest-wall-mm T] [--results <results.h5>]
+             [-o <field.vti>] [--force]
 
 It runs :func:`mrfoundry.workflow.preview_filling` for the casting model and the mold top of the
 project. The method and its limits are in :mod:`mrfoundry.analysis.fill_order`. The command prints
 the ingates on the grid and the places that fill last, each with the part of the metal that is
 poured by then. It prints no ingate velocity and no filling time, because both only repeat the given
-flow. ``-o`` writes the fill time of every voxel for ParaView (:mod:`mrfoundry.app.fill_export`).
+flow. ``--results`` writes the results file (``docs/filling-results-format.md``), which holds
+everything. ``-o`` writes the fill time of every voxel for ParaView
+(:mod:`mrfoundry.app.fill_export`).
 
 ``--ingate-area-cm2`` is given once for every ``--ingate-mm``, in the same order, or not at all.
 Nothing is stored in the project. The result goes to stdout and the warnings to stderr. Exit codes:
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
 
@@ -103,7 +107,12 @@ def add_fill_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
     parser.add_argument(
         "-o", "--output", metavar="PATH", help="also write the fill times as a ParaView .vti file"
     )
-    parser.add_argument("--force", action="store_true", help="overwrite the .vti file if it exists")
+    parser.add_argument(
+        "--results", metavar="PATH", help="also write the results file (HDF5, .h5 or .hdf5)"
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="overwrite the .vti and the results file if they exist"
+    )
     parser.set_defaults(handler=run_fill)
 
 
@@ -122,6 +131,7 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     points: list[list[float]] = args.ingate_mm
     areas: list[float] | None = args.ingate_area_cm2
     output = None if args.output is None else Path(args.output)
+    results = None if args.results is None else Path(args.results)
     if areas is not None and len(areas) != len(points):
         print(
             f"error: {len(areas)} --ingate-area-cm2 for {len(points)} --ingate-mm: give one for "
@@ -135,7 +145,10 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     if not path_is_file(project):
         raise FileNotFoundError(f"project file not found: {project}")
     if output is not None:
-        _require_replaceable(output, overwrite=args.force)
+        _require_replaceable("fill times", output, (".vti",), overwrite=args.force)
+    if results is not None:
+        _require_replaceable("results", results, (".h5", ".hdf5"), overwrite=args.force)
+        _require_h5py()
     loaded = load_project(project)
     reference = loaded.project.casting_model
     if reference is None:
@@ -193,7 +206,31 @@ def run_fill(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
                 f"cannot write the fill times to {output}: {exc.strerror or exc}"
             ) from exc
         print(f"fill times: {output}", file=out)
+    if results is not None:
+        from mrfoundry.app.report_export import write_report_bytes
+        from mrfoundry.workflow import fill_results_bytes
+
+        print_progress("writing the results file...", err)
+        content = fill_results_bytes(preview, model_sha256=imported.sha256)
+        try:
+            write_report_bytes(results, content, error_prefix="")
+        except OSError as exc:
+            raise OSError(f"cannot write the results to {results}: {exc.strerror or exc}") from exc
+        print(f"results: {results}", file=out)
     return EXIT_OK
+
+
+def _require_h5py() -> None:
+    """Stop before the calculation when its result could not be written."""
+    from mrfoundry.workflow import filling_file
+
+    try:
+        filling_file.require_h5py()
+    except ImportError as exc:
+        raise ValueError(
+            "this installation cannot write a results file, because it has no h5py; leave out "
+            "--results"
+        ) from exc
 
 
 def fill_lines(preview: FillPreview) -> list[str]:
@@ -236,13 +273,20 @@ def fill_lines(preview: FillPreview) -> list[str]:
     return lines
 
 
-def _require_replaceable(output: Path, *, overwrite: bool) -> None:
+def _require_replaceable(
+    kind: str, output: Path, suffixes: tuple[str, ...], *, overwrite: bool
+) -> None:
     """Refuse another suffix, a project file or a link to one, and an existing file."""
     require_output_folder(output)
-    if file_suffix(output).lower() != ".vti":
-        raise ValueError(f"the file of the fill times must end in .vti: {output}")
+    # The name itself and, for a link, the file that would be written.
+    names = (output, Path(os.path.realpath(output)))
+    if any(file_suffix(name).lower() not in suffixes for name in names):
+        raise ValueError(
+            f"the file of the {kind} must end in {' or '.join(suffixes)}, and so must the target "
+            f"of a link: {output}"
+        )
     # Before the check for an existing file, whose message suggests --force.
     if writes_to_project_name(output):
-        raise ValueError(f"the file of the fill times is a link to a project file: {output}")
+        raise ValueError(f"the file of the {kind} is a link to a project file: {output}")
     if path_exists(output) and not overwrite:
-        raise FileExistsError(f"file of the fill times already exists: {output} (use --force)")
+        raise FileExistsError(f"file of the {kind} already exists: {output} (use --force)")
