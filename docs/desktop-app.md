@@ -1104,17 +1104,23 @@ and the axis. It needs an opened model, and makes room for the 3D view like the 
 
 - **No size has a default.** What is missing or wrong is named below the fields. The axis of a new
   riser is the mold top of the project, if one is set, and the panel says so.
+- The [form of the simulation inputs](#the-form-of-the-input-file) takes these risers as bodies when you
+  ask for it, and checks then that they touch the casting and do not overlap.
 - **The list is not stored in the project.** "Save..." and "Open..." write and read a JSON file of its
   own, a list of `RiserSpec` records with lengths in meters. A list with a missing or wrong value is not
   saved; the message names the riser.
 - The app asks about unsaved risers before another list, model or project replaces them, and before
   the window closes. Another model or project empties the list.
-- The app does not size these risers. The [form of the simulation inputs](#the-form-of-the-input-file)
-  takes them as bodies when you ask for it, and checks then that they touch the casting and do not overlap.
+- "Fill in from the panel Risers" in the panel "Gating inputs" takes the volumes of these risers, body and
+  neck as full cylinders, for the poured mass and the yield. It asks before it replaces volumes, fills in
+  nothing while a riser is not complete, and a note says when the list gives other volumes since.
+- The app does not size these risers.
 
 The fields and the file are described in [user/risers.md](user/risers.md).
 
 ![Panel Risers with one complete riser and a new one](images/risers-panel.png)
+
+![Panel Gating inputs with volumes from the list of risers and the note that the list has changed](images/gating-riser-volumes.png)
 
 ## Warnings
 
