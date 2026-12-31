@@ -2029,8 +2029,8 @@ error. The error says which case applies.
 Proposes the risers of a project: which feeding zones carry one, which zones each of them feeds, and
 its diameter and height. It finds the zones of a stored analysis as [`mrf hot-spots`](#mrf-hot-spots)
 does and sizes the risers with the rules of [`mrf size-riser`](#mrf-size-riser). Nothing is stored.
-This command proposes sizes; [`mrf risers`](#mrf-risers) builds risers whose dimensions and places you
-give in a file.
+This command proposes sizes and places, and with `-o` it writes them to a file; [`mrf risers`](#mrf-risers)
+builds the risers of such a file, whose dimensions and places you can also enter yourself.
 
 ```text
 $ mrf propose-risers --help
@@ -2044,16 +2044,19 @@ usage: mrf propose-risers [-h] [--analysis N] [--min-prominence-mm X]
                           [--chvorinov-exponent-source KEY]
                           [--height-to-diameter-source KEY]
                           [--feed-efficiency-source KEY]
-                          [--shrinkage-source KEY]
+                          [--shrinkage-source KEY] [-o PATH]
+                          [--kind {open,blind}] [--force]
                           project
 
 Propose a cylindrical riser for every group of feeding zones of a project and
 print the zones it feeds and its size by the modulus method, enlarged when it
 holds too little metal. A riser feeds a zone when no neck between them
-solidifies before the metal behind it. No value has a default: enter the ones
-of your alloy, riser type and foundry practice, with the BibTeX keys of their
-sources. The feeding distance is not checked. Nothing is written to the
-project.
+solidifies before the metal behind it. When the project has a mold top, each
+riser gets a place on a flat face of its zone, if one has room for it. No
+value has a default: enter the ones of your alloy, riser type and foundry
+practice, with the BibTeX keys of their sources. The feeding distance is not
+checked. Nothing is written to the project; -o writes the risers that have a
+place to a file for 'mrf risers'.
 
 positional arguments:
   project               the .mrcast project file
@@ -2103,6 +2106,11 @@ options:
   --shrinkage-source KEY
                         BibTeX key of the source of --shrinkage; repeat for
                         several
+  -o, --output PATH     also write the risers that have a place to this .json
+                        file, for 'mrf risers'
+  --kind {open,blind}   whether the risers are open or blind; required with
+                        -o, and only there
+  --force               overwrite the file of -o if it exists
 ```
 
 - **When a riser feeds a zone.** Every neck between the zone and the riser must solidify after the metal
@@ -2150,16 +2158,40 @@ options:
   that keeps the margin, or the diameter that another zone or the feed volume asks for can be too wide.
   The riser then has no size, the line says why, and the line `risers:` names the zone. The zones after
   `feeds zones:` have no feed then. Possible ways out are a riser on a neck, a sleeve or a smaller margin.
-- **Limits of the correction.** It holds for a base that lies on the zone as a whole. **Whether a face has
-  room for the base is not checked**: on a cube of 40 mm the command proposes a diameter of 44.6 mm. A base
+- **Place.** `place:` gives the center of the base and the axis, which points to the mold top. It needs the
+  mold top of the project ([`mrf set-mold`](#mrf-set-mold)). The base lies as a whole on a flat face of the
+  zone that points to the mold top, with nothing of the casting above it. Of
+  all such places the program takes the one closest to the hot spot. That is its own choice, not a rule from
+  the literature. **The metal between the base and the hot spot is not checked**: when no closer face has room,
+  the base can stand on a thin arm of the zone, which freezes before the hot spot. Such a
+  place can also be lower than the hot spot; the line gives the difference in height. The base can stick out by
+  about 1 % of its radius, on a large face by up to 0.1 % of the size of the face, and two risers can overlap
+  by as much. A gap in a face that is thinner than that can be missed. The border to another zone is known to
+  about half a voxel, and the largest diameter to about 1 % of the diameter that has no room, on a large face
+  to 0.1 % of the size of the face. **A riser can touch a wall of the casting beside it.** The size counts
+  the whole side of the riser as cooling, so look at such a place.
+- **`no place:`** No such face has room for the base, and the line gives the largest diameter that fits, or the
+  zone has no such face. The size above it is then only a result of the calculation. A curved or inclined
+  face gives no place, although a riser can be fitted to it by hand. With `--cooling-faces bottom` or
+  `both` the riser stands on a neck, whose size the command does not know, so it gives no place.
+- **`-o PATH`** writes the risers that have a place to a `.json` file, as the list of records that
+  [`mrf risers`](#mrf-risers) and the panel **Risers** of the window read. Each riser has the id
+  `zone_N`. `--kind` says whether the risers are open or blind; it does not change the size. An open
+  riser reaches the top of the mold, so a `warning:` names each one that ends below the highest point of the casting.
+  The file has no source keys and no warnings: a riser that is too small according to a `warning:` or to the
+  feed volume check is written too. A riser without a place is not in the file, and a `warning:` names it; when none has a
+  place, no file is written and the exit code is 1.
+- **Overlap.** A `warning:` names two risers that overlap at their places. `mrf risers` does not build
+  them together: move one of them in the file.
+- **Limits of the correction.** It holds for a base that lies on the zone as a whole. **The size does
+  not depend on the room on the face**: on a cube of 40 mm the command proposes a diameter of 44.6 mm. A base
   wider than the face covers only the face, less than calculated. In compact parts such as cubes and
   bosses `no size:` can therefore appear although a riser wider than the face would keep the margin. In a
   wide, thin zone the opposite holds: the covered area is compared with the cooling surface of the whole
   zone, so the modulus can be too low for the metal right under the riser. The result can also jump where
   a zone starts to warn about its thick part, because the correction then uses the thick part alone.
 - **Not checked or not included.** The feeding distance: there are no data with a source for it, and a
-  `note:` repeats this with every result. The command gives no riser necks, no sleeves and no place on the
-  surface: the position is the hot spot inside the metal. Check a proposal with
+  `note:` repeats this with every result. The command gives no riser necks and no sleeves. Check a proposal with
   [`mrf solidify`](#mrf-solidify).
 - **Warnings** go to stderr: those of the analysis, of the zones, of the feeding routes and of the rules.
   A zone that is fed still has the warning of its route about the Heuvers criterion. That criterion
@@ -2169,8 +2201,8 @@ options:
   analysis, or it stored no distance field, the command ends with an error (exit code 1) and asks for a new
   one.
 
-Example: cubes of 100 mm and 60 mm joined by a bar of 20 x 20 x 100 mm, analyzed with
-`--spacing-mm 2.5`. The bar has a modulus of 5 mm (less on the grid) and cannot feed either cube, so there are two
+Example: cubes of 100 mm and 60 mm joined by a bar of 20 x 20 x 100 mm, with the mold top
+at `+z`, analyzed with `--spacing-mm 2.5`. The bar has a modulus of 5 mm (less on the grid) and cannot feed either cube, so there are two
 risers. The numbers and the keys are made up; do not copy them.
 
 ```text
@@ -2203,6 +2235,7 @@ riser on zone 1: hot spot at (51.25, 48.75, 48.75) mm
   feed volume available: 261.272 cm3
   feed volume required: 116.318 cm3
   minimum riser volume: 340 cm3
+  no place: the base is too wide for the flat faces of zone 1 that point to the mold top; the largest that fits has a diameter of 100.0 mm
 riser on zone 2: hot spot at (228.7, 48.75, 48.75) mm
   needed because of: neck between zones 1 and 2, modulus as a round bar 4.23896 mm, less than the 9.36508 mm of zone 2
   feeds zones: 2
@@ -2220,6 +2253,7 @@ riser on zone 2: hot spot at (228.7, 48.75, 48.75) mm
   feed volume available: 47.8306 cm3
   feed volume required: 23.7577 cm3
   minimum riser volume: 78.6667 cm3
+  place: center of the base at (229.2, 49.2, 80.0) mm, axis (0, 0, 1), 0.7 mm beside and 31.2 mm above the hot spot
 zones without feed: none
 source keys: FakeMargin2000, FakeRatio2000, FakeRiser2000, FakeAlloy2000
 note: the feeding distance is not checked, because the program has no data with a source for it: a zone that is listed as fed can be too far from its riser
@@ -2229,7 +2263,7 @@ note: the feeding distance is not checked, because the program has no data with 
 
 Builds cylindrical risers from a JSON file of `RiserSpec` records (version 1, the riser
 contract of `mrfoundry.core.risers`) and writes them as STEP. **The riser dimensions come from
-the user:** the command builds the solids the file describes and does not size, place or
+the file:** the command builds the solids the file describes and does not size, place or
 check the risers against any feeding rule. Every length in the file is in meters, as the spec
 stores it; only the printed volume is in cm3.
 

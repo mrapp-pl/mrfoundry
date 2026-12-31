@@ -973,9 +973,10 @@ to a user yet:
 - **A setting for the prominence threshold** in the app (see [Settings](#settings)).
 - **Not in the report.** [report.md](../report.md) has no section for hot spots or zones, so the "Geometric
   method" label has not been added to a report yet.
-- **No risers in the app.** Risers for the zones come only from the command line, with
+- **The app proposes no risers.** Risers for the zones come only from the command line, with
   [`mrf propose-risers`](../cli.md#mrf-propose-risers) or
-  [by hand](#size-a-riser-from-a-zone). Riser placement is not done. Feeding routes (above) take the zones that carry a riser as an input from the caller.
+  [by hand](#size-a-riser-from-a-zone). Only the first also gives a place on the casting, and with `-o` a
+  file that the panel [Risers](risers.md) opens. Feeding routes (above) take the zones that carry a riser as an input from the caller.
 - **No validation against a casting engineer's hot spots** yet: the acceptance of the method
   (the share of hot spots found where the engineer indicated, within a distance) is still open.
 - **Plate and bar distinction** per zone for feeding-distance rules is not done; it needs
