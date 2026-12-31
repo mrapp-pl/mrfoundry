@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import itertools
 import math
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -323,3 +327,65 @@ def test_blocks_of_voxels_settle_a_large_flat_wall(turned: bool) -> None:
     if not turned:
         # 150,000 voxels are close enough to the middle of the wall to matter.
         assert result.examined_cubes < 50_000
+
+
+_THREADS = """
+import sys
+from pathlib import Path
+from threading import Thread
+
+from scipy.optimize import linprog
+from mrfoundry.analysis.edt_field import distance_field_m
+from mrfoundry.analysis.inscribed_radius import inscribed_radius
+from mrfoundry.geometry import t0
+from mrfoundry.mesh import generate_voxel_grid
+
+mesh = t0.l_junction(0.02, 0.08, 0.06).mesh
+field = distance_field_m(generate_voxel_grid(mesh, 0.0043))
+
+def threads():
+    return len(list(Path("/proc/self/task").iterdir()))
+
+def analyze():
+    before = threads()
+    if sys.argv[1] == "default first":
+        linprog([1.0], bounds=[(0.0, 1.0)], method="highs")
+    found = inscribed_radius(field, mesh)
+    assert found.program_cubes > 0
+    # Counted before this thread ends, because the threads of the solver end with it.
+    print(threads() - before, found.radius_m.hex(), found.upper_bound_m.hex())
+
+for _ in range(2):
+    analysis = Thread(target=analyze)
+    analysis.start()
+    analysis.join()
+"""
+
+
+@pytest.mark.skipif(not Path("/proc/self/task").is_dir(), reason="counts the threads in /proc")
+def test_the_solver_of_the_linear_programs_starts_no_thread() -> None:
+    # The app runs each analysis in a thread of its own.
+    def run(first: str) -> list[list[str]]:
+        command = [sys.executable, "-W", "error", "-c", _THREADS, first]
+        done = subprocess.run(command, check=True, capture_output=True, text=True)
+        return [line.split() for line in done.stdout.splitlines()]
+
+    alone = run("nothing first")
+    assert [row[0] for row in alone] == ["0", "0"]
+    # The solver refuses the option after a program with its default threads: same result.
+    assert [row[1:] for row in run("default first")] == [row[1:] for row in alone]
+
+
+def test_a_refused_option_does_not_lose_the_program(monkeypatch: pytest.MonkeyPatch) -> None:
+    options: list[Any] = []
+
+    def refusing(*args: Any, **program: Any) -> Any:
+        options.append(program.get("options"))
+        if options[-1]:
+            return SimpleNamespace(x=None, status=4)
+        return linprog(*args, **program)
+
+    monkeypatch.setattr("scipy.optimize.linprog", refusing)
+    solution = inscribed_radius_module._solve_program([1.0], bounds=[(2.0, 3.0)], method="highs")
+    assert options == [{"threads": 1}, None]
+    assert solution.x[0] == pytest.approx(2.0)
