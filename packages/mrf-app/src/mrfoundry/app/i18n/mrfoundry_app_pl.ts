@@ -2918,6 +2918,77 @@ prędkości</translation>
     </message>
 </context>
 <context>
+    <name>LastPlacesPage</name>
+    <message>
+        <source>All metal</source>
+        <translation>Cały metal</translation>
+    </message>
+    <message>
+        <source>Not solid at the end of the run, so there is no last place.</source>
+        <translation>Niezakrzepły na końcu symulacji, więc nie ma ostatniego miejsca.</translation>
+    </message>
+    <message>
+        <source>No voxel, so there is no last place.</source>
+        <translation>Brak wokseli, więc nie ma ostatniego miejsca.</translation>
+    </message>
+    <message>
+        <source>No voxel in the file has this time, so the place is not known.</source>
+        <translation>Żaden woksel w pliku nie ma tego czasu, więc miejsce nie jest znane.</translation>
+    </message>
+    <message>
+        <source>Not certain: another body of its kind froze last at the same time in the same place, so the marked voxel can belong to either.</source>
+        <translation>Niepewne: inna bryła tego samego rodzaju zakrzepła ostatnia w tej samej chwili i w tym samym miejscu, więc zaznaczony woksel może należeć do każdej z nich.</translation>
+    </message>
+    <message>
+        <source>Not certain: {count} places have this time, and the file does not say which of them belong to this body and which to another one of its kind. One is marked.</source>
+        <translation>Niepewne: miejsc z tym czasem jest {count}, a plik nie mówi, które z nich należą do tej bryły, a które do innej tego samego rodzaju. Zaznaczono jedno.</translation>
+    </message>
+    <message>
+        <source>{count} places froze last at the same time, for example in a symmetric body. One is marked.</source>
+        <translation>Liczba miejsc, które zakrzepły ostatnie w tej samej chwili: {count}, na przykład w bryle symetrycznej. Zaznaczono jedno.</translation>
+    </message>
+    <message>
+        <source>The voxel of each body that froze last in the simulation. This is not a prediction of porosity.</source>
+        <translation>Woksel każdej bryły, który w symulacji zakrzepł ostatni. To nie jest prognoza porowatości.</translation>
+    </message>
+    <message>
+        <source>The file does not say when each body froze, as files of older versions do not, so there is one row for all metal. Run the simulation again to see the bodies.</source>
+        <translation>Plik nie mówi, kiedy zakrzepła każda bryła (nie mówią tego pliki starszych wersji), więc jest jeden wiersz dla całego metalu. Uruchom symulację ponownie, aby zobaczyć bryły.</translation>
+    </message>
+    <message>
+        <source>Click a row to move the section to that place.</source>
+        <translation>Kliknij wiersz, aby przesunąć przekrój do tego miejsca.</translation>
+    </message>
+    <message>
+        <source>Show the &amp;markers in the 3D view</source>
+        <translation>Pokaż &amp;znaczniki w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Last place to freeze in each body</source>
+        <translation>Miejsce, które zakrzepło ostatnie, w każdej bryle</translation>
+    </message>
+    <message>
+        <source>No.</source>
+        <translation>Nr</translation>
+    </message>
+    <message>
+        <source>Body</source>
+        <translation>Bryła</translation>
+    </message>
+    <message>
+        <source>Solid after</source>
+        <translation>Zakrzepła po</translation>
+    </message>
+    <message>
+        <source>Position x; y; z (mm)</source>
+        <translation>Położenie x; y; z (mm)</translation>
+    </message>
+    <message>
+        <source>Note</source>
+        <translation>Uwaga</translation>
+    </message>
+</context>
+<context>
     <name>MainWindow</name>
     <message>
         <source>&amp;File</source>
@@ -7110,6 +7181,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Curve values</source>
         <translation>Wartości krzywych</translation>
+    </message>
+    <message>
+        <source>Last to freeze</source>
+        <translation>Ostatnie miejsca</translation>
     </message>
     <message>
         <source>Views of the result</source>
