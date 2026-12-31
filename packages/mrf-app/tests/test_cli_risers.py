@@ -285,7 +285,7 @@ def _run_during_the_build(monkeypatch: pytest.MonkeyPatch, change: Callable[[], 
         change()
         return build_risers(casting, specs)
 
-    monkeypatch.setattr("mrfoundry.cad.build_risers", build)
+    monkeypatch.setattr("mrfoundry.app.step_export.build_risers", build)
 
 
 def test_a_change_stored_while_the_risers_are_built_is_kept(

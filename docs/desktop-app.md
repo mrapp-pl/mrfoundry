@@ -129,7 +129,7 @@ where English shows `12.5`. Only the separator changes, not the digits or the ro
 | **Save** | Writes the open project to its file. Enabled with a project open. See [Saving](#saving-and-the-mrcast-file). |
 | **Save as...** | Writes the open project to a new file, or creates a project from a model opened with Open model. Enabled with a project or a model open. See [Save as](#save-as). |
 | **Export report...** | Writes an HTML or PDF report of the open project. Enabled with a project open. See [Report](#report). |
-| **Export STEP...** | Writes the solid stored in the open project to a STEP file. Enabled when the project holds a solid. See [STEP solid](#step-solid). |
+| **Export STEP...** | Writes the solid stored in the open project to a STEP file, with the risers of the panel [Risers](#risers) if you want. Enabled when the project holds a solid or the panel a complete riser. See [STEP solid](#step-solid). |
 | **Open model...** | Shows a casting model without a project. Analysis results of such a model are not saved. An open project is closed. |
 | **Foundry profile** | **Choose directory...** chooses the foundry profile directory, **Forget directory** stops using it. See [Foundry profile](#foundry-profile). |
 | **Quit** | Closes the app. Disabled while the app is working (see [Closing while the app is working](#closing-while-the-app-works)). |
@@ -1025,7 +1025,8 @@ and the axis. It needs an opened model, and makes room for the 3D view like the 
   saved; the message names the riser.
 - The app asks about unsaved risers before another list, model or project replaces them, and before
   the window closes. Another model or project empties the list.
-- The app does not size or check these risers, and does not use the list anywhere else yet.
+- The app does not size these risers. **File > Export STEP...** can write them to a STEP file, fused with
+  the casting (see [STEP solid](#step-solid)); nothing else in the app uses the list yet.
 
 The fields and the file are described in [user/risers.md](user/risers.md).
 
@@ -1267,8 +1268,18 @@ window lists analyses, the message says to save the project under another name f
 [report](#report).
 It is the same function as `mrf export-step` (see [cli.md](cli.md)). The action is disabled
 without a project, for a project without a solid (an STL import, a solid that could not be
-stored, or a project made by an app version that did not store one) and while the app is
-working.
+stored, or a project made by an app version that did not store one) unless the panel
+[Risers](#risers) holds a complete riser, and while the app is working.
+
+When the panel Risers holds risers, the app first asks whether to export the casting "With risers" or
+"Without risers". With risers, the file holds one solid, the casting fused with every riser of the list;
+the suggested name ends in `-with-risers.step`. For a project without a solid the file holds the risers
+alone, each as a solid of its own (`-risers.step`), and the question says why. The list is taken as it is
+when you choose the menu entry, saved or not, and nothing is stored in the project. The status bar then
+says "STEP file written: \<file> (risers: 2, fused with the casting)" or "(risers: 2, without the
+casting)". A riser with a missing or wrong value, one that does not touch the casting and two that
+overlap are refused with a message that names the riser, and nothing is written. The casting passes the
+checks above first. It is the same function as `mrf risers -o` (see [cli.md](cli.md#mrf-risers)).
 
 ## Replacing files
 

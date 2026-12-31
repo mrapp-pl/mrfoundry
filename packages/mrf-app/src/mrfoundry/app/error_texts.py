@@ -342,6 +342,23 @@ def _describe_step_error(error: BaseException) -> str | None:
             "program may have changed the project file. Create a new project from the STEP file, "
             "check the size of the model there and export the solid again. See the details.",
         )
+    if isinstance(error, step_export.RiserApartError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The riser {riser} does not touch the casting, or only along a line or at a point. "
+            "Correct its base point or its axis in the panel Risers, then export again.",
+        ).format(riser=error.riser)
+    if isinstance(error, step_export.RisersOverlapError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The risers {first} and {second} overlap. Correct their base points or sizes in the "
+            "panel Risers, then export again.",
+        ).format(first=error.first, second=error.second)
+    if isinstance(error, step_export.RiserBuildError):
+        return QCoreApplication.translate(
+            "ErrorTexts",
+            "The risers could not be built or joined with the casting. See the details.",
+        )
     if isinstance(error, step_export.StepError):
         return QCoreApplication.translate(
             "ErrorTexts", "The STEP solid could not be read or written."

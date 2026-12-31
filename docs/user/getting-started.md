@@ -196,8 +196,9 @@ message gives the reason ([STEP solid](../desktop-app.md#step-solid)).
 Only a project made from a STEP model has a solid: **File > New project from model...** with a
 STEP file stores it in the project's `cad/` folder, as `mrf import` does (so does **File > Save
 as...** of a STEP model opened with **Open model...**). The action is disabled without a
-project (also for a model opened with **Open model...**), for a project from an STL file, for a
-project whose solid could not be stored (the app showed a "Solid not stored" warning when it
+project (also for a model opened with **Open model...**) and, unless the panel "Risers" holds a
+complete riser ([List of risers](risers.md#export-the-casting-with-its-risers)), for a project from an
+STL file, for a project whose solid could not be stored (the app showed a "Solid not stored" warning when it
 created the project) or that was made by an app version that did not store one yet, and while
 the app is working. The solid is checked before and after writing, and nothing is written if a
 check fails or if another program replaced the project file since it was opened.

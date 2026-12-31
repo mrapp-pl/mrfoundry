@@ -26,7 +26,7 @@ when it closes: it refuses to close while any job runs (see ``MainWindow.closeEv
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
@@ -44,6 +44,7 @@ from mrfoundry.app.report_export import (
 )
 from mrfoundry.app.solver_process import JobCancelledError
 from mrfoundry.app.touching_faces import precompute_touching_faces
+from mrfoundry.core.risers import RiserSpec
 from mrfoundry.geometry.model_readers import ModelImportError, ReaderRegistry
 from mrfoundry.project import LoadedProject, ProjectFileError, load_project
 from mrfoundry.project import save_project as write_project
@@ -431,6 +432,9 @@ def export_step(
     output: Path,
     schema: StepSchema,
     report_stage: StageReporter,
+    *,
+    risers: Sequence[RiserSpec] = (),
+    with_casting: bool = True,
 ) -> LoadedProject:
     """Write the solid in the ``cad/`` folder of the project file ``project`` to ``output``.
 
@@ -440,9 +444,16 @@ def export_step(
     ``schema``, ``AP214`` or ``AP242``); an existing ``output`` is replaced. ``held`` is the
     project the window shows; the file must hold the same casting model
     (:class:`ProjectReplacedError` otherwise, nothing is written).
+
+    With ``risers`` the file holds these fused with the solid or, without ``with_casting``, alone:
+    ``mrf risers -o`` (``mrfoundry.app.step_export.export_loaded_risers``).
     """
     # Imported here: step_export loads OCP (about a second), which is why this runs in the job.
-    from mrfoundry.app.step_export import check_step_arguments, export_loaded_solid
+    from mrfoundry.app.step_export import (
+        check_step_arguments,
+        export_loaded_risers,
+        export_loaded_solid,
+    )
 
     report_stage(STAGE_PROJECT_FILE)
     check_step_arguments(project, output, overwrite=True)
@@ -453,7 +464,10 @@ def export_step(
         check_same_model(loaded, held)
     except ProjectMismatchError as error:
         raise ProjectReplacedError(str(error)) from error
-    export_loaded_solid(loaded, output, schema)
+    if risers:
+        export_loaded_risers(loaded, output, risers, schema, with_casting=with_casting)
+    else:
+        export_loaded_solid(loaded, output, schema)
     return loaded
 
 

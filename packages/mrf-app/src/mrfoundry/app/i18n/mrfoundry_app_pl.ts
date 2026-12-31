@@ -337,6 +337,18 @@
         <translation>Bryła zapisana w projekcie nie ma rozmiaru swojego modelu STEP. Wcześniejsza wersja mrFOUNDRY mogła zapisać ją w błędnym rozmiarze albo inny program mógł zmienić plik projektu. Utwórz nowy projekt z pliku STEP, sprawdź w nim rozmiar modelu i wyeksportuj bryłę ponownie. Zobacz szczegóły.</translation>
     </message>
     <message>
+        <source>The riser {riser} does not touch the casting, or only along a line or at a point. Correct its base point or its axis in the panel Risers, then export again.</source>
+        <translation>Nadlew {riser} nie styka się z odlewem albo styka się z nim tylko wzdłuż linii lub w punkcie. Popraw jego punkt podstawy lub oś w panelu Nadlewy, a potem wyeksportuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The risers {first} and {second} overlap. Correct their base points or sizes in the panel Risers, then export again.</source>
+        <translation>Nadlewy {first} i {second} nachodzą na siebie. Popraw ich punkty podstawy lub wymiary w panelu Nadlewy, a potem wyeksportuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The risers could not be built or joined with the casting. See the details.</source>
+        <translation>Nie udało się zbudować nadlewów lub połączyć ich z odlewem. Zobacz szczegóły.</translation>
+    </message>
+    <message>
         <source>The STEP solid could not be read or written.</source>
         <translation>Nie udało się odczytać ani zapisać bryły STEP.</translation>
     </message>
@@ -2864,6 +2876,10 @@ prędkości</translation>
         <translation>&amp;Plik</translation>
     </message>
     <message>
+        <source>Write the solid stored in the open project, the risers of the panel Risers, or both to a STEP file (available when there is a solid or a complete riser)</source>
+        <translation>Zapisz do pliku STEP bryłę przechowywaną w otwartym projekcie, nadlewy z panelu Nadlewy albo jedno i drugie (dostępne, gdy jest bryła lub kompletny nadlew)</translation>
+    </message>
+    <message>
         <source>&amp;Quit</source>
         <translation>&amp;Zakończ</translation>
     </message>
@@ -3172,10 +3188,6 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
     <message>
         <source>Export S&amp;TEP...</source>
         <translation>Eksportuj S&amp;TEP...</translation>
-    </message>
-    <message>
-        <source>Write the solid stored in the open project to a STEP file (available when the project holds a solid)</source>
-        <translation>Zapisz bryłę przechowywaną w otwartym projekcie do pliku STEP (dostępne, gdy projekt zawiera bryłę)</translation>
     </message>
     <message>
         <source>Open &amp;model...</source>
@@ -3628,12 +3640,48 @@ Pozostaje na liście ostatnich projektów.</translation>
         <translation>Eksport pliku STEP</translation>
     </message>
     <message>
+        <source>Export the risers alone</source>
+        <translation>Eksportuj same nadlewy</translation>
+    </message>
+    <message>
+        <source>Export the casting with the risers of the panel Risers? They are fused with the casting into one solid.</source>
+        <translation>Wyeksportować odlew z nadlewami z panelu Nadlewy? Zostaną połączone z odlewem w jedną bryłę.</translation>
+    </message>
+    <message>
+        <source>With risers</source>
+        <translation>Z nadlewami</translation>
+    </message>
+    <message>
+        <source>Without risers</source>
+        <translation>Bez nadlewów</translation>
+    </message>
+    <message>
+        <source>The project does not hold the solid of its STEP model, so the file will hold the risers alone, without the casting.</source>
+        <translation>Projekt nie zawiera bryły swojego modelu STEP, więc w pliku będą same nadlewy, bez odlewu.</translation>
+    </message>
+    <message>
+        <source>The casting model is not a STEP file, so the project holds only its surface and no solid. The file will hold the risers alone, without the casting.</source>
+        <translation>Model odlewu nie jest plikiem STEP, więc projekt zawiera tylko jego powierzchnię, a nie bryłę. W pliku będą same nadlewy, bez odlewu.</translation>
+    </message>
+    <message>
+        <source>The risers are exported only when every riser is complete.</source>
+        <translation>Nadlewy są eksportowane tylko wtedy, gdy każdy nadlew jest kompletny.</translation>
+    </message>
+    <message>
         <source>STEP file written: {file}</source>
         <translation>Zapisano plik STEP: {file}</translation>
     </message>
     <message>
         <source>Cannot export STEP</source>
         <translation>Nie można wyeksportować pliku STEP</translation>
+    </message>
+    <message>
+        <source>STEP file written: {file} (risers: {count}, fused with the casting)</source>
+        <translation>Zapisano plik STEP: {file} (nadlewy: {count}, połączone z odlewem)</translation>
+    </message>
+    <message>
+        <source>STEP file written: {file} (risers: {count}, without the casting)</source>
+        <translation>Zapisano plik STEP: {file} (nadlewy: {count}, bez odlewu)</translation>
     </message>
     <message>
         <source>The STEP file {name} could not be written:
