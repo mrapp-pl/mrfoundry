@@ -1,7 +1,7 @@
 """``mrf propose-risers``: the printed risers are those of ``propose_risers``, and the checks.
 
 Every number here is made up for the tests; none is a recommended value. The sizes themselves are
-checked against hand calculations in ``mrf-workflow/tests/test_risers.py``.
+checked against hand calculations in ``mrf-workflow/tests/test_riser_proposals.py``.
 """
 
 from __future__ import annotations
