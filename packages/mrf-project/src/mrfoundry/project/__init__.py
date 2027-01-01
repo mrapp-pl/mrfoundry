@@ -22,6 +22,7 @@ from mrfoundry.project.migrations import (
     RawDocuments,
     migrate_v1_to_v2,
     migrate_v2_to_v3,
+    migrate_v3_to_v4,
 )
 from mrfoundry.project.models import (
     AXIS_DIRECTIONS,
@@ -31,6 +32,8 @@ from mrfoundry.project.models import (
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
+    FeedingZonesRecord,
+    HotSpotRecord,
     ModulusRecord,
     MoldOrientation,
     MoldUpAxis,
@@ -38,6 +41,7 @@ from mrfoundry.project.models import (
     Project,
     Provenance,
     ProvenanceStep,
+    ZoneConnectionRecord,
 )
 from mrfoundry.project.paths import CAD_DIR, validate_cad_file_name
 
@@ -54,6 +58,8 @@ __all__ = [
     "ArchiveTooLargeError",
     "CastingModelRef",
     "CorruptedProjectError",
+    "FeedingZonesRecord",
+    "HotSpotRecord",
     "LoadedProject",
     "Migration",
     "MigrationRegistry",
@@ -69,10 +75,12 @@ __all__ = [
     "RawDocuments",
     "UnsafeArchiveError",
     "UnsupportedSchemaVersionError",
+    "ZoneConnectionRecord",
     "load_project",
     "load_project_bytes",
     "migrate_v1_to_v2",
     "migrate_v2_to_v3",
+    "migrate_v3_to_v4",
     "save_project",
     "validate_cad_file_name",
 ]

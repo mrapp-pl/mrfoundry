@@ -3,8 +3,8 @@
 The job runs :func:`mrfoundry.workflow.analyze_hot_spots` (ADR 0011, proposed), the step that
 follows the distance-field analysis, through :class:`~mrfoundry.app.background_jobs.JobWorker`
 like the other jobs of the window: a plain function without Qt that gets its inputs bound with
-:func:`functools.partial` plus a stage reporter, and returns its result. Nothing is stored:
-the ``.mrcast`` schema has no place for zones yet.
+:func:`functools.partial` plus a stage reporter, and returns its result. Nothing is stored
+yet: the ``.mrcast`` schema 4 has a place for zones, which no step fills.
 
 Two entry points differ only in where the distance field comes from:
 

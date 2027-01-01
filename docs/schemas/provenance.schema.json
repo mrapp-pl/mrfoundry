@@ -93,5 +93,5 @@
   },
   "title": "Provenance",
   "type": "object",
-  "x-mrcast-schema-version": 3
+  "x-mrcast-schema-version": 4
 }

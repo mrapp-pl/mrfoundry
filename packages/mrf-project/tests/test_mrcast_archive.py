@@ -49,7 +49,7 @@ LARGE_STL_BYTES = (
     )
     + "endsolid strip\n"
 ).encode("ascii")
-PINNED_SAVE_SHA256 = "62209b33a8351b2f060cb5643d617f3790c15cbf53bd3bc0458f7f794bda988a"
+PINNED_SAVE_SHA256 = "449f58b5d0b0877a41124c7e878b0ea6d2196039e4b6d583d2c659ee34569811"
 """SHA-256 of the archive saved by ``test_save_matches_the_pinned_digest``."""
 
 

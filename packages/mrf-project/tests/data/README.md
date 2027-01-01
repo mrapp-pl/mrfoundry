@@ -62,6 +62,26 @@ must never be rewritten by current code.
 - The timestamps in the file are those of the generating run (2026-12-09), so regenerating
   gives different values; the test holds literals copied from this file.
 
+## `v3_with_analysis.mrcast`
+
+A real project file written by the schema-3 code, with the mold top, the parting plane, an alloy
+and one stored distance-field analysis. `test_mrcast_stored_versions.py` loads it with the current
+code. Like the other two, it is committed as generated and must never be rewritten by current code.
+
+- Source commit: `1ea161d2093ae97a3d612fb883ae7093198678ce` of `main` (`CURRENT_SCHEMA_VERSION = 3`).
+- Content: the same 20 mm cube, mold top +z, a parting plane 10 mm along it, the alloy id
+  `fictitious_steel_a` of the test profile `tests/fixtures/profiles/fictitious_foundry_a`, and an
+  analysis with the options of `v2_with_analysis.mrcast`. About 3 kB.
+- Generated in a throwaway worktree of the source commit, from `input/cube_20mm.stl` of
+  `v2_with_analysis.mrcast`:
+
+  ```
+  uv run mrf import cube_20mm.stl --unit mm --name "Cube 20 mm" -o v3_cube.mrcast
+  uv run mrf set-mold v3_cube.mrcast --top +z --parting-height 10
+  uv run mrf set-alloy v3_cube.mrcast --alloy fictitious_steel_a --profile tests/fixtures/profiles/fictitious_foundry_a
+  uv run mrf analyze v3_cube.mrcast --spacing-mm 8 --thinnest-wall-mm 20
+  ```
+
 These paths are outside `tests/fixtures/geometry/` and `tests/golden/`, so the manifest guard
 (`tools/check_fixtures_manifest.py`) and the golden-file rule do not apply. The models are
 synthetic (a cube), so there is no license question.

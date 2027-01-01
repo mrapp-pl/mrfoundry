@@ -969,8 +969,8 @@ to a user yet:
 - **Stored results.** The results of the step, the convergence check, the feeding routes and their
   comparison live in memory only. They disappear when you analyze again, choose another stored
   analysis in the Project panel, open another project or model, or close the project. Nothing is
-  written to the `.mrcast` file: the project file (schema 3) has no place for hot spots or zones, so
-  storing them needs a schema change.
+  written to the `.mrcast` file: the project file (schema 4) has a place for hot spots and zones, but
+  no step of the program fills it yet.
 - **A riser given by its position.** The app offers to pick a riser only by zone.
 - **A setting for the prominence threshold** in the app (see [Settings](#settings)).
 - **Not in the report.** [report.md](../report.md) has no section for hot spots or zones, so the "Geometric

@@ -9,6 +9,7 @@ dependencies = [
     "pydantic>=2.10",
     "pydantic-core>=2.27",
     "mrf-core",
+    "numpy>=2.2",
 ]
 
 [build-system]

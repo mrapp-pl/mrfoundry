@@ -1,6 +1,6 @@
 # The `.mrcast` project file format
 
-Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 3** (`CURRENT_SCHEMA_VERSION` in `models.py`). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name, a `LoadedProject` field or the current schema version is missing here, when the page cites code by line number, or when a cited module does not define a cited symbol. Terms are in [GLOSSARY.md](GLOSSARY.md). Machine-readable JSON Schemas for `project.json` and `provenance.json` are in [schemas/](schemas/), generated from the models by `tools/export_project_schema.py`.
+Reference for the `.mrcast` project file as implemented in `packages/mrf-project` (import name `mrfoundry.project`), **schema version 4** (`CURRENT_SCHEMA_VERSION` in `models.py`). Schema 4 is a draft that collects all Milestone 1 additions and is released once, at the end of Milestone 1 (section 5.1). Every statement below is taken from that package: `models.py`, `archive.py`, `migrations.py`, `feeding_zones.py`, `paths.py`, `errors.py` and the tests in `packages/mrf-project/tests`. Where the code does not say, this document says so. If code and document disagree, the code wins; `test_mrcast_format_doc.py` fails when a model name, a field name, a `LoadedProject` field or the current schema version is missing here, when the page cites code by line number, or when a cited module does not define a cited symbol. Terms are in [GLOSSARY.md](GLOSSARY.md). Machine-readable JSON Schemas for `project.json` and `provenance.json` are in [schemas/](schemas/), generated from the models by `tools/export_project_schema.py`.
 
 ## 1. Container
 
@@ -12,9 +12,9 @@ A `.mrcast` file is a ZIP archive (`archive.py`, module docstring). Entries are 
 | `provenance.json` | The `Provenance` model (section 4); an empty `Provenance()` if the caller passes none | always |
 | `input/...` | The imported casting model file | from the caller's `files` |
 | `cad/...` | Solids, STEP files with the suffix `.step` or `.stp` (see below) | from the caller's `files` |
-| `results/...` | Analysis results, e.g. a distance field; "written by mrf-workflow" (`archive.py` docstring). `mrf-project` itself stores only the bytes | from the caller's `files` |
+| `results/...` | Analysis results: a distance field (written by `mrf-workflow`) and the zone labels of a feeding-zone analysis (format defined in `mrf-project`, `feeding_zones.py`). `save_project` and `load_project` store only the bytes | from the caller's `files` |
 
-`mrf-project` treats the files under `input/`, `cad/` and `results/` as opaque bytes. Their formats are set by the writers in other packages; see section 1.1 for `input/` and `results/`, and below for `cad/` (`mrf-cad`, `project_solids.py`, writes STEP). No entry other than those above is accepted on load (see section 6). The code does not define a file for a viewer state, thumbnails or similar.
+`save_project` and `load_project` treat the files under `input/`, `cad/` and `results/` as opaque bytes; the zone label file is checked only when it is read with `read_zone_labels` (section 1.2). Their formats are set by the writers in other packages; see section 1.1 for `input/` and `results/`, and below for `cad/` (`mrf-cad`, `project_solids.py`, writes STEP). No entry other than those above is accepted on load (see section 6). The code does not define a file for a viewer state, thumbnails or similar.
 
 The `cad/` folder (`CAD_DIR` in `paths.py`):
 
@@ -47,6 +47,22 @@ The `cad/` folder (`CAD_DIR` in `paths.py`):
 - The material mask is not stored. `load_distance_field` (`mrfoundry.workflow.distance_analysis`: `load_distance_field`) rebuilds it as `distance_m > 0`, and refuses a file whose arrays are missing or whose `distance_m` is not 3-dimensional or does not match the recorded `grid["shape"]`.
 - Which arrays other versions of an analysis may add is not defined; a loader reads only the names above.
 
+### 1.2 The zone label file of a feeding-zone analysis (schema 4)
+
+Defined in `mrf-project`, `feeding_zones.py` (the only module of the package that imports NumPy; `mrfoundry.project` itself does not import it). Referenced by `results_file` of a `FeedingZonesRecord` (section 3.4.2); a record without a label file has it null.
+
+- Member name: `results/feeding_zones_NNN.npz`, `NNN` a three-digit counter starting at 001, the first name not yet in the archive (`next_zone_labels_file`).
+- Format: a NumPy `.npz` written like the distance field file (deflate, every entry dated 1980-01-01, mode `0o644`, host system Unix), so the same labels give the same bytes (`zone_labels_npz`). One array:
+
+| Array | dtype | Unit | Shape | Content |
+|---|---|---|---|---|
+| `zones` | the smallest of uint8, uint16, uint32, uint64 that holds the number of zones (`zone_label_dtype`) | n/a | `(nx, ny, nz)`, equal to `grid["shape"]` of the `AnalysisRecord`, the shape of its distance field | 0 outside the solid, otherwise the `zone` of the feeding zone of the voxel (1 to the number of zones). |
+
+- The smallest type is used because the whole archive is capped at `DEFAULT_MAX_UNCOMPRESSED_BYTES` (2 GiB uncompressed) and the float32 distance field already takes 4 bytes per voxel ([#236](https://github.com/mrapp-pl/mrfoundry/issues/236)).
+- `zone_labels_npz` refuses an array that is not 3-dimensional or not of an integer type, and labels below 0 or above the number of zones.
+- `read_zone_labels` reads the file with `numpy.load(..., allow_pickle=False)` and raises `CorruptedProjectError` when the file is missing or unreadable, has no `zones` array, its shape differs from `grid["shape"]` (or the grid records no shape), its type is not an unsigned integer, or a label exceeds the number of hot spots of the record. It returns a read-only array.
+- `save_project` and `load_project` check only that the file referenced by `results_file` is in the archive (section 6), not its content.
+
 Properties of `save_project` (`archive.py`):
 
 - Entries are written in a fixed order: `project.json`, `provenance.json`, then the data files sorted by path.
@@ -57,7 +73,7 @@ Properties of `save_project` (`archive.py`):
 
 ## 2. Conventions
 
-- All quantities are SI (`models.py` docstring). Unit-bearing field names carry the suffix `_m` (meters) or `_s` (seconds).
+- All quantities are SI (`models.py` docstring). Unit-bearing field names carry the suffix `_m` (meters), `_m2` (square meters), `_m3` (cubic meters) or `_s` (seconds).
 - Models forbid unknown fields (`extra="forbid"`) and are frozen. A file with an extra field fails validation on load and is reported as damaged (section 6).
 - All models also reject `NaN` and infinity, so they round-trip through JSON. On load, the `NaN`, `Infinity` and `-Infinity` literals and numbers too large for a float (such as `1e999`) make the document invalid JSON (section 6).
 - Every float field must be given as an int or a float: a JSON boolean or a numeric string makes the model invalid instead of being read as a number (lax pydantic would read `true` as `1.0`). This holds for the scalar fields, the components of `MoldOrientation.up` and `AnalysisRecord.spacing_m`, and the values of `AnalysisRecord.timings_s`.
@@ -89,7 +105,7 @@ Properties of `save_project` (`archive.py`):
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `schema_version` | int, >= 0 | `CURRENT_SCHEMA_VERSION` (3) | Version of the project schema. The default applies to the model only; a file on disk must have it (see section 6). The JSON Schema requires it and allows 1 to `CURRENT_SCHEMA_VERSION`, the versions `load_project` accepts (older ones are migrated on load). |
+| `schema_version` | int, >= 0 | `CURRENT_SCHEMA_VERSION` (4) | Version of the project schema. The default applies to the model only; a file on disk must have it (see section 6). The JSON Schema requires it and allows 1 to `CURRENT_SCHEMA_VERSION`, the versions `load_project` accepts (older ones are migrated on load). |
 | `name` | str, non-empty | required | Human-readable project name. |
 | `units` | `"SI"` | `"SI"` | Internal unit system. Only `"SI"` is accepted. |
 | `casting_model` | `CastingModelRef` or null | null | The imported casting model, if any. |
@@ -156,6 +172,7 @@ Provenance of one analysis run. Records hold plain JSON values only; array resul
 | `warnings` | list of `AnalysisWarning` | n/a | Warnings of the analysis (AGENTS.md rule 11). Default empty. |
 | `results_file` | str or null | n/a | Archive path of the results file, which must be a file under `results/`. |
 | `modulus` | `ModulusRecord` or null | n/a | Solidification modulus of the whole casting; null in analyses stored before it was computed. |
+| `feeding_zones` | `FeedingZonesRecord` or null | n/a | Hot spots and feeding zones found in the distance field; null if not computed and in analyses stored before schema 4. Added in schema 4. |
 
 The code does not state the relation between the optional wall fields (for example whether `thinnest_wall_source` is always set when `thinnest_wall_m` is); no such check exists.
 
@@ -174,6 +191,58 @@ Solidification modulus `M = V/A` of a region of the voxel grid (ADR 0005). In M0
 | `contact_area_m2` | float, >= 0 | m^2 | Contact area with neighboring regions (not cooling). Default 0. |
 | `unattributed_area_m2` | float, >= 0 | m^2 | Casting surface area that belongs to no region. Before modulus method version 21 also the surface with no region voxel near it. Default 0. |
 | `reference_volume_m3` | float, > 0, or null | m^3 | Volume enclosed by the surface mesh, for the check. Where separate bodies overlap, the overlap counts once. |
+
+### 3.4.2 `FeedingZonesRecord` (schema 4)
+
+Hot spots, feeding zones and the necks between them, found in the distance field of the analysis (ADR 0011, proposed). Filled from `FeedingZoneAnalysis` of `mrfoundry.workflow.hot_spots`. Only scalars are stored here; the voxel labels of the zones are the file in `results_file` (section 1.2).
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `method` | str, non-empty | n/a | Name of the hot spot method (`HOT_SPOT_METHOD` of `mrfoundry.analysis.hot_spots`). |
+| `version` | str, non-empty | n/a | Version of the hot spot method (`HOT_SPOT_METHOD_VERSION`). |
+| `modulus_method` | str, non-empty | n/a | Name of the method of the zone moduli (`MODULUS_METHOD` of `mrfoundry.analysis.modulus`). |
+| `modulus_version` | str, non-empty | n/a | Version of that method (`MODULUS_METHOD_VERSION`). It can differ from the `version` of the `ModulusRecord` of the same analysis, because the zones can be found later by another version of mrFOUNDRY. |
+| `min_prominence_m` | float, >= 0 | m | Prominence threshold the hot spots were selected with. |
+| `max_radius_shortfall_m` | float, >= 0, or null | m | How much larger than `inscribed_radius_m` the radius of the largest sphere at a hot spot can be at most, because of the voxel grid (`max_radius_shortfall_m` of `mrfoundry.analysis.hot_spots`). One limit for all zones. Null when no bound is known: the distances were not measured to the surface of the casting, or they can belong to another surface, because another version of mrFOUNDRY stored the analysis or the model has another size or other triangles now. |
+| `hot_spots` | list of `HotSpotRecord` | n/a | One entry per zone, in the order of the zone labels. Default empty. |
+| `connections` | list of `ZoneConnectionRecord` | n/a | Necks between touching zones, sorted by their labels. Default empty. |
+| `warnings` | list of `AnalysisWarning` | n/a | All warnings of the hot spots and the zones (rule 11). Default empty. |
+| `results_file` | str or null | n/a | Archive path of the zone label file; must be a file under `results/`. Null if no labels were stored. |
+
+Validation: the `zone` of the hot spots must be 1, 2, ... in list order (so the number of zones is the length of `hot_spots`), every connection must refer to zones of the list, and so must every label in `undecided_with`, which must not name its own zone. The code does not check that the connections are sorted, nor the order of the inscribed radii.
+
+### 3.4.3 `HotSpotRecord`
+
+One hot spot and its feeding zone. The names follow `FeedingZone` of `mrfoundry.workflow.hot_spots`; `peak_index` and `core_centroid_m` come from `HotSpot` of `mrfoundry.analysis.hot_spots`. Voxel indices refer to the grid of the analysis (`grid`).
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `zone` | int, >= 1 | n/a | Label of the feeding zone (1, 2, ... in the order of decreasing inscribed radius); the value of its voxels in the zone label file. |
+| `position_m` | 3 floats | m | Reported position of the hot spot: center of a voxel with the peak value of the distance field (`mrfoundry.analysis.hot_spots`, "Core and position"), in model coordinates. |
+| `index` | 3 ints, each >= 0 | voxels | Voxel index of `position_m`. |
+| `peak_index` | 3 ints, each >= 0 | voxels | Voxel index of the highest voxel of the zone. |
+| `core_centroid_m` | 3 floats | m | Centroid of the core voxel centers (it can lie outside the core when the core is curved). |
+| `inscribed_radius_m` | float, > 0 | m | Distance field at the peak: radius of the largest inscribed sphere. |
+| `prominence_m` | float, >= 0, or null | m | Prominence of the hot spot; null for the highest hot spot of a connected body. |
+| `volume_m3` | float, >= 0 | m^3 | Volume of the feeding zone, the `V` of its modulus. A warning says so when it is counted in whole voxels or estimated in part. |
+| `modulus_m` | float, > 0, or null | m | Modulus `V/A` of the zone; null when it is undefined (a warning says why). |
+| `cooling_area_m2` | float, >= 0 | m^2 | Casting surface attributed to the zone. |
+| `contact_area_m2` | float, >= 0 | m^2 | Area of the sections shared with neighboring zones (not cooling). Default 0. |
+| `shape_factor` | float, > 0, or null | 1 | `inscribed_radius_m / modulus_m`, a descriptor for comparison only, not a classification; null without a modulus. |
+| `warnings` | list of `AnalysisWarning` | n/a | Warnings of the hot spot, of the zone modulus and of the voxel volume. Default empty. |
+| `undecided_with` | list of int, each >= 1 | n/a | Labels of the zones that a part of this zone could as well belong to, when a warning says so. Default empty. |
+
+### 3.4.4 `ZoneConnectionRecord`
+
+A neck between two touching feeding zones (`ZoneConnection` of `mrfoundry.analysis.hot_spots`).
+
+| Field | Type | Unit | Meaning |
+|---|---|---|---|
+| `zone_a` | int, >= 1 | n/a | The zone with the smaller label. |
+| `zone_b` | int, >= 1 | n/a | The zone with the larger label; must be greater than `zone_a`. |
+| `neck_radius_m` | float, >= 0 | m | Highest pass between the zones: the largest `min(d_u, d_v)` over neighboring voxels `u` in one zone and `v` in the other. |
+| `neck_radius_uncertainty_m` | float, >= 0, or null | m | How much smaller than `neck_radius_m` the true radius can be at most, because of the voxel grid. Equal to `neck_radius_m` when the grid does not show that metal connects the zones here. Null when no bound is known: the distances were not measured to the surface of the casting. |
+| `neck_radius_uncertainty_above_m` | float, >= 0, or null | m | How much larger than `neck_radius_m` the true radius can be at most, because of the voxel grid. Null as above. |
 
 ### 3.5 `AnalysisInputRef`
 
@@ -249,15 +318,16 @@ Every entry of `outputs` is checked with `validate_member_name`, so the archive 
 | 1 | First released schema. | none |
 | 2 | Adds the `analyses` list to `project.json`. | `migrate_v1_to_v2`: `setdefault("analyses", [])`. Nothing else changes. |
 | 3 | Adds `mold_orientation` and `parting_plane` to `casting_model`. | `migrate_v2_to_v3`: if `casting_model` is an object, sets both to `null` unless already present; if there is no model, nothing changes. |
+| 4 (draft, Milestone 1) | Adds `feeding_zones` to every `AnalysisRecord` (and the zone label file, section 1.2). | `migrate_v3_to_v4`: for every analysis that is an object, sets `feeding_zones` to `null` unless already present; nothing else changes. |
 
-`provenance.json` is untouched by both migrations. The code does not say which schema version introduced the `results/` directory, and the exact set of version 1 fields is not recorded beyond what the models and tests imply.
+`provenance.json` is untouched by all migrations. The code does not say which schema version introduced the `results/` directory, and the exact set of version 1 fields is not recorded beyond what the models and tests imply.
 
 Migration is applied in memory on load. `load_project` does not write the file back; `save_project` accepts only projects whose `schema_version` equals `CURRENT_SCHEMA_VERSION`, so saving after loading writes the current version.
 
 ### 5.1 Schema versions and planned changes
 
-- Schema 3 (this document) is the current version. It is one v2-to-v3 migration that adds `mold_orientation` (PR #80) and `parting_plane` (PR #59).
-- Schema 4 is planned for the end of the Milestone 1 sprint. It will contain all remaining Milestone 1 additions in one bump: hot spots, feeding zones, per-number `source_keys` and `valid_range` (#134), and later a material reference under ADR 0010.
+- Schema 3 is the version on `main` until schema 4 is merged. It is one v2-to-v3 migration that adds `mold_orientation` (PR #80) and `parting_plane` (PR #59).
+- Schema 4 (this document) is a draft on the branch `feat/project-schema-4`, merged once at the end of the Milestone 1 sprint ([#236](https://github.com/mrapp-pl/mrfoundry/issues/236)). It contains all Milestone 1 additions in one bump. So far: hot spots and feeding zones (`FeedingZonesRecord`, section 3.4.2, and the zone label file, section 1.2). Still to be added to the same bump: feeding routes and riser sizes (ADR 0012), with their source keys or "no source: low confidence"; per-number `source_keys` and `valid_range` (#134); and later a material reference under ADR 0010.
 - From then on, there is at most one schema version bump per milestone.
 - A schema version is frozen from the first release that writes it.
 
@@ -284,7 +354,7 @@ The project file errors of `errors.py` all derive from `ProjectFileError`; `Newe
 | **Older** version: migrated in memory (section 5); a version with no registered migration step cannot be opened | `UnsupportedSchemaVersionError` (only when a step is missing) |
 | **Older** version whose `project.json` or `provenance.json` is nested too deeply to copy for the migration (the message names the document) | `CorruptedProjectError` |
 | JSON does not match the models (wrong type, unknown field, failed validation, e.g. a parting plane without orientation) | `CorruptedProjectError` with the pydantic message |
-| `casting_model.path`, or a `results_file` of a stored analysis, is not in the archive | `CorruptedProjectError` |
+| `casting_model.path`, a `results_file` of a stored analysis, or the `results_file` of its `feeding_zones`, is not in the archive | `CorruptedProjectError` |
 | Entry name that could escape the project or is unsafe to extract: any name rule of section 2 (empty name, over 65 535 bytes, a path component over 255 bytes, backslash, absolute, NUL, colon, control character, character Windows forbids, component ending in a dot or a space, empty, `.` or `..` component, Windows reserved device name). Both the name stored in the archive and the name the stdlib makes of it are checked: the stdlib cuts a name at a NUL and, on Windows, replaces a backslash by `/` | `UnsafeArchiveError` |
 | Two entry names that differ only in letter case (equal after `str.casefold`), in Unicode normalization (equal after NFC normalization) or in trailing dots or spaces of a component, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
 | A file entry name that is also a folder of another entry name (`input/a.stl` and `input/a.stl/b.stl`), compared the same way, checked before the size limit and before any entry is read | `UnsafeArchiveError` |
@@ -292,7 +362,7 @@ The project file errors of `errors.py` all derive from `ProjectFileError`; `Newe
 
 `ArchiveTooLargeError` carries the size that went over the limit in `size_bytes` and the limit in `limit_bytes`, both in bytes. For a load, `size_bytes` is the total size declared in the central directory, or, when the limit is passed while reading, the bytes counted until then (a lower bound of the real size, at most one read chunk over the limit); each attribute is `None` only when the error is raised without it (`mrfoundry.project.errors`: `ArchiveTooLargeError`).
 
-The archive is read fully into memory and never extracted to disk by this module. The result is a `LoadedProject` with `project`, `provenance`, `files` (a mapping from archive path to bytes, for entries under `input/`, `cad/` and `results/`) and `stored_schema_version`. `stored_schema_version` is the `schema_version` read from the file's `project.json` before any migration: for a migrated file it is the older version (1 or 2), for a current file it is `CURRENT_SCHEMA_VERSION` (3). `project.schema_version` is always `CURRENT_SCHEMA_VERSION` after loading (section 5). A `LoadedProject` built in memory without the field has `CURRENT_SCHEMA_VERSION`.
+The archive is read fully into memory and never extracted to disk by this module. The result is a `LoadedProject` with `project`, `provenance`, `files` (a mapping from archive path to bytes, for entries under `input/`, `cad/` and `results/`) and `stored_schema_version`. `stored_schema_version` is the `schema_version` read from the file's `project.json` before any migration: for a migrated file it is the older version (1, 2 or 3), for a current file it is `CURRENT_SCHEMA_VERSION` (4). `project.schema_version` is always `CURRENT_SCHEMA_VERSION` after loading (section 5). A `LoadedProject` built in memory without the field has `CURRENT_SCHEMA_VERSION`.
 
 `save_project` raises `ValueError` for a zero or negative `max_uncompressed_bytes`, a non-current `schema_version`, a file path outside the data directories, or a missing casting model or results file; `UnsafeArchiveError` for unsafe names (section 2) and for two file paths in `files` that differ only in letter case, in Unicode normalization or in trailing dots or spaces, and for a file path that is also a folder of another file path (section 2), all checked before the temporary file is created; `ArchiveTooLargeError` for content over the limit. For the target `path` it raises, before the temporary file is created and with `path` as the error's `filename`: `IsADirectoryError` when `path` is a directory or a symbolic link to one; `FileNotFoundError` when the folder of `path` (or of its link target) does not exist; `NotADirectoryError` when that folder, or a part of its path, is not a directory; `OSError` (`errno.ELOOP`) when `path` or that folder is a symbolic link that loops; and `OSError` (`errno.EINVAL`) when `path`, or its link target, is a device, a named pipe or a socket, which is never replaced. When the temporary file cannot be created, for example because the process may not write to that folder (`PermissionError`), the error keeps its class and `errno`, its `filename` is also `path`, and its message names the folder; no temporary file exists then. When the temporary file cannot be written, synced or moved into place, for example because the disk is full (`errno.ENOSPC`), the error also keeps its class and `errno`, and its `filename` is `path`; it does not name the temporary file, which is removed if the system allows it.
 
@@ -300,6 +370,6 @@ The helpers `existing_regular_file` and `keep_owner_and_mode` apply the "File mo
 
 ## 7. Unclear or unspecified in the code
 
-- File formats under `input/`, `cad/` and `results/` are not checked by `mrf-project`; the writers' formats are in section 1.1 and the `cad/` list above (`results/` holds only the distance-field `.npz` of `mrf-workflow`; other result kinds are not defined in the code).
+- File formats under `input/`, `cad/` and `results/` are not checked by `mrf-project`; the writers' formats are in section 1.1 and the `cad/` list above (`results/` holds the distance-field `.npz` of `mrf-workflow` and the zone label `.npz` of section 1.2, which `read_zone_labels` checks when it reads it; other result kinds are not defined in the code).
 - Content of `AnalysisRecord.grid` (defined by `mrfoundry.mesh`) and valid values of `name`, `alloy_id`, `original_units`, `source_unit`.
-- Cross-checks the code does not perform: hash against file, `modified_at` against `created_at`, `offset_m` against the model extent, consistency between the optional thinnest-wall fields.
+- Cross-checks the code does not perform: hash against file, `modified_at` against `created_at`, `offset_m` against the model extent, consistency between the optional thinnest-wall fields, the zone label file against the distance field (only the shape is compared, through `grid["shape"]`), hot spot positions and indices against the grid.
