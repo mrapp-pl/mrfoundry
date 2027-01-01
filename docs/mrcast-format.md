@@ -203,7 +203,7 @@ Hot spots, feeding zones and the necks between them, found in the distance field
 | `modulus_method` | str, non-empty | n/a | Name of the method of the zone moduli (`MODULUS_METHOD` of `mrfoundry.analysis.modulus`). |
 | `modulus_version` | str, non-empty | n/a | Version of that method (`MODULUS_METHOD_VERSION`). It can differ from the `version` of the `ModulusRecord` of the same analysis, because the zones can be found later by another version of mrFOUNDRY. |
 | `min_prominence_m` | float, >= 0 | m | Prominence threshold the hot spots were selected with. |
-| `max_radius_shortfall_m` | float, >= 0, or null | m | How much larger than `inscribed_radius_m` the radius of the largest sphere at a hot spot can be at most, because of the voxel grid (`max_radius_shortfall_m` of `mrfoundry.analysis.hot_spots`). One limit for all zones. Null when no bound is known: the distances were not measured to the surface of the casting. |
+| `max_radius_shortfall_m` | float, >= 0, or null | m | How much larger than `inscribed_radius_m` the radius of the largest sphere at a hot spot can be at most, because of the voxel grid (`max_radius_shortfall_m` of `mrfoundry.analysis.hot_spots`). One limit for all zones. Null when no bound is known: the distances were not measured to the surface of the casting, or they can belong to another surface, because another version of mrFOUNDRY stored the analysis or the model has another size or other triangles now. |
 | `hot_spots` | list of `HotSpotRecord` | n/a | One entry per zone, in the order of the zone labels. Default empty. |
 | `connections` | list of `ZoneConnectionRecord` | n/a | Necks between touching zones, sorted by their labels. Default empty. |
 | `warnings` | list of `AnalysisWarning` | n/a | All warnings of the hot spots and the zones (rule 11). Default empty. |
@@ -218,7 +218,7 @@ One hot spot and its feeding zone. The names follow `FeedingZone` of `mrfoundry.
 | Field | Type | Unit | Meaning |
 |---|---|---|---|
 | `zone` | int, >= 1 | n/a | Label of the feeding zone (1, 2, ... in the order of decreasing inscribed radius); the value of its voxels in the zone label file. |
-| `position_m` | 3 floats | m | Reported position of the hot spot: center of the core voxel nearest to the core centroid, in model coordinates. |
+| `position_m` | 3 floats | m | Reported position of the hot spot: center of a voxel with the peak value of the distance field (`mrfoundry.analysis.hot_spots`, "Core and position"), in model coordinates. |
 | `index` | 3 ints, each >= 0 | voxels | Voxel index of `position_m`. |
 | `peak_index` | 3 ints, each >= 0 | voxels | Voxel index of the highest voxel of the zone. |
 | `core_centroid_m` | 3 floats | m | Centroid of the core voxel centers (it can lie outside the core when the core is curved). |
