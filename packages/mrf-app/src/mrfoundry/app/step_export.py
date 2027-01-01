@@ -436,6 +436,15 @@ def _part_geometry(part: GatingPart) -> GatingPartGeometry:
     return RunnerGeometry(**dict(part))
 
 
+def gating_part_volume_m3(part: GatingPart) -> float:
+    """The volume of the solid of ``part`` alone, whatever it shares with other solids.
+
+    Raises:
+        ValueError, RuntimeError: the solid cannot be built; the message says why.
+    """
+    return volume_m3(_part_geometry(part).solid())
+
+
 def _build_gating(parts: GatingParts) -> dict[str, Any]:
     """The solid of every part, by the names of :class:`GatingPartError`."""
     named: dict[str, GatingPart | None] = {"sprue": parts.sprue, "runner": parts.runner}

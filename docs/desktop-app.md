@@ -1152,6 +1152,12 @@ and the axis. It needs an opened model, and makes room for the 3D view like the 
 - "Fill in from the panel Risers" in the panel "Gating inputs" takes the volumes of these risers, body and
   neck as full cylinders, for the poured mass and the yield. It asks before it replaces volumes, fills in
   nothing while a riser is not complete, and a note says when the list gives other volumes since.
+- **Analysis > Export parts list...** writes the risers and the parts of the panel
+  [Gating system](#gating-system) to an HTML page or a draft PDF in English, for the people who make the pattern:
+  sizes without any allowance, positions in the coordinates of the model, and the volume of each part alone. It
+  needs a project and something in one of the two panels; its tool tip says what is missing. An incomplete riser
+  or part is named, and nothing is written. The suggested name ends in `-parts.html`, and the status bar says
+  "Parts list written: \<file>". See [user/risers.md](user/risers.md#export-the-parts-list).
 - The app does not check whether these risers feed the casting.
 
 The fields, the placing and the file are described in [user/risers.md](user/risers.md).
@@ -1183,7 +1189,8 @@ enter a sprue, a runner, ingates and a filter and see them on the casting. It ne
 - **File > Export STEP...** can write the parts to a STEP file, each as a separate solid (see
   [STEP solid](#step-solid)). The [form of the simulation inputs](#the-form-of-the-input-file) takes them,
   without the filter, as bodies when you ask for it. Both check the contacts of the parts then. The panel
-  itself does not check them, and nothing else uses the parts yet.
+  itself does not check them.
+- **Analysis > Export parts list...** lists the parts together with the [risers](#risers).
 
 The fields and the file are described in [user/gating-parts.md](user/gating-parts.md).
 
@@ -1483,7 +1490,7 @@ the casting was not checked. The rules are in
 
 ## Replacing files
 
-The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation, risers, gating
+The save dialogs (new project, Save as, report, STEP export, gating inputs, gating calculation, parts list, risers, gating
 system and the [form of the simulation inputs](#the-form-of-the-input-file)) ask before they replace an existing
 file. The system dialog asks about the name you typed. When the app adds a suffix afterwards
 (`.mrcast`, `.html`, `.pdf`, `.step`, `.toml` or `.json`) and the resulting file exists, it asks again in a
@@ -1542,7 +1549,7 @@ Opening, creating, saving and exporting, importing a model, the analysis, Find h
 convergence (h/2), Feeding routes and the gating calculation run in the background, one at a time.
 While one runs, the progress bar is shown and the actions that would conflict (New project, Open
 project, Open recent, Open model, Foundry profile, Analyze, Find hot spots, Calculate gating
-system, Export gating calculation, Open solidification results, Computation settings, Save, Save
+system, Export gating calculation, Export parts list, Open solidification results, Computation settings, Save, Save
 as, Export report, Export report with gating calculation, Export STEP, Quit, the mold-top choices of the Orientation menu, Material > Alloy, the Parting plane
 panel, the analyses list and the "Check convergence (h/2)" and "Feeding routes" buttons of the
 Feeding zones panel) are disabled, and files dropped on the window are refused.

@@ -217,6 +217,17 @@ parts as they are in the panel when you choose the menu entry, saved or not. Not
   Then every part must touch another part of the gating system; a riser or the casting does not count, so a
   single part is refused. Whether the parts touch the casting is not checked, and the window says so.
 
+## Export the parts list
+
+**Analysis > Export parts list...** writes a page, HTML or a draft PDF, that lists these parts and the risers with
+their sizes, positions and volumes, for the people who make the pattern. Every part must be complete. What a
+position refers to, and what the sizes do not include, is described in
+[Export the parts list](risers.md#export-the-parts-list).
+
+Of a runner and an ingate the page gives the width of the base, the height and the draft, and the points in the
+middle of the base. The volume of an ingate includes the lengths inside the runner and the casting. The volume of
+a filter is that of the whole box.
+
 ## Save and open the parts
 
 "Save..." writes the parts to a JSON file, "Open..." shows the parts of such a file instead of the present ones.
