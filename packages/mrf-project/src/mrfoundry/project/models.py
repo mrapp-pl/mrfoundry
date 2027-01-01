@@ -703,6 +703,20 @@ class FeedingZonesRecord(_FiniteFrozenModel):
         """Number of feeding zones: the largest label in the zone label file."""
         return len(self.hot_spots)
 
+    def has_older_moduli_than(self, current_version: str) -> bool:
+        """Whether an older modulus method version than ``current_version`` gave the zone moduli.
+
+        See :func:`_is_older_version`.
+        """
+        return _is_older_version(self.modulus_version, current_version)
+
+    def has_newer_moduli_than(self, current_version: str) -> bool:
+        """Whether a newer modulus method version than ``current_version`` gave the zone moduli.
+
+        See :func:`_is_newer_version`.
+        """
+        return _is_newer_version(self.modulus_version, current_version)
+
 
 class AnalysisRecord(_FiniteFrozenModel):
     """Provenance of one analysis run on the project."""

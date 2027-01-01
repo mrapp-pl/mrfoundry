@@ -289,6 +289,16 @@ def test_the_method_of_the_zone_moduli_is_required(field: str) -> None:
         FeedingZonesRecord.model_validate(values)
 
 
+@pytest.mark.parametrize(
+    ("current", "older", "newer"),
+    [("22", True, False), ("21", False, False), ("9", False, True), ("x", False, False)],
+)
+def test_the_version_of_the_zone_moduli_is_compared(current: str, older: bool, newer: bool) -> None:
+    record = _zones(modulus_version="21")
+    assert record.has_older_moduli_than(current) is older
+    assert record.has_newer_moduli_than(current) is newer
+
+
 def test_no_zones_is_a_valid_record() -> None:
     record = _zones(hot_spots=[], connections=[], results_file=None)
     assert record.zone_count == 0
