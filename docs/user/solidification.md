@@ -381,6 +381,36 @@ temperature in °C over the time in s, and the tab "Curve values" lists every re
   too low, so do not compare it with a measurement. The warnings below name these thermocouples.
 - Without `[[thermocouples]]` in the input file the tabs say that the file has none.
 
+**A measured cooling curve beside the simulated one.** When you have a CSV file with a curve that a
+thermocouple in a casting recorded, you can see it in the same plot:
+
+1. On the tab "Temperature curves" press "Load measured curve..." and choose the file. Its first row must
+   hold the names of the columns. The file must be UTF-8 text with a semicolon or a comma as the separator,
+   the time in s or ms and the temperature in °C or K.
+2. The dialog shows the first lines of the file as they are. Check the separator, the decimal mark, and both
+   columns with their units. Some fields are filled in from these lines and from the names. That is only a
+   proposal: change what is wrong. A field stays empty where the lines do not say it.
+3. Choose the "Thermocouple of the simulation" that was at the same place in the casting. Only an equal name is
+   proposed. Do not choose one that is marked "voxel": its curve is not that of the point.
+4. Press "Read". When the file does not fit the choices, the dialog says why and in which line, and stays open.
+5. Type the offset beside the plot. The clock of a measurement and the time of a simulation rarely start
+   together. The offset is added to every measured time, so a positive one moves the measured curve to the
+   right. It starts at 0, and the program never aligns or fits the curves itself.
+
+![The temperature curves with an invented measured curve, which is black with squares](../images/solidification-measured-curve.png)
+
+The measured curve is a thin line with squares and the letter M. The squares are on recorded points; a long file
+has many more points than squares. The tab "Measured curve" lists every measured time with both
+temperatures and the difference, measured minus simulated, in K. The simulated temperature is interpolated
+linearly between the two recorded steps around the measured time. Before the start and after the end of the
+simulation there is none, and the table says so instead of a difference.
+
+![The table with both temperatures and the difference at each measured time](../images/solidification-measured-values.png)
+
+The program does not judge the difference. It also depends on the offset and on how exactly the place of the
+thermocouple in the casting is known. The measured curve belongs to the open results file and is not stored, neither
+there nor in the project. Another results file drops it, and the window says so.
+
 **In the installed program** the window also asks for the folder of the public materials that a foundry
 profile builds on, because the installation does not contain them. Press **Choose public materials...** and
 take the folder that you give to the commands with `--public-materials`; an empty one is enough when your
