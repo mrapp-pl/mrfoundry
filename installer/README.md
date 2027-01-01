@@ -129,9 +129,10 @@ To bump it (for example when the runner image moves to a newer 3.13.x and the bu
   a build: `uv run python tools/third_party_licenses.py build/licenses --check`. The file
   starts with the acknowledgements that bundled licenses require in the documentation
   (FreeType, IJG, Open CASCADE; `DOCUMENTATION_CREDITS`, also in
-  [docs/third-party-credits.md](../docs/third-party-credits.md)). The OCP bindings
-  (`cadquery-ocp-novtk`, `cadquery-ocp-proxy`) ship no license file; their upstream Apache-2.0
-  LICENSE comes from `BINDING_PACKAGES` in `tools/notices_ocp.py`.
+  [docs/third-party-credits.md](../docs/third-party-credits.md)). `cadquery-ocp-proxy`
+  ships no license file; its upstream Apache-2.0 LICENSE comes from `BINDING_PACKAGES` in
+  `tools/notices_ocp.py`. A license file that is not text (the OCP wheel has two Word files) is
+  listed with its path, size and SHA-256 only; the copy next to the notices file is exact.
 
 Not bundled: the public layer `data/materials` and `data/constants`. In a frozen app
 `mrfoundry.app.cli_profile.public_layer` returns `None`. In the installed app, for example:

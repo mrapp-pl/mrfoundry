@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import re
 import sys
+import tomllib
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from types import ModuleType
@@ -36,8 +37,8 @@ def tool() -> ModuleType:
 
 def test_every_license_file_is_the_upstream_bytes(ocp: ModuleType) -> None:
     files = [f for c in ocp.COMPONENTS for f in c.files]
-    assert len(files) == 48
-    assert len([f for f in files if isinstance(f, ocp.UpstreamExcerpt)]) == 12
+    assert len(files) == 49
+    assert len([f for f in files if isinstance(f, ocp.UpstreamExcerpt)]) == 13
     for f in files:
         content = f.content
         assert hashlib.sha256(content).hexdigest() == f.sha256, f.url
@@ -105,7 +106,7 @@ def test_installed_wheel_folder_matches_the_table(ocp: ModuleType) -> None:
 
 def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleType) -> None:
     notices = ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
-    assert len(notices) == len(ocp.COMPONENTS) == 22
+    assert len(notices) == len(ocp.COMPONENTS) == 23
     by_name = {n.name: n for n in notices}
     assert len(by_name) == len(notices)
     occt = by_name["Open CASCADE Technology (in cadquery-ocp-novtk)"]
@@ -134,8 +135,7 @@ def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleTyp
         assert "does not decide" in n.license_note
         # Names and versions become folder names in packages/ on Windows.
         assert not re.search(r'[<>:"/\\|?*]', n.directory), n.directory
-    assert by_name["Little CMS (in cadquery-ocp-novtk)"].version == "2.19.1"
-    assert "2.19.0.0" in by_name["Little CMS (in cadquery-ocp-novtk)"].license_note
+    assert by_name["Little CMS (in cadquery-ocp-novtk)"].version == "2.20"
     assert "TODO(source)" not in by_name["FreeImage (in cadquery-ocp-novtk)"].license_note
     assert "TODO(source)" not in by_name["jxrlib (in cadquery-ocp-novtk)"].license_note
     assert "TODO(source)" in by_name["LibRaw (in cadquery-ocp-novtk)"].license_note
@@ -182,53 +182,37 @@ def test_written_output_holds_exact_copies(
 
 
 def test_binding_license_files_are_the_upstream_bytes(ocp: ModuleType) -> None:
-    assert [p.distribution for p in ocp.BINDING_PACKAGES] == [ocp.WHEEL, "cadquery-ocp-proxy"]
-    blobs = {}
-    for package in ocp.BINDING_PACKAGES:
-        assert package.version == ocp.WHEEL_VERSION
-        for f in package.files:
-            content = f.content
-            assert hashlib.sha256(content).hexdigest() == f.sha256, f.url
-            if isinstance(f, ocp.UpstreamExcerpt):
-                continue
-            assert ocp.git_blob_sha(content) == f.git_blob, f.url
-            assert f.url.endswith("/" + f.name)
-            assert content.startswith(b" " * 33 + b"Apache License\n")
-            blobs[f.url] = f.git_blob
-    assert blobs == {
-        "https://github.com/CadQuery/OCP/blob/8.0.1.1/LICENSE": (
-            "973d76657112f210a900b1e6986cff0963747753"
-        ),
-        "https://github.com/CadQuery/ocp-build-system/blob/v8.0.1.1.0/LICENSE": (
-            "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
-        ),
-    }
-    ocp_license, build_system_license = (p.files[0] for p in ocp.BINDING_PACKAGES)
-    assert b"Copyright 2020 OCP contributors" in ocp_license.content
-    assert b"Copyright [yyyy] [name of copyright owner]" in build_system_license.content
-    assert "TODO(source)" in ocp.BINDING_PACKAGES[0].note
-    assert "pybind11" in ocp.BINDING_PACKAGES[0].note
+    (package,) = ocp.BINDING_PACKAGES  # since 8.0.1.2.0 the OCP wheel ships its own LICENSE
+    assert package.distribution == "cadquery-ocp-proxy"
+    assert package.version == ocp.WHEEL_VERSION
+    (license_file,) = package.files
+    content = license_file.content
+    assert hashlib.sha256(content).hexdigest() == license_file.sha256
+    assert license_file.url == (
+        "https://github.com/CadQuery/ocp-build-system/blob/v8.0.1.2.0/LICENSE"
+    )
+    assert license_file.git_blob == "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+    assert ocp.git_blob_sha(content) == license_file.git_blob
+    assert content.startswith(b" " * 33 + b"Apache License\n")
+    assert b"Copyright [yyyy] [name of copyright owner]" in content
 
 
 def test_binding_package_matches_only_the_checked_version(ocp: ModuleType) -> None:
-    assert ocp.binding_package("cadquery-ocp-novtk", "8.0.1.1.0") is ocp.BINDING_PACKAGES[0]
-    assert ocp.binding_package("cadquery_ocp_novtk", "8.0.1.1.0") is ocp.BINDING_PACKAGES[0]
-    assert ocp.binding_package("CadQuery-OCP-Proxy", "8.0.1.1.0") is ocp.BINDING_PACKAGES[1]
+    assert ocp.binding_package("cadquery-ocp-proxy", "8.0.1.2.0") is ocp.BINDING_PACKAGES[0]
+    assert ocp.binding_package("CadQuery_OCP.Proxy", "8.0.1.2.0") is ocp.BINDING_PACKAGES[0]
+    assert ocp.binding_package("cadquery-ocp-proxy", "8.0.1.1.0") is None
     assert ocp.binding_package("cadquery-ocp-novtk", "8.0.1.2.0") is None
-    assert ocp.binding_package("cadquery-ocp", "8.0.1.1.0") is None
+    assert ocp.binding_package("cadquery-ocp", "8.0.1.2.0") is None
 
 
-@pytest.mark.parametrize("name", ["cadquery-ocp-novtk", "cadquery-ocp-proxy"])
-def test_installed_binding_wheel_gets_the_upstream_license(
-    ocp: ModuleType, tool: ModuleType, name: str
-) -> None:
+def test_installed_proxy_wheel_gets_the_upstream_license(ocp: ModuleType, tool: ModuleType) -> None:
+    name = "cadquery-ocp-proxy"
     try:
         dist = distribution(name)
     except PackageNotFoundError:
         pytest.skip(f"{name} is not installed")
     package = ocp.binding_package(name, dist.version)
-    if package is None:
-        pytest.skip(f"{name} {dist.version} installed, the table is for {ocp.WHEEL_VERSION}")
+    assert package is not None, f"{name} {dist.version}: the table is for {ocp.WHEEL_VERSION}"
     notice = tool.collect_notice(dist)
     assert notice.declared.startswith("Apache-2.0")
     assert [(lf.relative_path, lf.content) for lf in notice.license_files] == [
@@ -238,23 +222,46 @@ def test_installed_binding_wheel_gets_the_upstream_license(
     assert "ships no license file" in tool.render_notices([notice])
 
 
+def test_the_table_is_for_the_version_in_the_lock_file(ocp: ModuleType) -> None:
+    """Another locked version means that every fact of the table has to be checked again."""
+    lock = tomllib.loads((TOOLS.parent / "uv.lock").read_text(encoding="utf-8"))
+    locked = {p["name"]: p["version"] for p in lock["package"] if "version" in p}
+    assert locked[ocp.WHEEL] == ocp.WHEEL_VERSION
+    assert locked["cadquery-ocp-proxy"] == ocp.WHEEL_VERSION
+
+
+def test_installed_wheel_ships_its_own_license_and_occt_texts(
+    ocp: ModuleType, tool: ModuleType
+) -> None:
+    """Why the OCP wheel needs no entry in BINDING_PACKAGES any more."""
+    dist = _installed_wheel(ocp)
+    notice = tool.collect_notice(dist)
+    assert notice.declared == "Apache-2.0 AND LGPL-2.1-only WITH OCCT-exception-1.0"
+    files = {lf.relative_path: lf.content for lf in notice.license_files}
+    assert b"Copyright 2020 OCP contributors" in files["licenses/LICENSE"]
+    assert b"OPEN CASCADE SAS" in files["licenses/NOTICE"]
+    occt = next(c for c in ocp.COMPONENTS if c.name == "Open CASCADE Technology")
+    for f in occt.files[:2]:
+        shipped = files[f"licenses/OpenCASCADE-OCCT/{f.name}"]
+        assert shipped.replace(b"\r\n", b"\n") == f.content.replace(b"\r\n", b"\n"), f.name
+
+
 def test_pybind11_is_compiled_into_the_module_with_its_upstream_license(
     ocp: ModuleType, tool: ModuleType
 ) -> None:
     pybind11 = next(c for c in ocp.COMPONENTS if c.name == "pybind11")
-    assert pybind11.version == "2.13.6"
+    assert pybind11.version == "3.1.0"
     assert pybind11.dlls == ()
     assert pybind11.compiled_into == "OCP/OCP.cp313-win_amd64.pyd"
     assert pybind11.license_expression == "BSD-3-Clause"
     (license_file,) = pybind11.files
-    assert license_file.url == "https://github.com/pybind/pybind11/blob/v2.13.6/LICENSE"
+    assert license_file.url == "https://github.com/pybind/pybind11/blob/v3.1.0/LICENSE"
     assert license_file.git_blob == "e466b0dfda14f3a7c8ece512937eb99c8b7b6d68"
     assert license_file.content.startswith(b"Copyright (c) 2016 Wenzel Jakob")
     assert b"3. Neither the name of the copyright holder" in license_file.content
     # The evidence for the version: the strings in the module and the recipe's pin.
-    assert "__pybind11_internals_v5_msvc_mscver1951__" in pybind11.version_source
-    assert "_pybind11_conduit_v1_" in pybind11.version_source
-    assert "v2.12.1" in pybind11.version_source
+    assert "__pybind11_internals_v12_msvc_md_mscver19__" in pybind11.version_source
+    assert "PYBIND11: 3.1" in pybind11.version_source
     notice = next(
         n
         for n in ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
@@ -303,11 +310,10 @@ def test_installed_tkdegltf_has_the_rapidjson_strings(ocp: ModuleType) -> None:
     assert b"rapidjson" in dlls[0].read_bytes().lower()
 
 
-def test_lcms2_resource_version_gap_is_explained_by_the_recipe(ocp: ModuleType) -> None:
+def test_lcms2_resource_version_is_the_version_of_the_package(ocp: ModuleType) -> None:
     lcms2 = next(c for c in ocp.COMPONENTS if c.name == "Little CMS")
-    assert "TODO(source)" not in lcms2.version_source
-    assert "Projects/VC2022/lcms2.rc" in lcms2.version_source
-    assert "2,19,0,0" in lcms2.version_source
+    assert lcms2.version == "2.20"
+    assert lcms2.version_source.startswith("file version 2.20.0.0 in the DLL's version resource")
 
 
 def test_jxrlib_has_an_entry_with_the_notice_of_its_source(
@@ -370,9 +376,12 @@ def test_libraw_entry_has_the_dcb_fbdd_and_x3f_notices(ocp: ModuleType) -> None:
     assert "download.adobe.com, which has the SDK archive, could not be reached" in remark
 
 
-def test_binding_entry_has_the_cctbx_notice_of_pystreambuf(ocp: ModuleType) -> None:
-    notice = ocp.BINDING_PACKAGES[0].files[1]
-    assert notice.url == "https://github.com/CadQuery/OCP/blob/8.0.1.1/pystreambuf.h"
+def test_cctbx_entry_has_the_notice_of_pystreambuf(ocp: ModuleType) -> None:
+    cctbx = next(c for c in ocp.COMPONENTS if c.name == "cctbx stream buffer")
+    assert cctbx.license_expression == "BSD-3-Clause-LBNL"
+    assert cctbx.compiled_into == "OCP/OCP.cp313-win_amd64.pyd"
+    (notice,) = cctbx.files
+    assert notice.url == "https://github.com/CadQuery/OCP/blob/8.0.1.2/pystreambuf.h"
     assert notice.git_blob == "99905fd6daaaf6a3090e9027722e906d927a1509"
     assert "cctbx Copyright (c) 2006, The Regents of the University of" in notice.text
 
@@ -390,8 +399,7 @@ def test_installed_module_has_the_pybind11_strings(ocp: ModuleType) -> None:
     if not module.is_file():
         pytest.skip(f"no {pybind11.compiled_into} (not the Windows wheel)")
     data = module.read_bytes()
-    assert b"__pybind11_internals_v5_msvc_mscver1951__" in data
-    assert b"_pybind11_conduit_v1_" in data
+    assert b"__pybind11_internals_v12_msvc_md_mscver19__" in data
     assert hashlib.sha256(data).hexdigest() in pybind11.version_source
 
 
@@ -449,12 +457,12 @@ def test_fmt_is_compiled_into_the_module_with_its_upstream_license(
     ocp: ModuleType, tool: ModuleType
 ) -> None:
     fmt = next(c for c in ocp.COMPONENTS if c.name == "fmt")
-    assert fmt.version == "12.2.0"
+    assert fmt.version == "12.2.1"
     assert fmt.dlls == ()
     assert fmt.compiled_into == "OCP/OCP.cp313-win_amd64.pyd"
     assert fmt.license_expression == "MIT"
     (license_file,) = fmt.files
-    assert license_file.url == "https://github.com/fmtlib/fmt/blob/12.2.0/LICENSE"
+    assert license_file.url == "https://github.com/fmtlib/fmt/blob/12.2.1/LICENSE"
     assert license_file.git_blob == "795fdaec8f2ce6fcc97bbb15d1a6ac073af7bd17"
     assert license_file.content.startswith(b"Copyright (c) 2012 - present, Victor Zverovich")
     notice = next(

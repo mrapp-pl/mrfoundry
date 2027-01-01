@@ -120,6 +120,11 @@ class LicenseFile:
         return "utf-8"
 
     @property
+    def is_text(self) -> bool:
+        """False for a file that is not text, such as a Word document: it has a NUL byte."""
+        return b"\0" not in self.content
+
+    @property
     def text(self) -> str:
         """The text for the rendered notices file: decoded, with LF line endings.
 
@@ -1077,7 +1082,7 @@ def collect_notice(dist: Distribution) -> PackageNotice:
     license_files = _license_files(dist) or _override_license_files(meta["Name"], meta["Version"])
     note = None
     if not license_files:
-        # The OCP bindings ship no license file; notices_ocp.py has the upstream one.
+        # cadquery-ocp-proxy ships no license file; notices_ocp.py has the upstream one.
         binding = _sibling_module("notices_ocp").binding_package(meta["Name"], meta["Version"])
         if binding is not None:
             license_files = [LicenseFile(f.name, f.content) for f in binding.files]
@@ -2698,6 +2703,14 @@ def render_notices(notices: list[PackageNotice]) -> str:
             out.append(f"License files: {NO_LICENSE_FILE_NOTE}")
         for lf in n.license_files:
             heading = f"--- {lf.relative_path} ---"
+            if not lf.is_text:
+                digest = hashlib.sha256(lf.content).hexdigest()
+                statement = (
+                    f"This file is not text and is not reproduced here: {len(lf.content)} bytes, "
+                    f"SHA-256 {digest}."
+                )
+                out += ["", heading, "", statement, ""]
+                continue
             if lf.encoding != "utf-8":
                 heading += f" (file is {lf.encoding}-encoded, shown here as UTF-8)"
             out += ["", heading, "", lf.text.rstrip(), ""]
