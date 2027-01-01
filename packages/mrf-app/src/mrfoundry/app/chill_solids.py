@@ -6,7 +6,7 @@ The module loads OCP, so the window must not import it at its start. There is no
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import Any
 
 from mrfoundry.app.chill_geometry import length_direction
 from mrfoundry.app.chill_record import BlockChill, Chill
@@ -16,9 +16,6 @@ from mrfoundry.cad.chills import (
     CylinderChillGeometry,
     chill_solids,
 )
-
-if TYPE_CHECKING:
-    from OCP.TopoDS import TopoDS_Solid
 
 __all__ = ["chill_geometry", "solids_of_chills"]
 
@@ -46,8 +43,10 @@ def chill_geometry(chill: Chill) -> ChillGeometry:
     )
 
 
-def solids_of_chills(chills: Iterable[Chill]) -> dict[str, TopoDS_Solid]:
+def solids_of_chills(chills: Iterable[Chill]) -> dict[str, Any]:
     """Build every chill and return the solids by the names of the chills, in the same order.
+
+    A solid is a ``TopoDS_Solid``; ``mrf-app`` names no type of OCP.
 
     Raises:
         ValueError: Two chills have the same name, or one cannot exist; the message names it.
