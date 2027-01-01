@@ -1,61 +1,84 @@
 """Third-party notices for the native libraries in ``cadquery_ocp_novtk.libs``.
 
-The ``cadquery-ocp-novtk`` wheel (the OCP bindings to Open CASCADE Technology) ships no
-license file, but delvewheel copied 71 DLLs into its ``cadquery_ocp_novtk.libs`` folder, and
-PyInstaller bundles all of them (issue #30, gap 1). This module lists, for each library in
-that folder, the version and the upstream license files, copied byte for byte from the
-upstream tag of that version. ``tools/third_party_licenses.py`` turns ``COMPONENTS`` into
-notice entries (``ocp_notices``) for the Windows bundle. ``BINDING_PACKAGES`` gives the
-upstream license file of the bindings themselves (``cadquery-ocp-novtk`` and
-``cadquery-ocp-proxy`` declare Apache-2.0 but ship no license file); ``collect_notice`` in
-that tool uses it only for the exact version checked. It states facts only; how the LGPL
-obligations are met (replaceable DLLs, source offer) is decided with ADR 0002.
+The ``cadquery-ocp-novtk`` wheel (the OCP bindings to Open CASCADE Technology) has 71 DLLs in
+its ``cadquery_ocp_novtk.libs`` folder, put there by delvewheel, and PyInstaller bundles all of
+them (issue #30, gap 1). This module lists, for each library in that folder, the version and
+the upstream license files, copied byte for byte from the upstream tag of that version.
+``tools/third_party_licenses.py`` turns ``COMPONENTS`` into notice entries (``ocp_notices``) for
+the Windows bundle. Since 8.0.1.2.0 the wheel also ships license files and a list of its own
+(``THIRD-PARTY-NOTICES.txt``); ``collect_notice`` in that tool copies them, and the list here
+stays, because the one in the wheel is not complete (see "The wheel's own list" below).
+``BINDING_PACKAGES`` gives the upstream license file of ``cadquery-ocp-proxy``, which declares
+Apache-2.0 but still ships no license file; ``collect_notice`` uses it only for the exact version
+checked. It states facts only; how the LGPL obligations are met (replaceable DLLs, source offer)
+is decided with ADR 0002.
 
-Where the facts come from (checked on 2026-12-07 unless another date is given):
+Where the facts come from (checked on 2027-01-01 for 8.0.1.2.0 unless another date is given):
 
-* The DLL list: the ``native-binaries-inventory`` artifact of mrfoundry's Build Windows run
-  47721625519 (branch docs/installer-uninstall-leftovers, e06896a; no run on main has that
-  artifact yet). Its 71 ``_internal/cadquery_ocp_novtk.libs/*.dll`` files are the 71 files of
-  the folder in the installed wheel (``LIBS_DLLS`` below).
-* The build of the wheel: cadquery-ocp-novtk 8.0.1.1.0 (cp313, win_amd64) is built by
-  https://github.com/CadQuery/ocp-build-system at the tag v8.0.1.1.0 (commit eace4e42cfa2,
-  env OCCT=8.0.1, OCP=8.0.1.1, WHEEL=8.0.1.1.0 in .github/workflows/build-ocp.yml). OCCT is
+* The DLL list: the files of ``cadquery_ocp_novtk.libs`` in the wheel
+  cadquery_ocp_novtk-8.0.1.2.0-cp313-cp313-win_amd64.whl from PyPI (sha256
+  8b22d7848578db90e3196e7e41e7c61470599e2aae295dc8e2859319be33149a). Without the hash in the
+  file names they are the same 71 names as in the 8.0.1.1.0 wheel.
+* The build of the wheel: its BUILD-MANIFEST.txt names the GitHub Actions run 51627424818 of
+  https://github.com/CadQuery/ocp-build-system (``BUILD_RUN_URL``) and the commit
+  787f710d0b701fecf2676abc0bd71386e5db8796, which is the tag v8.0.1.2.0 (env OCCT=8.0.1,
+  OCP=8.0.1.2, WHEEL=8.0.1.2.0, PYBIND11=3.1 in .github/workflows/build-ocp.yml). OCCT is
   built from the OCCT tag V8_0_1 plus patches/occt-8.0.1/switch-vtk-freetype-cmake-order.patch,
   with USE_FREEIMAGE=ON, USE_FREETYPE=ON, USE_RAPIDJSON=ON, USE_TBB=OFF, USE_VTK=OFF
   (.github/actions/build-occt-sdk/action.yml); so no TBB DLL is shipped. The other DLLs are
   conda-forge packages: the action runs ``micromamba install -y fontconfig=2.13.*
-  freetype=2.12.* freeimage=3.18.*`` and ``delvewheel repair`` copies the DLLs from that
-  environment.
-* The exact conda-forge builds: the log of the only successful run at that tag before the
-  wheel was uploaded to PyPI (2026-10-05), run 37027154604, job 110905809522 "Build OCP for
-  3.13 on windows-latest (novtk)" (``BUILD_LOG_URL``; GitHub deletes job logs after 90 days;
-  a gzip copy of that log is kept in the private repository mrapp-pl/mrfoundry-internal at
-  docs/evidence/third-party/ocp-build-log/). The job ran on 2026-10-02 and restored the
-  OCCT SDK, the OCP sources and the compiled OCP module from caches.
-  It lists the micromamba transactions (``name version build`` below) and the delvewheel 1.13.1
-  repair of dist/cadquery_ocp_novtk-8.0.1.1.0-cp313-cp313-win_amd64.whl; the installed wheel's
-  DELVEWHEEL file names the same delvewheel version, environment and arguments. The link
-  between that run and the PyPI wheel is corroborated, not proven: the run is at the tag's
-  commit, and the version resources of the DLLs that have one (OCCT 8.0.1, freetype 2.12.1,
-  libjpeg-turbo 3.2.0, liblzma 5.8.3, libtiff 4.7.2, zlib 1.3.2, zstd 1.5.7, msvcp140 and
-  vcomp140 14.51.36247) match the versions in the log. The wheel artifact of that run was not
-  compared with the PyPI file.
-* The licenses: the ``license`` field of each conda-forge package build
-  (https://api.anaconda.org/release/conda-forge/<name>/<version>, file
-  ``win-64/<name>-<version>-<build>.conda``), and the license files of the upstream tag of that
-  version. Where the upstream files state a different license than the conda-forge field
-  (LibRaw, FreeType, Zstandard), the license expression is the upstream one and the note keeps
-  the conda-forge field. Where upstream offers a choice of licenses all of its texts are
-  included; this file does not choose.
+  freetype=2.12.* freeimage=3.18.*`` and ``delvewheel repair`` (1.13.4, as in the wheel's
+  DELVEWHEEL file) copies the DLLs from that environment.
+* The build log of that run was NOT read: the GitHub API of that repository could not be reached
+  from the session that did this check. What was checked instead is the wheel itself.
+* The exact conda-forge builds: the wheel's THIRD-PARTY-NOTICES.txt and CORRESPONDING-SOURCE.txt
+  name the package file of each DLL. All 19 packages were downloaded from
+  https://conda.anaconda.org/conda-forge/win-64/ and compared with the 24 DLLs that are not
+  OCCT: 11 DLLs are identical byte for byte, and the other 13 have the same size, the same
+  ``.text`` section (the code) and the same link time, and differ in 44 to 544 bytes outside of
+  it, where delvewheel writes the new names of the imported DLLs. So these builds are proven,
+  not only corroborated.
+* The link times in the PE headers: 2026-12-21 for the 47 TK* DLLs and for the OCP module, all
+  with linker version 14.52; the files in the wheel are dated 2026-12-24.
+* The header-only libraries leave no package name in a DLL. The packages that environment.yml
+  and the install step above resolve to were computed with the solver of py-rattler from the
+  conda-forge repodata of 2027-01-01 without the packages uploaded after 2026-12-21 13:00 UTC,
+  and again without those after 2026-12-24 18:00 UTC. Both results have the exact builds of all
+  19 packages above, and pybind11 3.1.0, fmt 12.2.1 and rapidjson 1.1.0.post20250205. That
+  corroborates these three versions, it does not prove them.
+* The licenses: the ``license`` field in info/about.json of each conda-forge package, and the
+  license files of the upstream tag of that version. Where the upstream files state a different
+  license than the conda-forge field (LibRaw, FreeType, Zstandard), the license expression is the
+  upstream one and the note keeps the conda-forge field. Where upstream offers a choice of
+  licenses all of its texts are included; this file does not choose.
+* The license files of the tags that changed since 8.0.1.1.0 were read from git clones of those
+  tags. Only README.ijg of libjpeg-turbo has another text (web addresses). The files of the
+  versions that did not change were fetched on 2026-12-07.
 * pybind11, which is header-only and compiled into ``OCP.cp313-win_amd64.pyd``, has an entry
   of its own; its version comes from the pybind11 strings in that module (see its entry).
   RapidJSON, header-only and compiled into the OCCT DLLs that use it, has one too, and so
-  does jxrlib, a static library inside FreeImage.dll.
+  do fmt, the cctbx code in pystreambuf.h, and jxrlib, a static library inside FreeImage.dll.
 * Notices that upstream keeps only in the header of a source file (checked on 2026-12-23) are
   ``UpstreamExcerpt`` entries: the exact lines of that file, with the checksum of the whole
-  file. They come from the source archives of the bundled versions: OCCT V8_0_1 and LibRaw
-  0.22.2 from GitHub, OCP 8.0.1.1 from its release asset OCP_src_stubs_Windows.zip, and jxrlib
-  1.1 from the tarball that the conda-forge recipe names by its sha256.
+  file. They come from the sources of the bundled versions: OCCT V8_0_1 (the tag is still the
+  commit b8f597c677811d1f9f4d8a97f5ae2825c0353a42, and the files were compared again), LibRaw
+  0.22.3, OCP 8.0.1.2, and jxrlib 1.1 from the tarball that the conda-forge recipe names by its
+  sha256.
+
+The wheel's own list (THIRD-PARTY-NOTICES.txt and licenses/ of 8.0.1.2.0) agrees with the
+versions and builds here. These things are here and not there:
+
+* whole components: jxrlib (inside FreeImage.dll), fmt and the cctbx code of pystreambuf.h (both
+  inside the OCP module);
+* the notices of code inside OCCT (GNU Bison, flex, DELABELLA, strtod, the Halton sampler, the
+  Khronos headers, the DejaVu font);
+* license files of listed components: COPYRIGHT, LICENSE.CDDL and two source notices of LibRaw,
+  COPYING (GPL 2) of Zstandard, LICENSE.TXT of FreeType, NOTICE of LERC, and PATENTS of OpenEXR
+  and libwebp. The list gives LibRaw as LGPL-2.1-only and Zstandard as BSD-3-Clause, the
+  conda-forge fields, where upstream offers a choice.
+
+The wheel has Microsoft's license texts of the Visual C++ runtime (licenses/vc14_runtime and
+licenses/vcomp14), which are not here.
 """
 
 # ruff: noqa: E501
@@ -68,16 +91,14 @@ from dataclasses import dataclass
 from typing import Any
 
 WHEEL = "cadquery-ocp-novtk"
-WHEEL_VERSION = "8.0.1.1.0"  # the version all facts below were checked for
+WHEEL_VERSION = "8.0.1.2.0"  # the version all facts below were checked for
 LIBS_DIRNAME = "cadquery_ocp_novtk.libs"
-BUILD_RECIPE_URL = "https://github.com/CadQuery/ocp-build-system/tree/v8.0.1.1.0"
-BUILD_LOG_URL = (
-    "https://github.com/CadQuery/ocp-build-system/actions/runs/37027154604/job/110905809522"
-)
-INVENTORY_RUN_URL = "https://github.com/mrapp-pl/mrfoundry/actions/runs/47721625519"
+BUILD_RECIPE_URL = "https://github.com/CadQuery/ocp-build-system/tree/v8.0.1.2.0"
+# Named in the wheel's BUILD-MANIFEST.txt; its log was not read (see the module docstring).
+BUILD_RUN_URL = "https://github.com/CadQuery/ocp-build-system/actions/runs/51627424818"
 
-# The 71 DLLs of cadquery_ocp_novtk.libs in the installed cadquery-ocp-novtk 8.0.1.1.0 wheel and
-# in the bundle of the inventory run, without the "-<hash>.dll" suffix that delvewheel adds.
+# The 71 DLLs of cadquery_ocp_novtk.libs in the cadquery-ocp-novtk 8.0.1.2.0 wheel (cp313,
+# win_amd64), without the "-<hash>.dll" suffix that delvewheel adds.
 LIBS_DLLS = (
     "deflate", "FreeImage", "freetype", "Iex", "IlmThread", "Imath", "jpeg8", "lcms2", "Lerc",
     "liblzma", "libpng16", "libsharpyuv", "libwebp", "libwebpmux", "msvcp140", "OpenEXR",
@@ -92,28 +113,30 @@ LIBS_DLLS = (
 
 # DLLs of the folder that are covered by an entry of tools/third_party_licenses.py instead.
 COVERED_ELSEWHERE = {
-    "msvcp140": "Microsoft Visual C++ Runtime (conda-forge vc14_runtime 14.51.36247)",
-    "vcomp140": "Microsoft Visual C++ Runtime (conda-forge vcomp14 14.51.36247)",
+    "msvcp140": "Microsoft Visual C++ Runtime (conda-forge vc14_runtime 14.52.37029)",
+    "vcomp140": "Microsoft Visual C++ Runtime (conda-forge vcomp14 14.52.37029)",
 }
 
 # What the sources say about code inside the libraries, for the notes of the entries.
 JXRLIB_IN_FREEIMAGE = (
     "jxrlib 1.1 (conda-forge jxrlib-1.1-hcfcfb64_3) is linked statically into FreeImage.dll and "
     "has its own entry: the freeimage recipe (conda-forge/freeimage-feedstock at "
-    "4fbcc0c6e8df72dec074425af617f5f18fc43a4d) requires it (find_package(JXR), "
-    "recipe/cmake/FindJXR.cmake looks for the libraries jpegxr and jxrglue), the jxrlib recipe "
+    "41097b4e51f069a1ec27ee7cf30387aa49d6d62f, copied in the package) was built with it (host "
+    "requirement jxrlib 1.1 hcfcfb64_3 in info/recipe/meta.yaml; find_package(JXR) in "
+    "CMakeLists.txt, and cmake/FindJXR.cmake looks for jpegxr and jxrglue), the jxrlib recipe "
     "(conda-forge/jxrlib-feedstock at commit cf57278126dbb1c93f5e82d5190a87c5d771dbf7, build "
     "number 3, recipe/bld.bat) builds libjpegxr.lib and libjxrglue.lib with the MSVC "
     "librarian (static libraries, no DLL); the bundle has no jxrlib DLL, FreeImage.dll "
     "contains no DLL name with jxr or jpegxr, and it has the JPEG XR plugin strings "
-    "(jxr,wdp,hdp)."
+    "(jxr,wdp,hdp). The list in the wheel does not name jxrlib."
 )
 
 OCCT_THIRD_PARTY = (
     "Code of other projects in the OCCT TK* DLLs, checked on 2026-12-23 in the sources of the "
     "OCCT tag V8_0_1 (every C and C++ source file under src/ except the Draw and TKIVtk "
     "toolkits, which are not in the wheel, and the tests: files without OCCT's own license "
-    "header, and lines with a copyright or permission notice). The notices are in headers of "
+    "header, and lines with a copyright or permission notice). The strings of the DLLs named "
+    "below were checked on 2027-01-01 in the 8.0.1.2.0 wheel. The notices are in headers of "
     "source files; the files named *.notice.txt here are those lines. "
     "(1) Parsers generated by GNU Bison 3.7.4: TKExpress (ExprIntrp.tab.c, C skeleton) and "
     "TKDESTEP (step.tab.cxx, C++ skeleton). Their notice of the Free Software Foundation names "
@@ -161,10 +184,11 @@ UNCONFIRMED = (
     "be reached. Code of other projects that OCCT does not mark at all "
     "cannot be found this way. TODO(source): the parts of the Microsoft C++ runtime, standard "
     "library and Windows SDK headers that are compiled into the DLLs have no text here: the "
-    "files are part of Visual Studio, and the build log does not name the header versions, "
-    "because the OCCT SDK came from a cache.",
-    "Code that LibRaw's COPYRIGHT says it uses, checked on 2026-12-23 in the source archive of "
-    "the tag 0.22.2 (sha256 627928088300ecde6ca91ffd202e189203f04ad61ad12f0fe9dc57b9a7a0fb3c, "
+    "files are part of Visual Studio, and the log of the build was not read, so the header "
+    "versions are not known (the PE headers say linker version 14.52).",
+    "Code that LibRaw's COPYRIGHT says it uses, checked on 2026-12-23 in LibRaw 0.22.2 and again "
+    "on 2027-01-01 in the source archive of the tag 0.22.3 (sha256 "
+    "7edf96c5b70cff88980a02ab0fc8af125cb6a4a377985573c654439d9d02355c, "
     "the one the conda-forge recipe names). DCB and FBDD: the notice in the header of "
     "src/demosaic/dcb_demosaic.cpp is included (dcb_demosaic.cpp.notice.txt). X3F: the notice "
     "in the header of src/x3f/x3f_parse_process.cpp is included "
@@ -173,7 +197,7 @@ UNCONFIRMED = (
     "CMake files of the recipe (LibRaw/LibRaw-cmake at "
     "eb98e4325aef2ce85d2eb031c2ff18640ca616d3) set only with ENABLE_X3FTOOLS; its default is "
     "OFF and the recipe's build.bat does not set it. TODO(source): the notice of dcraw.c is not "
-    "included. LibRaw 0.22.2 has no license text of dcraw, only statements: the one in COPYRIGHT "
+    "included. LibRaw 0.22.3 has no license text of dcraw, only statements: the one in COPYRIGHT "
     "('copyright 1997-2018 by Dave Coffin'), repeated in the headers of many source files, and "
     "the one in internal/defines.h ('This file is generated from Dave Coffin's dcraw.c', "
     "'Copyright 1997-2010 by Dave Coffin'). The LibRaw tag 0.19.5 still has a "
@@ -191,24 +215,25 @@ UNCONFIRMED = (
     "and another copyright line: aahd_demosaic.cpp and dht_demosaic.cpp ('Copyright 2013 Anton "
     "Petrusevich'), fuji_compressed.cpp and crx.cpp ('Copyright (C) 2016-2019' and '2018-2019 "
     "Alexey Danilchenko').",
-    "Third-party code compiled into OCP.cp313-win_amd64.pyd, checked on 2026-12-23 by following "
-    "every #include of the 8.0.1.1 sources that the module is built from "
+    "Third-party code compiled into OCP.cp313-win_amd64.pyd, checked on 2027-01-01 by following "
+    "every #include of the 8.0.1.2 sources that the module is built from "
     "(OCP_src_stubs_Windows.zip, sha256 "
-    "8dffbda32e5c99478360867c1278b20f51931a1075ae3145d7c0db8dbf9200db, without the IVtk files "
+    "af168f9e56234752649f75fc0aaa0497a2d684361f2295838e0bfa3f93702500, without the IVtk files "
     "that the build removes) through the headers of the OCCT tag V8_0_1. Outside OCCT it "
     "reaches pybind11, fmt and RapidJSON (own entries), pystreambuf.h of OCP itself, which has "
-    "a license notice of cctbx (pystreambuf.h.notice.txt in the cadquery-ocp-novtk entry), and "
+    "a license notice of cctbx (own entry), and "
     "the headers of the C and C++ standard library and the Windows SDK. Of the marked "
     "third-party files inside OCCT it reaches OpenGl_HaltonSampler.hxx, OpenGl_glext.h and "
     "OpenGl_khrplatform.h (notices in the Open CASCADE Technology entry). The strings of the "
     "installed module (sha256 "
-    "733e23dcd654630e8aaebd25fe67a9595ef0df3dcd72b83124b4f36f9e31a48d) agree: it has the type "
+    "aa28cd41e81e65c40592afb7b97c5cc5fb9a5167984dafca4ffba042d44e0dd7) agree: it has the type "
     "names of pybind11, fmt, RapidJSON and OpenGl_HaltonSampler, no draco:: namespace, and no "
-    "TBB, fast_float, or flex and Bison skeleton strings. pybind11 includes the headers of "
+    "fast_float, or flex and Bison skeleton strings; TBB is there only as a name in OCCT's enum "
+    "Standard::AllocatorType. pybind11 includes the headers of "
     "CPython, which has its own entry. TODO(source): the Microsoft C++ runtime, standard "
     "library and Windows SDK headers compiled into the module have no text here: the files are "
-    "part of Visual Studio, and the build log does not name the header versions, because the "
-    "module came from a cache.",
+    "part of Visual Studio, and the log of the build was not read, so the header versions are "
+    "not known (the PE header says linker version 14.52).",
 )
 
 
@@ -290,15 +315,15 @@ def git_blob_sha(content: bytes) -> str:
 
 def _conda(package: str, version: str, build: str) -> str:
     return (
-        f"conda-forge {package}-{version}-{build} (micromamba transaction in the build log, "
-        f"{BUILD_LOG_URL})"
+        f"conda-forge {package}-{version}-{build}, named in the THIRD-PARTY-NOTICES.txt of the "
+        "wheel; the code of each bundled DLL is the same as in that package (.text section)"
     )
 
 
 def _conda_license(package: str, version: str, build: str) -> str:
     return (
         f"license field of conda-forge win-64/{package}-{version}-{build}.conda "
-        f"(https://api.anaconda.org/release/conda-forge/{package}/{version})"
+        "(info/about.json in that file of https://conda.anaconda.org/conda-forge)"
     )
 
 
@@ -1450,11 +1475,11 @@ The GNU General Public License does not permit incorporating your program into p
 )
 
 
-# https://github.com/AcademySoftwareFoundation/openexr/blob/v3.4.15/LICENSE.md
+# https://github.com/AcademySoftwareFoundation/openexr/blob/v3.5.5/LICENSE.md
 #   1501 bytes, sha256 84853c91d4c2e0310741d4773469d98bb93e61029608e0ba0882a3fffdf330bd, git blob b2a016ed195d6493eaa8db7251dc83fba466d223
 _OPENEXR_LICENSE_MD = UpstreamFile(
     name="LICENSE.md",
-    url="https://github.com/AcademySoftwareFoundation/openexr/blob/v3.4.15/LICENSE.md",
+    url="https://github.com/AcademySoftwareFoundation/openexr/blob/v3.5.5/LICENSE.md",
     git_blob="b2a016ed195d6493eaa8db7251dc83fba466d223",
     sha256="84853c91d4c2e0310741d4773469d98bb93e61029608e0ba0882a3fffdf330bd",
     text="""\
@@ -1473,11 +1498,11 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 )
 
 
-# https://github.com/AcademySoftwareFoundation/openexr/blob/v3.4.15/PATENTS
+# https://github.com/AcademySoftwareFoundation/openexr/blob/v3.5.5/PATENTS
 #   13721 bytes, sha256 7f5dee333a82cab38b3567b85ec52a74487a5b2a8f4097eb8b4071c892c47b12, git blob 648e355bfc2b692bedf8ac63939a81d9dd977b5c
 _OPENEXR_PATENTS = UpstreamFile(
     name="PATENTS",
-    url="https://github.com/AcademySoftwareFoundation/openexr/blob/v3.4.15/PATENTS",
+    url="https://github.com/AcademySoftwareFoundation/openexr/blob/v3.5.5/PATENTS",
     git_blob="648e355bfc2b692bedf8ac63939a81d9dd977b5c",
     sha256="7f5dee333a82cab38b3567b85ec52a74487a5b2a8f4097eb8b4071c892c47b12",
     text="""\
@@ -1732,11 +1757,11 @@ is filed.
 )
 
 
-# https://github.com/AcademySoftwareFoundation/Imath/blob/v3.2.2/LICENSE.md
+# https://github.com/AcademySoftwareFoundation/Imath/blob/v3.2.3/LICENSE.md
 #   1497 bytes, sha256 c20236d3b39fd20eba8e3d1fb3b892a5483df2e7d8d61bf43f165d3fac22f601, git blob dacc46189661add662b43a94709d77920af9248e
 _IMATH_LICENSE_MD = UpstreamFile(
     name="LICENSE.md",
-    url="https://github.com/AcademySoftwareFoundation/Imath/blob/v3.2.2/LICENSE.md",
+    url="https://github.com/AcademySoftwareFoundation/Imath/blob/v3.2.3/LICENSE.md",
     git_blob="dacc46189661add662b43a94709d77920af9248e",
     sha256="c20236d3b39fd20eba8e3d1fb3b892a5483df2e7d8d61bf43f165d3fac22f601",
     text="""\
@@ -1755,11 +1780,11 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 )
 
 
-# https://github.com/ebiggers/libdeflate/blob/v1.25/COPYING
+# https://github.com/ebiggers/libdeflate/blob/v1.27/COPYING
 #   1078 bytes, sha256 4ad69099cb4374836fd27583d9991e2838cd86b6e4666ab26b2d32582c91e73a, git blob 9b620b3c1907154089e3c49c16520abe56d9f80a
 _LIBDEFLATE_COPYING = UpstreamFile(
     name="COPYING",
-    url="https://github.com/ebiggers/libdeflate/blob/v1.25/COPYING",
+    url="https://github.com/ebiggers/libdeflate/blob/v1.27/COPYING",
     git_blob="9b620b3c1907154089e3c49c16520abe56d9f80a",
     sha256="4ad69099cb4374836fd27583d9991e2838cd86b6e4666ab26b2d32582c91e73a",
     text="""\
@@ -1789,11 +1814,11 @@ SOFTWARE.
 )
 
 
-# https://github.com/Esri/lerc/blob/v4.2.0/LICENSE
+# https://github.com/Esri/lerc/blob/v4.3.0/LICENSE
 #   9198 bytes, sha256 77a8b761727c75e2167b15bfdf61b2c0bcf8792271228bebe80779106ad00671, git blob 863d15091ebca6473a211f9d99a0051502f63d8b
 _LERC_LICENSE = UpstreamFile(
     name="LICENSE",
-    url="https://github.com/Esri/lerc/blob/v4.2.0/LICENSE",
+    url="https://github.com/Esri/lerc/blob/v4.3.0/LICENSE",
     git_blob="863d15091ebca6473a211f9d99a0051502f63d8b",
     sha256="77a8b761727c75e2167b15bfdf61b2c0bcf8792271228bebe80779106ad00671",
     text="""\
@@ -1901,11 +1926,11 @@ END OF TERMS AND CONDITIONS""",
 )
 
 
-# https://github.com/Esri/lerc/blob/v4.2.0/NOTICE
+# https://github.com/Esri/lerc/blob/v4.3.0/NOTICE
 #   679 bytes, sha256 f222a70d24e261b9b4b238df4fe9132e669d7776f137753c6cbbc5be4701124d, git blob 0a17a2015c7330ce45e6495e29eff9ba98981026
 _LERC_NOTICE = UpstreamFile(
     name="NOTICE",
-    url="https://github.com/Esri/lerc/blob/v4.2.0/NOTICE",
+    url="https://github.com/Esri/lerc/blob/v4.3.0/NOTICE",
     git_blob="0a17a2015c7330ce45e6495e29eff9ba98981026",
     sha256="f222a70d24e261b9b4b238df4fe9132e669d7776f137753c6cbbc5be4701124d",
     crlf=True,
@@ -2211,11 +2236,11 @@ _OPENJPEG_LICENSE = UpstreamFile(
 )
 
 
-# https://github.com/aous72/OpenJPH/blob/0.31.0/LICENSE
+# https://github.com/aous72/OpenJPH/blob/0.33.0/LICENSE
 #   1448 bytes, sha256 5ddf5177863dfc9ab65fa129d587db651241f00e21ed2427b218bea997591f98, git blob d403b9c7ed63d42bb1c08c2d5170317d0651f902
 _OPENJPH_LICENSE = UpstreamFile(
     name="LICENSE",
-    url="https://github.com/aous72/OpenJPH/blob/0.31.0/LICENSE",
+    url="https://github.com/aous72/OpenJPH/blob/0.33.0/LICENSE",
     git_blob="d403b9c7ed63d42bb1c08c2d5170317d0651f902",
     sha256="5ddf5177863dfc9ab65fa129d587db651241f00e21ed2427b218bea997591f98",
     text="""\
@@ -2250,11 +2275,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 )
 
 
-# https://github.com/LibRaw/LibRaw/blob/0.22.2/COPYRIGHT
+# https://github.com/LibRaw/LibRaw/blob/0.22.3/COPYRIGHT
 #   1153 bytes, sha256 574c88f5dd59414cfc896293a63defbc2d525a418ed413d7ab7dcc43cf79c509, git blob 44ae64cca0f32b132cb06de094224924fb316af9
 _LIBRAW_COPYRIGHT = UpstreamFile(
     name="COPYRIGHT",
-    url="https://github.com/LibRaw/LibRaw/blob/0.22.2/COPYRIGHT",
+    url="https://github.com/LibRaw/LibRaw/blob/0.22.3/COPYRIGHT",
     git_blob="44ae64cca0f32b132cb06de094224924fb316af9",
     sha256="574c88f5dd59414cfc896293a63defbc2d525a418ed413d7ab7dcc43cf79c509",
     text="""\
@@ -2289,11 +2314,11 @@ Copyright (c) 2005 Adobe Systems Incorporated, licensed under MIT license
 )
 
 
-# https://github.com/LibRaw/LibRaw/blob/0.22.2/LICENSE.LGPL
+# https://github.com/LibRaw/LibRaw/blob/0.22.3/LICENSE.LGPL
 #   24389 bytes, sha256 eea173a556abac0370461e57e12aab266894ea6be3874c2be05fd87871f75449, git blob 3b204400cf3d548f93a0f4f8e85d41d7e39ecb59
 _LIBRAW_LICENSE_LGPL = UpstreamFile(
     name="LICENSE.LGPL",
-    url="https://github.com/LibRaw/LibRaw/blob/0.22.2/LICENSE.LGPL",
+    url="https://github.com/LibRaw/LibRaw/blob/0.22.3/LICENSE.LGPL",
     git_blob="3b204400cf3d548f93a0f4f8e85d41d7e39ecb59",
     sha256="eea173a556abac0370461e57e12aab266894ea6be3874c2be05fd87871f75449",
     text="""\
@@ -2759,11 +2784,11 @@ DAMAGES.
 )
 
 
-# https://github.com/LibRaw/LibRaw/blob/0.22.2/LICENSE.CDDL
+# https://github.com/LibRaw/LibRaw/blob/0.22.3/LICENSE.CDDL
 #   16906 bytes, sha256 0e3098d2d54a12434715f6679ea408d57da5e8d613c385c58ecc6fe5d30cc81f, git blob 8ee560c09af1695c3bd793fc39c765cbe2f63214
 _LIBRAW_LICENSE_CDDL = UpstreamFile(
     name="LICENSE.CDDL",
-    url="https://github.com/LibRaw/LibRaw/blob/0.22.2/LICENSE.CDDL",
+    url="https://github.com/LibRaw/LibRaw/blob/0.22.3/LICENSE.CDDL",
     git_blob="8ee560c09af1695c3bd793fc39c765cbe2f63214",
     sha256="0e3098d2d54a12434715f6679ea408d57da5e8d613c385c58ecc6fe5d30cc81f",
     text="""\
@@ -3111,11 +3136,11 @@ venue lying in Santa Clara County, California.
 )
 
 
-# https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.0/LICENSE.md
+# https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.2/LICENSE.md
 #   6077 bytes, sha256 ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579, git blob 37a489b245eeb16c9ad8fae217b54f07ca00a65c
 _LIBJPEG_TURBO_LICENSE_MD = UpstreamFile(
     name="LICENSE.md",
-    url="https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.0/LICENSE.md",
+    url="https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.2/LICENSE.md",
     git_blob="37a489b245eeb16c9ad8fae217b54f07ca00a65c",
     sha256="ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579",
     text="""\
@@ -3270,13 +3295,13 @@ POSSIBILITY OF SUCH DAMAGE.
 )
 
 
-# https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.0/README.ijg
-#   12799 bytes, sha256 75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6, git blob dbf8070cac812bcfd7eb4d407062919f69c777c8
+# https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.2/README.ijg
+#   12806 bytes, sha256 357a81da5557c265bee5306722ca22836ce79b1e0a6486c58023873fa6ce7233, git blob 85caf1ac818cf686f98a28e2fc0a220bad213581
 _LIBJPEG_TURBO_README_IJG = UpstreamFile(
     name="README.ijg",
-    url="https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.0/README.ijg",
-    git_blob="dbf8070cac812bcfd7eb4d407062919f69c777c8",
-    sha256="75815e3bf6484201a3c3d17a1bbf10f2e8e3237f84df10a2357ea896db2a81d6",
+    url="https://github.com/libjpeg-turbo/libjpeg-turbo/blob/3.2.2/README.ijg",
+    git_blob="85caf1ac818cf686f98a28e2fc0a220bad213581",
+    sha256="357a81da5557c265bee5306722ca22836ce79b1e0a6486c58023873fa6ce7233",
     text="""\
 libjpeg-turbo note:  This file has been modified by The libjpeg-turbo Project
 to include only information relevant to libjpeg-turbo, to wordsmith certain
@@ -3453,7 +3478,7 @@ The best short technical introduction to the JPEG compression algorithm is
 (Adjacent articles in that issue discuss MPEG motion picture compression,
 applications of JPEG, and related topics.)  If you don't have the CACM issue
 handy, a PDF file containing a revised version of Wallace's article is
-available at http://www.ijg.org/files/Wallace.JPEG.pdf.  The file (actually
+available at https://www.ijg.org/files/Wallace.JPEG.pdf.  The file (actually
 a preprint for an article that appeared in IEEE Trans. Consumer Electronics)
 omits the sample images that appeared in CACM, but it includes corrections
 and some added material.  Note: the Wallace article is copyright ACM and IEEE,
@@ -3488,17 +3513,17 @@ format.  For the omitted details, we follow the "JFIF" conventions, revision
 Recommendation ITU-T T.871 (05/2011): Information technology - Digital
 compression and coding of continuous-tone still images: JPEG File Interchange
 Format (JFIF).  It is available as a free download in PDF file format from
-https://www.iso.org/standard/54989.html and http://www.itu.int/rec/T-REC-T.871.
-A PDF file of the older JFIF 1.02 specification is available at
-http://www.w3.org/Graphics/JPEG/jfif3.pdf.
+https://www.iso.org/standard/54989.html and
+https://www.itu.int/rec/T-REC-T.871.  A PDF file of the older JFIF 1.02
+specification is available at https://www.w3.org/Graphics/JPEG/jfif3.pdf.
 
 The TIFF 6.0 file format specification can be obtained from
-http://mirrors.ctan.org/graphics/tiff/TIFF6.ps.gz.  The JPEG incorporation
+https://mirrors.ctan.org/graphics/tiff/TIFF6.ps.gz.  The JPEG incorporation
 scheme found in the TIFF 6.0 spec of 3-June-92 has a number of serious
 problems.  IJG does not recommend use of the TIFF 6.0 design (TIFF Compression
 tag 6).  Instead, we recommend the JPEG design proposed by TIFF Technical Note
 #2 (Compression tag 7).  Copies of this Note can be obtained from
-http://www.ijg.org/files/.  It is expected that the next revision
+https://www.ijg.org/files/.  It is expected that the next revision
 of the TIFF spec will replace the 6.0 JPEG design with the Note's design.
 Although IJG's own code does not support TIFF/JPEG, the free libtiff library
 uses our library to implement TIFF/JPEG per the Note.
@@ -3513,7 +3538,7 @@ directory "files".
 
 The JPEG FAQ (Frequently Asked Questions) article is a source of some
 general information about JPEG.  It is available at
-http://www.faqs.org/faqs/jpeg-faq.
+https://www.faqs.org/faqs/jpeg-faq.
 
 
 FILE FORMAT COMPATIBILITY
@@ -3542,11 +3567,11 @@ Please send bug reports, offers of help, etc. to jpeg-info@jpegclub.org.
 )
 
 
-# https://github.com/mm2/Little-CMS/blob/lcms2.19.1/LICENSE
+# https://github.com/mm2/Little-CMS/blob/lcms2.20/LICENSE
 #   1080 bytes, sha256 6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31, git blob 85480b50b0c5860b541dc3b0032084c55ca91dcd
 _LCMS2_LICENSE = UpstreamFile(
     name="LICENSE",
-    url="https://github.com/mm2/Little-CMS/blob/lcms2.19.1/LICENSE",
+    url="https://github.com/mm2/Little-CMS/blob/lcms2.20/LICENSE",
     git_blob="85480b50b0c5860b541dc3b0032084c55ca91dcd",
     sha256="6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31",
     text="""\
@@ -4224,11 +4249,11 @@ Public License instead of this License.
 )
 
 
-# https://github.com/tukaani-project/xz/blob/v5.8.3/COPYING
+# https://github.com/tukaani-project/xz/blob/v5.8.5/COPYING
 #   3119 bytes, sha256 616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8, git blob ef3371389d7d45db6593a146fd9e027347f3122c
 _XZ_COPYING = UpstreamFile(
     name="COPYING",
-    url="https://github.com/tukaani-project/xz/blob/v5.8.3/COPYING",
+    url="https://github.com/tukaani-project/xz/blob/v5.8.5/COPYING",
     git_blob="ef3371389d7d45db6593a146fd9e027347f3122c",
     sha256="616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8",
     text="""\
@@ -4306,11 +4331,11 @@ XZ Utils Licensing
 )
 
 
-# https://github.com/tukaani-project/xz/blob/v5.8.3/COPYING.0BSD
+# https://github.com/tukaani-project/xz/blob/v5.8.5/COPYING.0BSD
 #   607 bytes, sha256 0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1, git blob 4322122aecf1aecff317bd50334ba206dcb9ac41
 _XZ_COPYING_0BSD = UpstreamFile(
     name="COPYING.0BSD",
-    url="https://github.com/tukaani-project/xz/blob/v5.8.3/COPYING.0BSD",
+    url="https://github.com/tukaani-project/xz/blob/v5.8.5/COPYING.0BSD",
     git_blob="4322122aecf1aecff317bd50334ba206dcb9ac41",
     sha256="0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1",
     text="""\
@@ -4363,11 +4388,11 @@ Copyright notice:
 )
 
 
-# https://github.com/facebook/zstd/blob/v1.5.7/LICENSE
+# https://github.com/facebook/zstd/blob/v1.6.0/LICENSE
 #   1549 bytes, sha256 7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8, git blob 75800288cc243f164b9d130f125e2ffae28f8e39
 _ZSTD_LICENSE = UpstreamFile(
     name="LICENSE",
-    url="https://github.com/facebook/zstd/blob/v1.5.7/LICENSE",
+    url="https://github.com/facebook/zstd/blob/v1.6.0/LICENSE",
     git_blob="75800288cc243f164b9d130f125e2ffae28f8e39",
     sha256="7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
     text="""\
@@ -4405,11 +4430,11 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 )
 
 
-# https://github.com/facebook/zstd/blob/v1.5.7/COPYING
+# https://github.com/facebook/zstd/blob/v1.6.0/COPYING
 #   18091 bytes, sha256 f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505, git blob ecbc0593737be657aef92e3adcf3bcbd6fdb812e
 _ZSTD_COPYING = UpstreamFile(
     name="COPYING",
-    url="https://github.com/facebook/zstd/blob/v1.5.7/COPYING",
+    url="https://github.com/facebook/zstd/blob/v1.6.0/COPYING",
     git_blob="ecbc0593737be657aef92e3adcf3bcbd6fdb812e",
     sha256="f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505",
     text="""\
@@ -4755,12 +4780,12 @@ Public License instead of this License.""",
 )
 
 
-# https://github.com/pybind/pybind11/blob/v2.13.6/LICENSE
+# https://github.com/pybind/pybind11/blob/v3.1.0/LICENSE
 #   1684 bytes, sha256 83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb, git blob e466b0dfda14f3a7c8ece512937eb99c8b7b6d68
 #   (the same git blob is at the tag v2.12.1, the other release the module's strings allow)
 _PYBIND11_LICENSE = UpstreamFile(
     name="LICENSE",
-    url="https://github.com/pybind/pybind11/blob/v2.13.6/LICENSE",
+    url="https://github.com/pybind/pybind11/blob/v3.1.0/LICENSE",
     git_blob="e466b0dfda14f3a7c8ece512937eb99c8b7b6d68",
     sha256="83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb",
     text="""\
@@ -4799,224 +4824,11 @@ external contributions to this project including patches, pull requests, etc.
 
 # --- The license files of the bindings themselves (see BINDING_PACKAGES) ----------------
 
-# https://github.com/CadQuery/OCP/blob/8.0.1.1/LICENSE
-#   11346 bytes, sha256 a13caea71627202ad33cc4cafafdd18e667e16716488f8d9c568127121fb89fd, git blob 973d76657112f210a900b1e6986cff0963747753
-_OCP_LICENSE = UpstreamFile(
-    name="LICENSE",
-    url="https://github.com/CadQuery/OCP/blob/8.0.1.1/LICENSE",
-    git_blob="973d76657112f210a900b1e6986cff0963747753",
-    sha256="a13caea71627202ad33cc4cafafdd18e667e16716488f8d9c568127121fb89fd",
-    text="""\
-                                 Apache License
-                           Version 2.0, January 2004
-                        http://www.apache.org/licenses/
-
-   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-   1. Definitions.
-
-      "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
-
-      "Licensor" shall mean the copyright owner or entity authorized by
-      the copyright owner that is granting the License.
-
-      "Legal Entity" shall mean the union of the acting entity and all
-      other entities that control, are controlled by, or are under common
-      control with that entity. For the purposes of this definition,
-      "control" means (i) the power, direct or indirect, to cause the
-      direction or management of such entity, whether by contract or
-      otherwise, or (ii) ownership of fifty percent (50%) or more of the
-      outstanding shares, or (iii) beneficial ownership of such entity.
-
-      "You" (or "Your") shall mean an individual or Legal Entity
-      exercising permissions granted by this License.
-
-      "Source" form shall mean the preferred form for making modifications,
-      including but not limited to software source code, documentation
-      source, and configuration files.
-
-      "Object" form shall mean any form resulting from mechanical
-      transformation or translation of a Source form, including but
-      not limited to compiled object code, generated documentation,
-      and conversions to other media types.
-
-      "Work" shall mean the work of authorship, whether in Source or
-      Object form, made available under the License, as indicated by a
-      copyright notice that is included in or attached to the work
-      (an example is provided in the Appendix below).
-
-      "Derivative Works" shall mean any work, whether in Source or Object
-      form, that is based on (or derived from) the Work and for which the
-      editorial revisions, annotations, elaborations, or other modifications
-      represent, as a whole, an original work of authorship. For the purposes
-      of this License, Derivative Works shall not include works that remain
-      separable from, or merely link (or bind by name) to the interfaces of,
-      the Work and Derivative Works thereof.
-
-      "Contribution" shall mean any work of authorship, including
-      the original version of the Work and any modifications or additions
-      to that Work or Derivative Works thereof, that is intentionally
-      submitted to Licensor for inclusion in the Work by the copyright owner
-      or by an individual or Legal Entity authorized to submit on behalf of
-      the copyright owner. For the purposes of this definition, "submitted"
-      means any form of electronic, verbal, or written communication sent
-      to the Licensor or its representatives, including but not limited to
-      communication on electronic mailing lists, source code control systems,
-      and issue tracking systems that are managed by, or on behalf of, the
-      Licensor for the purpose of discussing and improving the Work, but
-      excluding communication that is conspicuously marked or otherwise
-      designated in writing by the copyright owner as "Not a Contribution."
-
-      "Contributor" shall mean Licensor and any individual or Legal Entity
-      on behalf of whom a Contribution has been received by Licensor and
-      subsequently incorporated within the Work.
-
-   2. Grant of Copyright License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      copyright license to reproduce, prepare Derivative Works of,
-      publicly display, publicly perform, sublicense, and distribute the
-      Work and such Derivative Works in Source or Object form.
-
-   3. Grant of Patent License. Subject to the terms and conditions of
-      this License, each Contributor hereby grants to You a perpetual,
-      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-      (except as stated in this section) patent license to make, have made,
-      use, offer to sell, sell, import, and otherwise transfer the Work,
-      where such license applies only to those patent claims licensable
-      by such Contributor that are necessarily infringed by their
-      Contribution(s) alone or by combination of their Contribution(s)
-      with the Work to which such Contribution(s) was submitted. If You
-      institute patent litigation against any entity (including a
-      cross-claim or counterclaim in a lawsuit) alleging that the Work
-      or a Contribution incorporated within the Work constitutes direct
-      or contributory patent infringement, then any patent licenses
-      granted to You under this License for that Work shall terminate
-      as of the date such litigation is filed.
-
-   4. Redistribution. You may reproduce and distribute copies of the
-      Work or Derivative Works thereof in any medium, with or without
-      modifications, and in Source or Object form, provided that You
-      meet the following conditions:
-
-      (a) You must give any other recipients of the Work or
-          Derivative Works a copy of this License; and
-
-      (b) You must cause any modified files to carry prominent notices
-          stating that You changed the files; and
-
-      (c) You must retain, in the Source form of any Derivative Works
-          that You distribute, all copyright, patent, trademark, and
-          attribution notices from the Source form of the Work,
-          excluding those notices that do not pertain to any part of
-          the Derivative Works; and
-
-      (d) If the Work includes a "NOTICE" text file as part of its
-          distribution, then any Derivative Works that You distribute must
-          include a readable copy of the attribution notices contained
-          within such NOTICE file, excluding those notices that do not
-          pertain to any part of the Derivative Works, in at least one
-          of the following places: within a NOTICE text file distributed
-          as part of the Derivative Works; within the Source form or
-          documentation, if provided along with the Derivative Works; or,
-          within a display generated by the Derivative Works, if and
-          wherever such third-party notices normally appear. The contents
-          of the NOTICE file are for informational purposes only and
-          do not modify the License. You may add Your own attribution
-          notices within Derivative Works that You distribute, alongside
-          or as an addendum to the NOTICE text from the Work, provided
-          that such additional attribution notices cannot be construed
-          as modifying the License.
-
-      You may add Your own copyright statement to Your modifications and
-      may provide additional or different license terms and conditions
-      for use, reproduction, or distribution of Your modifications, or
-      for any such Derivative Works as a whole, provided Your use,
-      reproduction, and distribution of the Work otherwise complies with
-      the conditions stated in this License.
-
-   5. Submission of Contributions. Unless You explicitly state otherwise,
-      any Contribution intentionally submitted for inclusion in the Work
-      by You to the Licensor shall be under the terms and conditions of
-      this License, without any additional terms or conditions.
-      Notwithstanding the above, nothing herein shall supersede or modify
-      the terms of any separate license agreement you may have executed
-      with Licensor regarding such Contributions.
-
-   6. Trademarks. This License does not grant permission to use the trade
-      names, trademarks, service marks, or product names of the Licensor,
-      except as required for reasonable and customary use in describing the
-      origin of the Work and reproducing the content of the NOTICE file.
-
-   7. Disclaimer of Warranty. Unless required by applicable law or
-      agreed to in writing, Licensor provides the Work (and each
-      Contributor provides its Contributions) on an "AS IS" BASIS,
-      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-      implied, including, without limitation, any warranties or conditions
-      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-      PARTICULAR PURPOSE. You are solely responsible for determining the
-      appropriateness of using or redistributing the Work and assume any
-      risks associated with Your exercise of permissions under this License.
-
-   8. Limitation of Liability. In no event and under no legal theory,
-      whether in tort (including negligence), contract, or otherwise,
-      unless required by applicable law (such as deliberate and grossly
-      negligent acts) or agreed to in writing, shall any Contributor be
-      liable to You for damages, including any direct, indirect, special,
-      incidental, or consequential damages of any character arising as a
-      result of this License or out of the use or inability to use the
-      Work (including but not limited to damages for loss of goodwill,
-      work stoppage, computer failure or malfunction, or any and all
-      other commercial damages or losses), even if such Contributor
-      has been advised of the possibility of such damages.
-
-   9. Accepting Warranty or Additional Liability. While redistributing
-      the Work or Derivative Works thereof, You may choose to offer,
-      and charge a fee for, acceptance of support, warranty, indemnity,
-      or other liability obligations and/or rights consistent with this
-      License. However, in accepting such obligations, You may act only
-      on Your own behalf and on Your sole responsibility, not on behalf
-      of any other Contributor, and only if You agree to indemnify,
-      defend, and hold each Contributor harmless for any liability
-      incurred by, or claims asserted against, such Contributor by reason
-      of your accepting any such warranty or additional liability.
-
-   END OF TERMS AND CONDITIONS
-
-   APPENDIX: How to apply the Apache License to your work.
-
-      To apply the Apache License to your work, attach the following
-      boilerplate notice, with the fields enclosed by brackets "[]"
-      replaced with your own identifying information. (Don't include
-      the brackets!)  The text should be enclosed in the appropriate
-      comment syntax for the file format. We also recommend that a
-      file or class name and description of purpose be included on the
-      same "printed page" as the copyright notice for easier
-      identification within third-party archives.
-
-   Copyright 2020 OCP contributors
-
-   Licensed under the Apache License, Version 2.0 (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
-
-       http://www.apache.org/licenses/LICENSE-2.0
-
-   Unless required by applicable law or agreed to in writing, software
-   distributed under the License is distributed on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-   See the License for the specific language governing permissions and
-   limitations under the License.
-""",
-)
-
-
-# https://github.com/CadQuery/ocp-build-system/blob/v8.0.1.1.0/LICENSE
+# https://github.com/CadQuery/ocp-build-system/blob/v8.0.1.2.0/LICENSE
 #   11357 bytes, sha256 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4, git blob 261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64
 _OCP_BUILD_SYSTEM_LICENSE = UpstreamFile(
     name="LICENSE",
-    url="https://github.com/CadQuery/ocp-build-system/blob/v8.0.1.1.0/LICENSE",
+    url="https://github.com/CadQuery/ocp-build-system/blob/v8.0.1.2.0/LICENSE",
     git_blob="261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
     sha256="c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     text="""\
@@ -5224,11 +5036,11 @@ _OCP_BUILD_SYSTEM_LICENSE = UpstreamFile(
 """,
 )
 
-# https://github.com/fmtlib/fmt/blob/12.2.0/LICENSE
-#   1094 bytes, sha256 a65fcc5a1095fc33cc37e4fff69366e49d7e92f613558a2b95ed1b70e33758b4, git blob 795fdaec8f2ce6fcc97bbb15d1a6ac073af7bd17; accessed 2026-12-07 with `gh api repos/fmtlib/fmt/contents/LICENSE?ref=12.2.0` (tag 12.2.0 = commit 1be298e1bd68957e4cd352e1f676f00e07dcfb57)
+# https://github.com/fmtlib/fmt/blob/12.2.1/LICENSE
+#   1094 bytes, sha256 a65fcc5a1095fc33cc37e4fff69366e49d7e92f613558a2b95ed1b70e33758b4, git blob 795fdaec8f2ce6fcc97bbb15d1a6ac073af7bd17; read on 2027-01-01 from a git clone of the tag 12.2.1 (the tag 12.2.0 has the same file)
 _FMT_LICENSE = UpstreamFile(
     name="LICENSE",
-    url="https://github.com/fmtlib/fmt/blob/12.2.0/LICENSE",
+    url="https://github.com/fmtlib/fmt/blob/12.2.1/LICENSE",
     git_blob="795fdaec8f2ce6fcc97bbb15d1a6ac073af7bd17",
     sha256="a65fcc5a1095fc33cc37e4fff69366e49d7e92f613558a2b95ed1b70e33758b4",
     text="""\
@@ -5729,11 +5541,11 @@ _OCCT_DEJAVU_NOTICE = UpstreamExcerpt(
 """,
 )
 
-# https://github.com/LibRaw/LibRaw/blob/0.22.2/src/demosaic/dcb_demosaic.cpp
+# https://github.com/LibRaw/LibRaw/blob/0.22.3/src/demosaic/dcb_demosaic.cpp
 #   lines 1 to 40 of dcb_demosaic.cpp: 1980 bytes, sha256 dda81ec0d3c839241d14a8ac4b5993cdd62497ec01b2523499e5aab2e7cac779
 _LIBRAW_DCB_FBDD_NOTICE = UpstreamExcerpt(
     name="dcb_demosaic.cpp.notice.txt",
-    url="https://github.com/LibRaw/LibRaw/blob/0.22.2/src/demosaic/dcb_demosaic.cpp",
+    url="https://github.com/LibRaw/LibRaw/blob/0.22.3/src/demosaic/dcb_demosaic.cpp",
     git_blob="1eadb3592cc3f9fc42dcf75c733f6a1ba84ea29d",
     sha256="dda81ec0d3c839241d14a8ac4b5993cdd62497ec01b2523499e5aab2e7cac779",
     crlf=True,
@@ -5784,16 +5596,16 @@ _LIBRAW_DCB_FBDD_NOTICE = UpstreamExcerpt(
 """,
 )
 
-# https://github.com/LibRaw/LibRaw/blob/0.22.2/src/x3f/x3f_parse_process.cpp
+# https://github.com/LibRaw/LibRaw/blob/0.22.3/src/x3f/x3f_parse_process.cpp
 #   lines 15 to 45 of x3f_parse_process.cpp: 1729 bytes, sha256 4960ed8d4fe17a84fae9a50b0d18cd3e24abb4d68cdc4217610910b10e597e67
 _LIBRAW_X3F_NOTICE = UpstreamExcerpt(
     name="x3f_parse_process.cpp.notice.txt",
-    url="https://github.com/LibRaw/LibRaw/blob/0.22.2/src/x3f/x3f_parse_process.cpp",
-    git_blob="5322e4ddd2ec35f68d0a7c4287b71de781b3d8d4",
+    url="https://github.com/LibRaw/LibRaw/blob/0.22.3/src/x3f/x3f_parse_process.cpp",
+    git_blob="2a1712bffee0dc7609ec63cfb785c26095c7d4bc",
     sha256="4960ed8d4fe17a84fae9a50b0d18cd3e24abb4d68cdc4217610910b10e597e67",
     first_line=15,
     last_line=45,
-    source_sha256="803ca1791cf722893e9b44a8b914d453aa8d56d884733056494a31cf3142026f",
+    source_sha256="ff05e7616cfc72a75b557507b243b04f895591819a0dc967f1ce4b8d15bc3503",
     text="""\
 /* Library for accessing X3F Files
 ----------------------------------------------------------------
@@ -5829,11 +5641,11 @@ BSD-style License
 """,
 )
 
-# https://github.com/CadQuery/OCP/blob/8.0.1.1/pystreambuf.h
+# https://github.com/CadQuery/OCP/blob/8.0.1.2/pystreambuf.h
 #   lines 1 to 56 of pystreambuf.h: 2711 bytes, sha256 3c09b5a3a1f1d1d7ddba563482da257d09b4e2ea99c5cd19d05e02370ba2e433
 _OCP_PYSTREAMBUF_NOTICE = UpstreamExcerpt(
     name="pystreambuf.h.notice.txt",
-    url="https://github.com/CadQuery/OCP/blob/8.0.1.1/pystreambuf.h",
+    url="https://github.com/CadQuery/OCP/blob/8.0.1.2/pystreambuf.h",
     git_blob="99905fd6daaaf6a3090e9027722e906d927a1509",
     sha256="3c09b5a3a1f1d1d7ddba563482da257d09b4e2ea99c5cd19d05e02370ba2e433",
     first_line=1,
@@ -6677,7 +6489,7 @@ COMPONENTS: tuple[Component, ...] = (
         ),
         remark=(
             "The build applies patches/occt-8.0.1/switch-vtk-freetype-cmake-order.patch of "
-            "ocp-build-system v8.0.1.1.0 to the OCCT sources. "
+            "ocp-build-system v8.0.1.2.0 to the OCCT sources. "
             + OCCT_THIRD_PARTY
             + " "
             + UNCONFIRMED[0]
@@ -6688,15 +6500,15 @@ COMPONENTS: tuple[Component, ...] = (
         version="3.18.0",
         version_source=(
             _NO_RESOURCE
-            + _conda("freeimage", "3.18.0", "h81f0cfa_25")
-            + "; that build (number 25) is recipe/meta.yaml of "
+            + _conda("freeimage", "3.18.0", "h17567e8_27")
+            + "; that build (number 27) is recipe/meta.yaml of "
             "https://github.com/conda-forge/freeimage-feedstock at commit "
-            "4fbcc0c6e8df72dec074425af617f5f18fc43a4d, which builds FreeImage3180.zip "
+            "41097b4e51f069a1ec27ee7cf30387aa49d6d62f, which builds FreeImage3180.zip "
             "(sha256 f41379682f9ada94ea7b34fe86bf9ee00935a3147be41b6569c9605a53e438fd) with "
             "patches and the system libraries above instead of the bundled copies"
         ),
         license_expression="GPL-2.0-or-later OR GPL-3.0-or-later OR FreeImage",
-        license_source=_conda_license("freeimage", "3.18.0", "h81f0cfa_25"),
+        license_source=_conda_license("freeimage", "3.18.0", "h17567e8_27"),
         home_page="https://freeimage.sourceforge.io/",
         dlls=("FreeImage",),
         files=(
@@ -6710,8 +6522,9 @@ COMPONENTS: tuple[Component, ...] = (
         name="jxrlib",
         version="1.1",
         version_source=(
-            _conda("jxrlib", "1.1", "hcfcfb64_3")
-            + "; the recipe in that package takes the source from jxrlib_1.1.orig.tar.gz of "
+            "conda-forge jxrlib-1.1-hcfcfb64_3, the host requirement in the rendered recipe "
+            "(info/recipe/meta.yaml) of the freeimage-3.18.0-h17567e8_27 package that the "
+            "bundled FreeImage.dll comes from; the recipe in that package takes the source from jxrlib_1.1.orig.tar.gz of "
             "Debian (sha256 c7287b86780befa0914f2eeb8be2ac83e672ebd4bd16dc5574a36a59d9708303) and "
             "applies its define_byteswap.patch, which does not change the notice"
         ),
@@ -6737,10 +6550,10 @@ COMPONENTS: tuple[Component, ...] = (
     ),
     Component(
         name="OpenEXR",
-        version="3.4.15",
-        version_source=_NO_RESOURCE + _conda("openexr", "3.4.15", "hea798b2_0"),
+        version="3.5.5",
+        version_source=_NO_RESOURCE + _conda("openexr", "3.5.5", "h455ad1b_2"),
         license_expression="BSD-3-Clause",
-        license_source=_conda_license("openexr", "3.4.15", "hea798b2_0")
+        license_source=_conda_license("openexr", "3.5.5", "h455ad1b_2")
         + "; the upstream PATENTS file offers the DreamWorks Lossy Compression files under "
         "BSD-3-Clause with a patent grant or under Apache-2.0",
         home_page="https://openexr.com/",
@@ -6749,30 +6562,33 @@ COMPONENTS: tuple[Component, ...] = (
     ),
     Component(
         name="Imath",
-        version="3.2.2",
-        version_source=_NO_RESOURCE + _conda("imath", "3.2.2", "h1608b31_0"),
+        version="3.2.3",
+        version_source=_NO_RESOURCE + _conda("imath", "3.2.3", "h1608b31_1"),
         license_expression="BSD-3-Clause",
-        license_source=_conda_license("imath", "3.2.2", "h1608b31_0"),
+        license_source=_conda_license("imath", "3.2.3", "h1608b31_1"),
         home_page="https://github.com/AcademySoftwareFoundation/Imath",
         dlls=("Imath",),
         files=(_IMATH_LICENSE_MD,),
     ),
     Component(
         name="libdeflate",
-        version="1.25",
-        version_source=_NO_RESOURCE + _conda("libdeflate", "1.25", "h1a1d4e4_1"),
+        version="1.27",
+        version_source=_NO_RESOURCE + _conda("libdeflate", "1.27", "h22eda64_0"),
         license_expression="MIT",
-        license_source=_conda_license("libdeflate", "1.25", "h1a1d4e4_1"),
+        license_source=_conda_license("libdeflate", "1.27", "h22eda64_0"),
         home_page="https://github.com/ebiggers/libdeflate",
         dlls=("deflate",),
         files=(_LIBDEFLATE_COPYING,),
     ),
     Component(
         name="LERC",
-        version="4.2.0",
-        version_source=_NO_RESOURCE + _conda("lerc", "4.2.0", "hd936e49_0"),
+        version="4.3.0",
+        version_source=(
+            "file version 4.3.0.0 in the DLL's version resource; "
+            + _conda("lerc", "4.3.0", "hd936e49_0")
+        ),
         license_expression="Apache-2.0",
-        license_source=_conda_license("lerc", "4.2.0", "hd936e49_0"),
+        license_source=_conda_license("lerc", "4.3.0", "hd936e49_0"),
         home_page="https://github.com/Esri/lerc",
         dlls=("Lerc",),
         files=(_LERC_LICENSE, _LERC_NOTICE),
@@ -6811,26 +6627,26 @@ COMPONENTS: tuple[Component, ...] = (
     ),
     Component(
         name="OpenJPH",
-        version="0.31.0",
-        version_source=_NO_RESOURCE + _conda("openjph", "0.31.0", "hf13a347_0"),
+        version="0.33.0",
+        version_source=_NO_RESOURCE + _conda("openjph", "0.33.0", "hf13a347_0"),
         license_expression="BSD-2-Clause",
-        license_source=_conda_license("openjph", "0.31.0", "hf13a347_0"),
+        license_source=_conda_license("openjph", "0.33.0", "hf13a347_0"),
         home_page="https://github.com/aous72/OpenJPH",
         dlls=("openjph",),
         files=(_OPENJPH_LICENSE,),
     ),
     Component(
         name="LibRaw",
-        version="0.22.2",
-        version_source=_NO_RESOURCE + _conda("libraw", "0.22.2", "h345c428_0"),
+        version="0.22.3",
+        version_source=_NO_RESOURCE + _conda("libraw", "0.22.3", "h345c428_0"),
         license_expression="LGPL-2.1-only OR CDDL-1.0",
         license_source=(
-            "the upstream COPYRIGHT file of the tag 0.22.2 offers LibRaw under one of two "
+            "the upstream COPYRIGHT file of the tag 0.22.3 offers LibRaw under one of two "
             'licenses "as you choose": the GNU Lesser General Public License version 2.1 '
             "(LICENSE.LGPL) or the Common Development and Distribution License (CDDL) Version "
             "1.0 (LICENSE.CDDL)"
         ),
-        conda_license=_conda_declares("LGPL-2.1-only", "libraw", "0.22.2", "h345c428_0"),
+        conda_license=_conda_declares("LGPL-2.1-only", "libraw", "0.22.3", "h345c428_0"),
         home_page="https://www.libraw.org/",
         dlls=("raw",),
         files=(
@@ -6844,32 +6660,26 @@ COMPONENTS: tuple[Component, ...] = (
     ),
     Component(
         name="libjpeg-turbo",
-        version="3.2.0",
+        version="3.2.2",
         version_source=(
-            "product version 3.2.0 in the DLL's version resource; "
-            + _conda("libjpeg-turbo", "3.2.0", "hfd05255_1")
+            "product version 3.2.2 in the DLL's version resource; "
+            + _conda("libjpeg-turbo", "3.2.2", "h7a3f0e1_2")
         ),
         license_expression="IJG AND BSD-3-Clause AND Zlib",
-        license_source=_conda_license("libjpeg-turbo", "3.2.0", "hfd05255_1"),
+        license_source=_conda_license("libjpeg-turbo", "3.2.2", "h7a3f0e1_2"),
         home_page="https://libjpeg-turbo.org/",
         dlls=("jpeg8",),
         files=(_LIBJPEG_TURBO_LICENSE_MD, _LIBJPEG_TURBO_README_IJG),
     ),
     Component(
         name="Little CMS",
-        version="2.19.1",
+        version="2.20",
         version_source=(
-            _conda("lcms2", "2.19.1", "hf2c6c5f_3")
-            + "; the DLL's version resource says 2.19.0.0, which does not contradict this: "
-            "conda-forge/lcms2-feedstock at commit 885afee98c642b48e0735664bc007a35029b81cc "
-            "(version 2.19.1, build number 3, the build named here) builds it with "
-            "msbuild from Projects\\VC2022\\lcms2.sln, whose lcms2_DLL project compiles "
-            "Projects/VC2022/lcms2.rc; at the tag lcms2.19.1 that file (git blob "
-            "9bdd53dd6b45e4334b8e1ec908ef2538e8713064) has the fixed resource version 2,19,0,0 "
-            "(FileVersion and ProductVersion 2.19.0.0)"
+            "file version 2.20.0.0 in the DLL's version resource; "
+            + _conda("lcms2", "2.20", "hf2c6c5f_0")
         ),
         license_expression="MIT",
-        license_source=_conda_license("lcms2", "2.19.1", "hf2c6c5f_3"),
+        license_source=_conda_license("lcms2", "2.20", "hf2c6c5f_0"),
         home_page="https://www.littlecms.com/",
         dlls=("lcms2",),
         files=(_LCMS2_LICENSE,),
@@ -6879,10 +6689,10 @@ COMPONENTS: tuple[Component, ...] = (
         version="4.7.2",
         version_source=(
             "file version 4.7.2 in the DLL's version resource; "
-            + _conda("libtiff", "4.7.2", "h8f73337_1")
+            + _conda("libtiff", "4.7.2", "h6a3b6d3_4")
         ),
         license_expression="HPND",
-        license_source=_conda_license("libtiff", "4.7.2", "h8f73337_1"),
+        license_source=_conda_license("libtiff", "4.7.2", "h6a3b6d3_4"),
         home_page="https://libtiff.gitlab.io/libtiff/",
         dlls=("tiff",),
         files=(_LIBTIFF_LICENSE_MD,),
@@ -6908,13 +6718,13 @@ COMPONENTS: tuple[Component, ...] = (
     ),
     Component(
         name="liblzma (XZ Utils)",
-        version="5.8.3",
+        version="5.8.5",
         version_source=(
-            "file version 5.8.3 in the DLL's version resource; "
-            + _conda("liblzma", "5.8.3", "hfd05255_1")
+            "file version 5.8.5 in the DLL's version resource; "
+            + _conda("liblzma", "5.8.5", "h6590445_0")
         ),
         license_expression="0BSD",
-        license_source=_conda_license("liblzma", "5.8.3", "hfd05255_1"),
+        license_source=_conda_license("liblzma", "5.8.5", "h6590445_0"),
         home_page="https://tukaani.org/xz/",
         dlls=("liblzma",),
         files=(_XZ_COPYING, _XZ_COPYING_0BSD),
@@ -6924,60 +6734,54 @@ COMPONENTS: tuple[Component, ...] = (
         version="1.3.2",
         version_source=(
             "file version 1.3.2 in the DLL's version resource; "
-            + _conda("libzlib", "1.3.2", "hfd05255_3")
+            + _conda("libzlib", "1.3.2", "h6590445_4")
         ),
         license_expression="Zlib",
-        license_source=_conda_license("libzlib", "1.3.2", "hfd05255_3"),
+        license_source=_conda_license("libzlib", "1.3.2", "h6590445_4"),
         home_page="https://zlib.net/",
         dlls=("zlib",),
         files=(_ZLIB_LICENSE,),
     ),
     Component(
         name="Zstandard",
-        version="1.5.7",
+        version="1.6.0",
         version_source=(
-            "file version 1.5.7 in the DLL's version resource; "
-            + _conda("zstd", "1.5.7", "h534d264_7")
+            "file version 1.6.0 in the DLL's version resource; "
+            + _conda("zstd", "1.6.0", "h49982e4_0")
         ),
         license_expression="BSD-3-Clause OR GPL-2.0-only",
         license_source=(
-            "the upstream tag v1.5.7 ships LICENSE (a 3-clause BSD license) and COPYING (GNU "
-            'GPL version 2), and its README.md says "Zstandard is dual-licensed under BSD OR '
-            'GPLv2" (https://github.com/facebook/zstd/blob/v1.5.7/README.md, git blob '
-            "d91ef5df1b269a71bd784949a6dd72443f2f47ad)"
+            "the upstream tag v1.6.0 ships LICENSE (a 3-clause BSD license) and COPYING (GNU "
+            'GPL version 2), and its README.md says "Zstandard is dual-licensed under '
+            '[BSD](LICENSE) OR [GPLv2](COPYING)" '
+            "(https://github.com/facebook/zstd/blob/v1.6.0/README.md, git blob "
+            "3aa01a0c1d1f8585be00bc2d7f59c3600626147e)"
         ),
-        conda_license=_conda_declares("BSD-3-Clause", "zstd", "1.5.7", "h534d264_7"),
+        conda_license=_conda_declares("BSD-3-Clause", "zstd", "1.6.0", "h49982e4_0"),
         home_page="https://facebook.github.io/zstd/",
         dlls=("zstd",),
         files=(_ZSTD_LICENSE, _ZSTD_COPYING),
     ),
     Component(
         name="pybind11",
-        version="2.13.6",
+        version="3.1.0",
         version_source=(
             "the strings of OCP/OCP.cp313-win_amd64.pyd (sha256 "
-            "733e23dcd654630e8aaebd25fe67a9595ef0df3dcd72b83124b4f36f9e31a48d, as in the RECORD "
+            "aa28cd41e81e65c40592afb7b97c5cc5fb9a5167984dafca4ffba042d44e0dd7, as in the RECORD "
             f"of the {WHEEL} {WHEEL_VERSION} wheel): it contains the pybind11 internals ID "
-            '"__pybind11_internals_v5_msvc_mscver1951__" and the method name '
-            '"_pybind11_conduit_v1_". In include/pybind11/detail/internals.h of the pybind11 '
-            "release tags v2.10.4 to v3.1.0, internals version 5 with an MSVC _mscver ABI tag "
-            "is in v2.12.0 to v2.13.6 only (v2.10.4 uses version 4, v2.11.x has no _mscver "
-            "tag, v3.0.0 to v3.0.4 use version 11, v3.1.0 uses 12); among those, "
-            "include/pybind11/pybind11.h defines _pybind11_conduit_v1_ only at v2.12.1 and "
-            "v2.13.6 (git blobs of internals.h and pybind11.h: v2.12.1 3025ea067a5d and "
-            "1697fbb3c4c7, v2.13.6 232bc32d8233 and 5219c0ff8562). The build recipe pins "
-            f"pybind11 2.13 ({BUILD_RECIPE_URL}: PYBIND11: 2.13 in .github/workflows/"
-            "build-ocp.yml at every commit with OCP: 8.0.1.1, pybind11=2.13.* in "
-            "environment.yml), which leaves v2.13.6; the job's micromamba transaction installs "
-            "conda-forge pybind11-2.13.6-pyhc790b64_3, but the job restored the compiled module "
-            "from the cache key OCP-8.0.1.1-VTK-novtk-windows-latest-py3.13- instead of "
-            f"compiling it ({BUILD_LOG_URL})"
+            '"__pybind11_internals_v12_msvc_md_mscver19__". Internals version 12 is in v3.1.0 '
+            "only (include/pybind11/detail/internals.h, git blob 7107b706886e4a2e5d46732448f7a31d09be1c52) among the "
+            "release tags v2.10.4 to v3.1.0, the newest tag on 2027-01-01 (v3.0.0 to v3.0.4 use "
+            "version 11), and the ABI tag msvc_md_mscver19 is the one that "
+            "include/pybind11/conduit/pybind11_platform_abi_id.h of v3.1.0 makes. The build "
+            f"recipe pins the same version ({BUILD_RECIPE_URL}: PYBIND11: 3.1 in "
+            ".github/workflows/build-ocp.yml, pybind11=3.1.* in environment.yml), and the "
+            "THIRD-PARTY-NOTICES.txt of the wheel names pybind11 3.1.0"
         ),
         license_expression="BSD-3-Clause",
         license_source=(
-            "the upstream LICENSE of the tag v2.13.6, a 3-clause BSD license (Copyright (c) 2016 "
-            "Wenzel Jakob); the tag v2.12.1 has the same file (git blob e466b0dfda14), so the "
-            "text does not depend on which of the two versions the module was built with"
+            "the upstream LICENSE of the tag v3.1.0, a 3-clause BSD license (Copyright (c) 2016 "
+            "Wenzel Jakob)"
         ),
         home_page="https://github.com/pybind/pybind11",
         dlls=(),
@@ -6990,37 +6794,65 @@ COMPONENTS: tuple[Component, ...] = (
     ),
     Component(
         name="fmt",
-        version="12.2.0",
+        version="12.2.1",
         version_source=(
             "the strings of OCP/OCP.cp313-win_amd64.pyd (sha256 "
-            "733e23dcd654630e8aaebd25fe67a9595ef0df3dcd72b83124b4f36f9e31a48d): it contains the "
+            "aa28cd41e81e65c40592afb7b97c5cc5fb9a5167984dafca4ffba042d44e0dd7): it contains the "
             "type names fmt::v12::format_error and fmt::v12::format_facet<std::locale> "
             "(.?AVformat_error@v12@fmt@@ and .?AV?$format_facet@Vlocale@std@@@v12@fmt@@), so "
-            "fmt 12.x headers are compiled in; the inline namespace is v12 at the tag 12.2.0 "
-            "(include/fmt/base.h, FMT_VERSION 120200) and v11 at 11.2.0. The build recipe "
-            f"lists fmt in environment.yml ({BUILD_RECIPE_URL}, git blob "
-            "a26cffc7283110803e4592da6ad009d933dd3bf1) and passes /DFMT_HEADER_ONLY in "
+            "fmt 12.x headers are compiled in; the inline namespace is v12 at the tag 12.2.1 "
+            "(include/fmt/base.h, FMT_VERSION 120201) and v11 at 11.2.0. The build recipe "
+            f"lists fmt without a version in environment.yml ({BUILD_RECIPE_URL}, git blob "
+            "48674af6bb72e805f96e7d77cae51414d9ffb1d4) and passes /DFMT_HEADER_ONLY in "
             ".github/actions/build-ocp/action.yml (git blob "
-            "09d24f2c9ea9743eee369f0bed117747683f7a1d); the micromamba transaction of the build "
-            f"log installs conda-forge fmt-12.2.0-h1ced75a_1 ({BUILD_LOG_URL}). That job "
-            "restored the compiled module from a cache instead of compiling it, so the install "
-            "is corroborated, not proven, to be the one the module was compiled with; the module "
-            "itself shows only the major version 12"
+            "9ec6d511a1bf2585fe59495b63860286d3cbfcfa). The newest conda-forge win-64 build when "
+            "the module was linked (2026-12-21 in its PE header) was fmt-12.2.1-h1ced75a_0 "
+            "(uploaded 2026-11-08), and the solver takes it for that environment.yml (see the "
+            "docstring of tools/notices_ocp.py). So 12.2.1 is corroborated, not proven: the "
+            "module itself shows only the major version 12, the list in the wheel does not name "
+            f"fmt, and the log of the build ({BUILD_RUN_URL}) was not read"
         ),
         license_expression="MIT",
         license_source=(
-            "the upstream LICENSE of the tag 12.2.0 (Copyright (c) 2012 - present, Victor "
-            "Zverovich and {fmt} contributors; the MIT license); it agrees with the license "
-            'field "MIT" of conda-forge win-64/fmt-12.2.0-h1ced75a_1.conda '
-            "(https://api.anaconda.org/release/conda-forge/fmt/12.2.0, accessed 2026-12-07)"
+            "the upstream LICENSE of the tag 12.2.1 (Copyright (c) 2012 - present, Victor "
+            "Zverovich and {fmt} contributors; the MIT license); the tag 12.2.0 has the same "
+            'file, and it agrees with the license field "MIT" in info/about.json of conda-forge '
+            "win-64/fmt-12.2.1-h1ced75a_0.conda"
         ),
         home_page="https://github.com/fmtlib/fmt",
         dlls=(),
         files=(_FMT_LICENSE,),
         remark=(
             "fmt is used as a header-only library here (/DFMT_HEADER_ONLY): it has no DLL, its "
-            "code is compiled into the OCP module. The tag 12.2.0 has no other license file at "
-            "the top level than LICENSE (its file list was read with the GitHub API)."
+            "code is compiled into the OCP module. The tag 12.2.1 has no other license file at "
+            "the top level than LICENSE."
+        ),
+        compiled_into="OCP/OCP.cp313-win_amd64.pyd",
+    ),
+    Component(
+        name="cctbx stream buffer",
+        version="OCP 8.0.1.2",
+        version_source=(
+            "pystreambuf.h of the CadQuery/OCP tag 8.0.1.2 (commit "
+            "83c07e547df8f2d53dff3ca9602fe4c1ff861d39); the file names no version of cctbx. The "
+            f"build recipe ({BUILD_RECIPE_URL}, .github/workflows/build-ocp.yml: OCP=8.0.1.2, "
+            'PYWRAP="false") builds the module from OCP_src_stubs_Windows.zip of the release '
+            "8.0.1.2, which has the same file, and every source file of the module includes it "
+            "through OCP_specific.inc"
+        ),
+        license_expression="BSD-3-Clause-LBNL",
+        license_source=(
+            "the notice in the header of pystreambuf.h (cctbx Copyright (c) 2006, The Regents of "
+            "the University of California, through Lawrence Berkeley National Laboratory); its "
+            "conditions are word for word the text of BSD-3-Clause-LBNL in the SPDX license list"
+        ),
+        home_page="https://github.com/CadQuery/OCP",
+        dlls=(),
+        files=(_OCP_PYSTREAMBUF_NOTICE,),
+        remark=(
+            "The header says that it is based on python_streambuf.h of cctbx and was heavily "
+            f"modified. The license files of the {WHEEL} {WHEEL_VERSION} wheel do not have this "
+            "notice."
         ),
         compiled_into="OCP/OCP.cp313-win_amd64.pyd",
     ),
@@ -7028,16 +6860,16 @@ COMPONENTS: tuple[Component, ...] = (
         name="RapidJSON",
         version="1.1.0.post20250205",
         version_source=(
-            "conda-forge rapidjson-1.1.0.post20250205-h5112557_0, installed by the micromamba "
-            "step of the build log (environment.yml of "
-            f"{BUILD_RECIPE_URL} lists rapidjson; {BUILD_LOG_URL}) and copied by the step "
-            "'(Windows) Copy rapidjson' of .github/actions/build-ocp/action.yml into the OCCT "
-            "SDK folder inc/rapidjson. That job restored the OCCT SDK and the compiled OCP "
-            "module from caches, so the install in the log is corroborated, not proven, to be "
-            "the one the OCCT DLLs were compiled against; the version is the only one the "
-            "build recipe resolves to. The recipe of that build (conda-forge/rapidjson-feedstock "
-            "at commit 477b64a9b23d777b1094a953f9025b9c438dbf28, recipe/recipe.yaml, build "
-            "number 0) builds the Tencent/rapidjson commit "
+            "RapidJSON 1.1.0.post20250205 in the THIRD-PARTY-NOTICES.txt of the wheel, which the "
+            "build takes from the conda packages of its environment (environment.yml of "
+            f"{BUILD_RECIPE_URL} lists rapidjson without a version). conda-forge has two win-64 "
+            "builds of that version, h5112557_0 and he7359fe_1; their header files are the same, "
+            "so it does not matter which one was used. The log of the build was not read "
+            f"({BUILD_RUN_URL}), so the version is corroborated, not proven, to be the one the "
+            "OCCT DLLs were compiled against. The recipe of the newer build "
+            "(conda-forge/rapidjson-feedstock at commit "
+            "f709d0d67a9f9b8d0fa99bc335bd15140dffb4b3, recipe/recipe.yaml, build number 1) builds "
+            "the Tencent/rapidjson commit "
             "24b5e7a8b27f42fa16b96fc70aade9106cf7102f (2025-02-05, sha256 of the archive "
             "2d2601a82d2d3b7e143a3c8d43ef616671391034bc46891a9816b79cf2d3e7a8) with the patch "
             "2193.patch, which changes CMakeLists.txt and RapidJSONConfig.cmake.in only"
@@ -7090,32 +6922,6 @@ class BindingPackage:
 
 BINDING_PACKAGES: tuple[BindingPackage, ...] = (
     BindingPackage(
-        distribution=WHEEL,
-        version=WHEEL_VERSION,
-        files=(_OCP_LICENSE, _OCP_PYSTREAMBUF_NOTICE),
-        note=(
-            f"The {WHEEL} {WHEEL_VERSION} wheel declares Apache-2.0 (License field and "
-            "classifier) but ships no license file: its RECORD lists none. The build recipe "
-            f"({BUILD_RECIPE_URL}, .github/workflows/build-ocp.yml: OCP=8.0.1.1, "
-            'PYWRAP="false") builds OCP.cp313-win_amd64.pyd from the OCP_src_stubs_Windows.zip '
-            "asset of the CadQuery/OCP release 8.0.1.1 (tag 8.0.1.1, commit "
-            "a6d078cfda3e5e695c68d2bfbfe38e91b0ccb566), and .github/actions/build-ocp/action.yml "
-            "downloads https://raw.githubusercontent.com/CadQuery/OCP/refs/heads/master/LICENSE "
-            "into the folder for the wheel. pystreambuf.h.notice.txt is the notice in the header "
-            "of pystreambuf.h (lines 1 to 56 at the tag 8.0.1.1), which every source file of the "
-            "module includes through OCP_specific.inc. The LICENSE file included here is the one at the tag "
-            '8.0.1.1 (Apache License 2.0, appendix filled in as "Copyright 2020 OCP '
-            'contributors"); on 2026-12-07 the master branch had the same blob. Neither the tag '
-            "nor ocp-build-system v8.0.1.1.0 has a NOTICE file at the top level. The link "
-            f"between the tag and the PyPI wheel is corroborated, not proven: the job "
-            f"{BUILD_LOG_URL} restored the compiled module from a cache (key "
-            "OCP-8.0.1.1-VTK-novtk-windows-latest-py3.13-). Apart from the delvewheel patch, the "
-            "wheel's OCP/__init__.py has the same import lines as pypi/__init__.py of "
-            "ocp-build-system v8.0.1.1.0, whose LICENSE is in the cadquery-ocp-proxy entry. The "
-            "libraries in cadquery_ocp_novtk.libs have their own entries. " + UNCONFIRMED[2]
-        ),
-    ),
-    BindingPackage(
         distribution="cadquery-ocp-proxy",
         version=WHEEL_VERSION,
         files=(_OCP_BUILD_SYSTEM_LICENSE,),
@@ -7125,7 +6931,7 @@ BINDING_PACKAGES: tuple[BindingPackage, ...] = (
             f"the cadquery_ocp_proxy folder of {BUILD_RECIPE_URL} (job ocp-proxy of "
             ".github/workflows/build-ocp.yml), which has no license file of its own; the "
             "LICENSE file included here is the top-level LICENSE of ocp-build-system at the tag "
-            "v8.0.1.1.0 (Apache License 2.0 with the appendix left as the template, "
+            "v8.0.1.2.0 (Apache License 2.0 with the appendix left as the template, "
             '"Copyright [yyyy] [name of copyright owner]"). The repository has no NOTICE file at '
             "the top level."
         ),

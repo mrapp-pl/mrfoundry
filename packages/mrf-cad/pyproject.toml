@@ -6,7 +6,7 @@ requires-python = ">=3.13"
 license = "PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE"]
 dependencies = [
-    "cadquery-ocp-novtk>=8.0.1.0.0",
+    "cadquery-ocp-novtk>=8.0.1.2.0",
     "numpy>=2.2",
     "mrf-core",
     "mrf-geometry",
