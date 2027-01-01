@@ -50,6 +50,7 @@ from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
+    FeedingZonesRecord,
     LoadedProject,
     ModulusRecord,
     MoldOrientation,
@@ -58,7 +59,6 @@ from mrfoundry.project import (
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
 from mrfoundry.report.digits import format_with_uncertainty_mm
-from mrfoundry.report.feeding_zones import feeding_zones_sections
 
 # The gating section imports the helpers of this module, and the workflow package takes time to
 # load, so both are imported only when a report has a gating calculation.
@@ -324,12 +324,13 @@ def _render(loaded: LoadedProject, project_sha256: str, gating: ReportedGating |
     project = loaded.project
     if gating is not None:
         _check_gating_model(gating, loaded)
+    has_zones = any(record.feeding_zones is not None for record in project.analyses)
     parts = [
         _document_start(f"{_e(project.name)} - mrFOUNDRY report"),
         f"<h1>{_e(project.name)}</h1>",
         '<p class="note">mrFOUNDRY Cast Design - project report. All numbers are read from '
         "the stored records of the project and are not recomputed"
-        f"{'. ' + _NOT_STORED_NOTE if gating is None else _NOT_STORED_NOTE_WITH_GATING} "
+        f"{_not_stored_note(gating=gating is not None, zones=has_zones)} "
         + _units_note()
         + ("" if gating is None else _STORED_VALUES_NOTE_WITH_GATING)
         + "</p>",
@@ -343,7 +344,10 @@ def _render(loaded: LoadedProject, project_sha256: str, gating: ReportedGating |
         )
     else:
         parts.append("<h2>Analyses</h2><p>No analysis is stored in this project.</p>")
-    parts.extend(feeding_zones_sections(project.analyses))
+    if has_zones:
+        from mrfoundry.report.feeding_zones import feeding_zones_sections
+
+        parts.extend(feeding_zones_sections(project.analyses))
     if gating is not None:
         parts.append(_gating_section(gating, loaded))
     parts.extend(
@@ -358,20 +362,27 @@ def _render(loaded: LoadedProject, project_sha256: str, gating: ReportedGating |
     return "\n".join(parts)
 
 
-# What the program computes and the project file has no place for (``Project`` and
-# ``AnalysisRecord`` in mrf-project). Shorten the list when a new schema stores one of them.
-_NOT_STORED_NOTE: Final = (
-    "The report holds only what the project stores: hot spots, feeding zones, necks, feeding "
-    "routes, solidification times, riser sizes, gating results and the casting yield are not "
-    "stored in the project and are therefore not in this report."
-)
-# Follows "... and are not recomputed" when the report shows a gating calculation.
-_NOT_STORED_NOTE_WITH_GATING: Final = (
-    ', except those of the section "Gating calculation", which the project does not store. Apart '
-    "from that section the report holds only what the project stores: hot spots, feeding zones, "
-    "necks, feeding routes, solidification times and riser sizes are not stored in the project "
-    "and are therefore not in this report."
-)
+def _not_stored_note(*, gating: bool, zones: bool) -> str:
+    """What the program computes and this report lacks because the project does not store it.
+
+    It follows "... and are not recomputed". ``gating`` says that the report shows a gating
+    calculation, ``zones`` that an analysis of the project stores its feeding zones. Shorten the
+    list when a new schema stores one of the others.
+    """
+    missing = "" if zones else "hot spots, feeding zones, necks, "
+    if gating:
+        return (
+            ', except those of the section "Gating calculation", which the project does not store. '
+            f"Apart from that section the report holds only what the project stores: {missing}"
+            "feeding routes, solidification times and riser sizes are not stored in the project "
+            "and are therefore not in this report."
+        )
+    return (
+        f". The report holds only what the project stores: {missing}feeding routes, "
+        "solidification times, riser sizes, gating results and the casting yield are not stored "
+        "in the project and are therefore not in this report."
+    )
+
 
 # Follows the note about the units, which speaks of stored values.
 _STORED_VALUES_NOTE_WITH_GATING: Final = (
@@ -406,6 +417,10 @@ def _summary_section(loaded: LoadedProject) -> str:
         ("Stored analyses", _exact(len(project.analyses))),
         ("Warnings in all analyses", _exact(total)),
     ]
+    stored_zones = [a.feeding_zones for a in project.analyses if a.feeding_zones is not None]
+    if stored_zones:
+        zone_total = sum(len(zones.warnings) for zones in stored_zones)
+        rows.append(("Warnings of all hot spots and feeding zones", _exact(zone_total)))
     # Only when there is something to count, so a clean project reads as before.
     if newer := _newer_import_warnings(loaded):
         count = _exact(len(newer.kept_codes) + len(newer.warnings))
@@ -977,6 +992,12 @@ _NEAR_BODIES_QUANTITY = "near_body_pairs"
 # Mirrors mrfoundry.analysis.modulus.MODULUS_UNRESOLVED_WALLS_QUANTITY; a test in mrf-app keeps it
 # equal.
 _UNRESOLVED_WALLS_QUANTITY = "modulus_unresolved_walls"
+# The warnings of a feeding zone that give another modulus for its riser than V/A, or say that the
+# grid gives none: this one and mrfoundry.analysis.zone_block.ZONE_BLOCK_MODULUS_QUANTITY and
+# mrfoundry.analysis.modulus.MODULUS_FOR_RISER_UNKNOWN_QUANTITY. The same test keeps them equal.
+_RISER_MODULUS_QUANTITIES: Final = frozenset(
+    {_UNRESOLVED_WALLS_QUANTITY, "zone_block_modulus", "modulus_for_riser_unknown"}
+)
 # The first modulus method version whose every analysis counts the overlap of bodies on the grid
 # once in the reference volume (issue #1941). Version 4 was in use before and after that change.
 _FIRST_UNION_REFERENCE_VERSION = "5"
@@ -1302,6 +1323,20 @@ def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool
                 "Solidification modulus",
                 f"{modulus.method}@{modulus.version}",
                 f"{_closed(modulus.method)} v{_closed(modulus.version)}",
+                False,
+            )
+        )
+    if record.feeding_zones is not None:
+        zones = record.feeding_zones
+        label = f"{_closed(zones.method)} v{_closed(zones.version)}"
+        found.append(
+            ("Hot spots, feeding zones and necks", f"{zones.method}@{zones.version}", label, False)
+        )
+        found.append(
+            (
+                "Moduli of the feeding zones",
+                f"{zones.modulus_method}@{zones.modulus_version}",
+                f"{_closed(zones.modulus_method)} v{_closed(zones.modulus_version)}",
                 False,
             )
         )
@@ -1832,6 +1867,32 @@ def _reference_volume(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning
     return text
 
 
+def _modulus_note(version: str, *, older: bool, newer: bool) -> list[tuple[str, str]]:
+    """The note for a modulus of an ``older`` or ``newer`` method ``version`` than the current."""
+    current = _CURRENT_MODULUS_VERSION.get() or ""
+    if older:
+        return [
+            (
+                "Modulus note",
+                f"computed with an older modulus method (v{_e(version)}, current "
+                f"v{_e(current)}); {_new_analysis_advice()}",
+            )
+        ]
+    if newer:
+        return [("Modulus note", _newer_note("modulus method", version, current))]
+    return []
+
+
+def zone_moduli_note(zones: FeedingZonesRecord) -> list[tuple[str, str]]:
+    """The note for the moduli of stored feeding zones of another method version."""
+    current = _CURRENT_MODULUS_VERSION.get()
+    return _modulus_note(
+        zones.modulus_version,
+        older=current is not None and zones.has_older_moduli_than(current),
+        newer=current is not None and zones.has_newer_moduli_than(current),
+    )
+
+
 def _modulus_rows(
     modulus: ModulusRecord | None, warnings: Iterable[AnalysisWarning]
 ) -> list[tuple[str, str]]:
@@ -1840,17 +1901,11 @@ def _modulus_rows(
     if modulus is None:
         return [("Solidification modulus", "not computed (analysis stored before the modulus)")]
     current = _CURRENT_MODULUS_VERSION.get()
-    note: list[tuple[str, str]] = []
-    if current is not None and modulus.is_older_than(current):
-        note.append(
-            (
-                "Modulus note",
-                f"computed with an older modulus method (v{_e(modulus.version)}, current "
-                f"v{_e(current)}); {_new_analysis_advice()}",
-            )
-        )
-    elif current is not None and modulus.is_newer_than(current):
-        note.append(("Modulus note", _newer_note("modulus method", modulus.version, current)))
+    note = _modulus_note(
+        modulus.version,
+        older=current is not None and modulus.is_older_than(current),
+        newer=current is not None and modulus.is_newer_than(current),
+    )
     # Without a voxel in the casting there is no volume, so no method that gave it.
     volume_method: list[tuple[str, str]] = []
     if modulus.volume_m3 > 0.0:

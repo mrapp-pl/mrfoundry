@@ -48,6 +48,9 @@ SI value is. It also says what is missing:
 > solidification times, riser sizes, gating results and the casting yield are not stored in the
 > project and are therefore not in this report.
 
+When an analysis stores its feeding zones, the note leaves hot spots, feeding zones and necks out of
+this list.
+
 With a [gating calculation](#gating-calculation) the note says that the numbers of that section are
 not from the stored records, and it leaves gating results and the casting yield out of the list of
 what is missing.
@@ -247,15 +250,29 @@ calculation only: they are not counted under "Warnings in all analyses".
 ### Hot spots and feeding zones (analysis N)
 
 Shown only for an analysis that stores feeding zones (schema 4); an analysis without them, for
-example from a project migrated from schema 3, gets no such section. Everything is read from the
-stored record and nothing is recomputed. The section is marked as the **geometric method**: it
-works on the distance field alone, so corner overheating, cores and chills are not modeled. It
-lists the method and its version, the minimum prominence (mm), the zone label file and a table
-with one row per hot spot and zone: position, voxel indices, core centroid, inscribed radius and
-prominence (mm), volume (cm3), modulus (mm), cooling and contact area (cm2), the shape factor k
-and the number of warnings. k is a descriptor **for comparison only**, not a classification.
-Necks between touching zones and all warnings (in the same form as the analysis warnings) follow.
-The partition is our own method; the literature source is `TODO(source)`.
+example from a project migrated from schema 3, gets no such section. No step of the program stores
+zones yet. Everything is read from the stored record and nothing is recomputed. The section is marked
+as the **geometric method**: it works on the distance field alone, so corner overheating, cores and
+chills are not modeled. It has, in this order:
+
+- All warnings of the hot spots and zones, in the same form as the analysis warnings.
+- The hot spot method and the method of the zone moduli with their versions, the minimum prominence
+  (mm), by how much the largest sphere at a hot spot can be larger than the inscribed radius because
+  of the voxel grid (or "not known"), the number of zones and the zone label file. "Modulus note" is
+  there when another version of the modulus method gave the zone moduli, as in the analysis table.
+- One row per hot spot and zone: position, voxel indices, core centroid, inscribed radius and
+  prominence (mm), volume (cm3), modulus (mm), cooling and contact area (cm2), the shape factor k and
+  the number of warnings. k is a descriptor **for comparison only**, not a classification. A modulus
+  with "not for a riser: see the warnings" is too small to size a riser from, or the grid does not
+  tell.
+- One row per neck between touching zones: its radius, by how much the true radius can be smaller or
+  larger because of the voxel grid (or "not known"), and a note when the grid cannot tell whether the
+  zones are connected there.
+- The warnings of each zone.
+
+The partition is our own method; the literature source is `TODO(source)`. The project table then also
+counts the warnings of all hot spots and feeding zones, and the note under the title leaves them out
+of the list of what is missing.
 
 ### Assumptions
 
@@ -297,7 +314,8 @@ two separate notions:
 
 - **Literature source**: an entry of `docs/theory/refs.bib` (source key), or
   `TODO(source): no source recorded` where there is none. `refs.bib` has no entries yet, so the
-  largest distance and the solidification modulus show `TODO(source)`; a key is never invented.
+  largest distance, the solidification modulus and stored feeding zones show `TODO(source)`; a key is
+  never invented.
 - **Method and validation**: the method name and version, as stored in the record, so a
   measured method does not look like a missing citation.
 
@@ -526,4 +544,5 @@ HTML report; the look is plainer. Known limitations:
 - **Real source keys and validity ranges**: the sources table exists but `SOURCE_KEYS` is empty, so every
   literature source is still `TODO(source)` (the thinnest-wall rows are our own method and say so); keys come with the entries of `refs.bib`. A recorded **constants hash**: not
   yet; it comes with the constants registry.
-- **Modulus of other regions than the whole casting**: not yet.
+- **Modulus of other regions than the whole casting**: only for stored feeding zones, see
+  [Hot spots and feeding zones](#hot-spots-and-feeding-zones-analysis-n).
