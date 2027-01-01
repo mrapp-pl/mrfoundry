@@ -603,6 +603,8 @@ only when no other note asks for a new analysis or for an update of the program:
 `analysis note: stored before a check of the voxel grid was added, so a warning can be missing; the missing check does not change the numbers; run the analysis again (mrf analyze)`.
 This line names a current analysis only when that one has all checks.
 
+An analysis with stored feeding zones adds `feeding zones: N (method vVERSION, M necks, K warnings)` after its block. A project with caster remarks prints `remarks: N` after the analyses, before the workflow steps, and one indented `remark K (UTC time): text` entry per remark; further lines of a multi-line remark are indented by four spaces. Projects without zones or remarks print neither.
+
 A stored analysis whose modulus was computed with an older modulus method version gets one more
 line, right after its `modulus:` line, for example
 `modulus note: computed with an older modulus method (v3, current v4); run the analysis again (mrf analyze)`.

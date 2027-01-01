@@ -739,6 +739,23 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         _print_stored_analysis(
             record, out, current_number, _size_note(record, result), checked=checked
         )
+        zones = record.feeding_zones
+        if zones is not None:
+            necks, warnings = len(zones.connections), len(zones.warnings)
+            print(
+                f"  feeding zones: {len(zones.hot_spots)} "
+                f"({zones.method} v{zones.version}, "
+                f"{necks} {'neck' if necks == 1 else 'necks'}, "
+                f"{warnings} {'warning' if warnings == 1 else 'warnings'})",
+                file=out,
+            )
+    if project.remarks:
+        print(f"remarks: {len(project.remarks)}", file=out)
+        for number, remark in enumerate(project.remarks, start=1):
+            first, *rest = remark.text.splitlines() or [""]
+            print(f"  remark {number} ({remark.created_at.isoformat()}): {first}", file=out)
+            for line in rest:
+                print(f"    {line}", file=out)
     _print_workflow_steps(loaded, out)
     return EXIT_OK
 
