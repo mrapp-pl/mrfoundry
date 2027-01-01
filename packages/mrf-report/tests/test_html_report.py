@@ -425,7 +425,10 @@ def test_orientation_with_tiny_component_is_not_in_exponent_notation(tmp_path: P
 # change; the print variant does not have it.
 # Re-taken after the units note left the units of a warning message to the message (#3246): a
 # diff of the rendered fixture against main showed the note under the title as the only change.
+# Not re-taken for the Remarks section (#277): the test takes that one line out, which shows that
+# it is the only change.
 _DEFAULT_REPORT_SHA256 = "6a9c2782349e57644b36d6c4c8d9c51c352c36648f235abd47bd1fcdabc21aab"
+_NO_REMARKS = "<h2>Remarks</h2><p>No remarks of the caster are stored in this project.</p>\n"
 
 
 def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path: Path) -> None:
@@ -434,7 +437,8 @@ def test_default_html_is_byte_identical_to_the_version_before_for_print(tmp_path
     path, _ = _save(tmp_path, [_record(results_file=RESULTS_PATH)])
     report = render_html(load_project(path), project_sha256="0" * 64)
     assert report == render_html(load_project(path), project_sha256="0" * 64, for_print=False)
-    masked = report.replace(_own_version(), "VERSION")
+    assert report.count(_NO_REMARKS) == 1
+    masked = report.replace(_NO_REMARKS, "").replace(_own_version(), "VERSION")
     # The project schema version changes with the project format (2 when the hash was taken);
     # with it set back to 2 the report hashed to the value below, so only it is masked.
     masked = re.sub(r"(schema version</t[hd]><td>)\d+", r"\g<1>SCHEMA", masked, flags=re.I)

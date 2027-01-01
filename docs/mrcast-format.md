@@ -79,8 +79,8 @@ Properties of `save_project` (`archive.py`):
 - Every float field must be given as an int or a float: a JSON boolean or a numeric string makes the model invalid instead of being read as a number (lax pydantic would read `true` as `1.0`). This holds for the scalar fields, the components of `MoldOrientation.up` and `AnalysisRecord.spacing_m`, and the values of `AnalysisRecord.timings_s`.
 - Every string in the models must be encodable as UTF-8: a lone surrogate (what Python gives for a file name that is not valid UTF-8 on Linux or macOS) makes the model invalid. This holds for plain string fields, dict keys and the strings inside dicts and lists at any depth, such as the keys and values of `Provenance.tool_versions` and `ProvenanceStep.parameters` and the keys and nested strings of `AnalysisRecord.grid` and the keys of `AnalysisRecord.timings_s` (`_FiniteFrozenModel` in `models.py`). Without the check, `save_project` would fail on such a value or write such a key as U+FFFD. On load, a lone surrogate written as a JSON escape (`"\udc80"`) makes `load_project` report the file as damaged, because it does not match the models (section 6).
 - Timestamps are timezone-aware datetimes (`AwareDatetime`). They are always supplied by the caller; the package never reads the clock.
-- `Project.created_at`, `Project.modified_at`, `ProvenanceStep.timestamp` and `AnalysisRecord.created_at` are stored as ISO 8601 date-time strings with a UTC offset. A JSON number or a string that holds only a number (Unix time) makes the file damaged instead of loading as a date such as 1970-01-01.
-- JSON stores a UTC offset as `+HH:MM`, so `Project.created_at`, `Project.modified_at` and `ProvenanceStep.timestamp` reject an offset that is not a whole number of minutes (for example `+00:19:32`, a historical local mean time). Such an offset would lose its seconds on save and move the stored instant. `AnalysisRecord.created_at` must be in UTC.
+- `Project.created_at`, `Project.modified_at`, `ProvenanceStep.timestamp`, `AnalysisRecord.created_at` and `CasterRemark.created_at` are stored as ISO 8601 date-time strings with a UTC offset. A JSON number or a string that holds only a number (Unix time) makes the file damaged instead of loading as a date such as 1970-01-01.
+- JSON stores a UTC offset as `+HH:MM`, so `Project.created_at`, `Project.modified_at` and `ProvenanceStep.timestamp` reject an offset that is not a whole number of minutes (for example `+00:19:32`, a historical local mean time). Such an offset would lose its seconds on save and move the stored instant. `AnalysisRecord.created_at` and `CasterRemark.created_at` must be in UTC.
 - `AnalysisRecord.grid` (at any depth) and `ProvenanceStep.parameters` reject an integer with more digits than Python reads back from JSON with Python's default limit (`sys.int_info.default_max_str_digits`, 4300), whatever limit the writing process has set. Loading refuses such a number (section 6), so a file holding it could not be opened.
 - `AnalysisRecord.grid` rejects an entry that nests a value in more than `_MAX_GRID_NESTING` lists or dicts (`models.py`): the entry itself is at level 0, each list or dict adds a level to its items, and an empty list or dict adds none. The limit is 97 on Linux, macOS and Windows, so a file saved on one of them opens on the others. It is the smaller of the format limit `_FORMAT_GRID_NESTING` (97) and the depth pydantic's JSON serializer writes, `_SERIALIZER_NESTING`, two less than pydantic-core's recursion limit: with pydantic-core 2.50.5 that depth is 253, and 97 on Windows, where pydantic-core uses a lower recursion limit. Pydantic's validator accepts one level more than its serializer writes, so without the check a grid could load but `save_project` would fail with an undocumented pydantic error. A test checks the serializer depth against the installed pydantic. On load, such a grid makes `load_project` report the file as damaged (section 6).
 - Archive entry names (`paths.py`). `validate_member_name` rejects a name that:
@@ -113,8 +113,18 @@ Properties of `save_project` (`archive.py`):
 | `created_at` | datetime with timezone | required | When the project was created. |
 | `modified_at` | datetime with timezone | required | When the project was last modified. |
 | `analyses` | list of `AnalysisRecord` | `[]` | Analyses run on the project, oldest first. |
+| `remarks` | list of `CasterRemark` | `[]` | Remarks of the caster, oldest first. Added in schema 4; empty in migrated projects. |
 
 The code does not check that `modified_at` is not earlier than `created_at`, nor that the analyses are in fact ordered by `created_at`.
+
+### 3.0.1 `CasterRemark` (schema 4)
+
+One free-text remark of the caster. The remarks are shown, escaped, in the "Remarks" section of the HTML report; the report does not compute anything from them.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `text` | str, non-empty, not blank | The remark. Stored as given (no trimming); any Unicode text. |
+| `created_at` | datetime with timezone, UTC | When the remark was written. Supplied by the caller; must have a zero UTC offset. |
 
 ### 3.1 `CastingModelRef`
 
@@ -318,7 +328,7 @@ Every entry of `outputs` is checked with `validate_member_name`, so the archive 
 | 1 | First released schema. | none |
 | 2 | Adds the `analyses` list to `project.json`. | `migrate_v1_to_v2`: `setdefault("analyses", [])`. Nothing else changes. |
 | 3 | Adds `mold_orientation` and `parting_plane` to `casting_model`. | `migrate_v2_to_v3`: if `casting_model` is an object, sets both to `null` unless already present; if there is no model, nothing changes. |
-| 4 (draft, Milestone 1) | Adds `feeding_zones` to every `AnalysisRecord` (and the zone label file, section 1.2). | `migrate_v3_to_v4`: for every analysis that is an object, sets `feeding_zones` to `null` unless already present; nothing else changes. |
+| 4 (draft, Milestone 1) | Adds `feeding_zones` to every `AnalysisRecord` (and the zone label file, section 1.2), and `remarks` to `project.json`. | `migrate_v3_to_v4`: sets `remarks` to `[]` unless already present; for every analysis that is an object, sets `feeding_zones` to `null` unless already present; nothing else changes. |
 
 `provenance.json` is untouched by all migrations. The code does not say which schema version introduced the `results/` directory, and the exact set of version 1 fields is not recorded beyond what the models and tests imply.
 
@@ -327,7 +337,7 @@ Migration is applied in memory on load. `load_project` does not write the file b
 ### 5.1 Schema versions and planned changes
 
 - Schema 3 is the version on `main` until schema 4 is merged. It is one v2-to-v3 migration that adds `mold_orientation` (PR #80) and `parting_plane` (PR #59).
-- Schema 4 (this document) is a draft on the branch `feat/project-schema-4`, merged once at the end of the Milestone 1 sprint ([#236](https://github.com/mrapp-pl/mrfoundry/issues/236)). It contains all Milestone 1 additions in one bump. So far: hot spots and feeding zones (`FeedingZonesRecord`, section 3.4.2, and the zone label file, section 1.2). Still to be added to the same bump: feeding routes and riser sizes (ADR 0012), with their source keys or "no source: low confidence"; per-number `source_keys` and `valid_range` (#134); and later a material reference under ADR 0010.
+- Schema 4 (this document) is a draft on the branch `feat/project-schema-4`, merged once at the end of the Milestone 1 sprint ([#236](https://github.com/mrapp-pl/mrfoundry/issues/236)). It contains all Milestone 1 additions in one bump. So far: hot spots and feeding zones (`FeedingZonesRecord`, section 3.4.2, and the zone label file, section 1.2) and the remarks of the caster (`CasterRemark`, section 3.0.1). Still to be added to the same bump: feeding routes and riser sizes (ADR 0012), with their source keys or "no source: low confidence"; per-number `source_keys` and `valid_range` (#134); and later a material reference under ADR 0010.
 - From then on, there is at most one schema version bump per milestone.
 - A schema version is frozen from the first release that writes it.
 

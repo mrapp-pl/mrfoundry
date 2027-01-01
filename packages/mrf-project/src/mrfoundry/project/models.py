@@ -807,6 +807,29 @@ class AnalysisRecord(_FiniteFrozenModel):
         return _is_newer_version(self.version, current_version)
 
 
+class CasterRemark(_FiniteFrozenModel):
+    """One free-text remark of the caster, with the time it was written (UTC)."""
+
+    text: str = Field(min_length=1, description="The remark, free text; shown escaped in reports.")
+    created_at: _IsoDatetime = Field(description="When the remark was written, in UTC.")
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            msg = "a remark must not be blank"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("created_at")
+    @classmethod
+    def _utc(cls, value: AwareDatetime) -> AwareDatetime:
+        if value.utcoffset() != timedelta(0):
+            msg = f"remark created_at must be in UTC, got {value.isoformat()}"
+            raise ValueError(msg)
+        return value
+
+
 class Project(_FiniteFrozenModel):
     """Content of ``project.json``."""
 
@@ -825,6 +848,12 @@ class Project(_FiniteFrozenModel):
     modified_at: _Timestamp = Field(description="When the project was last modified.")
     analyses: list[AnalysisRecord] = Field(
         default_factory=list, description="Analyses run on the project, oldest first."
+    )
+    remarks: tuple[CasterRemark, ...] = Field(
+        default=(),
+        description=(
+            "Remarks of the caster, oldest first; empty in projects stored before schema version 4."
+        ),
     )
 
 

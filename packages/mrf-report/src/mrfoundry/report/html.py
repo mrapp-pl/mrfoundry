@@ -320,6 +320,9 @@ def render_html(
 
 
 def _render(loaded: LoadedProject, project_sha256: str, gating: ReportedGating | None) -> str:
+    # Imported here because the section imports the helpers of this module.
+    from mrfoundry.report.remarks import remarks_section
+
     project = loaded.project
     if gating is not None:
         _check_gating_model(gating, loaded)
@@ -346,6 +349,7 @@ def _render(loaded: LoadedProject, project_sha256: str, gating: ReportedGating |
         parts.append(_gating_section(gating, loaded))
     parts.extend(
         [
+            remarks_section(project),
             _assumptions_section(loaded),
             _sources_section(project.analyses, gating),
             _versions_section(loaded),

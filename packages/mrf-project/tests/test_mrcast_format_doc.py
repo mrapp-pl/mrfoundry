@@ -14,6 +14,7 @@ from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
     AnalysisWarning,
+    CasterRemark,
     CastingModelRef,
     FeedingZonesRecord,
     HotSpotRecord,
@@ -35,6 +36,7 @@ REPO = Path(__file__).resolve().parents[3]
 DOC = REPO / "docs" / "mrcast-format.md"
 MODELS: list[type[BaseModel]] = [
     Project,
+    CasterRemark,
     CastingModelRef,
     MoldOrientation,
     PartingPlane,
