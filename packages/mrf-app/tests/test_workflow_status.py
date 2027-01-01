@@ -30,8 +30,7 @@ NOW = datetime(2026, 12, 7, tzinfo=UTC)
 MODEL_PATH = "input/part.stl"
 MODEL_BYTES = b"solid part"
 SHA256 = hashlib.sha256(MODEL_BYTES).hexdigest()
-NOT_AVAILABLE = {7}
-NOT_TRACKED = {5, 8, 9, 11}
+NOT_TRACKED = {5, 7, 8, 9, 11}
 
 
 def _modulus(version: str) -> ModulusRecord:
@@ -107,9 +106,7 @@ def test_no_project_has_nothing_done() -> None:
     states = _states(None)
     assert states == _states(_loaded())
     for number, state in states.items():
-        if number in NOT_AVAILABLE:
-            assert state is StepState.NOT_AVAILABLE_YET
-        elif number in NOT_TRACKED:
+        if number in NOT_TRACKED:
             assert state is StepState.NOT_TRACKED
         else:
             assert state is StepState.NOT_SET
@@ -132,7 +129,6 @@ def test_no_project_has_nothing_done() -> None:
 def test_done_only_for_what_the_project_stores(kwargs: dict[str, Any], done: set[int]) -> None:
     states = _states(_loaded(**kwargs))
     assert {n for n, state in states.items() if state is StepState.DONE} == done
-    assert {n for n, s in states.items() if s is StepState.NOT_AVAILABLE_YET} == NOT_AVAILABLE
     assert {n for n, s in states.items() if s is StepState.NOT_TRACKED} == NOT_TRACKED
 
 
@@ -193,7 +189,7 @@ def test_reasons_only_for_states_that_need_one() -> None:
     reasons = {int(s.step): s.reason for s in statuses}
     assert reasons[4] is StepReason.ALLOY_NOT_SET
     assert reasons[5] is StepReason.MESH_NOT_STORED
-    assert reasons[7] is StepReason.NEEDS_RISER_RULES
+    assert reasons[7] is StepReason.RISERS_NOT_STORED
     assert reasons[8] is StepReason.GATING_NOT_STORED
     assert reasons[9] is StepReason.YIELD_NOT_STORED
     assert reasons[11] is StepReason.REPORT_NOT_STORED

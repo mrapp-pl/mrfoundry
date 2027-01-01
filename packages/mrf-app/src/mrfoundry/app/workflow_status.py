@@ -57,14 +57,12 @@ class StepState(StrEnum):
     """The project stores the result of this step."""
     NOT_SET = "not_set"
     """The program can do this step, but the project does not hold its result yet."""
-    NOT_AVAILABLE_YET = "not_available_yet"
-    """The program cannot do this step yet; ``StepStatus.reason`` says what is missing."""
     NOT_TRACKED = "not_tracked"
     """The project file does not store this step, so its state is unknown, not "not set"."""
 
 
 class StepReason(StrEnum):
-    """Why a step is not done: not set (steps 3, 4, 6, 10), not available yet or not tracked."""
+    """Why a step is not done: not set (steps 3, 4, 6, 10) or not tracked."""
 
     MOLD_TOP_NOT_SET = "mold_top_not_set"
     """Step 3: the parting plane is measured along the mold top of step 2
@@ -78,8 +76,10 @@ class StepReason(StrEnum):
     ANALYSIS_NEEDS_RERUN = "analysis_needs_rerun"
     """Step 6: analyses are stored, but each of them ran on another model
     than the project's casting model or has no modulus of the current or a newer method version."""
-    NEEDS_RISER_RULES = "needs_riser_rules"
-    """Step 7: the riser rules (modulus method, feeding distance, neck)."""
+    RISERS_NOT_STORED = "risers_not_stored"
+    """Step 7: risers are proposed and listed in the window or with ``mrf propose-risers``, but
+    the list is not written into the ``.mrcast`` file, so the project cannot tell whether the
+    casting has risers."""
     GATING_NOT_STORED = "gating_not_stored"
     """Step 8: a gating system is calculated in the window or with ``mrf gating``, but neither
     its inputs nor its result are written into the ``.mrcast`` file, so the project cannot
@@ -105,10 +105,10 @@ class StepStatus:
     step: WorkflowStep
     state: StepState
     reason: StepReason | None = None
-    """Set for ``NOT_AVAILABLE_YET`` and ``NOT_TRACKED``; for step 4 when it is
-    ``NOT_SET``; for step 3 when it is ``NOT_SET`` because no mold top is set; for step 6
-    when it is ``NOT_SET`` although analyses are stored; for step 10 when it is ``NOT_SET``
-    and the project has a casting model. ``None`` otherwise."""
+    """Set for ``NOT_TRACKED``; for step 4 when it is ``NOT_SET``; for step 3 when it is
+    ``NOT_SET`` because no mold top is set; for step 6 when it is ``NOT_SET`` although analyses
+    are stored; for step 10 when it is ``NOT_SET`` and the project has a casting model. ``None``
+    otherwise."""
 
 
 def _stored(done: bool) -> StepState:
@@ -247,11 +247,10 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
        when it is one but its solid was not stored. Both stay so for good: the program
        stores a solid only when a project is made from a STEP model.
 
-    Step 7 (risers) is ``NOT_AVAILABLE_YET`` with a reason, whatever the project holds: the
-    program does not size the risers of a project. Steps 5 (mesh), 8 (gating), 9 (yield) and
-    11 (report) are ``NOT_TRACKED`` with a reason: the project file stores neither a generated
-    mesh, nor a gating calculation with its yield, nor a report, so no state is claimed for
-    them. The grid values stored with an analysis belong to step 6 and do not count for step 5.
+    Steps 5 (mesh), 7 (risers), 8 (gating), 9 (yield) and 11 (report) are ``NOT_TRACKED`` with a
+    reason, whatever the project holds: the project file stores neither a generated mesh, nor the
+    list of risers, nor a gating calculation with its yield, nor a report, so no state is claimed
+    for them. The grid values stored with an analysis belong to step 6 and do not count for step 5.
     """
     model = loaded.project.casting_model if loaded is not None else None
     cad_files = loaded.cad_files if loaded is not None else {}
@@ -277,7 +276,7 @@ def workflow_status(loaded: LoadedProject | None) -> list[StepStatus]:
         ),
         StepStatus(WorkflowStep.MESH, StepState.NOT_TRACKED, StepReason.MESH_NOT_STORED),
         _modulus_analysis_status(loaded),
-        StepStatus(WorkflowStep.RISERS, StepState.NOT_AVAILABLE_YET, StepReason.NEEDS_RISER_RULES),
+        StepStatus(WorkflowStep.RISERS, StepState.NOT_TRACKED, StepReason.RISERS_NOT_STORED),
         StepStatus(WorkflowStep.GATING, StepState.NOT_TRACKED, StepReason.GATING_NOT_STORED),
         StepStatus(WorkflowStep.YIELD, StepState.NOT_TRACKED, StepReason.YIELD_NOT_STORED),
         StepStatus(WorkflowStep.STEP_EXPORT, StepState.DONE)

@@ -3,24 +3,29 @@
 A block of :mod:`mrfoundry.app.main_window` in its own module, on the pattern of
 :mod:`mrfoundry.app.main_window_gating`: functions that take the window as their first argument.
 Every number comes from :func:`mrfoundry.workflow.propose_risers`, which gets the zones that the
-panel "Feeding zones" shows.
+panel "Feeding zones" shows, and from :func:`mrfoundry.workflow.place_risers`, which looks for the
+places of these risers when the project has a mold top.
 
 **What belongs together.** The window keeps the :class:`ProposalRequest` of the proposals it shows.
-As soon as the zones or the inputs are others, the proposals are removed and a note says so
-(:func:`update_riser_proposals`), so an old proposal is never there to be taken.
+As soon as the zones, the inputs or the mold top are others, the proposals are removed and a note
+says so (:func:`update_riser_proposals`), so an old proposal is never there to be taken. Another
+mold top changes only the places, but the sizes go too: risers without their places would look like
+risers that have none.
 
 **Which analysis is current** is decided by the rule of ``mrf propose-risers``
 (``_current_analysis``), when the zones appear and again before the risers are proposed or taken.
 An analysis of a model without a project was calculated just now, so it is current.
 
 **The job.** The choice of the risers finds the feeding routes again for every riser, which takes
-seconds on a casting with dozens of zones. It therefore runs in the background.
+seconds on a casting with dozens of zones, and the search for the places can take longer on a fine
+mesh. Both therefore run in one background job.
 
 **Taken once.** The window remembers which riser of the list came from which proposal. The same
 proposal, also when it was calculated again, is not added a second time while that riser is in the
 list. After the user has deleted the riser, it can be taken again. A riser of a list that was opened
 from a file has no proposal; it counts as the first proposal with its diameter and height. When a
-riser with another size was taken for the same hot spot, the panel says so.
+riser with another size was taken for the same hot spot, the panel says so. A riser of the list is
+never changed from here, so one that was taken without a place, or moved since, stays as it is.
 """
 
 from __future__ import annotations
@@ -41,8 +46,12 @@ from mrfoundry.app.cli_propose_risers import _current_analysis
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.recent_projects import read_setting
 from mrfoundry.app.riser_proposal_panel import RiserProposalPanel
+from mrfoundry.app.riser_proposal_rows import ProposedPlaces
 from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY
+from mrfoundry.core.risers import RiserPlacement
 from mrfoundry.core.units import m_to_mm
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.project import MoldOrientation
 from mrfoundry.workflow import (
     TOO_COARSE_GRID_REASON,
     FeedingZoneAnalysis,
@@ -50,7 +59,10 @@ from mrfoundry.workflow import (
     RiserInputs,
     RiserProposals,
     StageReporter,
+    overlapping_risers,
+    place_risers,
     propose_risers,
+    risers_below_the_top,
 )
 
 if TYPE_CHECKING:
@@ -85,9 +97,24 @@ class ProposalRequest:
 
     analysis: FeedingZoneAnalysis
     inputs: RiserInputs
+    mold_top: MoldOrientation | None
+    """Without one, no places are looked for."""
 
     def is_same(self, other: ProposalRequest | None) -> bool:
-        return other is not None and self.analysis is other.analysis and self.inputs == other.inputs
+        return (
+            other is not None
+            and self.analysis is other.analysis
+            and self.inputs == other.inputs
+            and self.mold_top == other.mold_top
+        )
+
+
+@dataclass(frozen=True, eq=False)
+class _Result:
+    """What the background job gives."""
+
+    proposals: RiserProposals
+    places: ProposedPlaces | None
 
 
 @dataclass(frozen=True, eq=False)
@@ -172,7 +199,9 @@ def show_riser_proposals(window: MainWindow) -> None:
 
 def _request(window: MainWindow) -> ProposalRequest | None:
     analysis, inputs = window.feeding_zone_panel.analysis, window.riser_proposal_panel.inputs()
-    return None if analysis is None or inputs is None else ProposalRequest(analysis, inputs)
+    if analysis is None or inputs is None:
+        return None
+    return ProposalRequest(analysis, inputs, window.mold_orientation)
 
 
 def _refusal(window: MainWindow) -> str:
@@ -244,9 +273,9 @@ def zones_changed(window: MainWindow) -> None:
 
 
 def update_riser_proposals(window: MainWindow) -> None:
-    """Bring the panel and its action in line with the zones, the inputs and the running job.
+    """Bring the panel and its action in line with the zones, inputs, mold top and running job.
 
-    Proposals for other zones or other inputs are removed.
+    Proposals for other zones, other inputs or another mold top are removed.
     """
     if window._closed:
         return
@@ -266,13 +295,26 @@ def update_riser_proposals(window: MainWindow) -> None:
 # -- the proposals -----------------------------------------------------------------------
 
 
-def _run(request: ProposalRequest, _report_stage: StageReporter) -> RiserProposals:
+def _run(request: ProposalRequest, mesh: SurfaceMesh, _report_stage: StageReporter) -> _Result:
     """The background job: it gets everything as arguments and does not touch the window."""
-    return propose_risers(request.analysis, request.inputs)
+    proposals = propose_risers(request.analysis, request.inputs)
+    if request.mold_top is None:
+        return _Result(proposals, None)
+    places = place_risers(request.analysis, mesh, proposals, request.mold_top)
+    return _Result(
+        proposals,
+        ProposedPlaces(
+            by_zone=places,
+            overlaps=overlapping_risers(proposals, places),
+            below_the_top=risers_below_the_top(proposals, places, mesh),
+        ),
+    )
 
 
 def propose(window: MainWindow) -> bool:
-    """Propose the risers for the zones shown, in the background; nothing is stored.
+    """Propose the risers for the zones shown and find their places, in the background.
+
+    Nothing is stored.
 
     Returns whether the job started: ``False`` while another job runs, without zones or with zones
     of an analysis that is not current, and while an input is missing or wrong.
@@ -280,31 +322,35 @@ def propose(window: MainWindow) -> bool:
     window.parting_plane_panel.commit_pending_input()
     window._riser_proposals.refusal = _refusal(window)
     update_riser_proposals(window)
-    request = _request(window)
-    if window.is_busy or request is None or window._riser_proposals.refusal:
+    request, mesh = _request(window), window._surface_mesh
+    if window.is_busy or request is None or mesh is None or window._riser_proposals.refusal:
         return False
     return window._start_job(
         JOB_PROPOSE_RISERS,
-        partial(_run, request),
+        partial(_run, request, mesh),
         on_success=partial(_on_succeeded, window, request),
         on_failure=partial(_on_failed, window),
     )
 
 
 def _on_succeeded(window: MainWindow, request: ProposalRequest, result: object) -> None:
-    assert isinstance(result, RiserProposals)
+    assert isinstance(result, _Result)
     state, panel = window._riser_proposals, window.riser_proposal_panel
-    # The inputs can be edited while the job runs: proposals for the old ones are not shown.
+    # The inputs can be edited while the job runs: proposals for the old ones are not shown, nor
+    # are places for another mold top.
     if state.refusal or not request.is_same(_request(window)):
         state.shown = None
         panel.set_proposals(None, outdated=True)
         return
     state.shown = request
-    panel.set_proposals(result)
+    panel.set_proposals(result.proposals, result.places)
     _show_taken(window)
     window._job_done_message = QCoreApplication.translate(
         "MainWindow", "Risers proposed: {count}, without a size: {without}."
-    ).format(count=len(result.risers), without=sum(riser.riser is None for riser in result.risers))
+    ).format(
+        count=len(result.proposals.risers),
+        without=sum(riser.riser is None for riser in result.proposals.risers),
+    )
 
 
 def _on_failed(window: MainWindow, error: BaseException) -> None:
@@ -385,8 +431,9 @@ def _has_size(entered_mm: float | None, length_m: float) -> bool:
 def take_chosen(window: MainWindow) -> int:
     """Add the chosen risers to the panel Risers and show it; return how many were added.
 
-    Nothing in the list is replaced or removed. A riser gets a free id and its size. The rest is
-    for the user: the hot spot of the zone lies inside the metal and is no base point.
+    Nothing in the list is replaced, moved or removed. A riser gets a free id, its size and, when it
+    has a place, its base point and axis. The rest is for the user: the program does not know the
+    kind, and the hot spot of a riser without a place lies inside the metal and is no base point.
     """
     state = window._riser_proposals
     state.refusal = _refusal(window)
@@ -395,16 +442,39 @@ def take_chosen(window: MainWindow) -> int:
     chosen = window.riser_proposal_panel.chosen_risers()
     if not chosen or main_window_gating.is_loading(window):
         return 0
-    sizes = [(r.riser.diameter_m, r.riser.height_m) for r in chosen if r.riser is not None]
+    places = window.riser_proposal_panel.places
+    risers = [
+        (riser.riser.diameter_m, riser.riser.height_m, _placement(places, riser.zone))
+        for riser in chosen
+        if riser.riser is not None
+    ]
     main_window_risers.show_risers(window)
-    forms = window.riser_panel.add_sized_risers(sizes)
+    forms = window.riser_panel.add_sized_risers(risers)
     state.taken += [_TakenRiser(*pair) for pair in zip(forms, chosen, strict=True)]
     _show_taken(window)
-    window.statusBar().showMessage(
-        QCoreApplication.translate(
+    without = sum(placement is None for _diameter_m, _height_m, placement in risers)
+    if places is None:
+        text = QCoreApplication.translate(
             "MainWindow",
             "Added to the panel Risers: {count}. Choose the kind and place each riser on the "
             "casting there.",
-        ).format(count=len(forms))
-    )
+        )
+    elif without:
+        text = QCoreApplication.translate(
+            "MainWindow",
+            "Added to the panel Risers: {count}, without a place: {without}. Choose the kind "
+            "there, and place those without a place on the casting.",
+        )
+    else:
+        text = QCoreApplication.translate(
+            "MainWindow",
+            "Added to the panel Risers, at their places on the casting: {count}. Choose the kind "
+            "there.",
+        )
+    window.statusBar().showMessage(text.format(count=len(forms), without=without))
     return len(forms)
+
+
+def _placement(places: ProposedPlaces | None, zone: int) -> RiserPlacement | None:
+    place = None if places is None else places.place(zone)
+    return None if place is None else place.placement

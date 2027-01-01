@@ -22,11 +22,12 @@ from mrfoundry.app import cli, main_window_riser_proposals
 from mrfoundry.app.feeding_zone_panel import NO_ZONE
 from mrfoundry.app.main import create_main_window
 from mrfoundry.app.main_window import MainWindow
+from mrfoundry.app.riser_file import read_riser_file
 from mrfoundry.app.riser_proposal_panel import RiserProposalPanel
 from mrfoundry.app.window_geometry import WINDOW_STATE_SETTINGS_KEY, WINDOW_STATE_VERSION
 from mrfoundry.core.units import format_significant
 from mrfoundry.geometry.t0 import boxes_union_mesh
-from mrfoundry.project import load_project, save_project
+from mrfoundry.project import MoldOrientation, load_project, save_project
 from mrfoundry.workflow import TOO_COARSE_GRID_REASON
 
 pytestmark = pytest.mark.gui
@@ -56,6 +57,15 @@ def dumbbell(tmp_path_factory: pytest.TempPathFactory) -> Path:
     boxes_union_mesh(boxes).export(model)
     assert cli.main(["import", str(model), "--unit", "m", "-o", str(project)]) == cli.EXIT_OK
     assert cli.main(["analyze", str(project), "--spacing-mm", "2.5"]) == cli.EXIT_OK
+    return project
+
+
+@pytest.fixture(scope="module")
+def upright(dumbbell: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The dumbbell with +z as the mold top."""
+    project = tmp_path_factory.mktemp("upright") / "upright.mrcast"
+    project.write_bytes(dumbbell.read_bytes())
+    assert cli.main(["set-mold", str(project), "--top", "+z"]) == cli.EXIT_OK
     return project
 
 
@@ -128,6 +138,23 @@ def proposed(window: MainWindow, dumbbell: Path) -> MainWindow:
     return window
 
 
+@pytest.fixture
+def placed(window: MainWindow, upright: Path) -> MainWindow:
+    """The window with two proposals that both have a place: the margin is 1."""
+    panel = _open_zones(window, upright)
+    _fill_in(panel)
+    panel.margin.edit.setText("1")
+    _propose(window)
+    assert panel.places is not None
+    assert all(panel.places.place(zone) for zone in (1, 2))
+    return window
+
+
+def _bases(window: MainWindow) -> list[tuple[float | None, ...]]:
+    """The base points in the fields of the list, in millimeters."""
+    return [tuple(entry.value for entry in form.base) for form in window.riser_panel.forms]
+
+
 def _take_all(window: MainWindow) -> None:
     window.riser_proposal_panel.table.selectAll()
     window.riser_proposal_panel.take_button.click()
@@ -174,8 +201,122 @@ def test_from_the_analysis_to_two_risers_with_the_sizes_of_the_command(
 def test_the_axis_starts_as_for_every_new_riser(proposed: MainWindow) -> None:
     proposed.riser_panel.set_mold_top(None)
     assert proposed.set_mold_top("+z")
+    _propose(proposed)
     _take_all(proposed)
     assert [entry.value for entry in proposed.riser_panel.forms[0].axis] == [0.0, 0.0, 1.0]
+
+
+def test_the_taken_risers_stand_where_the_command_puts_them(
+    placed: MainWindow, upright: Path, tmp_path: Path
+) -> None:
+    before = upright.read_bytes()
+    _take_all(placed)
+    assert placed.statusBar().currentMessage() == (
+        "Added to the panel Risers, at their places on the casting: 2. Choose the kind there."
+    )
+    forms = placed.riser_panel.forms
+    assert all(form.kind.is_blank and form.neck_d.is_blank for form in forms)
+    assert all("is the mold top of the project" in form.axis_note.text() for form in forms)
+    for form in forms:
+        form.kind.set_choice("blind")
+
+    file = tmp_path / "risers.json"
+    options = [part for item in (_VALUES | {"--margin": "1"}).items() for part in item]
+    command = ["propose-risers", str(upright), *options, "-o", str(file), "--kind", "blind"]
+    assert cli.main(command) == cli.EXIT_OK
+    expected, taken = read_riser_file(file), placed.riser_panel.riser_specs()
+    assert len(expected) == len(taken) == 2
+    for riser, other in zip(taken, expected, strict=True):
+        assert riser.dimensions.body_d_m == pytest.approx(other.dimensions.body_d_m, rel=1e-12)
+        assert riser.dimensions.body_h_m == pytest.approx(other.dimensions.body_h_m, rel=1e-12)
+        assert riser.placement.base_m == pytest.approx(other.placement.base_m, rel=1e-12)
+        assert riser.placement.axis == other.placement.axis == (0.0, 0.0, 1.0)
+    assert upright.read_bytes() == before
+
+
+def test_without_a_mold_top_a_riser_is_taken_without_a_place(proposed: MainWindow) -> None:
+    panel = proposed.riser_proposal_panel
+    assert panel.places is None
+    assert "when the project has a mold top" in panel.take_note.text()
+    assert "lace:" not in _cell(panel, 0, 6)
+    _take_all(proposed)
+    assert _bases(proposed) == [(None,) * 3] * 2
+    assert proposed.statusBar().currentMessage() == (
+        "Added to the panel Risers: 2. Choose the kind and place each riser on the casting there."
+    )
+
+
+def test_a_riser_without_a_place_is_taken_with_its_size(window: MainWindow, upright: Path) -> None:
+    panel = _open_zones(window, upright)
+    _fill_in(panel)
+    _propose(window)
+    assert "No place: the base is too wide for the flat faces of zone 1" in _cell(panel, 0, 6)
+    assert "mm above the hot spot." in _cell(panel, 1, 6)
+    _take_all(window)
+    first, second = window.riser_panel.forms
+    assert first.body_d.value is not None
+    assert all(entry.is_blank for entry in first.base)
+    assert [entry.value for entry in first.axis] == [0.0, 0.0, 1.0]
+    assert second.base_point_m() is not None
+    assert "Risers: 2, without a place: 1." in window.statusBar().currentMessage()
+
+    panel.cooling_faces.set_choice("both")
+    _propose(window)
+    assert all("No place: the riser stands on a neck" in _cell(panel, n, 6) for n in range(2))
+
+
+def test_another_mold_top_removes_the_proposals(placed: MainWindow) -> None:
+    panel = placed.riser_proposal_panel
+    panel.table.selectRow(0)
+    panel.take_button.click()
+    before = _bases(placed)
+    panel.table.selectAll()
+    assert placed.set_mold_top("-z")
+    assert panel.proposals is None
+    assert panel.places is None
+    assert "the mold top" in panel.state_label.text()
+    assert main_window_riser_proposals.take_chosen(placed) == 0
+
+    _propose(placed)
+    assert _cell(panel, 0, 5) == "yes"  # the riser taken for the old mold top
+    _take_all(placed)
+    old, new = _bases(placed)
+    assert [old] == before
+    assert old[2] == pytest.approx(100.0)
+    assert new[2] == pytest.approx(20.0)  # the lower face of the small cube
+
+
+def test_a_mold_top_changed_during_the_job(
+    window: MainWindow, upright: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    panel = _open_zones(window, upright)
+    _fill_in(panel)
+    panel.propose_button.click()
+    assert window.is_busy
+    assert not window.set_mold_top("-z")  # the menu is locked, but a project can be read anew
+    loaded = window._loaded_project
+    assert loaded is not None
+    assert loaded.project.casting_model is not None
+    casting = loaded.project.casting_model.model_copy(
+        update={"mold_orientation": MoldOrientation.from_axis("-z")}
+    )
+    project = loaded.project.model_copy(update={"casting_model": casting})
+    monkeypatch.setattr(window, "_loaded_project", dataclasses.replace(loaded, project=project))
+    _finish_job(window)
+    assert panel.proposals is None
+    assert panel.places is None
+    assert "The proposals were removed" in panel.state_label.text()
+
+
+def test_a_riser_of_the_list_is_not_moved(placed: MainWindow) -> None:
+    _take_all(placed)
+    moved_m = (0.01, 0.02, 0.1)
+    placed.riser_panel.set_base_point(0, moved_m)
+    before = _bases(placed)
+    _propose(placed)
+    _take_all(placed)
+    assert _bases(placed) == before
+    assert before[0] == pytest.approx((10.0, 20.0, 100.0))
 
 
 def test_the_second_click_adds_nothing(proposed: MainWindow) -> None:
