@@ -48,7 +48,9 @@ _REASONS = {
     WorkflowStep.MESH: (
         "A generated mesh is not saved in the project file, so its state is unknown."
     ),
-    WorkflowStep.RISERS: "The program does not size risers yet.",
+    WorkflowStep.RISERS: (
+        "The list of risers is not saved in the project file, so its state is unknown."
+    ),
     WorkflowStep.GATING: (
         "A gating calculation is not saved in the project file, so its state is unknown."
     ),
@@ -173,7 +175,7 @@ def test_stored_model_orientation_and_analysis_are_done(
         _REASONS[WorkflowStep.ALLOY_AND_MOLD],
     ]
     assert panel.row_texts(WorkflowStep.RISERS)[1:] == [
-        "Not available yet",
+        "Not tracked",
         _REASONS[WorkflowStep.RISERS],
     ]
     # An STL project holds no STEP solid, and never will.

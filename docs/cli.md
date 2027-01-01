@@ -567,7 +567,7 @@ workflow step 3 parting: not_set (mold_top_not_set)
 workflow step 4 alloy_and_mold: not_set (alloy_not_set)
 workflow step 5 mesh: not_tracked (mesh_not_stored)
 workflow step 6 modulus_analysis: not_set
-workflow step 7 risers: not_available_yet (needs_riser_rules)
+workflow step 7 risers: not_tracked (risers_not_stored)
 workflow step 8 gating: not_tracked (gating_not_stored)
 workflow step 9 yield: not_tracked (yield_not_stored)
 workflow step 10 step_export: not_set (model_not_step)
@@ -620,18 +620,16 @@ reason. The words are fixed identifiers, not translated:
 - `<step>`: `import`, `orientation`, `parting`, `alloy_and_mold`, `mesh`,
   `modulus_analysis`, `risers`, `gating`, `yield`, `step_export`, `report` (steps 1 to 11).
 - `<state>`: `done` (the project stores the result of the step), `not_set` (the program can
-  do the step, but the project does not hold its result yet), `not_available_yet` (the
-  program cannot do the step in a project yet) or `not_tracked` (the project file does not store
-  the step, so its state is unknown). Step 7 is always `not_available_yet`:
-  `mrf propose-risers` proposes risers for a project and `mrf size-riser` calculates one from the
-  numbers you enter, but the project file has no place for a riser yet. Steps 5, 8, 9 and 11 are
-  always `not_tracked`: the program can make a mesh, a gating calculation with its yield, and a
-  report, but the project file stores none of them.
+  do the step, but the project does not hold its result yet) or `not_tracked` (the project file
+  does not store the step, so its state is unknown). Steps 5, 7, 8, 9 and 11 are always
+  `not_tracked`: the program can make a mesh, propose risers and keep a list of them, and make a
+  gating calculation with its yield and a report, but the project file stores none of them.
 - `<reason>`: `mold_top_not_set` (step 3: the parting plane is measured along the mold top,
   which is not set), `alloy_not_set` (step 4), `mesh_not_stored` (step 5: a generated mesh
   is not stored in the project), `analysis_needs_rerun` (step 6: analyses are
   stored, but each ran on another model than the project's or has no modulus of the current
-  or a newer method version), `needs_riser_rules` (step 7), `gating_not_stored` (step 8: a gating
+  or a newer method version), `risers_not_stored` (step 7: the list
+  of risers is not stored in the project), `gating_not_stored` (step 8: a gating
   calculation is not stored in the project), `yield_not_stored` (step 9: the yield belongs to
   the gating calculation, for the gating mass and the riser volumes entered there, and is not
   stored either), `model_not_step` (step 10: the casting model

@@ -61,6 +61,7 @@ each one feeds and its size by the modulus method. It gives the same results as
 2. **Analysis > Propose risers** opens the panel, as a tab beside the panel "Feeding zones".
 3. Fill in the fields. **No value has a default, and the program suggests none:** each depends on your alloy,
    riser type and foundry practice. What is missing or wrong is named below its field.
+   For the places of the risers, the project also needs a mold top: choose it in the menu **Orientation**.
 4. Press "Propose risers".
 5. Choose the rows of the risers you want (Ctrl+click for more than one) and press "Take into the list".
 
@@ -79,7 +80,8 @@ The table has a row for every proposed riser. Choosing a row highlights its zone
 
 - **Size decided by:** the modulus of the thickest zone it feeds, or the feed volume when the riser had to be
   enlarged to hold enough metal.
-- **Notes:** the warnings of this riser, or why it has no size. A riser without a size cannot be taken.
+- **Notes:** the warnings of this riser, or why it has no size, and [its place](#the-place-of-a-proposed-riser).
+  A riser without a size cannot be taken.
 - **In the list:** whether this riser is in the panel "Risers" already. It is not added twice. After you
   delete it there, you can take it again. In a list opened from a file, a riser with the same diameter and
   height counts as this one. "with another size" means that you took a riser of another size for the same
@@ -91,17 +93,53 @@ feeding routes. The warnings about the zones themselves are in the panel "Feedin
 **The feeding distance is not checked,** because the program has no data with a source for it: a zone that is
 listed as fed can be too far from its riser.
 
-A riser that you take gets a free id, the diameter and the height, with the axis of every new riser. Nothing in
-the list is replaced. **The kind, the neck and the base point stay empty:** the hot spot of the zone lies inside
-the metal and is not a place for the riser. Place the riser with the mouse, as the next section describes.
+A riser that you take gets a free id, the diameter and the height. When it has a place, it also gets the base
+point and the axis of that place, so it already stands on the casting; otherwise the base point stays empty, and
+you place the riser with the mouse, as [the next section](#risers-in-the-3d-view) describes. With a mold top,
+the message in the status bar says how many have no place. **The kind and the neck stay empty:** the program does not know them.
+Until you choose the kind, the 3D view shows only a mark at the base point.
 
-The proposals belong to the zones and the values they were calculated from. When one of them changes, or you
+Nothing in the list is replaced or moved. A riser that is in the list already stays where it is, also when the
+program now has a place for it: to get that place, delete the riser there and take it again.
+
+The proposals belong to the zones, the values and the mold top they were calculated from. When one of them changes, or you
 show another analysis or model, the proposals are removed and a note says so; risers that you took stay in the
 list. The values stay in the panel until you close the program, also for another casting: check them then.
 Neither the values nor the proposals are stored in the project.
 
 No riser is sized from an analysis of another model, of the model in another size or of an older or newer
 method. The panel then gives the reason; except after a newer version of the program, a new analysis helps.
+
+### The place of a proposed riser
+
+With a mold top, the notes of each riser say where it stands: how far the axis is beside the hot spot of its
+zone, and how far the base is above or below it. The riser stands upright, along the direction of the mold top,
+with its whole base on a flat face of the zone and nothing of the casting above it. Of all such places the
+program takes the one closest to the hot spot. That is its own choice, not a rule from the literature.
+
+Without a mold top the risers are proposed without places, and a sentence below the table says so.
+
+A riser can have no place. The notes then give the reason:
+
+- **No flat face:** the zone has no flat face that points to the mold top with free space above it.
+- **The base is too wide** for these faces. The note gives the largest diameter that fits.
+- **On a neck:** with "bottom" or "top and bottom" as the cooling end faces the riser stands on a neck, whose
+  size is not known.
+
+Two more notes need your attention before you take a riser:
+
+- **It overlaps another riser.** Two risers that overlap cannot be built together: move one of them.
+- **It ends below the highest point of the casting.** An open riser reaches the top of the mold, so this one
+  cannot be open as it is: make it higher, or choose "blind".
+
+**Look at every place before you use it:**
+
+- **The metal between the base and the hot spot is not checked.** When no closer face has room, the base can
+  stand on a thin arm of the zone, which freezes before the hot spot.
+- **A riser can touch a wall of the casting beside it,** although its size counts the whole side as cooling.
+- **A curved or inclined face gives no place,** although you can fit a riser to it by hand.
+
+The places are those of [`mrf propose-risers`](../cli.md#mrf-propose-risers), where their accuracy is described.
 
 ![Panel Riser proposals with two risers, the first one taken into the panel Risers](../images/riser-proposals.png)
 
