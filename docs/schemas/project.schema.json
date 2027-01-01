@@ -405,7 +405,7 @@
             }
           ],
           "default": null,
-          "description": "How much larger than inscribed_radius_m the radius of the largest sphere at a hot spot can be at most, because of the voxel grid; one limit for all zones. None when no bound is known.",
+          "description": "How much larger than inscribed_radius_m the radius of the largest sphere at a hot spot can be at most, because of the voxel grid; one limit for all zones. None when no bound is known, also because the distances can belong to another surface.",
           "title": "Max Radius Shortfall M"
         },
         "method": {
@@ -568,7 +568,7 @@
           "type": "array"
         },
         "position_m": {
-          "description": "Reported position of the hot spot: center of the core voxel nearest to the core centroid, in model coordinates in meters.",
+          "description": "Reported position of the hot spot, in model coordinates in meters: the center of a voxel with the peak value of the distance field.",
           "maxItems": 3,
           "minItems": 3,
           "prefixItems": [
