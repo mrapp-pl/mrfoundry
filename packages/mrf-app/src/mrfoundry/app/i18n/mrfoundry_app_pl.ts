@@ -5871,13 +5871,15 @@ Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje br
         <source>Spacing
 [mm]</source>
         <translation>Rozmiar
-woksela [mm]</translation>
+woksela
+[mm]</translation>
     </message>
     <message>
         <source>Thinnest
 wall [mm]</source>
         <translation>Najcieńsza
-ścianka [mm]</translation>
+ścianka
+[mm]</translation>
     </message>
     <message>
         <source>Modulus
