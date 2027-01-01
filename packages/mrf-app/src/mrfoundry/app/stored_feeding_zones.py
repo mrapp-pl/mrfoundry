@@ -26,6 +26,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from mrfoundry.analysis.hot_spots import HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION, ZoneConnection
+from mrfoundry.analysis.modulus import MODULUS_METHOD, MODULUS_METHOD_VERSION
 from mrfoundry.app.feeding_zone_rows import NeckRow, ZoneRow, neck_rows, zone_rows
 from mrfoundry.app.hot_spot_markers import HotSpotMarkers, markers_from_zones
 from mrfoundry.app.number_text import C_DECIMAL_POINT
@@ -42,6 +43,7 @@ from mrfoundry.workflow import FeedingZone
 
 __all__ = [
     "ZONE_METHOD_MISMATCH_CODE",
+    "ZONE_MODULUS_MISMATCH_CODE",
     "StoredFeedingZones",
     "ZoneMethodMismatch",
     "feeding_zone_from_record",
@@ -54,10 +56,13 @@ ZONE_METHOD_MISMATCH_CODE = "zone_method_mismatch"
 """Code of the warning for stored zones made by another method or method version. The panel
 translates it later; this module holds no text (no ``tr()``)."""
 
+ZONE_MODULUS_MISMATCH_CODE = "zone_modulus_mismatch"
+"""Code of the warning for stored zones whose moduli another modulus method or version gave."""
+
 
 @dataclass(frozen=True)
 class ZoneMethodMismatch:
-    """Stored zones were computed by a different hot spot method (version) than the current code.
+    """Stored zones, or their moduli, come from another method (version) than the current code's.
 
     The zone numbering depends on the method version and the grid (ADR 0011), so the stored
     zones are shown as saved: nothing is recomputed and no feeder assignment is carried over.
@@ -124,6 +129,8 @@ class StoredFeedingZones:
         method_mismatch: Set when the record's method or version differs from the current
             code's (:data:`~mrfoundry.analysis.hot_spots.HOT_SPOT_METHOD_VERSION`); ``None``
             when they match.
+        modulus_mismatch: The same for the method of the zone moduli
+            (:data:`~mrfoundry.analysis.modulus.MODULUS_METHOD_VERSION`).
     """
 
     record: FeedingZonesRecord
@@ -133,6 +140,7 @@ class StoredFeedingZones:
     warnings: tuple[AnalysisWarning, ...]
     spacing_m: tuple[float, float, float]
     method_mismatch: ZoneMethodMismatch | None = None
+    modulus_mismatch: ZoneMethodMismatch | None = None
 
     @property
     def zone_count(self) -> int:
@@ -197,16 +205,21 @@ def load_stored_feeding_zones(
         necks=tuple(zone_connection_from_record(neck) for neck in stored.connections),
         warnings=tuple(stored.warnings),
         spacing_m=record.spacing_m,
-        method_mismatch=_method_mismatch(stored),
+        method_mismatch=_mismatch(
+            (stored.method, stored.version),
+            (HOT_SPOT_METHOD, HOT_SPOT_METHOD_VERSION),
+            ZONE_METHOD_MISMATCH_CODE,
+        ),
+        modulus_mismatch=_mismatch(
+            (stored.modulus_method, stored.modulus_version),
+            (MODULUS_METHOD, MODULUS_METHOD_VERSION),
+            ZONE_MODULUS_MISMATCH_CODE,
+        ),
     )
 
 
-def _method_mismatch(stored: FeedingZonesRecord) -> ZoneMethodMismatch | None:
-    if stored.method == HOT_SPOT_METHOD and stored.version == HOT_SPOT_METHOD_VERSION:
-        return None
-    return ZoneMethodMismatch(
-        stored_method=stored.method,
-        stored_version=stored.version,
-        current_method=HOT_SPOT_METHOD,
-        current_version=HOT_SPOT_METHOD_VERSION,
-    )
+def _mismatch(
+    stored: tuple[str, str], current: tuple[str, str], code: str
+) -> ZoneMethodMismatch | None:
+    """The difference between two pairs of method name and version; ``None`` without one."""
+    return None if stored == current else ZoneMethodMismatch(*stored, *current, code=code)

@@ -15,7 +15,11 @@ from mrfoundry.analysis.hot_spots import (
 )
 from mrfoundry.analysis.modulus import MODULUS_METHOD, MODULUS_METHOD_VERSION
 from mrfoundry.app.feeding_zone_rows import MISSING, neck_rows, zone_rows
-from mrfoundry.app.stored_feeding_zones import ZONE_METHOD_MISMATCH_CODE, load_stored_feeding_zones
+from mrfoundry.app.stored_feeding_zones import (
+    ZONE_METHOD_MISMATCH_CODE,
+    ZONE_MODULUS_MISMATCH_CODE,
+    load_stored_feeding_zones,
+)
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.project import (
@@ -289,6 +293,36 @@ def test_other_method_name_gives_a_warning(tmp_path: Path) -> None:
 def test_current_method_version_gives_no_warning(tmp_path: Path) -> None:
     stored = _stored_with(tmp_path, method=HOT_SPOT_METHOD, version=HOT_SPOT_METHOD_VERSION)
     assert stored.method_mismatch is None
+
+
+@pytest.mark.parametrize(
+    ("method", "version", "differs"),
+    [
+        (MODULUS_METHOD, MODULUS_METHOD_VERSION, False),
+        (MODULUS_METHOD, "1", True),
+        ("other.modulus", MODULUS_METHOD_VERSION, True),
+    ],
+)
+def test_moduli_of_another_method_or_version_give_a_warning_of_their_own(
+    tmp_path: Path, method: str, version: str, differs: bool
+) -> None:
+    stored = _stored_with(
+        tmp_path,
+        method=HOT_SPOT_METHOD,
+        version=HOT_SPOT_METHOD_VERSION,
+        modulus_method=method,
+        modulus_version=version,
+    )
+    assert stored.method_mismatch is None
+    mismatch = stored.modulus_mismatch
+    assert (mismatch is not None) is differs
+    if mismatch is not None:
+        assert mismatch.code == ZONE_MODULUS_MISMATCH_CODE
+        assert (mismatch.stored_method, mismatch.stored_version) == (method, version)
+        assert (mismatch.current_method, mismatch.current_version) == (
+            MODULUS_METHOD,
+            MODULUS_METHOD_VERSION,
+        )
 
 
 def _record_of(result: FeedingZoneAnalysis, labels_file: str) -> FeedingZonesRecord:
