@@ -544,9 +544,9 @@ class RiserProposalPanel(QDockWidget):
                         "neck and its place on the casting are yours to enter there."
                     ),
                     self.tr(
-                        "The program can also find the places, but it needs the mold top for that: "
-                        "choose it in the menu Orientation, which needs a project, and propose the "
-                        "risers again."
+                        "The program can also find the places when the project has a mold top: "
+                        "choose it in the menu Orientation and propose the risers again before you "
+                        "take them."
                     ),
                 )
             )

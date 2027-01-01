@@ -232,7 +232,7 @@ def test_where_a_riser_stands(panel: RiserProposalPanel, zones: FeedingZoneAnaly
     assert "overlaps the riser on zone 1:" in second[1]
     assert second[2].startswith("It ends below the highest point of the casting, but an open riser")
     assert "its base point and axis if it has a place" in panel.take_note.text()
-    assert "needs the mold top" not in panel.take_note.text()
+    assert "when the project has a mold top" not in panel.take_note.text()
     panel.set_proposals(None)
     assert panel.places is None
 

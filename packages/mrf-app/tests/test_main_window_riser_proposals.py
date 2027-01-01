@@ -237,7 +237,7 @@ def test_the_taken_risers_stand_where_the_command_puts_them(
 def test_without_a_mold_top_a_riser_is_taken_without_a_place(proposed: MainWindow) -> None:
     panel = proposed.riser_proposal_panel
     assert panel.places is None
-    assert "it needs the mold top for that" in panel.take_note.text()
+    assert "when the project has a mold top" in panel.take_note.text()
     assert "lace:" not in _cell(panel, 0, 6)
     _take_all(proposed)
     assert _bases(proposed) == [(None,) * 3] * 2

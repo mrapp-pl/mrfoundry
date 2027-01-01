@@ -95,8 +95,8 @@ listed as fed can be too far from its riser.
 
 A riser that you take gets a free id, the diameter and the height. When it has a place, it also gets the base
 point and the axis of that place, so it already stands on the casting; otherwise the base point stays empty, and
-you place the riser with the mouse, as [the next section](#risers-in-the-3d-view) describes. The message in the
-status bar says how many have no place. **The kind and the neck stay empty:** the program does not know them.
+you place the riser with the mouse, as [the next section](#risers-in-the-3d-view) describes. With a mold top,
+the message in the status bar says how many have no place. **The kind and the neck stay empty:** the program does not know them.
 Until you choose the kind, the 3D view shows only a mark at the base point.
 
 Nothing in the list is replaced or moved. A riser that is in the list already stays where it is, also when the

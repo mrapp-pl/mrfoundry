@@ -6415,8 +6415,8 @@ wall [mm]</source>
         <translation>Zaznacz wiersze wybranych nadlewów (Ctrl+klik, aby zaznaczyć więcej niż jeden). Nadlew dostaje w panelu Nadlewy średnicę i wysokość; jego rodzaj, szyjkę i miejsce na odlewie podajesz tam samodzielnie.</translation>
     </message>
     <message>
-        <source>The program can also find the places, but it needs the mold top for that: choose it in the menu Orientation, which needs a project, and propose the risers again.</source>
-        <translation>Program może też znaleźć miejsca, ale potrzebuje do tego góry formy: wybierz ją w menu Orientacja, które wymaga projektu, i zaproponuj nadlewy ponownie.</translation>
+        <source>The program can also find the places when the project has a mold top: choose it in the menu Orientation and propose the risers again before you take them.</source>
+        <translation>Program może też znaleźć miejsca, gdy projekt ma górę formy: wybierz ją w menu Orientacja i zaproponuj nadlewy ponownie, zanim dodasz je do listy.</translation>
     </message>
     <message>
         <source>Choose the rows of the risers you want (Ctrl+click for more than one). A riser gets its diameter and height in the panel Risers, and its base point and axis if it has a place; its kind and its neck are yours to enter there.</source>
