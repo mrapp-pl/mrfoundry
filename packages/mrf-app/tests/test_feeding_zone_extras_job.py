@@ -5,14 +5,23 @@ from __future__ import annotations
 import pytest
 
 from mrfoundry.analysis.hot_spots import find_hot_spots
+from mrfoundry.app import feeding_zone_extras_job
 from mrfoundry.app.feeding_zone_extras_job import (
     STAGE_FEEDING_ROUTES,
     STAGE_HOT_SPOT_CONVERGENCE,
+    convergence_cell_limit_error,
     run_feeding_routes,
     run_hot_spot_convergence,
 )
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.geometry import SurfaceMesh, t0
+from mrfoundry.mesh import (
+    DEFAULT_ALIGNMENT,
+    MAX_CELLS,
+    CellLimitError,
+    generate_voxel_grid,
+    layout_voxel_grid,
+)
 from mrfoundry.workflow import analyze_casting_model
 
 H = 0.01
@@ -56,6 +65,49 @@ def test_convergence_at_5_mm_ends_without_warnings() -> None:
     assert not result.has_warnings
 
 
+def _box_and_spacing(spacing_m: float) -> tuple[SurfaceMesh, tuple[float, float, float], int]:
+    """The box of issue #3065 (100 x 80 x 60 mm), its spacing at h and its cells at h."""
+    box = t0.boxes_union_mesh([((0.0, 0.0, 0.0), (0.1, 0.08, 0.06))])
+    mesh = SurfaceMesh.from_arrays(box.vertices, box.faces, merge_vertices=False)
+    layout = layout_voxel_grid(mesh.bounds_m, spacing_m, DEFAULT_ALIGNMENT)
+    return mesh, layout.spacing_m, layout.cell_count
+
+
+def test_a_check_over_the_cell_limit_is_known_from_the_layout() -> None:
+    """The numbers of issue #3065: 108 950 880 cells at h/2, not 8 x 13 794 480 = 110 355 840."""
+    mesh, spacing_m, cells = _box_and_spacing(0.00033)
+    assert cells == 13_794_480
+    error = convergence_cell_limit_error(mesh, spacing_m)
+    assert isinstance(error, CellLimitError)
+    assert str(error) == (
+        "the grid would have 108950880 cells, more than max_cells=100000000; "
+        "use a coarser spacing or raise max_cells"
+    )
+
+
+def test_a_check_just_below_the_cell_limit_is_not_refused() -> None:
+    """99 896 448 cells at h/2 fit, although 8 times the cells at h are more than the limit."""
+    mesh, spacing_m, cells = _box_and_spacing(0.000339)
+    assert 8 * cells > MAX_CELLS
+    assert convergence_cell_limit_error(mesh, spacing_m) is None
+
+
+def test_the_cell_limit_of_the_check_is_that_of_the_grid_generator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same grid size, the same limit and the same text as the generator of the check."""
+    shown = _shown()
+    half_m = [step / 2 for step in shown.spacing_m]
+    cells = generate_voxel_grid(MESH, half_m).grid.cell_count
+    monkeypatch.setattr(feeding_zone_extras_job, "MAX_CELLS", cells)
+    assert convergence_cell_limit_error(MESH, shown.spacing_m) is None
+    monkeypatch.setattr(feeding_zone_extras_job, "MAX_CELLS", cells - 1)
+    error = convergence_cell_limit_error(MESH, shown.spacing_m)
+    with pytest.raises(CellLimitError) as raised:
+        generate_voxel_grid(MESH, half_m, max_cells=cells - 1)
+    assert str(error) == str(raised.value)
+
+
 def test_convergence_at_10_mm_warns_that_the_hot_spot_count_changes() -> None:
     # At h = 10 mm the bar is not resolved: one hot spot on the coarse grid, two on the
     # fine one. The comparison must say so (rule 11), not stay silent.
@@ -88,3 +140,19 @@ def test_unknown_riser_zone_raises_before_any_work(bad: int) -> None:
     with pytest.raises(ValueError, match="not a zone label"):
         run_feeding_routes(analysis, [1, bad], stages)
     assert stages.names == []
+
+
+def test_convergence_passes_the_number_of_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[int] = []
+
+    def study(mesh: SurfaceMesh, spacing_m: object, **options: object) -> None:
+        parallel = options["parallel"]
+        assert isinstance(parallel, int)
+        seen.append(parallel)
+
+    monkeypatch.setattr(feeding_zone_extras_job, "hot_spot_convergence", study)
+    monkeypatch.setattr(feeding_zone_extras_job, "analysis_threads", lambda: 7)
+    shown = _shown()
+    run_hot_spot_convergence(shown, MESH, None, _Stages(), threads=3)
+    run_hot_spot_convergence(shown, MESH, None, _Stages())  # all available, as mrf hot-spots
+    assert seen == [3, 7]

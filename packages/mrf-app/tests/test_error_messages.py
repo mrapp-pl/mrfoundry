@@ -3,7 +3,7 @@
 import logging
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,7 +30,11 @@ def qapp() -> "QApplication":
 
 
 @pytest.fixture
-def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def window(
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     from PySide6.QtCore import QSettings
 
     from mrfoundry.app.main import create_main_window
@@ -42,10 +46,12 @@ def window(qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
         main_window.show()
     qapp.processEvents()
     yield main_window
+    # Deleting a window whose background job still runs aborts the process (a test that
+    # failed mid-job): let the job end first.
+    _finish_job(main_window, qapp)
     # Translators are installed application-wide: leave the next test in English.
     main_window.set_language("en")
-    main_window.close()
-    qapp.processEvents()
+    dispose_window(qapp, main_window)
 
 
 @pytest.mark.parametrize(
@@ -85,6 +91,7 @@ def test_invalid_length_is_explained_in_polish(
         ),
     ],
 )
+@pytest.mark.usefixtures("child_jobs_in_thread")
 def test_failing_analysis_shows_polish_text_and_logs_the_reason(
     window: "MainWindow",
     qapp: "QApplication",
@@ -95,14 +102,14 @@ def test_failing_analysis_shows_polish_text_and_logs_the_reason(
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
     from mrfoundry.app.analysis_resolution import AnalysisResolution
     from mrfoundry.mesh import CellLimitError
 
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
         raise CellLimitError(_ENGLISH_REASON)
 
-    monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
+    monkeypatch.setattr(child_jobs, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str, str]] = []
     monkeypatch.setattr(
         QMessageBox,
@@ -136,10 +143,15 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
 
     from mrfoundry.app import step_export  # noqa: F401  # describe_error looks it up in sys.modules
     from mrfoundry.app.error_texts import describe_error
-    from mrfoundry.app.report_export import OutputIsProjectFileError, ProjectReplacedError
+    from mrfoundry.app.report_export import (
+        OutputIsProjectFileError,
+        PdfFontsMissingError,
+        ProjectReplacedError,
+    )
+    from mrfoundry.app.solver_process import JobCrashedError
     from mrfoundry.cad import StepVerificationError
     from mrfoundry.geometry.model_readers import ModelImportError
-    from mrfoundry.mesh import CellLimitError, OpenSurfaceError
+    from mrfoundry.mesh import CellLimitError, NegativeMaterialError, OpenSurfaceError
     from mrfoundry.project import (
         CorruptedProjectError,
         NewerSchemaVersionError,
@@ -153,6 +165,11 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         (
             MemoryError("English detail"),
             "Za mało pamięci. Spróbuj użyć mniejszej rozdzielczości lub zamknij inne programy.",
+        ),
+        (
+            JobCrashedError("English detail", -9),
+            "Proces obliczeń zakończył się nieoczekiwanie. Możliwą przyczyną jest brak pamięci. "
+            "W takim przypadku może pomóc mniejsza rozdzielczość lub zamknięcie innych programów.",
         ),
         (
             NewerSchemaVersionError("English detail"),
@@ -173,9 +190,24 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
             "Otwórz go ponownie, a potem wyeksportuj jeszcze raz.",
         ),
         (
+            PdfFontsMissingError("English detail"),
+            "Raport PDF wymaga czcionek, "
+            "a ta platforma Qt nie ma żadnych zainstalowanych czcionek.",
+        ),
+        (
             OpenSurfaceError("English detail"),
             "Model nie jest zamkniętą bryłą, więc nie można go przeanalizować. "
             "Najpierw napraw go w programie CAD.",
+        ),
+        (
+            NegativeMaterialError("English detail"),
+            "Obliczenia zostały przerwane, ponieważ części modelu odejmują więcej materiału, "
+            "niż go jest: pustki nachodzą na siebie, pustka wystaje poza swoją bryłę, część "
+            "przechodzi przez samą siebie albo bryła jest wywrócona na drugą stronę i liczy się "
+            "jak pustka. W programie CAD połącz nachodzące na siebie pustki w jedną, zadbaj, by "
+            "każda pustka leżała wewnątrz swojej bryły, napraw części, które przechodzą przez "
+            "same siebie, i odwróć bryły wywrócone na drugą stronę. Potem zaimportuj model "
+            "ponownie.",
         ),
         (
             CellLimitError("English detail"),
@@ -206,7 +238,7 @@ def test_describe_error_is_polish_without_the_english_message(window: "MainWindo
         ),
         (
             ModelImportError("English detail"),
-            "Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.",
+            "Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.",
         ),
         (KeyError("English detail"), "Zapisane dane są niekompletne."),
         (ValueError("English detail"), "Dane są nieprawidłowe dla tej operacji."),
@@ -279,5 +311,5 @@ def test_unreadable_project_and_model_show_polish_text(
         "Nie udało się otworzyć projektu broken.mrcast:\n"
         "Plik jest uszkodzony lub nie jest poprawnym projektem mrFOUNDRY.",
         "Nie udało się otworzyć pliku corrupt.stl jako modelu odlewu:\n"
-        "Plik jest uszkodzony lub nie jest poprawnym modelem odlewu.",
+        "Nie udało się zaimportować modelu odlewu. Zobacz szczegóły.",
     ]

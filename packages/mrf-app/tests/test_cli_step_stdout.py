@@ -17,9 +17,9 @@ from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from mrfoundry.cad import write_step
 
 # The lines ``cli.py`` prints to stdout: ``_import`` ("created", "project:", "solid:"),
-# ``_print_model`` ("reader:", "source unit:", "size:", "triangles:", "watertight:", "volume:")
-# and ``_export_step`` ("wrote", "solid:", "schema:", "validity check:", "read-back check:",
-# "volume:").
+# ``_print_model`` ("reader:", "source unit:", "size:", "triangles:", "watertight:",
+# "surface area:", "volume:") and ``cli_step._export_step`` ("wrote", "solid:", "schema:",
+# "validity check:", "read-back check:", "volume:").
 STDOUT_PREFIXES = (
     "created ",
     "project: ",
@@ -28,6 +28,7 @@ STDOUT_PREFIXES = (
     "size: ",
     "triangles: ",
     "watertight: ",
+    "surface area: ",
     "volume: ",
     "solid: ",
     "wrote ",
@@ -67,7 +68,7 @@ def _mrf(args: list[str], scratch: Path) -> str:
 def _assert_cli_lines_only(stdout: str, scratch: Path) -> None:
     assert stdout.strip()
     assert "\x1b" not in stdout
-    assert "Statistics on Transfer" not in stdout
+    assert "Statistics on Transfer" not in stdout.replace(str(scratch.parent), "")
     assert str(scratch) not in stdout  # the temporary files of the STEP reader and writer
     for line in stdout.splitlines():
         assert line.startswith(STDOUT_PREFIXES), f"stray stdout line: {line!r}"

@@ -12,13 +12,18 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from mrfoundry.analysis.modulus import MODULUS_METHOD, MODULUS_METHOD_VERSION
-from mrfoundry.app import cli
+from mrfoundry.analysis.modulus import (
+    MODULUS_METHOD,
+    MODULUS_METHOD_VERSION,
+    MODULUS_UNRESOLVED_WALLS_QUANTITY,
+)
+from mrfoundry.app import cli_analysis
 from mrfoundry.app.modulus_text import current_modulus_version, outdated_modulus_version
 from mrfoundry.app.report_export import render_loaded_report_html
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
+    AnalysisWarning,
     CastingModelRef,
     ModulusRecord,
     Project,
@@ -85,7 +90,7 @@ def test_helper_reports_an_older_version_only() -> None:
 
 def _printed(record: AnalysisRecord) -> str:
     out = io.StringIO()
-    cli._print_analysis(record, out, "  ")
+    cli_analysis._print_analysis(record, out, "  ")
     return out.getvalue()
 
 
@@ -164,6 +169,20 @@ def test_project_table_flags_an_older_version(qapp: "QApplication") -> None:
     for fine in (current, missing):
         assert "⚠" not in panel.modulus_cell_text(fine)
         assert "older modulus method" not in panel.modulus_tool_tip(fine)
+
+
+@pytest.mark.gui
+def test_project_table_flags_a_modulus_that_is_not_for_a_riser(qapp: "QApplication") -> None:
+    # Issue #2528: V/A counts walls that the grid does not resolve.
+    from mrfoundry.app.project_panel import ProjectPanel
+
+    warning = AnalysisWarning(
+        code="low_confidence", message="walls", quantity=MODULUS_UNRESOLVED_WALLS_QUANTITY
+    )
+    record = _record(_modulus(MODULUS_METHOD_VERSION)).model_copy(update={"warnings": (warning,)})
+    panel = ProjectPanel()
+    assert panel.modulus_cell_text(record).endswith("⚠")
+    assert "\nSize no riser from this modulus: " in panel.modulus_tool_tip(record)
 
 
 @pytest.mark.gui

@@ -3,13 +3,27 @@ name = "mrf-workflow"
 version = "0.0.0"
 description = "Workflow layer that connects geometry, analysis, rules and CAD."
 requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = [
     "numpy>=2.2",
+    "pydantic>=2.10",
+    "scipy>=1.14",
     "mrf-core",
     "mrf-project",
     "mrf-geometry",
     "mrf-mesh",
     "mrf-analysis",
+    "mrf-solid",
+    "mrf-flow",
+    "mrf-rules",
+]
+
+# The results file of the order of filling. An extra, as in mrf-solid: the calculations do not need
+# h5py. The app has it through the extra of mrf-solid.
+[project.optional-dependencies]
+results = [
+    "h5py>=3.15",
 ]
 
 [build-system]

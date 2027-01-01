@@ -1,9 +1,10 @@
-"""Side panel with the ten workflow steps of the open project and their state.
+"""Side panel with the eleven workflow steps of the open project and their state.
 
-The panel is read only. It lists the steps of PLAN.md section 8 in table order, one row
-each: the step number and name, its state (done, not set, not available yet, not tracked)
-and, where :func:`~mrfoundry.app.workflow_status.workflow_status` gives one, the reason.
-The states and reasons come from what the ``.mrcast`` project stores (see
+The panel is read only. It lists the steps of
+:class:`~mrfoundry.app.workflow_status.WorkflowStep` in order, one row each: the step number
+and name, its state (done, not set, not available yet, not tracked) and, where
+:func:`~mrfoundry.app.workflow_status.workflow_status` gives one, the reason. The states and
+reasons come from what the ``.mrcast`` project stores (see
 :mod:`mrfoundry.app.workflow_status`); this module only maps them to translated words.
 
 The window calls :meth:`WorkflowStepsPanel.set_project` whenever the open project
@@ -42,7 +43,7 @@ _REASON_COLUMN = 2
 
 
 class WorkflowStepsPanel(QDockWidget):
-    """Dock widget with the state of the ten workflow steps of the open project.
+    """Dock widget with the state of the eleven workflow steps of the open project.
 
     Every user-visible string is set in :meth:`retranslate_ui`.
     """
@@ -65,7 +66,9 @@ class WorkflowStepsPanel(QDockWidget):
         self.steps_list.setRootIsDecorated(False)
         self.steps_list.setUniformRowHeights(True)
         self.steps_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.steps_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # In the Tab chain, so keyboard and screen reader users reach the steps; the arrow
+        # keys move between them without selecting anything (the list stays read only).
+        self.steps_list.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         for _status in self._statuses:
             self.steps_list.addTopLevelItem(QTreeWidgetItem())
         layout.addWidget(self.steps_list, 1)
@@ -81,7 +84,7 @@ class WorkflowStepsPanel(QDockWidget):
 
     @property
     def statuses(self) -> list[StepStatus]:
-        """The shown state of each step, in table order."""
+        """The shown state of each step, in step order."""
         return list(self._statuses)
 
     def row_texts(self, step: WorkflowStep) -> list[str]:
@@ -100,7 +103,9 @@ class WorkflowStepsPanel(QDockWidget):
 
     def retranslate_ui(self) -> None:
         """Set every user-visible string in the current language."""
-        self.setWindowTitle(self.tr("Workflow steps"))
+        title = self.tr("Workflow steps")
+        self.setWindowTitle(title)
+        self.steps_list.setAccessibleName(title)
         self.note_label.setText(
             self.tr("The state of each step as stored in the project file (read only).")
         )
@@ -135,6 +140,7 @@ class WorkflowStepsPanel(QDockWidget):
             WorkflowStep.ORIENTATION: self.tr("Orientation"),
             WorkflowStep.PARTING: self.tr("Parting"),
             WorkflowStep.ALLOY_AND_MOLD: self.tr("Alloy and mold"),
+            WorkflowStep.MESH: self.tr("Mesh"),
             WorkflowStep.MODULUS_ANALYSIS: self.tr("Modulus analysis"),
             WorkflowStep.RISERS: self.tr("Risers"),
             WorkflowStep.GATING: self.tr("Gating system"),
@@ -157,13 +163,29 @@ class WorkflowStepsPanel(QDockWidget):
     def reason_text(self, reason: StepReason) -> str:
         """Return the translated reason why a step is not done."""
         texts = {
-            StepReason.ALLOY_NOT_SET: self.tr("No alloy is set in the project."),
-            StepReason.NEEDS_RISER_RULES: self.tr("The program does not size risers yet."),
-            StepReason.NEEDS_GATING_RULES: self.tr(
-                "The program does not design the gating system yet."
+            StepReason.MOLD_TOP_NOT_SET: self.tr(
+                "The parting plane needs the mold top of step 2 first."
             ),
-            StepReason.NEEDS_RISERS_AND_GATING: self.tr(
-                "The yield needs the risers and the gating system."
+            StepReason.ALLOY_NOT_SET: self.tr("No alloy is set in the project."),
+            StepReason.MESH_NOT_STORED: self.tr(
+                "A generated mesh is not saved in the project file, so its state is unknown."
+            ),
+            StepReason.ANALYSIS_NEEDS_RERUN: self.tr(
+                "No stored analysis fits the current model and modulus method; "
+                "run the analysis again."
+            ),
+            StepReason.NEEDS_RISER_RULES: self.tr("The program does not size risers yet."),
+            StepReason.GATING_NOT_STORED: self.tr(
+                "A gating calculation is not saved in the project file, so its state is unknown."
+            ),
+            StepReason.YIELD_NOT_STORED: self.tr(
+                "The yield for the entered gating mass and riser volumes is not saved."
+            ),
+            StepReason.MODEL_NOT_STEP: self.tr(
+                "The model is not a STEP file, so the project has no solid to export."
+            ),
+            StepReason.STEP_SOLID_NOT_STORED: self.tr(
+                "The solid of the STEP model was not stored when the project was made."
             ),
             StepReason.REPORT_NOT_STORED: self.tr(
                 "A report is not saved in the project file, so its state is unknown."

@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.field_analysis import ShownAnalysis
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 UiTranslation = Callable[[str, str, str], str]
 """Signature of ``ui_translation``: (language, context, English source) -> translation."""
@@ -113,12 +113,12 @@ def _run_analysis(window: "MainWindow", wait_until: WaitUntil) -> "ShownAnalysis
 
 def _english_labels(window: "MainWindow") -> list[str]:
     """Return the legend's tick labels as the English UI draws them (with a dot)."""
-    from mrfoundry.app.legend_labels import legend_tick_texts
+    from mrfoundry.app.legend_labels import legend_label_format, legend_tick_texts
 
     actor = window.slice_actor
     assert actor is not None
     low_mm, high_mm = actor.mapper.scalar_range
-    return legend_tick_texts(low_mm, high_mm, 5, "%.1f")
+    return legend_tick_texts(low_mm, high_mm, 5, legend_label_format(low_mm, high_mm))
 
 
 def _text_actors_in_view(window: "MainWindow") -> list[str]:
@@ -126,12 +126,12 @@ def _text_actors_in_view(window: "MainWindow") -> list[str]:
     from vtkmodules.vtkRenderingCore import vtkTextActor
 
     assert window.plotter is not None
-    actors = window.plotter.renderer.GetActors2D()
+    props = window.plotter.renderer.GetViewProps()
     texts: list[str] = []
-    for index in range(actors.GetNumberOfItems()):
-        actor = actors.GetItemAsObject(index)
-        if isinstance(actor, vtkTextActor):
-            texts.append(str(actor.GetInput()))
+    for index in range(props.GetNumberOfItems()):
+        prop = props.GetItemAsObject(index)
+        if isinstance(prop, vtkTextActor):
+            texts.append(str(prop.GetInput()))
     return texts
 
 
@@ -176,8 +176,11 @@ def test_slice_follows_the_axis_and_the_slider(window: "MainWindow", wait_until:
     panel = window.field_panel
     for axis in (0, 1, 2):
         panel.axis_combo.setCurrentIndex(axis)
-        assert panel.slider.maximum() == result.field.grid.shape[axis] - 1
-        panel.slider.setValue(1)
+        # The slider counts layers from 1 (issue #1178); value 2 is the 0-based layer 1.
+        assert panel.slider.minimum() == 1
+        assert panel.slider.maximum() == result.field.grid.shape[axis]
+        panel.slider.setValue(2)
+        assert panel.index == 1
         actor = window.slice_actor
         assert actor is not None
         low, high = actor.GetBounds()[2 * axis : 2 * axis + 2]
@@ -194,7 +197,7 @@ def test_the_worker_does_not_block_the_event_loop(
 ) -> None:
     from PySide6.QtCore import QTimer
 
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
     from mrfoundry.workflow import CastingModelAnalysis, analyze_casting_model
 
     real_analysis = analyze_casting_model
@@ -207,7 +210,7 @@ def test_the_worker_does_not_block_the_event_loop(
         assert released_by_gui.wait(_BLOCK_TIMEOUT_S)
         return real_analysis(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(analysis_worker, "analyze_casting_model", blocking_analysis)
+    monkeypatch.setattr(child_jobs, "analyze_casting_model", blocking_analysis)
     ticks: list[int] = []
     timer = QTimer()
     timer.setInterval(1)
@@ -322,13 +325,13 @@ def test_failed_analysis_shows_a_warning(
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
     from mrfoundry.mesh import OpenSurfaceError
 
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
         raise OpenSurfaceError("voxelization needs a watertight surface mesh")
 
-    monkeypatch.setattr(analysis_worker, "analyze_casting_model", failing_analysis)
+    monkeypatch.setattr(child_jobs, "analyze_casting_model", failing_analysis)
     shown: list[tuple[str, str]] = []
     monkeypatch.setattr(
         QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
@@ -442,8 +445,10 @@ def test_unresolved_solid_warnings_are_translated(
     )
     surface_source = (
         "Part of the solid is not resolved by the voxel grid: {share} % of its surface "
-        "has no voxel inside the solid nearby, so walls thinner than a voxel are "
-        "missing. Give a finer voxel spacing or the thinnest wall thickness."
+        "has no voxel inside the solid nearby. If another warning says that the triangles "
+        "are not consistently oriented, repair that first: a finer voxel spacing does not "
+        "fill the overlap of bodies. Otherwise walls thinner than a voxel are missing: "
+        "give a finer voxel spacing or the thinnest wall thickness."
     )
     panel = window.field_panel
     assert panel.warning_message(volume) == volume_source.format(deviation="-57.1")

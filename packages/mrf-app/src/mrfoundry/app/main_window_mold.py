@@ -28,6 +28,7 @@ import pyvista as pv
 from numpy.typing import NDArray
 from PySide6.QtCore import QCoreApplication
 
+from mrfoundry.app.parting_range import model_range_along_m
 from mrfoundry.project import CastingModelRef, MoldOrientation, MoldUpAxis, PartingPlane
 
 if TYPE_CHECKING:
@@ -86,16 +87,18 @@ def set_mold_top(window: "MainWindow", axis: MoldUpAxis) -> bool:
     if reference.mold_orientation != orientation:
         had_plane = reference.parting_plane is not None
         _store_casting_model(window, mold_orientation=orientation, parting_plane=None)
-        if had_plane:
-            window.statusBar().showMessage(
-                QCoreApplication.translate(
-                    "MainWindow",
-                    "The parting plane was removed: place it again for the new mold top.",
-                )
+        window.statusBar().showMessage(
+            QCoreApplication.translate(
+                "MainWindow",
+                "The parting plane was removed: place it again for the new mold top.",
             )
+            if had_plane
+            else window.status_text()
+        )
     window._update_actions()
-    show_mold_top(window, turn_view=True)
+    # The plane first: turning the view fits it to everything drawn, a removed plane included.
     show_parting_plane(window)
+    show_mold_top(window, turn_view=True)
     return True
 
 
@@ -142,8 +145,7 @@ def parting_plane_range_m(window: "MainWindow") -> tuple[float, float] | None:
     orientation, surface = window.mold_orientation, window._surface_mesh
     if orientation is None or surface is None:
         return None
-    heights = surface.vertices_m @ np.asarray(orientation.up, dtype=np.float64)
-    return float(heights.min()), float(heights.max())
+    return model_range_along_m(surface.vertices_m, orientation.up)
 
 
 def set_parting_plane(window: "MainWindow", offset_m: float | None) -> bool:
@@ -161,9 +163,27 @@ def set_parting_plane(window: "MainWindow", offset_m: float | None) -> bool:
     plane = PartingPlane(offset_m=offset_m) if offset_m is not None else None
     if window.parting_plane != plane:
         _store_casting_model(window, parting_plane=plane)
+        # An earlier message ("Project saved", "The parting plane was removed") is now untrue.
+        window.statusBar().showMessage(window.status_text())
     window._update_actions()
     show_parting_plane(window)
     return True
+
+
+def show_refreshed_mold(
+    window: "MainWindow", shown: tuple[MoldOrientation | None, PartingPlane | None]
+) -> None:
+    """Draw the mold settings of the project the window holds now, instead of ``shown``.
+
+    For a project read back or merged from its file, where another program (``mrf set-mold``)
+    may have changed them. The view turns only for another mold top, and nothing is drawn
+    again when both are the same as before.
+    """
+    if shown == (window.mold_orientation, window.parting_plane):
+        return
+    # The plane first, as in set_mold_top: turning the view fits it to the plane as well.
+    show_parting_plane(window)
+    show_mold_top(window, turn_view=window.mold_orientation != shown[0])
 
 
 def show_parting_plane(window: "MainWindow") -> None:
@@ -191,6 +211,9 @@ def show_parting_plane(window: "MainWindow") -> None:
             render=False,
             reset_camera=False,
         )
+        # The square reaches beyond the model: without this, only the part of it within the
+        # clipping range of the scene before is drawn (issue #1927). The camera does not move.
+        window.plotter.renderer.ResetCameraClippingRange()
     window.plotter.render()
 
 
@@ -203,6 +226,7 @@ def show_mold_top(window: "MainWindow", *, turn_view: bool) -> None:
         window._mold_top_actor = None
     orientation, surface = window.mold_orientation, window._surface_mesh
     if orientation is None or surface is None:
+        window.plotter.render()  # without the arrow that was removed
         return
     up = np.asarray(orientation.up, dtype=np.float64)
     center = surface.bounds_m.mean(axis=0)

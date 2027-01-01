@@ -22,6 +22,11 @@ MODEL_BYTES = b"solid fake\nendsolid fake\n"
 MODEL_SHA = hashlib.sha256(MODEL_BYTES).hexdigest()
 
 
+def _count(number: int) -> str:
+    """A count cell as the report shows it: the stored number, its exact value in data-si."""
+    return f'<span data-si="{number}" title="{number}">{number}</span></td>'
+
+
 def _record(
     *,
     input_sha: str = MODEL_SHA,
@@ -77,7 +82,17 @@ def test_import_warnings_are_shown_in_a_block_and_counted(tmp_path: Path) -> Non
     assert "<strong>unit_unknown</strong>" in report
     assert "<strong>degenerate</strong>" in report
     assert 'class="warnings"' in report
-    assert "Import warnings</th><td>2</td>" in report
+    assert "Import warnings</th><td>" + _count(2) in report
+
+
+def test_the_number_of_triangles_turned_at_import_is_shown(tmp_path: Path) -> None:
+    parameters: dict[str, str | int | float | bool | None] = {
+        "warnings": "triangles_turned,unit_unknown",
+        "reader_triangles_turned": 17,
+    }
+    report = _report(tmp_path, [], import_parameters=parameters)
+    assert "metal for a cavity. Triangles turned: 17.</li>" in report
+    assert report.count("Triangles turned: ") == 1
 
 
 def test_no_import_warnings_leaves_the_report_without_the_block(tmp_path: Path) -> None:
@@ -98,7 +113,7 @@ def test_a_different_model_hash_is_flagged(tmp_path: Path) -> None:
     assert "model_hash_mismatch" in report
     assert f"<code>{other}</code>" in report
     assert f"<code>{MODEL_SHA}</code>" in report
-    assert "Analyses with a different model hash</th><td>1</td>" in report
+    assert "Analyses with a different model hash</th><td>" + _count(1) in report
 
 
 def test_a_matching_model_hash_is_not_flagged(tmp_path: Path) -> None:
@@ -154,3 +169,73 @@ def test_unit_ignored_with_a_requested_unit_names_it(tmp_path: Path) -> None:
         import_parameters={"reader": "step", "requested_unit": "in", "warnings": "unit_ignored"},
     )
     assert "the requested unit in was ignored" in report
+
+
+def test_a_known_import_warning_code_has_its_sentence_and_an_unknown_one_stays_bare(
+    tmp_path: Path,
+) -> None:
+    report = _report(
+        tmp_path, [], import_parameters={"warnings": "not_watertight,unit_unknown,degenerate"}
+    )
+    assert "Import warnings (3)" in report
+    assert (
+        "<li><strong>not_watertight</strong>: The surface is not watertight, so it does not "
+        "enclose a volume; repair the model in CAD before the analysis. If the model has "
+        "several separate bodies, overlaps between them were not checked.</li>"
+    ) in report
+    assert (
+        "<li><strong>unit_unknown</strong>: The file declares no length unit or inconsistent "
+        "units; an assumption was made.</li>"
+    ) in report
+    assert "<li><strong>degenerate</strong></li>" in report
+
+
+def test_inconsistent_winding_says_that_overlaps_were_not_checked(tmp_path: Path) -> None:
+    report = _report(tmp_path, [], import_parameters={"warnings": "inconsistent_winding"})
+    assert (
+        "<li><strong>inconsistent_winding</strong>: Neighboring triangles have opposite "
+        "orientation; the volume is unreliable. Where bodies overlap, the voxel grid is empty; "
+        "repair the orientation in CAD. If the model has several separate bodies, "
+        "overlaps between them were not checked.</li>"
+    ) in report
+
+
+def test_an_unknown_import_warning_code_is_escaped(tmp_path: Path) -> None:
+    report = _report(tmp_path, [], import_parameters={"warnings": "<b>x</b>"})
+    assert "<li><strong>&lt;b&gt;x&lt;/b&gt;</strong></li>" in report
+
+
+def test_outdated_advice_of_a_stored_import_warning_is_replaced(tmp_path: Path) -> None:
+    """Issue #2642: the analysis kept advice of an older version that the import contradicts."""
+    old = AnalysisWarning(
+        code="overlapping_shells",
+        message="fictitious old text; merge the bodies in CAD if they form one casting",
+        quantity="import",
+    )
+    size = AnalysisWarning(code="implausible_size", message="fictitious <kept>", quantity="import")
+    other = AnalysisWarning(code="overlapping_shells", message="fictitious other", quantity="x")
+    report = _report(
+        tmp_path,
+        [_record(warnings=(old, size, other))],
+        import_parameters={"warnings": "overlapping_shells"},
+    )
+    assert "Warnings (3)" in report
+    assert "fictitious old text" not in report
+    sentence = (
+        "<li><strong>overlapping_shells</strong>: Separate bodies of the model overlap; the "
+        "analysis uses the union of the bodies"
+    )
+    assert report.count(sentence) == 2  # under the import and under the analysis
+    assert report.count("do not merge it. Merge the other bodies in CAD") == 2
+    # A code whose advice was not corrected and a warning of another step keep their stored text.
+    assert "<li><strong>implausible_size</strong>: fictitious &lt;kept&gt;" in report
+    assert "<li><strong>overlapping_shells</strong>: fictitious other" in report
+
+
+def test_a_stored_import_warning_with_the_corrected_advice_keeps_its_figures(
+    tmp_path: Path,
+) -> None:
+    message = "fictitious 2 of 2 shells, 0.000224 m3; the analysis uses the union of the bodies"
+    stored = AnalysisWarning(code="overlapping_shells", message=message, quantity="import")
+    report = _report(tmp_path, [_record(warnings=(stored,))])
+    assert f"<li><strong>overlapping_shells</strong>: {message}" in report

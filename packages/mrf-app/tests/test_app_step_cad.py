@@ -52,8 +52,10 @@ def window(
     # modal "Unsaved changes" question and block the run. Answer it with Discard.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
-        created.set_language("en")
-        dispose_window(qapp, created)
+        try:
+            dispose_window(qapp, created)
+        finally:
+            created._switcher.set_language("en")
 
 
 @pytest.fixture
@@ -69,6 +71,27 @@ def warnings_shown(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
         QMessageBox, "exec", lambda box: shown.append((box.windowTitle(), box.text()))
     )
     return shown
+
+
+@pytest.fixture
+def details_shown(
+    monkeypatch: pytest.MonkeyPatch, warnings_shown: list[tuple[str, str]]
+) -> list[str]:
+    """The "Show Details..." texts of the error dialogs, one per dialog run with exec.
+
+    The dialogs still go to ``warnings_shown``. A plain ``QMessageBox.warning`` has no
+    details part, so it adds nothing here.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    details: list[str] = []
+
+    def run(box: QMessageBox) -> None:
+        warnings_shown.append((box.windowTitle(), box.text()))
+        details.append(box.detailedText())
+
+    monkeypatch.setattr(QMessageBox, "exec", run)
+    return details
 
 
 def _finish_job(window: "MainWindow") -> None:
@@ -310,6 +333,37 @@ def test_export_step_adds_the_suffix_and_cancel_writes_nothing(
     assert not (tmp_path / "plain").exists()
 
 
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("plain", "plain.step"),
+        ("part.v2", "part.v2.step"),
+        ("part.stp", "part.stp"),
+        ("part.STEP", "part.STEP"),
+        (".zip", ".zip.step"),
+    ],
+)
+def test_step_output_path_adds_the_suffix_unless_the_name_has_one(
+    given: str, expected: str
+) -> None:
+    from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.main_window_step import step_output_path
+
+    assert step_output_path(Path(given)) == Path(expected)
+    assert MainWindow.step_output_path(Path(given)) == Path(expected)
+
+
+@pytest.mark.parametrize("given", [".step", ".STEP", ".stp", ".Stp", "dir/.step", "dir/.stp"])
+def test_step_output_path_keeps_a_name_that_is_just_a_step_suffix(given: str) -> None:
+    # Path(".step").suffix is "" (a dot-file name), so the suffix check alone added it
+    # again (#1124).
+    from mrfoundry.app.main_window import MainWindow
+    from mrfoundry.app.main_window_step import step_output_path
+
+    assert step_output_path(Path(given)) == Path(given)
+    assert MainWindow.step_output_path(Path(given)) == Path(given)
+
+
 def test_export_step_error_shows_a_message(
     window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
 ) -> None:
@@ -380,6 +434,7 @@ def test_unexpected_error_while_storing_the_solid_keeps_the_project(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     warnings_shown: list[tuple[str, str]],
+    details_shown: list[str],
 ) -> None:
     from mrfoundry.app import step_export
 
@@ -392,6 +447,9 @@ def test_unexpected_error_while_storing_the_solid_keeps_the_project(
 
     assert project.is_file()
     assert [title for title, _text in warnings_shown] == ["Solid not stored"]
+    # The main text names only the generic reason; the cause is under "Show Details...".
+    assert "OCCT failure" not in warnings_shown[0][1]
+    assert details_shown == ["RuntimeError: OCCT failure"]
     assert not window.export_step_action.isEnabled()
 
 
@@ -430,14 +488,18 @@ def _open_in_new_window(qapp: "QApplication", tmp_path: Path, project: Path) -> 
 
 
 @pytest.fixture
-def reopened(window: "MainWindow", qapp: "QApplication", tmp_path: Path) -> Iterator["MainWindow"]:
+def reopened(
+    window: "MainWindow",
+    qapp: "QApplication",
+    tmp_path: Path,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
+) -> Iterator["MainWindow"]:
     """A window that opened a project with a stored solid created by another window."""
     project = tmp_path / "casting.mrcast"
     _create(window, _step_model(tmp_path), project)
     second = _open_in_new_window(qapp, tmp_path, project)
     yield second
-    second.close()
-    qapp.processEvents()
+    dispose_window(qapp, second)
 
 
 def test_opened_project_with_a_stored_solid_exports_a_valid_step(
@@ -466,6 +528,7 @@ def test_opened_project_without_a_solid_disables_export_step(
     qapp: "QApplication",
     tmp_path: Path,
     warnings_shown: list[tuple[str, str]],
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> None:
     project = tmp_path / "shell.mrcast"
     _create(window, _open_shell_step(tmp_path), project)
@@ -480,8 +543,7 @@ def test_opened_project_without_a_solid_disables_export_step(
         assert not (tmp_path / "out.step").exists()
         assert warnings_shown == []
     finally:
-        second.close()
-        qapp.processEvents()
+        dispose_window(qapp, second)
 
 
 def test_opened_project_asks_before_replacing_a_step_when_the_suffix_is_added(
@@ -534,8 +596,9 @@ def test_opened_project_typed_step_name_is_left_to_the_file_dialog(
     assert existing.read_bytes().startswith(b"ISO-10303-21;")
 
 
+@pytest.mark.parametrize("analyzed", [False, True])
 def test_export_step_refuses_a_project_file_replaced_after_loading(
-    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]]
+    window: "MainWindow", tmp_path: Path, warnings_shown: list[tuple[str, str]], analyzed: bool
 ) -> None:
     import shutil
 
@@ -543,6 +606,9 @@ def test_export_step_refuses_a_project_file_replaced_after_loading(
 
     project = tmp_path / "casting.mrcast"
     _create(window, _step_model(tmp_path), project)
+    if analyzed:
+        assert window.start_analysis()
+        _finish_job(window)
     other_model = tmp_path / "other.stl"
     trimesh.creation.box(extents=[10.0, 20.0, 30.0]).export(other_model, file_type="stl")
     other = tmp_path / "other.mrcast"
@@ -557,6 +623,17 @@ def test_export_step_refuses_a_project_file_replaced_after_loading(
     _finish_job(window)
 
     assert [title for title, _text in warnings_shown] == ["Cannot export STEP"]
-    assert "replaced by another program" in warnings_shown[0][1]
+    text = warnings_shown[0][1]
+    assert "replaced by another program" in text
+    # With analyses in the window, opening the project again would drop them (issue #3063).
+    assert ("first save the project under another name (File > Save as)" in text) == analyzed
+    assert ("Reopen it, then export again." in text) == (not analyzed)
     assert not (tmp_path / "out.step").exists()
     assert window.export_step_action.isEnabled()
+    if analyzed:  # the advice of the dialog works
+        assert window.save_project_as(tmp_path / "kept.mrcast")
+        _finish_job(window)
+        assert window.export_step(tmp_path / "out.step")
+        _finish_job(window)
+        assert [title for title, _text in warnings_shown[1:]] == ["Analyses not merged"]
+        assert (tmp_path / "out.step").read_bytes().startswith(b"ISO-10303-21;")

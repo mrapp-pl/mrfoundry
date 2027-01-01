@@ -24,10 +24,12 @@ from typing import Any, NamedTuple
 import pytest
 
 from mrfoundry.app.cli import main
+from mrfoundry.app.wall_text import format_with_uncertainty_mm
 from mrfoundry.cad import make_box_with_cylinder, write_step
 from mrfoundry.core.units import format_significant, m2_to_cm2, m3_to_cm3, m_to_mm
 
-SPACING_MM = 6.0
+SPACING_MM = 7.5
+"""At this spacing the estimate has an uncertainty and one warning (a hidden section)."""
 # format_significant keeps 6 significant digits, so a shown value is this close to the exact one.
 DISPLAY_REL_TOL = 1e-5
 MODEL_NAME = "odlew żeliwny.step"
@@ -167,6 +169,19 @@ def _mm(cell: _Cell, stored_m: float, index: int = 0) -> None:
     _check_converted(cell, cell.spans[index], stored_m, "m", m_to_mm(stored_m))
 
 
+def _grid_rows(value: Any, path: str = "") -> list[tuple[str, Any]]:
+    """``(row label, stored value)`` of the grid provenance table, from the raw JSON."""
+    if isinstance(value, dict) and value:
+        return [
+            row
+            for key in sorted(value)
+            for row in _grid_rows(value[key], f"{path}.{key}" if path else key)
+        ]
+    if isinstance(value, list) and any(isinstance(item, dict | list) for item in value):
+        return [row for i, item in enumerate(value) for row in _grid_rows(item, f"{path}[{i}]")]
+    return [(path, value)]
+
+
 def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     page: _Page = built["page"]
     stored = built["stored"]
@@ -215,7 +230,7 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     assert record["input_model"]["sha256"] == built["model_sha"]  # hash of the imported model
     assert rows["Input length unit"].text == (
         f"{record['input_model']['source_unit']} (scale to meters "
-        f"{format_significant(record['input_model']['scale_to_m'], 12)})"
+        f"{format_significant(record['input_model']['scale_to_m'], 12)} m per original unit)"
     )
 
     shape = record["grid"]["shape"]
@@ -232,15 +247,21 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     assert wall_m is not None
     assert wall_uncertainty_m is not None
     wall = rows["Thinnest wall"]
-    _mm(wall, wall_m, 0)
-    _mm(wall, wall_uncertainty_m, 1)
+    # Rounded to the uncertainty, as in the command; the exact values stay in ``data-si``.
+    shown = format_with_uncertainty_mm(wall_m, wall_uncertainty_m)
+    for span, number, stored_m in zip(
+        wall.spans, shown, (wall_m, wall_uncertainty_m), strict=False
+    ):
+        assert span.si == span.title == f"{stored_m!r} m"
+        assert span.text == f"{number} mm"
     assert wall.text == (
         f"{wall.spans[0].text} ± {wall.spans[1].text} (estimated, "
         f"{format_significant(record['voxels_across_thinnest_wall'], 3)} voxels across)"
     )
 
     _mm(rows["Largest distance"], record["max_distance_m"])
-    assert record["max_distance_m"] == pytest.approx(0.03, rel=1e-6)  # the cylinder radius
+    # The cylinder radius less half a voxel: the voxel centers lie half a voxel off its middle.
+    assert record["max_distance_m"] == pytest.approx(0.03 - 0.5 * SPACING_MM * 1e-3, rel=1e-6)
 
     # --- Modulus: V, A and the reference volume
     _mm(rows["Solidification modulus"], modulus["modulus_m"])
@@ -270,8 +291,21 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     assert results in files
     assert rows["Results file"].text == f"{results} SHA-256 {_sha(files[results])}"
 
-    # --- The stored grid provenance is printed as stored
-    assert [json.loads(text) for text in page.pre] == [record["grid"]]
+    # --- The stored grid provenance: a row per stored value, every number exact in data-si
+    assert page.pre == []
+    grid_rows = _grid_rows(record["grid"])
+    assert grid_rows
+    for path, value in grid_rows:
+        cell = rows[path]
+        values = value if isinstance(value, list) else [value]
+        numbers = [v for v in values if isinstance(v, int | float) and not isinstance(v, bool)]
+        assert [(span.si or "").split(" ")[0] for span in cell.spans] == [
+            repr(v) for v in numbers
+        ], path
+        if not isinstance(value, int | float | list) or isinstance(value, bool):
+            assert cell.text == (value if isinstance(value, str) else json.dumps(value)), path
+    timings = rows["Timings"].spans
+    assert [span.si for span in timings] == [f"{s!r} s" for s in record["timings_s"].values()]
 
     # --- Warnings of the analysis: count, code, quantity, value and valid range
     (warning,) = record["warnings"]

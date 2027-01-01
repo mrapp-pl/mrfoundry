@@ -233,3 +233,25 @@ def test_keystroke_letter_inside_a_number_is_not_dropped_silently(
     _confirm(spin)
     # not 11 / 21 (letter dropped), not exponent notation (2e1 = 20): value is unchanged
     assert spin.value() == pytest.approx(10.0)
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "1\u01195",  # Polish e with ogonek: AltGr+E on the Polish (programmer) keyboard
+        "1\u00e95",  # e with acute
+        "2\u04351",  # Cyrillic ie, looks like a Latin e
+        "1\u00b55",  # micro sign
+        "12\u01053",  # Polish a with ogonek
+    ],
+)
+def test_keystroke_non_ascii_letter_inside_a_number_is_not_dropped_silently(
+    language: str, typed: str
+) -> None:
+    spin = _spin(language)
+    _type_keys(spin, typed)  # non-ASCII characters are sent as QKeyEvents with their text
+    assert typed in spin.lineEdit().text()  # a letter of any script is kept, as typed
+    _confirm(spin)
+    # not 15 / 21 / 123 (letter dropped, digits joined): the value is unchanged
+    assert spin.value() == pytest.approx(10.0)
