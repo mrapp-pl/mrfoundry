@@ -255,7 +255,11 @@ def test_corrupted_label_file_is_an_error_naming_the_file(tmp_path: Path) -> Non
 
 
 def _record_of(result: FeedingZoneAnalysis, labels_file: str) -> FeedingZonesRecord:
-    """The record of a result: what the step that will store the zones has to write."""
+    """The record of a result of a new analysis.
+
+    The step that will store zones must leave ``max_radius_shortfall_m`` out where the panel
+    does not show it (``FeedingZonePanel._radius_shortfall_m``).
+    """
     return FeedingZonesRecord(
         method=HOT_SPOT_METHOD,
         version=HOT_SPOT_METHOD_VERSION,
@@ -333,6 +337,7 @@ def test_a_stored_result_reads_back_as_it_was_computed(tmp_path: Path) -> None:
         for field in fields(FeedingZone):
             if field.name not in not_stored:
                 assert getattr(after, field.name) == getattr(before, field.name), field.name
+    assert stored.spacing_m == grid.spacing_m
     assert stored.necks == result.necks
     assert [neck.connection_shown for neck in stored.necks] == [False]
     assert stored.warnings == result.warnings
