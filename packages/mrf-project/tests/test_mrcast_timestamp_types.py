@@ -20,6 +20,7 @@ from pydantic import BaseModel, ValidationError
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
+    CasterRemark,
     CastingModelRef,
     CorruptedProjectError,
     Project,
@@ -182,6 +183,7 @@ MODEL_CASES: list[ModelCase] = [
     (Project, lambda: _project().model_dump(mode="json"), "modified_at"),
     (ProvenanceStep, lambda: {"name": "import", "timestamp": "2027-01-15T09:30:00Z"}, "timestamp"),
     (AnalysisRecord, lambda: _record().model_dump(mode="json"), "created_at"),
+    (CasterRemark, lambda: {"text": "x", "created_at": "2027-01-15T10:00:00Z"}, "created_at"),
 ]
 
 

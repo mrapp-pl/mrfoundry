@@ -58,7 +58,6 @@ from mrfoundry.project import (
 )
 from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
 from mrfoundry.report.digits import format_with_uncertainty_mm
-from mrfoundry.report.remarks import remarks_section
 
 # The gating section imports the helpers of this module, and the workflow package takes time to
 # load, so both are imported only when a report has a gating calculation.
@@ -321,6 +320,9 @@ def render_html(
 
 
 def _render(loaded: LoadedProject, project_sha256: str, gating: ReportedGating | None) -> str:
+    # Imported here because the section imports the helpers of this module.
+    from mrfoundry.report.remarks import remarks_section
+
     project = loaded.project
     if gating is not None:
         _check_gating_model(gating, loaded)

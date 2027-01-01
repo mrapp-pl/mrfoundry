@@ -244,6 +244,12 @@ filters, the limits of the model and the source keys. Without a pour time the re
 results that need one; the masses and the yield are still there. The warnings are those of the
 calculation only: they are not counted under "Warnings in all analyses".
 
+### Remarks
+
+The remarks of the caster that the project stores (schema 4), oldest first, each with the time it was
+written in UTC. The text is shown as stored, with its line breaks. A project without remarks reads "No
+remarks of the caster are stored in this project." The program has no way to enter a remark yet.
+
 ### Assumptions
 
 A table of the assumptions the project itself records. Each line has four columns: what it

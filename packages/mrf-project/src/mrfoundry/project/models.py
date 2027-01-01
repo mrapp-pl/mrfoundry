@@ -811,7 +811,7 @@ class CasterRemark(_FiniteFrozenModel):
     """One free-text remark of the caster, with the time it was written (UTC)."""
 
     text: str = Field(min_length=1, description="The remark, free text; shown escaped in reports.")
-    created_at: AwareDatetime = Field(description="When the remark was written, in UTC.")
+    created_at: _IsoDatetime = Field(description="When the remark was written, in UTC.")
 
     @field_validator("text")
     @classmethod
