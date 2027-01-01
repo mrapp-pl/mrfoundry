@@ -196,7 +196,8 @@ def test_the_project_has_no_place_for_what_the_note_names() -> None:
         "analyses",
     }
     named = re.compile("hot_?spot|zone|neck|route|solidif|riser|gating|ingate|yield")
-    assert not [name for name in AnalysisRecord.model_fields if named.search(name)]
+    # Schema 4 has a place for the hot spots, zones and necks, but no step fills it yet.
+    assert [name for name in AnalysisRecord.model_fields if named.search(name)] == ["feeding_zones"]
 
 
 def _titles(report: str) -> set[str]:
