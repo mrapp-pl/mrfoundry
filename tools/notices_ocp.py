@@ -78,7 +78,8 @@ versions and builds here. These things are here and not there:
   conda-forge fields, where upstream offers a choice.
 
 The wheel has Microsoft's license texts of the Visual C++ runtime (licenses/vc14_runtime and
-licenses/vcomp14), which are not here.
+licenses/vcomp14), which are not here. ``collect_notice`` copies them with the other files of
+the wheel, also the two LICENSE.DOCX (Word files), which the notices file then shows as text.
 """
 
 # ruff: noqa: E501
@@ -4782,7 +4783,6 @@ Public License instead of this License.""",
 
 # https://github.com/pybind/pybind11/blob/v3.1.0/LICENSE
 #   1684 bytes, sha256 83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb, git blob e466b0dfda14f3a7c8ece512937eb99c8b7b6d68
-#   (the same git blob is at the tag v2.12.1, the other release the module's strings allow)
 _PYBIND11_LICENSE = UpstreamFile(
     name="LICENSE",
     url="https://github.com/pybind/pybind11/blob/v3.1.0/LICENSE",
