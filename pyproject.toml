@@ -3,12 +3,16 @@ name = "mrfoundry-workspace"
 version = "0.0.0"
 description = "uv workspace root for mrFOUNDRY Cast Design."
 requires-python = ">=3.13"
+license = "PolyForm-Noncommercial-1.0.0"
+license-files = ["LICENSE"]
 dependencies = [
     "mrf-core",
     "mrf-project",
     "mrf-geometry",
     "mrf-mesh",
     "mrf-analysis",
+    "mrf-solid",
+    "mrf-flow",
     "mrf-rules",
     "mrf-cad",
     "mrf-workflow",
@@ -25,6 +29,8 @@ dev = [
     "hypothesis>=6.120",
     "import-linter>=2.1",
     "jsonschema>=4.23",
+    "pyopencl>=2026.1",
+    "mrf-solid[results]",
 ]
 # Windows installer build (see installer/README.md); not installed by a plain `uv sync`.
 installer = [
@@ -40,8 +46,6 @@ package = false
 
 [tool.uv.workspace]
 members = ["packages/*"]
-# C++ placeholders without a Python package yet.
-exclude = ["packages/mrf-native", "packages/mrf-solid"]
 
 [tool.uv.sources]
 mrf-core = { workspace = true }
@@ -49,6 +53,9 @@ mrf-project = { workspace = true }
 mrf-geometry = { workspace = true }
 mrf-mesh = { workspace = true }
 mrf-analysis = { workspace = true }
+mrf-solid = { workspace = true }
+mrf-flow = { workspace = true }
+mrf-native = { workspace = true }
 mrf-rules = { workspace = true }
 mrf-cad = { workspace = true }
 mrf-workflow = { workspace = true }
@@ -94,23 +101,29 @@ mypy_path = [
     "packages/mrf-geometry/src",
     "packages/mrf-mesh/src",
     "packages/mrf-analysis/src",
+    "packages/mrf-solid/src",
+    "packages/mrf-flow/src",
     "packages/mrf-rules/src",
     "packages/mrf-cad/src",
     "packages/mrf-workflow/src",
     "packages/mrf-report/src",
     "packages/mrf-assistant/src",
     "packages/mrf-app/src",
+    "packages/mrf-native/src",
     "packages/mrf-core/tests",
     "packages/mrf-project/tests",
     "packages/mrf-geometry/tests",
     "packages/mrf-mesh/tests",
     "packages/mrf-analysis/tests",
+    "packages/mrf-solid/tests",
+    "packages/mrf-flow/tests",
     "packages/mrf-rules/tests",
     "packages/mrf-cad/tests",
     "packages/mrf-workflow/tests",
     "packages/mrf-report/tests",
     "packages/mrf-assistant/tests",
     "packages/mrf-app/tests",
+    "packages/mrf-native/tests",
 ]
 namespace_packages = true
 explicit_package_bases = true
@@ -123,7 +136,7 @@ disallow_incomplete_defs = true
 
 # Third-party packages without type information.
 [[tool.mypy.overrides]]
-module = ["edt", "jsonschema", "scipy", "scipy.*"]
+module = ["edt", "h5py", "jsonschema", "scipy", "scipy.*"]
 ignore_missing_imports = true
 
 # --strict level for the core types and the rules engine.
@@ -159,6 +172,7 @@ markers = [
     "slow: long-running test, excluded from the default check with -m 'not slow'",
     "gui: needs a usable Qt platform; skipped automatically when none is available",
     "acceptance: M0 acceptance suite (tools/tests/test_m0_acceptance.py); run with -m acceptance",
+    "real_child_process: the jobs of the window run in their child process, although the file uses child_jobs_in_thread",
 ]
 xfail_strict = true
 
@@ -173,23 +187,26 @@ root_packages = [
     "mrfoundry.geometry",
     "mrfoundry.mesh",
     "mrfoundry.analysis",
+    "mrfoundry.solid",
+    "mrfoundry.flow",
     "mrfoundry.rules",
     "mrfoundry.cad",
     "mrfoundry.workflow",
     "mrfoundry.report",
     "mrfoundry.assistant",
     "mrfoundry.app",
+    "mrfoundry.native",
 ]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Layers: core -> project -> geometry -> mesh -> analysis/rules -> workflow -> cad/report/assistant -> app"
+name = "Layers: core -> project -> geometry -> mesh -> analysis/solid/flow/rules -> workflow -> cad/report/assistant -> app"
 type = "layers"
 layers = [
     "mrfoundry.app",
     "mrfoundry.cad : mrfoundry.report : mrfoundry.assistant",
     "mrfoundry.workflow",
-    "mrfoundry.analysis | mrfoundry.rules",
+    "mrfoundry.analysis | mrfoundry.solid | mrfoundry.flow | mrfoundry.rules",
     "mrfoundry.mesh",
     "mrfoundry.geometry",
     "mrfoundry.project",
@@ -205,11 +222,14 @@ forbidden_modules = [
     "mrfoundry.geometry",
     "mrfoundry.mesh",
     "mrfoundry.analysis",
+    "mrfoundry.solid",
+    "mrfoundry.flow",
     "mrfoundry.cad",
     "mrfoundry.workflow",
     "mrfoundry.report",
     "mrfoundry.assistant",
     "mrfoundry.app",
+    "mrfoundry.native",
     "numpy",
     "scipy",
     "OCP",
@@ -224,12 +244,15 @@ forbidden_modules = [
     "mrfoundry.geometry",
     "mrfoundry.mesh",
     "mrfoundry.analysis",
+    "mrfoundry.solid",
+    "mrfoundry.flow",
     "mrfoundry.rules",
     "mrfoundry.cad",
     "mrfoundry.workflow",
     "mrfoundry.report",
     "mrfoundry.assistant",
     "mrfoundry.app",
+    "mrfoundry.native",
     "numpy",
     "scipy",
     "OCP",
@@ -244,6 +267,8 @@ source_modules = [
     "mrfoundry.geometry",
     "mrfoundry.mesh",
     "mrfoundry.analysis",
+    "mrfoundry.solid",
+    "mrfoundry.flow",
     "mrfoundry.rules",
     "mrfoundry.workflow",
     "mrfoundry.report",
@@ -260,4 +285,11 @@ ignore_imports = [
     "mrfoundry.app.smoke_test -> mrfoundry.cad",
     # STEP export of a project solid (mrf export-step); the CLI imports only this module.
     "mrfoundry.app.step_export -> mrfoundry.cad",
+    # Model files of the risers of the list for a simulation, built in a job of the window.
+    "mrfoundry.app.riser_bodies -> mrfoundry.cad",
+    "mrfoundry.app.riser_bodies -> mrfoundry.cad.risers",
+    # The same for the parts of the gating system.
+    "mrfoundry.app.gating_bodies -> mrfoundry.cad",
+    # Risers from RiserSpec JSON (mrf risers); it imports mrf-cad lazily, like the CLI does.
+    "mrfoundry.app.cli_risers -> mrfoundry.cad",
 ]

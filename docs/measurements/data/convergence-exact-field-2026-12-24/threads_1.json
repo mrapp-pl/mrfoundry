@@ -1,0 +1,614 @@
+[
+  {
+    "result": {
+      "shape": "block",
+      "target_voxels": 100000.0,
+      "status": "ok",
+      "detail": "",
+      "inside_voxels": 105105,
+      "cells": 119595,
+      "grid_shape": [
+        0,
+        0,
+        0
+      ],
+      "spacing_mm": 3.1072325059538586,
+      "zones": 0,
+      "regional_maxima": 0,
+      "process_peak_bytes": 192053248,
+      "load": {
+        "python_processes": 1,
+        "pytest_processes": 0,
+        "free_mib": 15494
+      },
+      "reps": [
+        {
+          "total_s": 0.7123928569999407,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 80621568,
+          "baseline_bytes": 109174784
+        },
+        {
+          "total_s": 0.6974376429989206,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 71888896,
+          "baseline_bytes": 120385536
+        },
+        {
+          "total_s": 0.643155198000386,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 40820736,
+          "baseline_bytes": 151453696
+        }
+      ],
+      "step": "convergence",
+      "extra": {
+        "coarse_inside_voxels": 105105,
+        "fine_inside_voxels": 813345,
+        "coarse_cells": 119595,
+        "fine_cells": 868923,
+        "coarse_hot_spots": 1,
+        "fine_hot_spots": 1,
+        "matches": 1,
+        "warnings": 0
+      }
+    },
+    "summary": {
+      "median_total_s": 0.6974376429989206,
+      "min_total_s": 0.643155198000386,
+      "max_total_s": 0.7123928569999407,
+      "median_hot_spots_s": 0.0,
+      "median_zone_moduli_s": 0.0,
+      "median_peak_delta_mib": 68.55859375,
+      "bytes_per_inside_voxel": 683.9721802007516,
+      "bytes_per_cell": 601.1028554705464
+    }
+  },
+  {
+    "result": {
+      "shape": "block",
+      "target_voxels": 300000.0,
+      "status": "ok",
+      "detail": "",
+      "inside_voxels": 305970,
+      "cells": 335160,
+      "grid_shape": [
+        0,
+        0,
+        0
+      ],
+      "spacing_mm": 2.154434690031884,
+      "zones": 0,
+      "regional_maxima": 0,
+      "process_peak_bytes": 380018688,
+      "load": {
+        "python_processes": 1,
+        "pytest_processes": 0,
+        "free_mib": 15492
+      },
+      "reps": [
+        {
+          "total_s": 1.8552748269994481,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 221614080,
+          "baseline_bytes": 109051904
+        },
+        {
+          "total_s": 1.84183575499992,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 240009216,
+          "baseline_bytes": 135585792
+        },
+        {
+          "total_s": 1.7678692400004365,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 229523456,
+          "baseline_bytes": 135585792
+        }
+      ],
+      "step": "convergence",
+      "extra": {
+        "coarse_inside_voxels": 305970,
+        "fine_inside_voxels": 2421720,
+        "coarse_cells": 335160,
+        "fine_cells": 2536120,
+        "coarse_hot_spots": 1,
+        "fine_hot_spots": 1,
+        "matches": 1,
+        "warnings": 0
+      }
+    },
+    "summary": {
+      "median_total_s": 1.84183575499992,
+      "min_total_s": 1.7678692400004365,
+      "max_total_s": 1.8552748269994481,
+      "median_hot_spots_s": 0.0,
+      "median_zone_moduli_s": 0.0,
+      "median_peak_delta_mib": 218.890625,
+      "bytes_per_inside_voxel": 750.1501977318038,
+      "bytes_per_cell": 684.8175677288459
+    }
+  },
+  {
+    "result": {
+      "shape": "block",
+      "target_voxels": 1000000.0,
+      "status": "ok",
+      "detail": "",
+      "inside_voxels": 1021650,
+      "cells": 1086264,
+      "grid_shape": [
+        0,
+        0,
+        0
+      ],
+      "spacing_mm": 1.4422495703074083,
+      "zones": 0,
+      "regional_maxima": 0,
+      "process_peak_bytes": 841068544,
+      "load": {
+        "python_processes": 1,
+        "pytest_processes": 0,
+        "free_mib": 15485
+      },
+      "reps": [
+        {
+          "total_s": 5.604683708999801,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 717107200,
+          "baseline_bytes": 108957696
+        },
+        {
+          "total_s": 5.775233734000722,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 681742336,
+          "baseline_bytes": 158998528
+        },
+        {
+          "total_s": 5.9364351900003385,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 676483072,
+          "baseline_bytes": 158998528
+        }
+      ],
+      "step": "convergence",
+      "extra": {
+        "coarse_inside_voxels": 1021650,
+        "fine_inside_voxels": 8076178,
+        "coarse_cells": 1086264,
+        "fine_cells": 8330280,
+        "coarse_hot_spots": 1,
+        "fine_hot_spots": 1,
+        "matches": 1,
+        "warnings": 0
+      }
+    },
+    "summary": {
+      "median_total_s": 5.775233734000722,
+      "min_total_s": 5.604683708999801,
+      "max_total_s": 5.9364351900003385,
+      "median_hot_spots_s": 0.0,
+      "median_zone_moduli_s": 0.0,
+      "median_peak_delta_mib": 650.16015625,
+      "bytes_per_inside_voxel": 667.2953907894093,
+      "bytes_per_cell": 627.6028074206639
+    }
+  },
+  {
+    "result": {
+      "shape": "tilted_plate",
+      "target_voxels": 100000.0,
+      "status": "ok",
+      "detail": "",
+      "inside_voxels": 102383,
+      "cells": 472164,
+      "grid_shape": [
+        0,
+        0,
+        0
+      ],
+      "spacing_mm": 3.585123797245732,
+      "zones": 0,
+      "regional_maxima": 0,
+      "process_peak_bytes": 289603584,
+      "load": {
+        "python_processes": 1,
+        "pytest_processes": 0,
+        "free_mib": 15481
+      },
+      "reps": [
+        {
+          "total_s": 1.8648875830003817,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 165904384,
+          "baseline_bytes": 109522944
+        },
+        {
+          "total_s": 1.8617125509990728,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 139665408,
+          "baseline_bytes": 146055168
+        },
+        {
+          "total_s": 1.7790524610009015,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 71569408,
+          "baseline_bytes": 218394624
+        }
+      ],
+      "step": "convergence",
+      "extra": {
+        "coarse_inside_voxels": 102383,
+        "fine_inside_voxels": 807648,
+        "coarse_cells": 472164,
+        "fine_cells": 3586440,
+        "coarse_hot_spots": 1,
+        "fine_hot_spots": 1,
+        "matches": 1,
+        "warnings": 0
+      }
+    },
+    "summary": {
+      "median_total_s": 1.8617125509990728,
+      "min_total_s": 1.7790524610009015,
+      "max_total_s": 1.8648875830003817,
+      "median_hot_spots_s": 0.0,
+      "median_zone_moduli_s": 0.0,
+      "median_peak_delta_mib": 133.1953125,
+      "bytes_per_inside_voxel": 1364.146469628747,
+      "bytes_per_cell": 295.7985106869647
+    }
+  },
+  {
+    "result": {
+      "shape": "tilted_plate",
+      "target_voxels": 300000.0,
+      "status": "ok",
+      "detail": "",
+      "inside_voxels": 304249,
+      "cells": 1372800,
+      "grid_shape": [
+        0,
+        0,
+        0
+      ],
+      "spacing_mm": 2.4857860047630873,
+      "zones": 0,
+      "regional_maxima": 0,
+      "process_peak_bytes": 552759296,
+      "load": {
+        "python_processes": 1,
+        "pytest_processes": 0,
+        "free_mib": 15482
+      },
+      "reps": [
+        {
+          "total_s": 4.874933630999294,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 432181248,
+          "baseline_bytes": 109576192
+        },
+        {
+          "total_s": 5.246043151999402,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 358645760,
+          "baseline_bytes": 194224128
+        },
+        {
+          "total_s": 4.8317777259999275,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 358363136,
+          "baseline_bytes": 194514944
+        }
+      ],
+      "step": "convergence",
+      "extra": {
+        "coarse_inside_voxels": 304249,
+        "fine_inside_voxels": 2404430,
+        "coarse_cells": 1372800,
+        "fine_cells": 10542945,
+        "coarse_hot_spots": 1,
+        "fine_hot_spots": 1,
+        "matches": 1,
+        "warnings": 0
+      }
+    },
+    "summary": {
+      "median_total_s": 4.874933630999294,
+      "min_total_s": 4.8317777259999275,
+      "max_total_s": 5.246043151999402,
+      "median_hot_spots_s": 0.0,
+      "median_zone_moduli_s": 0.0,
+      "median_peak_delta_mib": 342.03125,
+      "bytes_per_inside_voxel": 1178.7902671824722,
+      "bytes_per_cell": 261.25128205128203
+    }
+  },
+  {
+    "result": {
+      "shape": "tilted_plate",
+      "target_voxels": 1000000.0,
+      "status": "ok",
+      "detail": "",
+      "inside_voxels": 1009714,
+      "cells": 4468156,
+      "grid_shape": [
+        0,
+        0,
+        0
+      ],
+      "spacing_mm": 1.6640670584415234,
+      "zones": 0,
+      "regional_maxima": 0,
+      "process_peak_bytes": 1593106432,
+      "load": {
+        "python_processes": 1,
+        "pytest_processes": 0,
+        "free_mib": 15477
+      },
+      "reps": [
+        {
+          "total_s": 17.092863320000106,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 1411108864,
+          "baseline_bytes": 109428736
+        },
+        {
+          "total_s": 15.713880552999399,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 1341534208,
+          "baseline_bytes": 251109376
+        },
+        {
+          "total_s": 15.753084158999627,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 1391833088,
+          "baseline_bytes": 200585216
+        }
+      ],
+      "step": "convergence",
+      "extra": {
+        "coarse_inside_voxels": 1009714,
+        "fine_inside_voxels": 8052394,
+        "coarse_cells": 4468156,
+        "fine_cells": 34997832,
+        "coarse_hot_spots": 1,
+        "fine_hot_spots": 1,
+        "matches": 1,
+        "warnings": 0
+      }
+    },
+    "summary": {
+      "median_total_s": 15.753084158999627,
+      "min_total_s": 15.713880552999399,
+      "max_total_s": 17.092863320000106,
+      "median_hot_spots_s": 0.0,
+      "median_zone_moduli_s": 0.0,
+      "median_peak_delta_mib": 1327.35546875,
+      "bytes_per_inside_voxel": 1378.442893730304,
+      "bytes_per_cell": 311.5005581720961
+    }
+  },
+  {
+    "result": {
+      "shape": "tilted_cylinder",
+      "target_voxels": 100000.0,
+      "status": "ok",
+      "detail": "",
+      "inside_voxels": 101913,
+      "cells": 478800,
+      "grid_shape": [
+        0,
+        0,
+        0
+      ],
+      "spacing_mm": 2.504081640977409,
+      "zones": 0,
+      "regional_maxima": 0,
+      "process_peak_bytes": 281202688,
+      "load": {
+        "python_processes": 1,
+        "pytest_processes": 0,
+        "free_mib": 15491
+      },
+      "reps": [
+        {
+          "total_s": 4.467734392999773,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 171855872,
+          "baseline_bytes": 109494272
+        },
+        {
+          "total_s": 4.208388396000373,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 132210688,
+          "baseline_bytes": 149184512
+        },
+        {
+          "total_s": 4.2613166430001,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 132284416,
+          "baseline_bytes": 149184512
+        }
+      ],
+      "step": "convergence",
+      "extra": {
+        "coarse_inside_voxels": 101913,
+        "fine_inside_voxels": 809839,
+        "coarse_cells": 478800,
+        "fine_cells": 3660036,
+        "coarse_hot_spots": 1,
+        "fine_hot_spots": 1,
+        "matches": 1,
+        "warnings": 0
+      }
+    },
+    "summary": {
+      "median_total_s": 4.2613166430001,
+      "min_total_s": 4.208388396000373,
+      "max_total_s": 4.467734392999773,
+      "median_hot_spots_s": 0.0,
+      "median_zone_moduli_s": 0.0,
+      "median_peak_delta_mib": 126.15625,
+      "bytes_per_inside_voxel": 1298.013168094355,
+      "bytes_per_cell": 276.28324143692566
+    }
+  },
+  {
+    "result": {
+      "shape": "tilted_cylinder",
+      "target_voxels": 300000.0,
+      "status": "ok",
+      "detail": "",
+      "inside_voxels": 306621,
+      "cells": 1407132,
+      "grid_shape": [
+        0,
+        0,
+        0
+      ],
+      "spacing_mm": 1.7362332376661251,
+      "zones": 0,
+      "regional_maxima": 0,
+      "process_peak_bytes": 559747072,
+      "load": {
+        "python_processes": 1,
+        "pytest_processes": 0,
+        "free_mib": 15491
+      },
+      "reps": [
+        {
+          "total_s": 11.656910013000015,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 443912192,
+          "baseline_bytes": 109608960
+        },
+        {
+          "total_s": 11.63878953099993,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 365920256,
+          "baseline_bytes": 186814464
+        },
+        {
+          "total_s": 11.889906888000041,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 375001088,
+          "baseline_bytes": 185049088
+        }
+      ],
+      "step": "convergence",
+      "extra": {
+        "coarse_inside_voxels": 306621,
+        "fine_inside_voxels": 2420132,
+        "coarse_cells": 1407132,
+        "fine_cells": 10808685,
+        "coarse_hot_spots": 1,
+        "fine_hot_spots": 1,
+        "matches": 1,
+        "warnings": 0
+      }
+    },
+    "summary": {
+      "median_total_s": 11.656910013000015,
+      "min_total_s": 11.63878953099993,
+      "max_total_s": 11.889906888000041,
+      "median_hot_spots_s": 0.0,
+      "median_zone_moduli_s": 0.0,
+      "median_peak_delta_mib": 357.62890625,
+      "bytes_per_inside_voxel": 1223.0117571855808,
+      "bytes_per_cell": 266.50029137280654
+    }
+  },
+  {
+    "result": {
+      "shape": "tilted_cylinder",
+      "target_voxels": 1000000.0,
+      "status": "ok",
+      "detail": "",
+      "inside_voxels": 1010137,
+      "cells": 4553440,
+      "grid_shape": [
+        0,
+        0,
+        0
+      ],
+      "spacing_mm": 1.1622917383215507,
+      "zones": 0,
+      "regional_maxima": 0,
+      "process_peak_bytes": 1614213120,
+      "load": {
+        "python_processes": 1,
+        "pytest_processes": 0,
+        "free_mib": 15490
+      },
+      "reps": [
+        {
+          "total_s": 39.64891005999925,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 1433882624,
+          "baseline_bytes": 109604864
+        },
+        {
+          "total_s": 41.54742979399998,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 1350201344,
+          "baseline_bytes": 264257536
+        },
+        {
+          "total_s": 40.48330347999945,
+          "hot_spots_s": 0.0,
+          "zone_moduli_s": 0.0,
+          "peak_delta_bytes": 1412026368,
+          "baseline_bytes": 202432512
+        }
+      ],
+      "step": "convergence",
+      "extra": {
+        "coarse_inside_voxels": 1010137,
+        "fine_inside_voxels": 8028595,
+        "coarse_cells": 4553440,
+        "fine_cells": 35535700,
+        "coarse_hot_spots": 1,
+        "fine_hot_spots": 1,
+        "matches": 1,
+        "warnings": 0
+      }
+    },
+    "summary": {
+      "median_total_s": 40.48330347999945,
+      "min_total_s": 39.64891005999925,
+      "max_total_s": 41.54742979399998,
+      "median_hot_spots_s": 0.0,
+      "median_zone_moduli_s": 0.0,
+      "median_peak_delta_mib": 1346.61328125,
+      "bytes_per_inside_voxel": 1397.8562987000773,
+      "bytes_per_cell": 310.1010154959767
+    }
+  }
+]

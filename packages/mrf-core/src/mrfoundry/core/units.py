@@ -10,11 +10,26 @@ Every argument and return value name carries its unit suffix, for example
 ``mm_to_m(length_mm) -> length_m``. The conversion factors are exact by definition of the
 units (for example 1 mm = 10^-3 m and 0 degC = 273.15 K), so they are not physical constants
 and do not belong in ``data/constants/``.
+
+Floating point: the length, area, volume, density and time conversion functions apply their
+factors as integers, which a float holds exactly (10^3 is exact as a float, 10^-3 is not). A
+conversion to a larger unit divides by the integer, so it rounds once and gives the float
+nearest to the exact value: ``cm3_to_m3(1e6) == 1.0`` and ``mm_to_m(9.0) == 0.009``. The inch
+conversions multiply and divide by the integers of 1 in = 254/10000 m; they round twice, which
+still gives the nearest float for round whole numbers such as ``in_to_m(3.0) == 0.0762``.
+:data:`LENGTH_UNIT_SCALES_TO_M` is different: it holds the nearest floats to the exact factors
+(``0.001``, ``0.01``, ``0.0254``), and a value multiplied by them can be one rounding step away
+from the conversion functions (``9.0 * 0.001`` is ``0.009000000000000001``).
+The offset 273.15 K is not exact as a float either: it is stored about 2.3e-14 K low. So
+``degc_to_k`` and ``k_to_degc`` carry an absolute error of that size, which is many float
+steps for results near 0 K or 0 degC (``degc_to_k(-273.0)`` is ``0.14999999999997726``).
 """
 
+import math
 import re
 from collections.abc import Mapping
 from decimal import Decimal
+from fractions import Fraction
 from types import MappingProxyType
 from typing import Final, Literal, get_args
 
@@ -23,10 +38,12 @@ __all__ = [
     "LENGTH_UNITS",
     "LENGTH_UNIT_SCALES_TO_M",
     "LENGTH_ZERO_BELOW_M",
+    "SI_SYMBOL_ID_SUFFIXES",
     "SI_UNIT_SYMBOLS",
     "VECTOR_COMPONENT_ZERO_BELOW",
     "LengthUnit",
     "cm2_to_m2",
+    "cm3_text",
     "cm3_to_m3",
     "cm_to_m",
     "degc_to_k",
@@ -49,9 +66,14 @@ __all__ = [
     "min_to_s",
     "mm2_to_m2",
     "mm3_to_m3",
+    "mm_text",
     "mm_to_m",
+    "niyama_per_m_to_per_mm",
+    "niyama_per_mm_to_per_m",
     "s_to_h",
     "s_to_min",
+    "si_unit_exponents",
+    "si_unit_id_suffix",
     "temperature_difference_degc_to_k",
     "temperature_difference_k_to_degc",
 ]
@@ -61,8 +83,11 @@ _M_PER_MM: Final = 1e-3
 _MM_PER_M: Final = 1e3
 _M_PER_CM: Final = 1e-2
 _CM_PER_M: Final = 1e2
-# The international inch is defined as exactly 25.4 mm.
+# The international inch is defined as exactly 25.4 mm. 0.0254 m is not exact as a float, so
+# the conversion functions use 1 in = 254 and 1 m = 10000 tenths of a millimeter.
 _M_PER_IN: Final = 0.0254
+_TENTHS_OF_MM_PER_IN: Final = 254.0
+_TENTHS_OF_MM_PER_M: Final = 1e4
 _KG_PER_M3_PER_G_PER_CM3: Final = 1e3
 _S_PER_MIN: Final = 60.0
 _S_PER_H: Final = 3600.0
@@ -77,7 +102,7 @@ CELSIUS_ZERO_K: Final = 273.15
 
 def mm_to_m(length_mm: float) -> float:
     """Convert a length from millimeters to meters."""
-    return length_mm * _M_PER_MM
+    return length_mm / _MM_PER_M
 
 
 def m_to_mm(length_m: float) -> float:
@@ -87,7 +112,7 @@ def m_to_mm(length_m: float) -> float:
 
 def cm_to_m(length_cm: float) -> float:
     """Convert a length from centimeters to meters."""
-    return length_cm * _M_PER_CM
+    return length_cm / _CM_PER_M
 
 
 def m_to_cm(length_m: float) -> float:
@@ -96,18 +121,26 @@ def m_to_cm(length_m: float) -> float:
 
 
 def in_to_m(length_in: float) -> float:
-    """Convert a length from inches to meters."""
-    return length_in * _M_PER_IN
+    """Convert a length from inches to meters.
+
+    The intermediate product with 254 overflows to infinity for ``abs(length_in)`` above about
+    7e305, far beyond any real length.
+    """
+    return length_in * _TENTHS_OF_MM_PER_IN / _TENTHS_OF_MM_PER_M
 
 
 def m_to_in(length_m: float) -> float:
-    """Convert a length from meters to inches."""
-    return length_m / _M_PER_IN
+    """Convert a length from meters to inches.
+
+    The intermediate product with 10000 overflows to infinity for ``abs(length_m)`` above about
+    1.8e304, far beyond any real length.
+    """
+    return length_m * _TENTHS_OF_MM_PER_M / _TENTHS_OF_MM_PER_IN
 
 
 def mm2_to_m2(area_mm2: float) -> float:
     """Convert an area from square millimeters to square meters."""
-    return area_mm2 * _M_PER_MM**2
+    return area_mm2 / _MM_PER_M**2
 
 
 def m2_to_mm2(area_m2: float) -> float:
@@ -117,7 +150,7 @@ def m2_to_mm2(area_m2: float) -> float:
 
 def cm2_to_m2(area_cm2: float) -> float:
     """Convert an area from square centimeters to square meters."""
-    return area_cm2 * _M_PER_CM**2
+    return area_cm2 / _CM_PER_M**2
 
 
 def m2_to_cm2(area_m2: float) -> float:
@@ -127,7 +160,7 @@ def m2_to_cm2(area_m2: float) -> float:
 
 def mm3_to_m3(volume_mm3: float) -> float:
     """Convert a volume from cubic millimeters to cubic meters."""
-    return volume_mm3 * _M_PER_MM**3
+    return volume_mm3 / _MM_PER_M**3
 
 
 def m3_to_mm3(volume_m3: float) -> float:
@@ -137,7 +170,7 @@ def m3_to_mm3(volume_m3: float) -> float:
 
 def cm3_to_m3(volume_cm3: float) -> float:
     """Convert a volume from cubic centimeters to cubic meters."""
-    return volume_cm3 * _M_PER_CM**3
+    return volume_cm3 / _CM_PER_M**3
 
 
 def m3_to_cm3(volume_m3: float) -> float:
@@ -169,8 +202,11 @@ def degc_to_k(temperature_degc: float) -> float:
     """Convert an absolute temperature from degrees Celsius to kelvins.
 
     Raises:
-        ValueError: if the result is below absolute zero.
+        ValueError: if ``temperature_degc`` is NaN or infinite, or the result is below
+            absolute zero.
     """
+    if not math.isfinite(temperature_degc):
+        raise ValueError(f"temperature {temperature_degc} degC is not finite")
     temperature_k = temperature_degc + CELSIUS_ZERO_K
     if temperature_k < 0.0:
         raise ValueError(f"temperature {temperature_degc} degC is below absolute zero")
@@ -181,8 +217,10 @@ def k_to_degc(temperature_k: float) -> float:
     """Convert an absolute temperature from kelvins to degrees Celsius.
 
     Raises:
-        ValueError: if ``temperature_k`` is negative.
+        ValueError: if ``temperature_k`` is NaN, infinite or negative.
     """
+    if not math.isfinite(temperature_k):
+        raise ValueError(f"temperature {temperature_k} K is not finite")
     if temperature_k < 0.0:
         raise ValueError(f"temperature {temperature_k} K is below absolute zero")
     return temperature_k - CELSIUS_ZERO_K
@@ -224,6 +262,24 @@ def s_to_h(time_s: float) -> float:
 
 
 # ---------------------------------------------------------------------------
+# Niyama value (thermal gradient over the square root of the cooling rate)
+# ---------------------------------------------------------------------------
+
+
+def niyama_per_m_to_per_mm(niyama_sqrt_k_sqrt_s_per_m: float) -> float:
+    """Convert a Niyama value from K^0.5*s^0.5/m to (degC*s)^0.5/mm, used in the literature.
+
+    A temperature difference has the same size in degC and in K, so only the length changes.
+    """
+    return niyama_sqrt_k_sqrt_s_per_m / _MM_PER_M
+
+
+def niyama_per_mm_to_per_m(niyama_sqrt_degc_sqrt_s_per_mm: float) -> float:
+    """Convert a Niyama value from (degC*s)^0.5/mm to K^0.5*s^0.5/m."""
+    return niyama_sqrt_degc_sqrt_s_per_mm * _MM_PER_M
+
+
+# ---------------------------------------------------------------------------
 # Length units of imported files
 # ---------------------------------------------------------------------------
 
@@ -236,7 +292,11 @@ LENGTH_UNITS: Final[tuple[LengthUnit, ...]] = get_args(LengthUnit)
 LENGTH_UNIT_SCALES_TO_M: Final[Mapping[LengthUnit, float]] = MappingProxyType(
     {"mm": _M_PER_MM, "cm": _M_PER_CM, "m": 1.0, "in": _M_PER_IN}
 )
-"""Length of one unit in meters (exact by definition), by :data:`LengthUnit`."""
+"""Length of one unit in meters, by :data:`LengthUnit`.
+
+The units are exact by definition, but ``0.001``, ``0.01`` and ``0.0254`` are only the nearest
+floats to them, so ``value * scale`` can be one rounding step away from :func:`mm_to_m`,
+:func:`cm_to_m` and :func:`in_to_m` (``3.0 * 0.0254`` is ``0.07619999999999999``)."""
 
 
 def length_unit_scale_to_m(unit: str) -> float:
@@ -335,6 +395,120 @@ def is_si_unit(unit: str) -> bool:
     return _TERM_RE.fullmatch(denominator) is not None and _is_si_product(denominator)
 
 
+def si_unit_exponents(unit: str) -> dict[str, Fraction]:
+    """Return the exponent of each symbol in ``unit``, whatever way the unit is written.
+
+    Two spellings of one unit give equal mappings: ``"s/kg^0.5"``, ``"s*kg^-0.5"`` and
+    ``"s2/(s*kg^0.5)"`` all give ``{"s": 1, "kg": -1/2}``. A symbol that cancels out is left
+    out, so ``"1"`` and ``"m/m"`` give an empty mapping. Symbols are compared as written: a
+    named derived unit is not taken apart into base units (``"Pa"`` differs from ``"N/m2"``).
+
+    Raises:
+        ValueError: ``unit`` is not an SI unit string (:func:`is_si_unit`).
+    """
+    if not is_si_unit(unit):
+        raise ValueError(f"unit {unit!r} is not an SI unit")
+    exponents: dict[str, Fraction] = {}
+    numerator, _, denominator = unit.partition("/")
+    for product, sign in ((numerator, 1), (denominator.strip("()"), -1)):
+        for term in _PRODUCT_SEPARATORS_RE.split(product):
+            match = _TERM_RE.fullmatch(term)
+            if match is None:  # the "1" of "1" and "1/K", or no denominator
+                continue
+            symbol, exponent, half = match.group("symbol", "exponent", "half_exponent")
+            power = sign * Fraction(exponent or half or 1)
+            exponents[symbol] = exponents.get(symbol, Fraction(0)) + power
+    return {symbol: power for symbol, power in exponents.items() if power}
+
+
+_AMBIGUOUS_ID_SYMBOLS: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        "S": "'S' (siemens) would read as 's' (second)",
+        "C": "'C' (coulomb) would read as 'c' (degree Celsius)",
+        "F": "'F' (farad) would read as 'f' (degree Fahrenheit)",
+        "H": "'H' (henry) would read as 'h' (hour, as in s_to_h)",
+    }
+)
+"""SI symbols without an identifier suffix word, and why: their lowercase already reads as
+another unit in names (``time_h``, ``s_to_h``) or as a non-SI temperature."""
+
+SI_SYMBOL_ID_SUFFIXES: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        symbol: symbol.lower()
+        for symbol in sorted(SI_UNIT_SYMBOLS - frozenset(_AMBIGUOUS_ID_SYMBOLS))
+    }
+)
+"""Identifier suffix word of each SI symbol: the symbol in lowercase (``K`` -> ``k``,
+``Pa`` -> ``pa``). ``S``, ``C``, ``F`` and ``H`` (siemens, coulomb, farad, henry) have none,
+because their lowercase reads as the second, degree Celsius, degree Fahrenheit and hour."""
+
+_HALF_EXPONENT: Final = "0.5"
+"""The only fractional exponent with a suffix word: ``kg^0.5`` -> ``sqrt_kg``."""
+
+
+def _product_id_suffix(unit: str, text: str) -> str:
+    words = []
+    for term in _PRODUCT_SEPARATORS_RE.split(text):
+        match = _TERM_RE.fullmatch(term)
+        assert match is not None, unit  # is_si_unit has accepted the unit
+        symbol, exponent, half = match.group("symbol", "exponent", "half_exponent")
+        word = SI_SYMBOL_ID_SUFFIXES.get(symbol)
+        if word is None:
+            raise ValueError(
+                f"unit {unit!r} has no identifier suffix: {_AMBIGUOUS_ID_SYMBOLS[symbol]}"
+            )
+        if (exponent or half or "").startswith("-"):
+            raise ValueError(
+                f"unit {unit!r} has no identifier suffix: negative exponent in {term!r}; "
+                "write the term after '/' instead"
+            )
+        if half is not None:
+            if half != _HALF_EXPONENT:
+                raise ValueError(
+                    f"unit {unit!r} has no identifier suffix: fractional exponent in {term!r} "
+                    f"(only ^{_HALF_EXPONENT} has one, as sqrt_)"
+                )
+            word = f"sqrt_{word}"
+        elif exponent is not None and exponent != "1":
+            word = f"{word}{exponent}"
+        words.append(word)
+    return "_".join(words)
+
+
+def si_unit_id_suffix(unit: str) -> str:
+    """Return the suffix an identifier in ``unit`` ends with, without its leading underscore.
+
+    Rule 1 in AGENTS.md: a name carries its unit, e.g. ``density_kg_per_m3`` in ``"kg/m3"``.
+    The suffix is built from the unit string, term by term and in its order:
+
+    - each symbol becomes its word in :data:`SI_SYMBOL_ID_SUFFIXES` (its lowercase),
+    - an integer exponent other than 1 follows the word (``m2`` and ``m^2`` -> ``m2``),
+    - the exponent ``^0.5`` becomes ``sqrt_`` before the word (``kg^0.5`` -> ``sqrt_kg``),
+    - the terms of a product are joined with ``_`` (``Pa*s`` -> ``pa_s``),
+    - ``/`` becomes ``per`` (``W/(m*K)`` -> ``w_per_m_k``, ``1/K`` -> ``per_k``).
+
+    Dimensionless ``"1"`` gives the empty string: such an identifier needs no suffix.
+
+    Raises:
+        ValueError: ``unit`` is not an SI unit string (:func:`is_si_unit`), or it has no
+            suffix: it uses ``S``, ``C``, ``F`` or ``H`` (siemens, coulomb, farad, henry,
+            whose lowercase reads as another unit), a negative exponent (write ``1/m``, not
+            ``m^-1``) or a fractional exponent other than ``^0.5``. The message names the
+            unit and the reason.
+    """
+    if not is_si_unit(unit):
+        raise ValueError(f"unit {unit!r} has no identifier suffix: it is not an SI unit")
+    if unit == "1":
+        return ""
+    numerator, slash, denominator = unit.partition("/")
+    parts = [] if numerator == "1" else [_product_id_suffix(unit, numerator)]
+    if slash:
+        if denominator.startswith("(") and denominator.endswith(")"):
+            denominator = denominator[1:-1]
+        parts += ["per", _product_id_suffix(unit, denominator)]
+    return "_".join(parts)
+
+
 PLAIN_DECIMAL_MIN: Final = 1e-15
 """Smallest nonzero magnitude :func:`format_significant` still writes in plain decimals."""
 
@@ -363,6 +537,17 @@ def format_significant(value: float, digits: int = 6) -> str:
     if not (PLAIN_DECIMAL_MIN <= abs(value) < PLAIN_DECIMAL_MAX):
         return text
     return format(Decimal(text), "f")
+
+
+def mm_text(length_m: float, digits: int = 6) -> str:
+    """A length in meters as the number of millimeters, for a message; without the unit."""
+    return format_significant(m_to_mm(length_m), digits)
+
+
+def cm3_text(volume_m3: float, digits: int = 6) -> str:
+    """A volume in cubic meters as the number of cubic centimeters, for a message; without the
+    unit."""
+    return format_significant(m3_to_cm3(volume_m3), digits)
 
 
 VECTOR_COMPONENT_ZERO_BELOW: Final = 1e-12

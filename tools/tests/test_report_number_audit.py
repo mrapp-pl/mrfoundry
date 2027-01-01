@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -71,6 +72,25 @@ def step_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return project
 
 
+@pytest.fixture(scope="module")
+def t_junction_report(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The HTML report of a STEP T junction, written by ``mrf report`` (default analysis)."""
+    from mrfoundry.cad import make_t0_solid, write_step
+    from mrfoundry.core.units import mm_to_m
+    from mrfoundry.geometry import t0
+
+    directory = tmp_path_factory.mktemp("t_junction")
+    step = directory / "t_junction.step"
+    solid = t0.t_junction(mm_to_m(20.0), mm_to_m(100.0), mm_to_m(60.0), mm_to_m(80.0))
+    write_step(make_t0_solid(solid), step)
+    project = directory / "t_junction.mrcast"
+    report = directory / "t_junction.html"
+    _mrf("import", str(step), "-o", str(project))
+    _mrf("analyze", str(project))
+    _mrf("report", str(project), "-o", str(report))
+    return report
+
+
 def _audit(project: Path) -> list[Any]:
     return list(tool.audit_html(tool.read_report(project)))
 
@@ -94,7 +114,8 @@ def test_method_results_with_a_source_row_are_class_b(block_project: Path) -> No
     numbers = _audit(block_project)
     largest = _by_context(numbers, "Analysis 1", "Largest distance")
     modulus = _by_context(numbers, "Analysis 1", "Solidification modulus")
-    assert [(n.number_class, n.text) for n in largest] == [("b", "10")]
+    # Half of the 20 mm height less half a voxel of 3.333 mm (6 voxels across).
+    assert [(n.number_class, n.text) for n in largest] == [("b", "8.33333")]
     assert [n.number_class for n in modulus] == ["b"]
     # Without a key in SOURCE_KEYS the report records TODO(source); with one, the key.
     from mrfoundry.report.html import SOURCE_KEYS
@@ -107,11 +128,13 @@ def test_method_results_with_a_source_row_are_class_b(block_project: Path) -> No
 def test_estimated_wall_and_its_uncertainty_are_own_method_results(block_project: Path) -> None:
     numbers = _audit(block_project)
     wall = _by_context(numbers, "Analysis 1", "Thinnest wall")
-    # Value ± uncertainty (both data-si), then the voxels across (no data-si).
-    assert [n.number_class for n in wall] == ["b", "b", "d"]
+    # Value ± uncertainty, then the voxels across: all data-si in the row of the estimate,
+    # so the voxel count (the estimate over the spacing) shares the row's own-method source.
+    assert [n.number_class for n in wall] == ["b", "b", "b"]
     assert wall[0].detail.startswith("Thinnest wall, analysis 1:")
     assert wall[1].detail.startswith("Thinnest wall uncertainty, analysis 1:")
-    assert all("Our own method" in n.detail for n in wall[:2])
+    assert wall[2].detail.startswith("Thinnest wall, analysis 1:")
+    assert all("Our own method" in n.detail for n in wall)
 
 
 def test_converted_values_without_a_source_row_are_class_a(block_project: Path) -> None:
@@ -137,30 +160,36 @@ def test_hashes_timestamps_and_versions_are_identifiers(block_project: Path) -> 
     assert {n.number_class for n in versions} == {"c"}
 
 
-def test_counts_grid_shape_timings_and_provenance_are_unclassified(block_project: Path) -> None:
+def test_counts_of_the_project_section_carry_data_si(block_project: Path) -> None:
+    numbers = _audit(block_project)
+    for context in ("Stored analyses", "Warnings in all analyses"):
+        found = _by_context(numbers, "Project", context)
+        assert [(n.number_class, n.detail) for n in found] == [("a", f"data-si {found[0].text}")]
+
+
+def test_grid_shape_timings_and_provenance_carry_data_si(block_project: Path) -> None:
     numbers = _audit(block_project)
     grid = _by_context(numbers, "Analysis 1", "Grid")
     assert len(grid) == 3
-    assert {n.number_class for n in grid} == {"d"}
-    assert {n.number_class for n in _by_context(numbers, "Project", "Stored analyses")} == {"d"}
-    assert {n.number_class for n in _by_context(numbers, "Analysis 1", "Timings")} == {"d"}
-    provenance = [n for n in numbers if n.context.startswith("grid provenance JSON")]
-    assert provenance
-    # Stored values without data-si, apart from the hashes and versions it records.
-    identifiers = {n.detail for n in provenance if n.number_class == "c"}
-    assert identifiers <= {"SHA-256 hash", "version"}
-    assert any(n.number_class == "d" for n in provenance)
+    assert {n.number_class for n in grid} == {"a"}
+    assert {n.number_class for n in _by_context(numbers, "Analysis 1", "Timings")} == {"a"}
+    # The grid provenance is a table of named values (#544): the stored spacing is exact.
+    spacing = _by_context(numbers, "Analysis 1", "spacing_m")
+    assert spacing
+    assert all(n.number_class == "a" and n.detail == f"data-si {n.text} m" for n in spacing)
+    analysis = [n for n in numbers if n.section.startswith("Analysis 1")]
+    assert [n for n in analysis if n.number_class == "d"] == []
 
 
 def test_attribute_values_are_not_shown_numbers(block_project: Path) -> None:
     report = tool.read_report(block_project)
     numbers = tool.audit_html(report)
-    # The data-si value has many digits; outside the grid provenance (which shows the stored
-    # spacing as text) only the converted value is shown.
-    assert 'data-si="0.0036363636363636364 m"' in report
-    shown = {n.text for n in numbers if not n.context.startswith("grid provenance JSON")}
-    assert "0.0036363636363636364" not in shown
-    assert "3.63636" in shown
+    # The data-si value has many digits; in the spacing row (the grid provenance shows the
+    # stored spacing exactly) only the converted value is shown.
+    assert 'data-si="0.0033333333333333335 m"' in report
+    shown = {n.text for n in numbers if n.context == "Voxel spacing (x, y, z)"}
+    assert "0.0033333333333333335" not in shown
+    assert "3.33333" in shown
 
 
 def test_a_rendered_html_file_gives_the_same_result(block_project: Path, tmp_path: Path) -> None:
@@ -191,6 +220,26 @@ def test_step_project_with_a_given_wall(step_project: Path) -> None:
     cad = _by_context(numbers, "Model import", "CAD solid")
     assert cad
     assert {n.number_class for n in cad} == {"c"}
+
+
+def test_step_t_junction_has_no_unclassified_project_or_import_number(
+    t_junction_report: Path,
+) -> None:
+    numbers = _audit(t_junction_report)
+    for section in ("Project", "Model import"):
+        found = [n for n in numbers if n.section == section]
+        assert found
+        assert [(n.text, n.context) for n in found if n.number_class == "d"] == [], section
+    # The import step parameters are still shown, now with their exact value in data-si.
+    report = t_junction_report.read_text(encoding="utf-8")
+    # A number can be there twice: 16 is also the version of a method.
+    shown = {(n.text, n.detail) for n in numbers if n.section == "Model import"}
+    for key, si in (("vertex_count", "16"), ("triangle_count", "28"), ("extent_x_m", "0.1 m")):
+        assert f'{key}=<span data-si="{si}" title="{si}">{si}</span>' in report, key
+        assert (si.split()[0], f"data-si {si}") in shown
+    contexts = {n.context for n in numbers if n.section == "Model import"}
+    for key in ("scale_to_m", "vertex_count", "triangle_count", "extent_x_m"):
+        assert f"import, parameter {key}" in contexts, key
 
 
 # --- hand-written HTML: edge cases of the extraction ------------------------------------
@@ -297,6 +346,113 @@ def test_main_fails_on_a_missing_or_invalid_input(
     assert "cannot read" in capsys.readouterr().err
 
 
+def _refuse_to_read(path: Path) -> str:
+    raise AssertionError(f"the report {path} was read before the outputs were checked")
+
+
+@pytest.mark.parametrize("option", ["--json", "--markdown"])
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("missing_folder", "does not exist"),
+        ("parent_is_a_file", "is not a directory"),
+        ("output_is_a_directory", "is a directory, not a file"),
+    ],
+)
+def test_main_refuses_an_unwritable_output_before_reading_the_report(
+    option: str,
+    case: str,
+    message: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    a_file = tmp_path / "a_file.txt"
+    a_file.write_text("x", encoding="utf-8")
+    out = {
+        "missing_folder": tmp_path / "nodir" / "out",
+        "parent_is_a_file": a_file / "out",
+        "output_is_a_directory": tmp_path,
+    }[case]
+    good = tmp_path / "good.out"
+    other = "--markdown" if option == "--json" else "--json"
+    monkeypatch.setattr(tool, "read_report", _refuse_to_read)
+    with pytest.raises(SystemExit) as exit_info:
+        tool.main([str(tmp_path / "plate.mrcast"), option, str(out), other, str(good)])
+    assert exit_info.value.code == 2
+    err = capsys.readouterr().err
+    assert f"argument {option}:" in err
+    assert message in err
+    assert "Traceback" not in err
+    assert not good.exists()
+
+
+TINY_REPORT = "<html><body><p>12</p></body></html>"
+"""A report with one number: enough to reach the writing of the outputs."""
+
+
+def _no_space_left(*args: object, **kwargs: object) -> None:
+    raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize("option", ["--json", "--markdown"])
+def test_main_reports_an_output_it_cannot_write_in_one_line(
+    option: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = tmp_path / "report.html"
+    report.write_text(TINY_REPORT, encoding="utf-8")
+    out = tmp_path / "out.txt"
+    monkeypatch.setattr(Path, "write_text", _no_space_left)
+    assert tool.main([str(report), option, str(out)]) == 1
+    captured = capsys.readouterr()
+    assert captured.err == (f"report_number_audit: cannot write {out}: No space left on device\n")
+    assert captured.out == ""
+
+
+def test_main_reports_a_standard_output_it_cannot_write_in_one_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    report = tmp_path / "report.html"
+    report.write_text(TINY_REPORT, encoding="utf-8")
+
+    class FullStdout:
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+        def flush(self) -> None:
+            pass
+
+    monkeypatch.setattr(sys, "stdout", FullStdout())
+    assert tool.main([str(report)]) == 1
+    assert capsys.readouterr().err == (
+        "report_number_audit: cannot write <stdout>: No space left on device\n"
+    )
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize("to_stdout", [False, True])
+def test_a_full_device_ends_without_a_traceback(tmp_path: Path, to_stdout: bool) -> None:
+    report = tmp_path / "report.html"
+    report.write_text(TINY_REPORT, encoding="utf-8")
+    command = [sys.executable, str(TOOL), str(report)]
+    if to_stdout:
+        with Path("/dev/full").open("w", encoding="utf-8") as full:
+            result = subprocess.run(
+                command, stdout=full, stderr=subprocess.PIPE, text=True, timeout=120
+            )
+    else:
+        command += ["--markdown", "/dev/full"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    target = "<stdout>" if to_stdout else "/dev/full"
+    assert result.returncode == 1
+    assert result.stderr == f"report_number_audit: cannot write {target}: No space left on device\n"
+
+
 def test_names_file_names_and_json_versions_are_identifiers() -> None:
     html = (
         "<title>Part 2024 (3)</title><h1>Part 2024 (3)</h1>"
@@ -317,6 +473,83 @@ def test_names_file_names_and_json_versions_are_identifiers() -> None:
     ]
 
 
+def test_a_data_si_value_after_a_parameter_names_the_parameter() -> None:
+    row = (
+        "<h2>Model import</h2><table><tr><td>import</td><td>t</td><td>"
+        'vertex_count=<span data-si="16" title="16">16</span>, '
+        'note=x <span data-si="0.1 m" title="0.1 m">0.1 m</span></td></tr></table>'
+    )
+    numbers = tool.audit_html(row)
+    assert [(n.text, n.number_class, n.context) for n in numbers] == [
+        ("16", "a", "import, parameter vertex_count"),
+        ("0.1", "a", "t"),
+    ]
+
+
 def test_digits_after_a_hyphen_or_before_letters_are_part_of_a_word() -> None:
     html = "<table><tr><th>X</th><td>rev-2, 10-20, 10mm, 2.0rc1, 7</td></tr></table>"
     assert _texts(html) == [("10", "d"), ("7", "d")]
+
+
+def test_the_build_identity_is_an_identifier(tmp_path: Path) -> None:
+    """The recorded commit and app version are identifiers, not unclassified numbers.
+
+    The commit is all digits here, the worst case: a real commit mixes digits and letters.
+    """
+    from datetime import UTC, datetime
+
+    from mrfoundry.project import Project, Provenance, save_project
+    from mrfoundry.project.build_identity import APP_VERSION_KEY, BUILD_COMMIT_KEY
+
+    now = datetime(2026, 1, 2, tzinfo=UTC)
+    commit = "1234567890" * 4
+    provenance = Provenance(
+        tool_versions={BUILD_COMMIT_KEY: f"{commit} (modified)", APP_VERSION_KEY: "1.2.3"}
+    )
+    path = tmp_path / "p.mrcast"
+    save_project(
+        Project(name="P", created_at=now, modified_at=now), path, {}, provenance=provenance
+    )
+    numbers = _audit(path)
+    build = [n for n in numbers if n.context in ("Build commit", "App version (mrf-app)")]
+    assert [(n.text, n.number_class) for n in build] == [(commit, "c"), ("1.2.3", "c")]
+
+
+def test_the_build_identity_of_a_real_import_is_not_unclassified(block_project: Path) -> None:
+    numbers = _audit(block_project)
+    build = [n for n in numbers if n.context in ("Build commit", "App version (mrf-app)")]
+    assert [n.context for n in build if n.context == "App version (mrf-app)"]
+    assert all(n.number_class == "c" for n in build)
+
+
+# --- the mold top direction -------------------------------------------------------------
+
+
+def test_the_mold_top_unit_vector_is_an_identifier(block_project: Path) -> None:
+    numbers = _by_context(_audit(block_project), "Model import", "Mold top direction")
+    assert [(n.text, n.number_class) for n in numbers] == [("0", "c"), ("0", "c"), ("1", "c")]
+    assert all("direction in model coordinates" in n.detail for n in numbers)
+
+
+def test_only_the_unit_vector_of_the_mold_top_row_is_an_identifier() -> None:
+    html = (
+        "<h2>Model import</h2><table>"
+        "<tr><th>Mold top direction</th>"
+        "<td>+z axis, unit vector (0, 0, 1) in model coordinates, 7 more</td></tr>"
+        "<tr><th>Mold top direction</th><td>tilted 5, unit vector (0.6, 0, 0.8)</td></tr>"
+        "<tr><th>Parting plane</th><td>unit vector (0, 0, 1)</td></tr>"
+        "</table>"
+    )
+    assert _texts(html) == [
+        ("0", "c"),
+        ("0", "c"),
+        ("1", "c"),
+        ("7", "d"),
+        ("5", "d"),
+        ("0.6", "c"),
+        ("0", "c"),
+        ("0.8", "c"),
+        ("0", "d"),
+        ("0", "d"),
+        ("1", "d"),
+    ]

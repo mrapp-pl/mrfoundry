@@ -138,6 +138,7 @@
         "thinnest_wall_m": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0.0,
               "type": "number"
             },
             {
@@ -176,7 +177,7 @@
             }
           ],
           "default": null,
-          "description": "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a given wall, for an estimate of fewer than four voxels (not stated), and in analyses stored before it was recorded.",
+          "description": "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a given wall, for an estimate of fewer than four voxels or with a warning about a narrow place (not stated), and in analyses stored before it was recorded.",
           "title": "Thinnest Wall Uncertainty M"
         },
         "timings_s": {
@@ -197,6 +198,7 @@
         "voxels_across_thinnest_wall": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0.0,
               "type": "number"
             },
             {
@@ -620,7 +622,7 @@
     "JsonValue": {},
     "ModulusRecord": {
       "additionalProperties": false,
-      "description": "Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).\n\nIn M0 the region is the whole casting (``region`` ``\"whole_casting\"``): ``V`` is the\nvoxel volume of the casting and ``A`` the area of its surface mesh. Analyses stored\nbefore the modulus was computed have no such record.",
+      "description": "Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).\n\nIn M0 the region is the whole casting (``region`` ``\"whole_casting\"``): ``V`` is the\nvolume of the casting on the voxel grid and ``A`` the area of its surface mesh. Analyses stored\nbefore the modulus was computed have no such record.",
       "properties": {
         "contact_area_m2": {
           "default": 0.0,
@@ -666,7 +668,7 @@
             }
           ],
           "default": null,
-          "description": "Volume enclosed by the surface mesh, for the check.",
+          "description": "Volume enclosed by the surface mesh, for the check. Where separate bodies overlap, the overlap counts once.",
           "title": "Reference Volume M3"
         },
         "region": {
@@ -678,7 +680,7 @@
         },
         "unattributed_area_m2": {
           "default": 0.0,
-          "description": "Casting surface area with no region voxel near it.",
+          "description": "Casting surface area that belongs to no region.",
           "minimum": 0.0,
           "title": "Unattributed Area M2",
           "type": "number"
@@ -690,7 +692,7 @@
           "type": "string"
         },
         "volume_m3": {
-          "description": "Voxel volume of the region.",
+          "description": "Volume of the region on the voxel grid.",
           "minimum": 0.0,
           "title": "Volume M3",
           "type": "number"

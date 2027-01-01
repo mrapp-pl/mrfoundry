@@ -5,7 +5,9 @@
 ``mrfoundry.mesh`` (ADR 0007), never a raw array, and returns a
 :class:`DistanceAnalysis` with:
 
-* the Euclidean distance field (:func:`~mrfoundry.analysis.edt_field.distance_field_m`);
+* the distance field (:func:`~mrfoundry.analysis.edt_field.distance_field_m`): for a generated
+  grid the exact distance to the surface of the casting, for a bare grid (and for bodies that
+  nearly touch) the distance to the nearest outside voxel center;
 * the thinnest wall, in meters and in voxels. For a grid from
   :func:`mrfoundry.mesh.generate_voxel_grid` this is the generator's value
   (:attr:`~mrfoundry.mesh.GeneratedVoxelGrid.thinnest_wall_m`: the given thickness, or the
@@ -15,7 +17,9 @@
   with the same :func:`mrfoundry.mesh.estimate_thinnest_wall` on the field computed here;
 * warnings (rule 11): those of the grid generation, plus, for a bare grid, when fewer than
   ``min_voxels_across_wall`` voxels span the thinnest wall or no voxel lies inside the
-  solid;
+  solid; and, for a generated grid, when bodies that touch or overlap meet in a sharp notch, so
+  that the field is the distance to the nearest outside voxel center
+  (:data:`BODY_GAP_QUANTITY`; see "The warning about the gap" below);
 * the wall-clock time of each stage, measured with :func:`time.perf_counter`. Grid
   generation happens before this function is called, so its time is recorded only when
   the caller passes it as ``grid_generation_s``;
@@ -31,6 +35,19 @@ thickness given to the grid generator (``thinnest_wall_m``) is used as given, wi
 uncertainty. When the generated grid does not resolve the whole solid, the generator leaves
 an estimated thinnest wall undetermined (``None``) and this analysis carries that.
 
+**The warning about the gap.** Bodies less than one voxel diagonal apart change the field of the
+whole casting, also far from the gap (:mod:`.edt_field`). The distances are then too large by at
+most one voxel diagonal where a ball of half a diagonal fits outside the solid next to the surface
+(:mod:`.hot_spots`, "Threshold"). There is no such bound next to a gap, hole, void or sharp notch
+too narrow for that ball, anywhere in the casting: the grid may close it, and then the metal on
+both sides counts as one. Two equal plates with a closed gap between them get about twice the
+distance of one. The warning gives the voxel diagonal but no
+width of the gap, because the search stops at the first gap it finds
+(:func:`mrfoundry.mesh.shell_gaps.shells_face_across_gap`). A gap between two separate bodies has no
+such warning: the generator lists it with its width and place, and says what it does to the
+distances (:mod:`mrfoundry.mesh.near_bodies`). This one is then given only when bodies that touch or
+overlap also meet in a notch.
+
 The distance field is not converted to a modulus here: the modulus is V/A of a region of
 the voxel grid (ADR 0005, option 1), computed by :mod:`mrfoundry.analysis.modulus` from the
 grid and the surface mesh.
@@ -45,7 +62,15 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
 
-from mrfoundry.analysis.edt_field import DistanceField, distance_field_m
+from mrfoundry.analysis._checks import real_number_as_float
+from mrfoundry.analysis._provenance import warning_provenance
+from mrfoundry.analysis.edt_field import (
+    DistanceField,
+    DistanceReference,
+    distance_field_m,
+    gap_within_a_body,
+)
+from mrfoundry.core.units import format_significant, m_to_mm
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import (
     MIN_VOXELS_ACROSS_WALL,
@@ -54,6 +79,8 @@ from mrfoundry.mesh import (
     WallEstimate,
     estimate_thinnest_wall,
 )
+from mrfoundry.mesh.generate import finer_spacing_possible
+from mrfoundry.mesh.near_bodies import NEAR_BODIES_QUANTITY
 from mrfoundry.mesh.resolution import (
     VOXELS_ACROSS_WALL_QUANTITY,
     hidden_section_warnings,
@@ -64,6 +91,7 @@ from mrfoundry.mesh.resolution import (
 __all__ = [
     "ANALYSIS_NAME",
     "ANALYSIS_VERSION",
+    "BODY_GAP_QUANTITY",
     "STAGE_DISTANCE_FIELD",
     "STAGE_GRID_GENERATION",
     "STAGE_THINNEST_WALL",
@@ -74,26 +102,22 @@ __all__ = [
 ANALYSIS_NAME = "mrfoundry.analysis.distance_field"
 """Name of this analysis in the provenance."""
 
-ANALYSIS_VERSION = "4"
+ANALYSIS_VERSION = "6"
 """Version of this analysis. Bump it whenever the same grid would give a different result."""
+
+BODY_GAP_QUANTITY = "body_gap_width"
+"""Quantity name of the warning that bodies that touch or overlap leave a gap below one voxel
+diagonal, so the field is not measured to the surface (module docstring). It has no value, only the
+range."""
 
 STAGE_GRID_GENERATION = "grid_generation"
 """Timing key of the grid generation (measured by the caller)."""
 
 STAGE_DISTANCE_FIELD = "distance_field"
-"""Timing key of the Euclidean distance transform."""
+"""Timing key of the distance field."""
 
 STAGE_THINNEST_WALL = "thinnest_wall"
 """Timing key of the thinnest-wall estimate of a bare grid (a generated grid carries it)."""
-
-
-def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
-    return {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
 
 
 @dataclass(frozen=True, eq=False)
@@ -161,6 +185,7 @@ class DistanceAnalysis:
             "analysis": {
                 "name": ANALYSIS_NAME,
                 "version": ANALYSIS_VERSION,
+                "distance_reference": self.field.reference.value,
                 "max_distance_m": self.max_distance_m,
                 "thinnest_wall_m": self.thinnest_wall_m,
                 "thinnest_wall_source": self.thinnest_wall_source,
@@ -168,7 +193,7 @@ class DistanceAnalysis:
                 "voxels_across_thinnest_wall": self.voxels_across_thinnest_wall,
                 "min_voxels_across_wall": self.min_voxels_across_wall,
                 "timings_s": dict(self.timings_s),
-                "warnings": [_warning_to_dict(w) for w in self.warnings],
+                "warnings": [warning_provenance(w) for w in self.warnings],
             },
         }
 
@@ -187,18 +212,25 @@ def analyze_distance_field(
             generation parameters and warnings are kept) or a bare voxel grid.
         min_voxels_across_wall: Required voxels across the thinnest wall. Defaults to the
             generator's value for a generated grid, otherwise to
-            :data:`mrfoundry.mesh.MIN_VOXELS_ACROSS_WALL`.
+            :data:`mrfoundry.mesh.MIN_VOXELS_ACROSS_WALL`. Any real number is used and
+            recorded as the ``float`` it converts to.
         grid_generation_s: Wall-clock time the caller spent generating the grid, recorded
-            under :data:`STAGE_GRID_GENERATION` when given.
-        parallel: Number of threads of the distance transform.
+            under :data:`STAGE_GRID_GENERATION` when given. Converted as
+            ``min_voxels_across_wall``.
+        parallel: Number of threads of the exact distance to the surface, at least 1. The
+            distance transform of a bare grid does not use it
+            (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
 
     Returns:
         The analysis result.
 
     Raises:
-        TypeError: If ``grid`` is neither a voxel grid nor a generated voxel grid.
+        TypeError: If ``grid`` is neither a voxel grid nor a generated voxel grid, if
+            ``min_voxels_across_wall`` or ``grid_generation_s`` is not a real number (a
+            ``bool`` is not one), or if ``parallel`` is not an integer.
         ValueError: For an invalid ``min_voxels_across_wall``, ``grid_generation_s`` or
-            ``parallel``.
+            ``parallel``, or if the grid is outside the float32 range of the distance
+            field (see :func:`mrfoundry.analysis.edt_field.distance_field_m`).
     """
     generated: GeneratedVoxelGrid | None = None
     if isinstance(grid, GeneratedVoxelGrid):
@@ -214,20 +246,22 @@ def analyze_distance_field(
     if min_voxels_across_wall is None:
         minimum = generated.min_voxels_across_wall if generated else MIN_VOXELS_ACROSS_WALL
     else:
-        minimum = float(min_voxels_across_wall)
+        # Issue #1664: 10**400 is refused by the range check below, not an OverflowError.
+        minimum = real_number_as_float(min_voxels_across_wall, "min_voxels_across_wall")
     if not (math.isfinite(minimum) and minimum > 0.0):
         raise ValueError(f"min_voxels_across_wall must be positive and finite, got {minimum!r}")
 
     timings: dict[str, float] = {}
     if grid_generation_s is not None:
-        if not (math.isfinite(grid_generation_s) and grid_generation_s >= 0.0):
+        generation_s = real_number_as_float(grid_generation_s, "grid_generation_s")
+        if not (math.isfinite(generation_s) and generation_s >= 0.0):
             raise ValueError(
-                f"grid_generation_s must be finite and not negative, got {grid_generation_s!r}"
+                f"grid_generation_s must be finite and not negative, got {generation_s!r}"
             )
-        timings[STAGE_GRID_GENERATION] = float(grid_generation_s)
+        timings[STAGE_GRID_GENERATION] = generation_s
 
     start = time.perf_counter()
-    field = distance_field_m(voxel_grid, parallel=parallel)
+    field = distance_field_m(grid, parallel=parallel)
     timings[STAGE_DISTANCE_FIELD] = time.perf_counter() - start
 
     estimate: WallEstimate | None
@@ -256,6 +290,7 @@ def analyze_distance_field(
                 _wall_source(source),
                 min_voxels=minimum,
                 band_voxels=wall_count_band_voxels(voxel_grid),
+                finer_possible=finer_spacing_possible(generated.warnings),
             )
             count = check.value
             warnings.extend(check.warnings)
@@ -267,13 +302,25 @@ def analyze_distance_field(
         source = None if estimate is None else "estimated"
         if estimate is not None:
             uncertainty = estimate.uncertainty_m
-            warnings.extend(hidden_section_warnings(estimate))
+            warnings.extend(hidden_section_warnings(estimate, min_voxels=minimum))
         if thickness is not None:
             check = wall_resolution_check(
                 thickness, voxel_grid.spacing_m, "estimated", min_voxels=minimum
             )
             count = check.value
             warnings.extend(check.warnings)
+    if (
+        generated is not None
+        and generated.surface_mesh is not None
+        and field.reference is DistanceReference.OUTSIDE_VOXEL_CENTER
+        and voxel_grid.mask.any()  # without an inside voxel there is no distance to qualify
+        # A gap between two bodies has the warning of the generator, which says the same.
+        and (
+            not any(w.quantity == NEAR_BODIES_QUANTITY for w in generated.warnings)
+            or gap_within_a_body(voxel_grid, generated.surface_mesh, parallel=parallel)
+        )
+    ):
+        warnings.append(_body_gap_warning(math.hypot(*voxel_grid.spacing_m)))
     no_inside = estimate is None and not voxel_grid.mask.any()
     if no_inside and not any(w.quantity == "inside_cells" for w in warnings):
         warnings.append(
@@ -297,6 +344,24 @@ def analyze_distance_field(
         timings_s=MappingProxyType(timings),
         generated=generated,
         thinnest_wall_uncertainty_m=uncertainty,
+    )
+
+
+def _body_gap_warning(diagonal_m: float) -> RuleWarning:
+    """The warning that the field is not measured to the surface (module docstring)."""
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=BODY_GAP_QUANTITY,
+        valid_range=ValidityRange(min=diagonal_m, max=math.inf, unit="m"),
+        message=(
+            "bodies of the model that touch or overlap meet in a sharp notch or leave slits "
+            "between them, narrower than one voxel diagonal "
+            f"({format_significant(m_to_mm(diagonal_m))} mm), so the distance field of the whole "
+            "casting is measured to voxel centers outside it and not to its surface: distances can "
+            "be too large by up to about one voxel diagonal, and by more next to gaps, holes, "
+            "voids and notches that the grid does not resolve; bodies that form one casting should "
+            "be merged in CAD"
+        ),
     )
 
 
