@@ -79,7 +79,8 @@ versions and builds here. These things are here and not there:
 
 The wheel has Microsoft's license texts of the Visual C++ runtime (licenses/vc14_runtime and
 licenses/vcomp14), which are not here. ``collect_notice`` copies them with the other files of
-the wheel, also the two LICENSE.DOCX (Word files), which the notices file then shows as text.
+the wheel, also the two LICENSE.DOCX (Word files), of which the notices file gives only the
+size and the SHA-256.
 """
 
 # ruff: noqa: E501

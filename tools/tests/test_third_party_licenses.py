@@ -1040,6 +1040,31 @@ def test_slash_in_label_does_not_crash_write_and_check(tool: ModuleType, tmp_pat
     assert "Doc/license.rst" in tool.render_notices([notice])  # label text is kept as is
 
 
+def test_a_license_file_that_is_not_text_is_named_but_not_reproduced(
+    tool: ModuleType, tmp_path: Path
+) -> None:
+    word = b"PK\x03\x04\x14\x00\x06\x00\x08\x00\xff\x1a[Content_Types].xml"
+    files = [
+        tool.LicenseFile("licenses/rt/LICENSE.DOCX", word),
+        tool.LicenseFile("licenses/rt/LICENSE.TXT", b"the terms\n"),
+    ]
+    assert [f.is_text for f in files] == [False, True]
+    notice = _notice(tool, "demo", license_files=files)
+    rendered = tool.render_notices([notice])
+    assert "License files: 2" in rendered
+    assert (
+        "--- licenses/rt/LICENSE.DOCX ---\n\nThis file is not text and is not reproduced here: "
+        f"{len(word)} bytes, SHA-256 {hashlib.sha256(word).hexdigest()}.\n"
+    ) in rendered
+    assert "the terms" in rendered
+    assert "Content_Types" not in rendered
+    assert not [c for c in rendered if ord(c) < 32 and c != "\n"]
+    tool.write_output([notice], tmp_path / "out")
+    copies = tmp_path / "out" / tool.PACKAGES_DIRNAME / notice.directory
+    assert [p.read_bytes() for p in copies.rglob("LICENSE.DOCX")] == [word]
+    assert tool.check_output([notice], tmp_path / "out") == []
+
+
 def test_rendered_notices_use_lf_and_decode_cp1252_but_copies_stay_byte_exact(
     tool: ModuleType, tmp_path: Path
 ) -> None:
