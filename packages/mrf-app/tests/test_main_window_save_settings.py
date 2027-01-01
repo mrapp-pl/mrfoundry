@@ -477,7 +477,10 @@ def test_every_field_the_user_can_change_is_a_setting_of_the_merge() -> None:
 
     merged_otherwise = {"schema_version", "units", "created_at", "modified_at", "analyses"}
     settings = {"casting_model", "alloy_id", "name"}
-    assert set(Project.model_fields) == merged_otherwise | settings
+    # Nothing can enter a remark yet. merge_stored_analyses drops the remarks that only the file
+    # has, so it must learn to merge them before anything can.
+    not_written_yet = {"remarks"}
+    assert set(Project.model_fields) == merged_otherwise | settings | not_written_yet
     mold = {"mold_orientation", "parting_plane"}
     assert set(CastingModelRef.model_fields) == MODEL_IDENTITY_FIELDS | mold
 
