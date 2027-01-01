@@ -115,6 +115,8 @@ def test_the_turn_is_counterclockwise_seen_from_outside() -> None:
     assert length_direction((0.0, 0.0, -1.0), quarter) == pytest.approx((0.0, -1.0, 0.0))
     # On a face across the x axis, also one with a draft, the length starts along y.
     assert length_direction((1.0, 0.0, 0.0), 0.0) == pytest.approx((0.0, 1.0, 0.0))
+    inclined = length_direction((math.cos(0.35), 0.0, math.sin(0.35)), 0.0)  # 20 degrees
+    assert inclined == pytest.approx((math.sin(0.35), 0.0, -math.cos(0.35)))
     drafted = length_direction((math.cos(0.05), 0.0, math.sin(0.05)), 0.0)
     assert drafted == pytest.approx((0.0, 1.0, 0.0))
 

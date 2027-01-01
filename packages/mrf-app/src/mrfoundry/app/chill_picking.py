@@ -231,8 +231,11 @@ class ChillPicker(IngatePicker):
         point = np.array(picker.GetPickPosition())
         point -= float((point - corners[0]) @ normal) * normal  # what rounding left
         x_m, y_m, z_m = point.tolist()
-        nx, ny, nz = (normal + 0.0).tolist()  # no -0
         bend_m = _bend_m(surface, cell, point, normal)
+        # The side that is seen is the outer one, also of a model that is turned inside out.
+        if normal @ (np.array(self._camera.GetPosition()) - point) < 0.0:
+            normal = -normal
+        nx, ny, nz = (normal + 0.0).tolist()  # no -0
         return ContactPlace((x_m, y_m, z_m), (nx, ny, nz), bend_m)
 
     def _position_of(self, index: int) -> QPointF:
@@ -282,10 +285,7 @@ def _corners_m(surface: pv.PolyData, cell: int) -> NDArray[np.float64]:
 
 
 def _normal(corners_m: NDArray[np.float64]) -> NDArray[np.float64] | None:
-    """The unit normal of a triangle, out of the metal; ``None`` for one without an area.
-
-    The readers of ``mrfoundry.geometry`` order the corners counterclockwise seen from outside.
-    """
+    """The unit normal of a triangle by the order of its corners; ``None`` without an area."""
     across = np.cross(corners_m[1] - corners_m[0], corners_m[2] - corners_m[0])
     length = math.hypot(*across)
     return None if length == 0.0 else across / length

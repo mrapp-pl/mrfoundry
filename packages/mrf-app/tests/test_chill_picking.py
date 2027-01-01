@@ -81,6 +81,14 @@ class _Session:
         mesh.export(path, file_type="stl")
         return path
 
+    def finish_job(self) -> None:
+        deadline = time.monotonic() + _JOB_TIMEOUT_S
+        while self.window.is_busy:
+            assert time.monotonic() < deadline, "the background job did not finish"
+            self.app.processEvents()
+            time.sleep(_POLL_INTERVAL_S)
+        self.settle()
+
     def start(self, model: Path | None = None, *, view_3d: bool = True) -> MainWindow:
         self.window = create_main_window(self.app, self.settings, language="en", view_3d=view_3d)
         self.window.show()
@@ -94,12 +102,7 @@ class _Session:
 
     def open(self, model: Path) -> None:
         assert self.window.create_project(model, "mm", self.folder / f"{model.stem}.mrcast")
-        deadline = time.monotonic() + _JOB_TIMEOUT_S
-        while self.window.is_busy:
-            assert time.monotonic() < deadline, "the background job did not finish"
-            self.app.processEvents()
-            time.sleep(_POLL_INTERVAL_S)
-        self.settle()
+        self.finish_job()
 
     def fit_view(self) -> None:
         view = _view(self.window)
@@ -341,6 +344,18 @@ def test_the_panel_says_that_a_round_casting_is_not_flat(session: _Session) -> N
 
 
 @needs_3d
+def test_a_chill_stands_outside_a_model_that_is_inside_out(session: _Session) -> None:
+    box = trimesh.creation.box(bounds=[[0.0, 0.0, 0.0], [100.0, 100.0, 100.0]])
+    box.faces = box.faces[:, ::-1]
+    window = session.start(session.export("inverted", box))
+    form = _add_block(window)
+    form.place_button.click()
+    _click(window, _pixel(window, (0.05, 0.05, 0.1)))
+    assert _vector(form, "out") == pytest.approx((0.0, 0.0, 1.0), abs=1e-6)
+    assert _drawn_m(window)[:, 2].min() == pytest.approx(0.1, abs=1e-6)
+
+
+@needs_3d
 def test_the_ways_to_end_the_placing(session: _Session) -> None:
     window = session.start()
     form = _add_block(window)
@@ -452,6 +467,91 @@ def test_the_chills_are_drawn_again_with_the_same_casting(session: _Session) -> 
     window._update_actions()
     assert _picker(window) is not before
     assert len(_drawn_m(window)) == 8
+
+
+@needs_3d
+def test_a_model_that_leaves_the_view_ends_the_placing(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raised: list[object] = []  # an error in a slot of Qt fails no test by itself
+    monkeypatch.setattr(sys, "excepthook", lambda *error: raised.append(error))
+    window = session.start()
+    form = _complete(window)
+    form.place_button.click()
+    _view(window).remove_actor(window._model_actor)
+    assert raised == []
+    assert window._chill_picker is None
+    assert not form.place_button.isChecked()
+
+
+def test_chills_typed_while_the_project_is_saved_are_asked_about(session: _Session) -> None:
+    window = session.start(view_3d=False)
+    first = session.folder / "wedge.mrcast"
+    second = session.export("box", trimesh.creation.box(extents=(50.0, 50.0, 50.0)))
+    session.open(second)
+    window.chills_action.trigger()
+    assert window.set_mold_top("-z")
+    session.answers = [_BUTTONS.Save, _BUTTONS.Cancel]
+    assert window.open_recent_project(first)
+    assert window.is_busy
+    _complete(window)
+    session.finish_job()
+    assert window.project_path == second.with_suffix(".mrcast")
+    assert len(window.chill_panel.forms) == 1
+    assert session.questions[-1] == "The chills have unsaved changes. Save them?"
+
+
+def test_saving_a_model_as_a_project_keeps_its_chills(session: _Session) -> None:
+    window = session.start(view_3d=False)
+    assert window.load_model(session.model, "mm")
+    body = window.chill_panel.scroll_area.widget()
+    assert body is not None
+    assert not body.isEnabled(), "nothing can be typed that the other casting would remove"
+    session.finish_job()
+    assert body.isEnabled()
+    _complete(window)
+    typed = window.chill_panel.chills()
+    assert window.save_project_as(session.folder / "new.mrcast")
+    session.finish_job()
+    assert window.chill_panel.chills() == typed
+
+
+def test_the_chills_never_replace_the_open_project(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window = session.start(view_3d=False)
+    _complete(window)
+    path = window._project_path
+    assert path is not None
+    window._project_path = other = session.folder / "project.json"  # whatever its name
+    other.write_bytes(path.read_bytes())
+    errors: list[str] = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: errors.append(box.text()))
+    assert not window.chill_panel.save_file(other)
+    window._project_path = path
+    assert other.read_bytes() == path.read_bytes()
+    assert len(errors) == 1
+
+
+def test_the_numbers_follow_the_language(session: _Session) -> None:
+    window = session.start(view_3d=False)
+    form = _complete(window)
+    form.numbers["width_m"][0].edit.setText("20.5")
+    typed = window.chill_panel.chills()
+    window.set_language("pl")
+    assert form.numbers["width_m"][0].edit.text() == "20,5"
+    assert window.chill_panel.windowTitle() == "Ochładzalniki"
+    assert window.chill_panel.chills() == typed
+    window.set_language("en")
+
+
+@needs_3d
+def test_closing_while_placing_leaves_no_picker(session: _Session) -> None:
+    window = session.start()
+    _complete(window).place_button.click()
+    session.answers = [_BUTTONS.Discard]
+    assert window.close()
+    assert window._chill_picker is None
 
 
 def test_closing_the_window_asks_about_unsaved_chills(session: _Session) -> None:

@@ -67,7 +67,7 @@ def _on_toggled(window: MainWindow, shown: bool) -> None:
 
 def retranslate_chill_action(window: MainWindow) -> None:
     """Set the menu text of the action in the current language."""
-    window.chills_action.setText(QCoreApplication.translate("MainWindow", "C&hills"))
+    window.chills_action.setText(QCoreApplication.translate("MainWindow", "Chi&lls"))
     window.chills_action.setStatusTip(
         QCoreApplication.translate(
             "MainWindow",
@@ -206,6 +206,8 @@ def stop_placing_without_panel(window: MainWindow) -> None:
 
 def close_chills(window: MainWindow) -> None:
     """Remove the drawn chills before the 3D view closes."""
-    picker, window._chill_picker = window._chill_picker, None
+    picker = window._chill_picker
     if picker is not None:
+        picker.stop()  # first: the panel is then told, which needs the picker
+        window._chill_picker = None
         picker.remove()

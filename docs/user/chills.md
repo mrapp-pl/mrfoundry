@@ -76,7 +76,8 @@ face: it bends at a distance of \<distance> mm from the middle. ..."
 
 **No such message does not mean that the contact is good.** The program looks only at the triangle of the model that
 you clicked, and at the triangles beside it. It does not see a bend farther away or a sharp edge that the chill
-reaches over, and it says nothing about a point that you typed or opened from a file.
+reaches over, and it says nothing about a point that you typed or opened from a file. Of a long block it
+compares only the circle of the smaller side around the middle.
 
 ## See the chills in the 3D view
 

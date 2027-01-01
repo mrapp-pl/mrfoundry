@@ -5749,7 +5749,7 @@ Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje br
         <translation>Bez styku z żadnym innym elementem: {names}.</translation>
     </message>
     <message>
-        <source>C&amp;hills</source>
+        <source>Chi&amp;lls</source>
         <translation>Oc&amp;hładzalniki</translation>
     </message>
     <message>
