@@ -87,6 +87,30 @@ def test_misplaced_or_differently_cased_profile_fails(tmp_path: Path, path: str)
     assert path in completed.stderr
 
 
+def test_fixture_folder_that_starts_with_a_dot_fails_and_says_so(tmp_path: Path) -> None:
+    """The loop over ``tests/fixtures/profiles/*/`` in ci.yml never opens such a folder."""
+    hidden = "tests/fixtures/profiles/.acme/profile.toml"
+    repo = _make_repo(tmp_path, [hidden, "tests/fixtures/profiles/ok/profile.toml"])
+    completed = _run(repo)
+    assert completed.returncode == 1
+    assert f"{hidden}: the <id> folder" in completed.stderr
+    assert "must not start with a dot" in completed.stderr
+    assert "profiles/ok/" not in completed.stderr
+
+
+def test_dot_folder_outside_the_fixtures_gets_the_location_message(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, ["docs/.acme/profile.toml"])
+    completed = _run(repo)
+    assert completed.returncode == 1
+    assert "docs/.acme/profile.toml: a profile.toml is only allowed under" in completed.stderr
+
+
+def test_dot_inside_the_fixture_folder_name_passes(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, ["tests/fixtures/profiles/a.b/profile.toml"])
+    completed = _run(repo)
+    assert completed.returncode == 0, completed.stderr
+
+
 def test_other_toml_files_are_not_profiles(tmp_path: Path) -> None:
     repo = _make_repo(tmp_path, ["docs/profile.toml.md", "data/constants/profile_x.toml"])
     assert _run(repo).returncode == 0
@@ -132,3 +156,55 @@ def test_running_as_script_exits_with_the_status(monkeypatch: pytest.MonkeyPatch
     with pytest.raises(SystemExit) as excinfo:
         runpy.run_path(str(TOOL), run_name="__main__")
     assert excinfo.value.code == 0
+
+
+def _make_repo_with_bytes_names(tmp_path: Path, tracked: list[bytes]) -> Path:
+    """A repository whose tracked files have raw byte names (some of them not UTF-8)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for name in tracked:
+        try:
+            # Windows refuses a bytes path that is not UTF-8 already here (UnicodeDecodeError).
+            target = os.path.join(os.fsencode(repo), name)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "wb") as handle:
+                handle.write(b"x = 1\n")
+        except (OSError, UnicodeError) as exc:
+            pytest.skip(f"the file system refuses a file name that is not UTF-8 ({exc})")
+    _git(repo, "add", "-A")
+    return repo
+
+
+def _run_bytes(repo: Path) -> tuple[int, str, str]:
+    """Run the tool and decode its output as UTF-8 so U+FFFD survives any locale."""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    completed = subprocess.run(
+        [sys.executable, str(TOOL), str(repo)], capture_output=True, check=False, env=env
+    )
+    return (
+        completed.returncode,
+        completed.stdout.decode("utf-8", errors="replace"),
+        completed.stderr.decode("utf-8", errors="replace"),
+    )
+
+
+def test_tracked_path_that_is_not_utf8_does_not_stop_the_check(tmp_path: Path) -> None:
+    repo = _make_repo_with_bytes_names(
+        tmp_path, [b"bad\xff.txt", b"tests/fixtures/profiles/x/profile.toml"]
+    )
+    returncode, stdout, stderr = _run_bytes(repo)
+    assert "Traceback" not in stderr
+    assert returncode == 0, stderr
+    assert "OK: 1 profile(s), all under tests/fixtures/profiles/" in stdout
+
+
+def test_profile_under_a_directory_that_is_not_utf8_is_reported(tmp_path: Path) -> None:
+    repo = _make_repo_with_bytes_names(
+        tmp_path, [b"bad\xff/profile.toml", b"other\xfe.txt", b"docs/profile.toml"]
+    )
+    returncode, _, stderr = _run_bytes(repo)
+    assert "Traceback" not in stderr
+    assert returncode == 1
+    assert "check_profile_locations: ERROR: bad\ufffd/profile.toml: a profile.toml" in stderr
+    assert "check_profile_locations: ERROR: docs/profile.toml: a profile.toml" in stderr

@@ -32,7 +32,7 @@ REPO = Path(__file__).resolve().parents[3]
 DOC = REPO / "docs/user/workflow-steps.md"
 APP_PREFIX = "app/"
 APP_DIR = "packages/mrf-app/src/mrfoundry/app/"
-MIN_CITES = 30  # the page has 32 distinct symbol cites; fewer means the pattern broke
+MIN_CITES = 30  # the page has 49 distinct symbol cites; fewer means the pattern broke
 
 # A relative .py path as the page writes it.
 _PATH = r"(?:app|packages)/[\w/.-]+\.py"

@@ -1,4 +1,4 @@
-"""File > Quit has a keyboard shortcut and Orientation > Reset view shows the whole model.
+"""File > Quit has a key, and Reset view (Orientation and View menus) shows the whole model.
 
 The STL model is generated in ``tmp_path``; no CAD files are committed.
 """
@@ -145,6 +145,29 @@ def test_reset_view_is_in_the_orientation_menu_below_the_mold_top_choices(
     assert actions[-2].isSeparator()
     assert window.reset_view_action.text() == "&Reset view"
     assert window.reset_view_action.statusTip() == "Show the whole model in the 3D view"
+
+
+def test_reset_view_is_in_the_view_menu_too_and_enabled_exactly_when_a_model_is_shown(
+    make_window: Callable[..., "MainWindow"], tmp_path: Path
+) -> None:
+    for view_3d in (False, True):
+        window = make_window(view_3d=view_3d)
+        assert window.reset_view_action in window.orientation_menu.actions()
+        assert window.reset_view_action in window.view_menu.actions()
+        # Opening the View menu leaves the entry as the shown model makes it.
+        window.view_menu.aboutToShow.emit()
+        assert window.reset_view_action.isVisible()
+        assert window.reset_view_action.isEnabled() == window.has_shown_model
+        assert window.has_shown_model == view_3d  # the demo solid is shown in a 3D view
+        assert window.load_model(_stl_file(tmp_path / "block.stl"), "mm")
+        assert window.is_busy
+        window.view_menu.aboutToShow.emit()
+        # A running job leaves it as it was: only the camera moves.
+        assert window.reset_view_action.isEnabled() == window.has_shown_model
+        _finish_job(window)
+        window.view_menu.aboutToShow.emit()
+        assert window.reset_view_action.isEnabled() == window.has_shown_model
+        assert window.has_shown_model == view_3d
 
 
 def test_reset_view_is_disabled_without_a_shown_model(
