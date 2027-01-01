@@ -1079,11 +1079,13 @@ available after Analysis > Find hot spots.
   source keys. **No value has a default.** What is missing or wrong is named below its field.
 - "Propose risers" calculates in the background and lists the risers: the zone that carries each one, the
   zones it feeds, its size, what decided the size, and its warnings. A riser without a size stays in the table
-  with the reason. Zones without feed have the reason too. Choosing a row highlights the zone in the 3D view.
-- "Take into the list" adds the chosen risers to the panel [Risers](#risers), with a free id, the diameter and
-  the height. The kind, the neck and the base point are for the user to enter. The same proposal is not added
+  with the reason. Zones without feed have the reason too. With a mold top, each row also says where the riser
+  stands, or why it has no place. Choosing a row highlights the zone in the 3D view.
+- "Take into the list" adds the chosen risers to the panel [Risers](#risers), with a free id, the diameter, the
+  height and, when it has a place, the base point and the axis. The kind and the neck are for the user to
+  enter. A riser of the list is never moved by a proposal. The same proposal is not added
   twice while its riser is in the list.
-- Other zones, another analysis or model, or a changed value remove the proposals. An analysis that the
+- Other zones, another analysis, model or mold top, or a changed value remove the proposals. An analysis that the
   command would refuse is refused here too, with the reason.
 - Nothing is stored in the project. The feeding distance is not checked.
 

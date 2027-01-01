@@ -3,15 +3,18 @@
 :class:`RiserProposalPanel` has a field for every value of
 :class:`~mrfoundry.workflow.RiserInputs`, a table with the proposed risers and a button that takes
 the chosen ones into the panel "Risers". It calculates nothing: the window calls
-:func:`mrfoundry.workflow.propose_risers` and gives the result to :meth:`set_proposals`
-(:mod:`mrfoundry.app.main_window_riser_proposals`).
+:func:`mrfoundry.workflow.propose_risers` and :func:`mrfoundry.workflow.place_risers` and gives the
+results to :meth:`set_proposals` (:mod:`mrfoundry.app.main_window_riser_proposals`).
 
 **No value has a default, and none is suggested** (rules 2 and 4 in AGENTS.md). What is missing or
 wrong is named below its field. The exponent of Chvorinov's rule has fields only while the margin is
 one on the solidification time. The values accepted are those that ``mrf propose-risers`` accepts.
 
-The proposals belong to one analysis and one set of inputs. The window removes them as soon as one
-of the two is another one, and a note says so.
+The proposals belong to one analysis, one set of inputs and one mold top. The window removes them as
+soon as one of the three is another one, and a note says so.
+
+The notes of a riser say where it stands, or why it has no place. Without a mold top no place is
+looked for, and a sentence below the table says so.
 
 A riser without a size stays in the table with the reason, but cannot be taken. Neither can one that
 is in the panel "Risers" already (:meth:`set_taken`).
@@ -52,7 +55,9 @@ from mrfoundry.app.input_entries import (
 )
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.riser_proposal_rows import (
+    PlaceRow,
     ProposalRow,
+    ProposedPlaces,
     UnfedReason,
     input_warnings,
     proposal_rows,
@@ -107,6 +112,7 @@ class RiserProposalPanel(QDockWidget):
             | Qt.DockWidgetArea.RightDockWidgetArea
         )
         self._proposals: RiserProposals | None = None
+        self._places: ProposedPlaces | None = None
         self._rows: tuple[ProposalRow, ...] = ()
         self._outdated = False
         self._taken: frozenset[int] = frozenset()
@@ -304,14 +310,26 @@ class RiserProposalPanel(QDockWidget):
         """The proposals shown, or ``None``."""
         return self._proposals
 
-    def set_proposals(self, proposals: RiserProposals | None, *, outdated: bool = False) -> None:
+    @property
+    def places(self) -> ProposedPlaces | None:
+        """Where the risers of :attr:`proposals` stand, or ``None`` without a mold top."""
+        return self._places
+
+    def set_proposals(
+        self,
+        proposals: RiserProposals | None,
+        places: ProposedPlaces | None = None,
+        *,
+        outdated: bool = False,
+    ) -> None:
         """Show ``proposals`` with no row chosen, or remove those shown.
 
-        ``outdated`` says that proposals were removed, or not shown, because the inputs, the zones
-        or the model are others now.
+        ``places`` is ``None`` when none were looked for, because there is no mold top.
+        ``outdated`` says that proposals were removed, or not shown, because the inputs, the zones,
+        the mold top or the model are others now.
         """
         self.table.clearSelection()
-        self._proposals = proposals
+        self._proposals, self._places = proposals, places
         self._outdated = outdated
         self._taken = self._other_size = frozenset()
         self._show_proposals()
@@ -370,7 +388,11 @@ class RiserProposalPanel(QDockWidget):
 
     def _show_proposals(self) -> None:
         proposals = self._proposals
-        self._rows = () if proposals is None else proposal_rows(proposals, self.decimal_point())
+        self._rows = (
+            ()
+            if proposals is None
+            else proposal_rows(proposals, self.decimal_point(), self._places)
+        )
         self.table.setRowCount(len(self._rows))
         for line, row in enumerate(self._rows):
             for column, text in enumerate(self._cells(row)):
@@ -405,6 +427,7 @@ class RiserProposalPanel(QDockWidget):
             decided = self.tr("modulus of zone {zone}").format(zone=row.sizing_zone)
         notes = [] if row.has_size else [self._no_size_text(row)]
         notes += [self._feed_volume_text(warning) for warning in row.feed_volume_warnings]
+        notes += self._no_place_texts(row) if row.place is None else self._place_texts(row.place)
         return (
             str(row.zone),
             row.fed_zones,
@@ -442,6 +465,49 @@ class RiserProposalPanel(QDockWidget):
             needed=row.needed_diameter_mm, largest=row.largest_diameter_mm, zone=row.zone
         )
 
+    def _place_texts(self, place: PlaceRow) -> list[str]:
+        """Where a riser stands, and what the user has to know about that place."""
+        if place.is_below:
+            text = self.tr("Place: {beside} mm beside and {height} mm below the hot spot.")
+        else:
+            text = self.tr("Place: {beside} mm beside and {height} mm above the hot spot.")
+        texts = [text.format(beside=place.beside_mm, height=place.height_mm)]
+        if place.overlaps:
+            texts.append(
+                self.tr(
+                    "At these places it overlaps the riser on zone {zones}: move one of them if "
+                    "you take both."
+                ).format(zones=place.overlaps)
+            )
+        if place.ends_below_top:
+            texts.append(
+                self.tr(
+                    "It ends below the highest point of the casting, but an open riser reaches the "
+                    "top of the mold: make it higher, or choose a blind one."
+                )
+            )
+        return texts
+
+    def _no_place_texts(self, row: ProposalRow) -> list[str]:
+        """Why a riser with a size has no place; nothing without a mold top."""
+        if row.no_place is None or row.no_place.reason == "no size":
+            return []
+        if row.no_place.reason == "on a neck":
+            return [self.tr("No place: the riser stands on a neck, whose size is not known.")]
+        if row.no_place.reason == "no flat face" or row.largest_base_mm is None:
+            return [
+                self.tr(
+                    "No place: zone {zone} has no flat face that points to the mold top with free "
+                    "space above it."
+                ).format(zone=row.zone)
+            ]
+        return [
+            self.tr(
+                "No place: the base is too wide for the flat faces of zone {zone} that point to "
+                "the mold top; the largest that fits has a diameter of {largest} mm."
+            ).format(zone=row.zone, largest=row.largest_base_mm)
+        ]
+
     def _feed_volume_text(self, warning: RuleWarning) -> str:
         inputs = self.inputs()
         if inputs is None or inputs.feed_efficiency.value > inputs.shrinkage.value:
@@ -457,8 +523,8 @@ class RiserProposalPanel(QDockWidget):
         if self._outdated and self._proposals is None:
             lines.append(
                 self.tr(
-                    "The proposals were removed: an input, the zones, the analysis or the model "
-                    "has changed since. Propose the risers again."
+                    "The proposals were removed: an input, the zones, the analysis, the mold top "
+                    "or the model has changed since. Propose the risers again."
                 )
             )
         if self._reason:
@@ -469,10 +535,25 @@ class RiserProposalPanel(QDockWidget):
         """What happens with a riser that is taken into the list."""
         if self._proposals is None:
             return ""
+        if self._places is None:
+            return " ".join(
+                (
+                    self.tr(
+                        "Choose the rows of the risers you want (Ctrl+click for more than one). A "
+                        "riser gets its diameter and height in the panel Risers; its kind, its "
+                        "neck and its place on the casting are yours to enter there."
+                    ),
+                    self.tr(
+                        "The program can also find the places, but it needs the mold top for that: "
+                        "choose it in the menu Orientation, which needs a project, and propose the "
+                        "risers again."
+                    ),
+                )
+            )
         return self.tr(
             "Choose the rows of the risers you want (Ctrl+click for more than one). A riser gets "
-            "its diameter and height in the panel Risers; its kind, its neck and its place on the "
-            "casting are yours to enter there."
+            "its diameter and height in the panel Risers, and its base point and axis if it has a "
+            "place; its kind and its neck are yours to enter there."
         )
 
     def unfed_text(self) -> str:

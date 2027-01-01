@@ -13,19 +13,29 @@ from PySide6.QtWidgets import QApplication
 
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import MODULUS_FOR_RISER_UNKNOWN_QUANTITY
+from mrfoundry.app import main_window_riser_proposals
 from mrfoundry.app.input_entries import Entry
+from mrfoundry.app.main_window_riser_proposals import ProposalRequest, _run
 from mrfoundry.app.riser_proposal_panel import RiserProposalPanel
-from mrfoundry.app.riser_proposal_rows import UnfedReason, proposal_rows, unfed_zones
+from mrfoundry.app.riser_proposal_rows import (
+    ProposedPlaces,
+    UnfedReason,
+    proposal_rows,
+    unfed_zones,
+)
+from mrfoundry.core.risers import RiserPlacement
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
 from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.mesh import generate_voxel_grid
-from mrfoundry.project import AnalysisWarning
+from mrfoundry.project import AnalysisWarning, MoldOrientation
 from mrfoundry.workflow import (
     FEEDING_DISTANCE_NOTE,
     TOO_COARSE_GRID_REASON,
     FeedingZoneAnalysis,
+    NoRiserPlace,
     NoRiserSize,
     RiserInputs,
+    RiserPlace,
     SourcedValue,
     analyze_hot_spots,
     propose_risers,
@@ -202,6 +212,89 @@ def test_the_reason_for_too_wide_a_base(
     assert note.startswith(f"No size: {text} asks for a diameter of 90 mm, but above 80 mm")
 
 
+def _place(height_m: float) -> RiserPlace:
+    """A made-up place, 12.34 mm beside the hot spot."""
+    placement = RiserPlacement(base_m=(0.05, 0.05, 0.1), axis=(0.0, 0.0, 1.0))
+    return RiserPlace(placement=placement, offset_m=0.01234, height_m=height_m)
+
+
+def test_where_a_riser_stands(panel: RiserProposalPanel, zones: FeedingZoneAnalysis) -> None:
+    places = ProposedPlaces(
+        {1: _place(0.05), 2: _place(-0.02)}, overlaps=((1, 2),), below_the_top=(2,)
+    )
+    panel.set_proposals(propose_risers(zones, INPUTS), places)
+    first, second = (_cell(panel, row, 6).split("\n") for row in range(2))
+    assert first == [
+        "Place: 12.3 mm beside and 50.0 mm above the hot spot.",
+        "At these places it overlaps the riser on zone 2: move one of them if you take both.",
+    ]
+    assert second[0] == "Place: 12.3 mm beside and 20.0 mm below the hot spot."
+    assert "overlaps the riser on zone 1:" in second[1]
+    assert second[2].startswith("It ends below the highest point of the casting, but an open riser")
+    assert "its base point and axis if it has a place" in panel.take_note.text()
+    assert "needs the mold top" not in panel.take_note.text()
+    panel.set_proposals(None)
+    assert panel.places is None
+
+
+@pytest.mark.parametrize(
+    ("place", "note"),
+    [
+        (NoRiserPlace("no size"), ""),
+        (
+            NoRiserPlace("on a neck"),
+            "No place: the riser stands on a neck, whose size is not known.",
+        ),
+        (
+            NoRiserPlace("no flat face"),
+            "No place: zone 1 has no flat face that points to the mold top with free space above "
+            "it.",
+        ),
+        (
+            NoRiserPlace("too wide", 0.04),
+            "No place: the base is too wide for the flat faces of zone 1 that point to the mold "
+            "top; the largest that fits has a diameter of 40.0 mm.",
+        ),
+    ],
+)
+def test_why_a_riser_has_no_place(
+    panel: RiserProposalPanel, zones: FeedingZoneAnalysis, place: NoRiserPlace, note: str
+) -> None:
+    panel.set_proposals(propose_risers(zones, INPUTS), ProposedPlaces({1: place, 2: place}))
+    assert _cell(panel, 0, 6) == note
+
+
+def test_the_job_finds_the_warnings_of_the_places(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Two blocks joined by a thin bar, and a thin pin on the first one that is higher than both
+    # risers: each ends below the top of the casting.
+    solid = boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.12, 0.12, 0.05)),
+            ((0.12, 0.05, 0.015), (0.2, 0.07, 0.035)),
+            ((0.2, 0.01, 0.0), (0.3, 0.11, 0.04)),
+            ((0.0, 0.0, 0.05), (0.01, 0.01, 0.3)),
+        ]
+    )
+    mesh = SurfaceMesh.from_arrays(solid.vertices, solid.faces, merge_vertices=False)
+    blocks = analyze_hot_spots(distance_field_m(generate_voxel_grid(mesh, 0.005)), mesh)
+    top = MoldOrientation.from_axis("+z")
+    request = ProposalRequest(blocks, INPUTS, top)
+    places = _run(request, mesh, lambda _stage: None).places
+    assert places is not None
+    assert all(places.place(zone) for zone in (1, 2))
+    assert places.below_the_top == (1, 2)
+    assert places.overlaps == ()
+
+    same = {1: _place(0.05), 2: _place(0.05)}
+    monkeypatch.setattr(main_window_riser_proposals, "place_risers", lambda *_args: same)
+    places = _run(request, mesh, lambda _stage: None).places
+    assert places is not None
+    assert places.overlaps == ((1, 2),)
+
+    without = ProposalRequest(blocks, INPUTS, None)
+    assert _run(without, mesh, lambda _stage: None).places is None
+
+
 def test_zones_without_feed(panel: RiserProposalPanel, zones: FeedingZoneAnalysis) -> None:
     too_coarse = AnalysisWarning(
         code="made_up", message="made up", quantity=MODULUS_FOR_RISER_UNKNOWN_QUANTITY
@@ -251,3 +344,6 @@ def test_numbers_have_the_decimal_point_of_the_language(zones: FeedingZoneAnalys
     dots, commas = proposal_rows(proposals, "."), proposal_rows(proposals, ",")
     assert dots[0].diameter_mm is not None
     assert commas[0].diameter_mm == dots[0].diameter_mm.replace(".", ",")
+    row = proposal_rows(proposals, ",", ProposedPlaces({1: _place(0.05)}))[0]
+    assert row.place is not None
+    assert (row.place.beside_mm, row.place.height_mm) == ("12,3", "50,0")

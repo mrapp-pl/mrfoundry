@@ -5402,6 +5402,14 @@ Zastąpić je modelami nadlewów? Anuluj nic nie zapisuje i zachowuje bryły w d
         <translation>Dodano do panelu Nadlewy: {count}. Wybierz tam rodzaj każdego nadlewu i wskaż jego miejsce na odlewie.</translation>
     </message>
     <message>
+        <source>Added to the panel Risers: {count}, without a place: {without}. Choose the kind there, and place those without a place on the casting.</source>
+        <translation>Dodano do panelu Nadlewy: {count}, w tym bez miejsca: {without}. Wybierz tam rodzaj, a nadlewom bez miejsca wskaż miejsce na odlewie.</translation>
+    </message>
+    <message>
+        <source>Added to the panel Risers, at their places on the casting: {count}. Choose the kind there.</source>
+        <translation>Dodano do panelu Nadlewy, na ich miejscach na odlewie: {count}. Wybierz tam rodzaj.</translation>
+    </message>
+    <message>
         <source>The parts are taken from the panel &quot;Gating system&quot; (Analysis &gt; Gating system) only when there is a sprue, a runner or an ingate and every part is complete.</source>
         <translation>Elementy są brane z panelu „Układ wlewowy” (Analiza &gt; Układ wlewowy) tylko wtedy, gdy jest wlew główny, belka wlewowa lub wlew doprowadzający i każdy element jest kompletny.</translation>
     </message>
@@ -6367,16 +6375,52 @@ wall [mm]</source>
         <translation>Brak wymiarów: inna strefa wymaga średnicy {needed} mm, ale powyżej {largest} mm podstawa leżąca w całości na strefie {zone} zabiera tyle jej powierzchni chłodzenia, że nadlew nie zachowuje względem niej zapasu.</translation>
     </message>
     <message>
+        <source>Place: {beside} mm beside and {height} mm below the hot spot.</source>
+        <translation>Miejsce: {beside} mm obok gorącego węzła i {height} mm poniżej niego.</translation>
+    </message>
+    <message>
+        <source>Place: {beside} mm beside and {height} mm above the hot spot.</source>
+        <translation>Miejsce: {beside} mm obok gorącego węzła i {height} mm powyżej niego.</translation>
+    </message>
+    <message>
+        <source>At these places it overlaps the riser on zone {zones}: move one of them if you take both.</source>
+        <translation>Na tych miejscach nachodzi na nadlew strefy {zones}: przesuń jeden z nich, jeśli bierzesz oba.</translation>
+    </message>
+    <message>
+        <source>It ends below the highest point of the casting, but an open riser reaches the top of the mold: make it higher, or choose a blind one.</source>
+        <translation>Kończy się poniżej najwyższego punktu odlewu, a nadlew otwarty sięga do góry formy: zwiększ jego wysokość albo wybierz zakryty.</translation>
+    </message>
+    <message>
+        <source>No place: the riser stands on a neck, whose size is not known.</source>
+        <translation>Brak miejsca: nadlew stoi na szyjce, której wymiary nie są znane.</translation>
+    </message>
+    <message>
+        <source>No place: zone {zone} has no flat face that points to the mold top with free space above it.</source>
+        <translation>Brak miejsca: strefa {zone} nie ma płaskiej powierzchni zwróconej do góry formy z wolną przestrzenią nad nią.</translation>
+    </message>
+    <message>
+        <source>No place: the base is too wide for the flat faces of zone {zone} that point to the mold top; the largest that fits has a diameter of {largest} mm.</source>
+        <translation>Brak miejsca: podstawa jest za szeroka na płaskie powierzchnie strefy {zone} zwrócone do góry formy; największa, która się mieści, ma średnicę {largest} mm.</translation>
+    </message>
+    <message>
         <source>The riser holds too little metal for the shrinkage: with a feed efficiency that is not above the shrinkage, no riser volume is enough.</source>
         <translation>Nadlew ma za mało metalu na skurcz: gdy sprawność nadlewu nie jest większa niż skurcz, żadna objętość nadlewu nie wystarczy.</translation>
     </message>
     <message>
-        <source>The proposals were removed: an input, the zones, the analysis or the model has changed since. Propose the risers again.</source>
-        <translation>Propozycje usunięto: od tego czasu zmieniła się któraś z danych, strefy, analiza albo model. Zaproponuj nadlewy ponownie.</translation>
+        <source>The proposals were removed: an input, the zones, the analysis, the mold top or the model has changed since. Propose the risers again.</source>
+        <translation>Propozycje usunięto: od tego czasu zmieniła się któraś z danych, strefy, analiza, góra formy albo model. Zaproponuj nadlewy ponownie.</translation>
     </message>
     <message>
         <source>Choose the rows of the risers you want (Ctrl+click for more than one). A riser gets its diameter and height in the panel Risers; its kind, its neck and its place on the casting are yours to enter there.</source>
         <translation>Zaznacz wiersze wybranych nadlewów (Ctrl+klik, aby zaznaczyć więcej niż jeden). Nadlew dostaje w panelu Nadlewy średnicę i wysokość; jego rodzaj, szyjkę i miejsce na odlewie podajesz tam samodzielnie.</translation>
+    </message>
+    <message>
+        <source>The program can also find the places, but it needs the mold top for that: choose it in the menu Orientation, which needs a project, and propose the risers again.</source>
+        <translation>Program może też znaleźć miejsca, ale potrzebuje do tego góry formy: wybierz ją w menu Orientacja, które wymaga projektu, i zaproponuj nadlewy ponownie.</translation>
+    </message>
+    <message>
+        <source>Choose the rows of the risers you want (Ctrl+click for more than one). A riser gets its diameter and height in the panel Risers, and its base point and axis if it has a place; its kind and its neck are yours to enter there.</source>
+        <translation>Zaznacz wiersze wybranych nadlewów (Ctrl+klik, aby zaznaczyć więcej niż jeden). Nadlew dostaje w panelu Nadlewy średnicę i wysokość, a jeśli ma miejsce, także punkt podstawy i oś; jego rodzaj i szyjkę podajesz tam samodzielnie.</translation>
     </message>
     <message>
         <source>Zones without feed: none.</source>
@@ -8915,8 +8959,8 @@ Powód, po angielsku: {reason}</translation>
         <translation>Nie ustawiono</translation>
     </message>
     <message>
-        <source>Not available yet</source>
-        <translation>Jeszcze niedostępne</translation>
+        <source>The list of risers is not saved in the project file, so its state is unknown.</source>
+        <translation>Lista nadlewów nie jest zapisywana w projekcie, więc stan jest nieznany.</translation>
     </message>
     <message>
         <source>Not tracked</source>
@@ -8937,10 +8981,6 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>No stored analysis fits the current model and modulus method; run the analysis again.</source>
         <translation>Żadna zapisana analiza nie pasuje do obecnego modelu i metody modułu; uruchom analizę ponownie.</translation>
-    </message>
-    <message>
-        <source>The program does not size risers yet.</source>
-        <translation>Program nie wyznacza jeszcze wymiarów nadlewów.</translation>
     </message>
     <message>
         <source>A gating calculation is not saved in the project file, so its state is unknown.</source>
