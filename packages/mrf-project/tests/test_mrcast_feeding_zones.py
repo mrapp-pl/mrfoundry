@@ -95,9 +95,20 @@ def _zones(**overrides: Any) -> FeedingZonesRecord:
     values: dict[str, Any] = {
         "method": "mrfoundry.analysis.hot_spots.steepest_ascent_persistence",
         "version": "2",
+        "modulus_method": "mrfoundry.analysis.modulus.region_volume_over_cooling_area",
+        "modulus_version": "21",
         "min_prominence_m": 0.0017,
+        "max_radius_shortfall_m": 0.0009,
         "hot_spots": [_hot_spot(1), _hot_spot(2)],
-        "connections": [ZoneConnectionRecord(zone_a=1, zone_b=2, neck_radius_m=0.0008)],
+        "connections": [
+            ZoneConnectionRecord(
+                zone_a=1,
+                zone_b=2,
+                neck_radius_m=0.0008,
+                neck_radius_uncertainty_m=0.0008,
+                neck_radius_uncertainty_above_m=0.0009,
+            )
+        ],
         "warnings": [_warning()],
         "results_file": LABELS_FILE,
     }
@@ -203,7 +214,18 @@ def test_feeding_zones_are_plain_json(tmp_path: Path) -> None:
     assert zones["results_file"] == LABELS_FILE
     assert zones["hot_spots"][1]["index"] == [1, 1, 0]
     assert zones["hot_spots"][1]["warnings"][0]["code"] == "out_of_range"
-    assert zones["connections"] == [{"zone_a": 1, "zone_b": 2, "neck_radius_m": 0.0008}]
+    assert zones["hot_spots"][1]["undecided_with"] == []
+    assert zones["modulus_version"] == "21"
+    assert zones["max_radius_shortfall_m"] == 0.0009
+    assert zones["connections"] == [
+        {
+            "zone_a": 1,
+            "zone_b": 2,
+            "neck_radius_m": 0.0008,
+            "neck_radius_uncertainty_m": 0.0008,
+            "neck_radius_uncertainty_above_m": 0.0009,
+        }
+    ]
 
 
 def test_save_requires_the_zone_label_file(tmp_path: Path) -> None:
@@ -242,6 +264,31 @@ def test_a_connection_must_refer_to_existing_zones() -> None:
         ZoneConnectionRecord(zone_a=2, zone_b=2, neck_radius_m=0.001)
 
 
+def test_a_zone_can_be_undecided_only_with_other_existing_zones() -> None:
+    record = _zones(hot_spots=[_hot_spot(1, undecided_with=[2]), _hot_spot(2)])
+    assert record.hot_spots[0].undecided_with == [2]
+    for others in ([1], [3], [2, 3]):
+        with pytest.raises(ValidationError, match="zone 1 can be undecided only with other zones"):
+            _zones(hot_spots=[_hot_spot(1, undecided_with=others), _hot_spot(2)])
+
+
+def test_bounds_that_are_not_known_are_null() -> None:
+    neck = ZoneConnectionRecord(zone_a=1, zone_b=2, neck_radius_m=0.001)
+    assert neck.neck_radius_uncertainty_m is None
+    assert neck.neck_radius_uncertainty_above_m is None
+    values = _zones().model_dump()
+    del values["max_radius_shortfall_m"]
+    assert FeedingZonesRecord.model_validate(values).max_radius_shortfall_m is None
+
+
+@pytest.mark.parametrize("field", ["modulus_method", "modulus_version"])
+def test_the_method_of_the_zone_moduli_is_required(field: str) -> None:
+    values = _zones().model_dump()
+    del values[field]
+    with pytest.raises(ValidationError, match=field):
+        FeedingZonesRecord.model_validate(values)
+
+
 def test_no_zones_is_a_valid_record() -> None:
     record = _zones(hot_spots=[], connections=[], results_file=None)
     assert record.zone_count == 0
@@ -259,6 +306,7 @@ def test_no_zones_is_a_valid_record() -> None:
         ("cooling_area_m2", -1.0),
         ("shape_factor", math.inf),
         ("position_m", (0.0, math.nan, 0.0)),
+        ("undecided_with", [0]),
     ],
 )
 def test_invalid_hot_spots_are_rejected(field: str, value: Any) -> None:
@@ -270,7 +318,9 @@ def test_invalid_hot_spots_are_rejected(field: str, value: Any) -> None:
     ("field", "value"),
     [
         ("method", ""),
+        ("modulus_version", ""),
         ("min_prominence_m", -0.001),
+        ("max_radius_shortfall_m", -0.001),
         ("results_file", "input/feeding_zones_001.npz"),
         ("results_file", "results/../feeding_zones_001.npz"),
     ],

@@ -525,6 +525,9 @@ _VoxelIndex = tuple[
     Annotated[int, Field(ge=0)], Annotated[int, Field(ge=0)], Annotated[int, Field(ge=0)]
 ]
 
+_ZoneLabel = Annotated[int, Field(ge=1)]
+"""Label of a feeding zone: 1, 2, ..."""
+
 
 class HotSpotRecord(_FiniteFrozenModel):
     """One hot spot and its feeding zone (``mrfoundry.workflow.hot_spots.FeedingZone``).
@@ -534,47 +537,45 @@ class HotSpotRecord(_FiniteFrozenModel):
     Voxel indices refer to the grid of the analysis (``AnalysisRecord.grid``).
     """
 
-    zone: int = Field(
-        ge=1,
+    zone: _ZoneLabel = Field(
         description=(
             "Label of the feeding zone (1, 2, ... in the order of decreasing inscribed "
             "radius); the value of its voxels in the zone label file."
         ),
     )
-    position_m: Vector3 = Field(
+    position_m: _CheckedVector3 = Field(
         description="Reported position of the hot spot: center of the core voxel nearest to "
         "the core centroid, in model coordinates in meters."
     )
     index: _VoxelIndex = Field(description="Voxel index of position_m.")
     peak_index: _VoxelIndex = Field(description="Voxel index of the highest voxel of the zone.")
-    core_centroid_m: Vector3 = Field(
+    core_centroid_m: _CheckedVector3 = Field(
         description="Centroid of the core voxel centers, in meters (it can lie outside the "
         "core when the core is curved)."
     )
-    inscribed_radius_m: float = Field(
-        gt=0.0,
+    inscribed_radius_m: _PositiveNumber = Field(
         description="Distance field at the peak: radius of the largest inscribed sphere.",
     )
-    prominence_m: float | None = Field(
+    prominence_m: _NonNegativeNumber | None = Field(
         default=None,
-        ge=0.0,
         description="Prominence of the hot spot; None for the highest hot spot of a body.",
     )
-    volume_m3: float = Field(ge=0.0, description="Voxel volume of the feeding zone.")
-    modulus_m: float | None = Field(
+    volume_m3: _NonNegativeNumber = Field(
+        description="Volume of the feeding zone, the V of its modulus."
+    )
+    modulus_m: _PositiveNumber | None = Field(
         default=None,
-        gt=0.0,
         description="Modulus V/A of the zone; None when it is undefined (a warning says why).",
     )
-    cooling_area_m2: float = Field(ge=0.0, description="Casting surface attributed to the zone.")
-    contact_area_m2: float = Field(
+    cooling_area_m2: _NonNegativeNumber = Field(
+        description="Casting surface attributed to the zone."
+    )
+    contact_area_m2: _NonNegativeNumber = Field(
         default=0.0,
-        ge=0.0,
         description="Area of the sections shared with neighboring zones (not cooling).",
     )
-    shape_factor: float | None = Field(
+    shape_factor: _PositiveNumber | None = Field(
         default=None,
-        gt=0.0,
         description=(
             "inscribed_radius_m / modulus_m, a descriptor for comparison only (not a "
             "classification); None without a modulus."
@@ -584,15 +585,37 @@ class HotSpotRecord(_FiniteFrozenModel):
         default_factory=list,
         description="Warnings of the hot spot, of the zone modulus and of the voxel volume.",
     )
+    undecided_with: list[_ZoneLabel] = Field(
+        default_factory=list,
+        description=(
+            "Labels of the zones that a part of this zone could as well belong to, when a "
+            "warning says so; else empty."
+        ),
+    )
 
 
 class ZoneConnectionRecord(_FiniteFrozenModel):
     """A neck between two touching feeding zones (``mrfoundry.analysis.hot_spots``)."""
 
-    zone_a: int = Field(ge=1, description="The zone with the smaller label.")
-    zone_b: int = Field(ge=1, description="The zone with the larger label.")
-    neck_radius_m: float = Field(
-        ge=0.0, description="Highest pass between the zones: largest min(d_u, d_v)."
+    zone_a: _ZoneLabel = Field(description="The zone with the smaller label.")
+    zone_b: _ZoneLabel = Field(description="The zone with the larger label.")
+    neck_radius_m: _NonNegativeNumber = Field(
+        description="Highest pass between the zones: largest min(d_u, d_v)."
+    )
+    neck_radius_uncertainty_m: _NonNegativeNumber | None = Field(
+        default=None,
+        description=(
+            "How much smaller than neck_radius_m the true radius can be at most, because of the "
+            "voxel grid. Equal to neck_radius_m when the grid does not show that metal connects "
+            "the zones here. None when no bound is known."
+        ),
+    )
+    neck_radius_uncertainty_above_m: _NonNegativeNumber | None = Field(
+        default=None,
+        description=(
+            "How much larger than neck_radius_m the true radius can be at most, because of the "
+            "voxel grid. None when no bound is known."
+        ),
     )
 
     @model_validator(mode="after")
@@ -613,8 +636,24 @@ class FeedingZonesRecord(_FiniteFrozenModel):
 
     method: str = Field(min_length=1, description="Name of the hot spot method.")
     version: str = Field(min_length=1, description="Version of the hot spot method.")
-    min_prominence_m: float = Field(
-        ge=0.0, description="Prominence threshold the hot spots were selected with."
+    modulus_method: str = Field(min_length=1, description="Name of the method of the zone moduli.")
+    modulus_version: str = Field(
+        min_length=1,
+        description=(
+            "Version of the method of the zone moduli. It can differ from that of the modulus of "
+            "the analysis, because the zones can be found later by another version of mrFOUNDRY."
+        ),
+    )
+    min_prominence_m: _NonNegativeNumber = Field(
+        description="Prominence threshold the hot spots were selected with."
+    )
+    max_radius_shortfall_m: _NonNegativeNumber | None = Field(
+        default=None,
+        description=(
+            "How much larger than inscribed_radius_m the radius of the largest sphere at a hot "
+            "spot can be at most, because of the voxel grid; one limit for all zones. None when "
+            "no bound is known."
+        ),
     )
     hot_spots: list[HotSpotRecord] = Field(
         default_factory=list, description="One entry per zone, in the order of the zone labels."
@@ -647,6 +686,14 @@ class FeedingZonesRecord(_FiniteFrozenModel):
                 msg = (
                     f"connection {connection.zone_a}-{connection.zone_b} refers to a zone "
                     f"beyond the {len(labels)} hot spots"
+                )
+                raise ValueError(msg)
+        for spot in self.hot_spots:
+            others = spot.undecided_with
+            if spot.zone in others or any(other > len(labels) for other in others):
+                msg = (
+                    f"zone {spot.zone} can be undecided only with other zones of the "
+                    f"{len(labels)} hot spots, got {others}"
                 )
                 raise ValueError(msg)
         return self

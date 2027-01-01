@@ -200,13 +200,16 @@ Hot spots, feeding zones and the necks between them, found in the distance field
 |---|---|---|---|
 | `method` | str, non-empty | n/a | Name of the hot spot method (`HOT_SPOT_METHOD` of `mrfoundry.analysis.hot_spots`). |
 | `version` | str, non-empty | n/a | Version of the hot spot method (`HOT_SPOT_METHOD_VERSION`). |
+| `modulus_method` | str, non-empty | n/a | Name of the method of the zone moduli (`MODULUS_METHOD` of `mrfoundry.analysis.modulus`). |
+| `modulus_version` | str, non-empty | n/a | Version of that method (`MODULUS_METHOD_VERSION`). It can differ from the `version` of the `ModulusRecord` of the same analysis, because the zones can be found later by another version of mrFOUNDRY. |
 | `min_prominence_m` | float, >= 0 | m | Prominence threshold the hot spots were selected with. |
+| `max_radius_shortfall_m` | float, >= 0, or null | m | How much larger than `inscribed_radius_m` the radius of the largest sphere at a hot spot can be at most, because of the voxel grid (`max_radius_shortfall_m` of `mrfoundry.analysis.hot_spots`). One limit for all zones. Null when no bound is known: the distances were not measured to the surface of the casting. |
 | `hot_spots` | list of `HotSpotRecord` | n/a | One entry per zone, in the order of the zone labels. Default empty. |
 | `connections` | list of `ZoneConnectionRecord` | n/a | Necks between touching zones, sorted by their labels. Default empty. |
 | `warnings` | list of `AnalysisWarning` | n/a | All warnings of the hot spots and the zones (rule 11). Default empty. |
 | `results_file` | str or null | n/a | Archive path of the zone label file; must be a file under `results/`. Null if no labels were stored. |
 
-Validation: the `zone` of the hot spots must be 1, 2, ... in list order (so the number of zones is the length of `hot_spots`), and every connection must refer to zones of the list. The code does not check that the connections are sorted, nor the order of the inscribed radii.
+Validation: the `zone` of the hot spots must be 1, 2, ... in list order (so the number of zones is the length of `hot_spots`), every connection must refer to zones of the list, and so must every label in `undecided_with`, which must not name its own zone. The code does not check that the connections are sorted, nor the order of the inscribed radii.
 
 ### 3.4.3 `HotSpotRecord`
 
@@ -221,12 +224,13 @@ One hot spot and its feeding zone. The names follow `FeedingZone` of `mrfoundry.
 | `core_centroid_m` | 3 floats | m | Centroid of the core voxel centers (it can lie outside the core when the core is curved). |
 | `inscribed_radius_m` | float, > 0 | m | Distance field at the peak: radius of the largest inscribed sphere. |
 | `prominence_m` | float, >= 0, or null | m | Prominence of the hot spot; null for the highest hot spot of a connected body. |
-| `volume_m3` | float, >= 0 | m^3 | Voxel volume of the feeding zone. |
+| `volume_m3` | float, >= 0 | m^3 | Volume of the feeding zone, the `V` of its modulus. A warning says so when it is counted in whole voxels or estimated in part. |
 | `modulus_m` | float, > 0, or null | m | Modulus `V/A` of the zone; null when it is undefined (a warning says why). |
 | `cooling_area_m2` | float, >= 0 | m^2 | Casting surface attributed to the zone. |
 | `contact_area_m2` | float, >= 0 | m^2 | Area of the sections shared with neighboring zones (not cooling). Default 0. |
 | `shape_factor` | float, > 0, or null | 1 | `inscribed_radius_m / modulus_m`, a descriptor for comparison only, not a classification; null without a modulus. |
 | `warnings` | list of `AnalysisWarning` | n/a | Warnings of the hot spot, of the zone modulus and of the voxel volume. Default empty. |
+| `undecided_with` | list of int, each >= 1 | n/a | Labels of the zones that a part of this zone could as well belong to, when a warning says so. Default empty. |
 
 ### 3.4.4 `ZoneConnectionRecord`
 
@@ -237,6 +241,8 @@ A neck between two touching feeding zones (`ZoneConnection` of `mrfoundry.analys
 | `zone_a` | int, >= 1 | n/a | The zone with the smaller label. |
 | `zone_b` | int, >= 1 | n/a | The zone with the larger label; must be greater than `zone_a`. |
 | `neck_radius_m` | float, >= 0 | m | Highest pass between the zones: the largest `min(d_u, d_v)` over neighboring voxels `u` in one zone and `v` in the other. |
+| `neck_radius_uncertainty_m` | float, >= 0, or null | m | How much smaller than `neck_radius_m` the true radius can be at most, because of the voxel grid. Equal to `neck_radius_m` when the grid does not show that metal connects the zones here. Null when no bound is known: the distances were not measured to the surface of the casting. |
+| `neck_radius_uncertainty_above_m` | float, >= 0, or null | m | How much larger than `neck_radius_m` the true radius can be at most, because of the voxel grid. Null as above. |
 
 ### 3.5 `AnalysisInputRef`
 

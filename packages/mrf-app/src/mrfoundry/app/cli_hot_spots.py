@@ -9,7 +9,7 @@ The command reads the distance field stored in the project (``mrf analyze`` with
 ``--no-field``), imports the casting model of the project again for the cooling surface and
 runs :func:`mrfoundry.workflow.analyze_hot_spots` (ADR 0011, geometric method). It prints the
 zones to stdout and the warnings to stderr, like ``mrf analyze``. Nothing is stored in the
-project: the ``.mrcast`` schema has no place for zones yet.
+project yet: the ``.mrcast`` schema 4 has a place for zones, which no step fills.
 
 Without ``--analysis`` the command takes the last analysis that stored a distance field, also when
 an earlier one is current and this one is not: the number of the analysis used never changes without

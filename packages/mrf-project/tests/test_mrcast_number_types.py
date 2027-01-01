@@ -22,10 +22,13 @@ from mrfoundry.project import (
     AnalysisWarning,
     CastingModelRef,
     CorruptedProjectError,
+    FeedingZonesRecord,
+    HotSpotRecord,
     ModulusRecord,
     MoldOrientation,
     PartingPlane,
     Project,
+    ZoneConnectionRecord,
     load_project,
     save_project,
 )
@@ -72,6 +75,44 @@ def _modulus() -> dict[str, Any]:
     }
 
 
+def _hot_spot() -> dict[str, Any]:
+    return {
+        "zone": 1,
+        "position_m": [0.01, 0.01, 0.01],
+        "index": [1, 1, 1],
+        "peak_index": [1, 1, 1],
+        "core_centroid_m": [0.01, 0.01, 0.01],
+        "inscribed_radius_m": 0.01,
+        "prominence_m": 0.002,
+        "volume_m3": 8.0e-6,
+        "modulus_m": 0.003,
+        "cooling_area_m2": 0.0024,
+        "contact_area_m2": 0.0001,
+        "shape_factor": 3.0,
+    }
+
+
+def _zone_connection() -> dict[str, Any]:
+    return {
+        "zone_a": 1,
+        "zone_b": 2,
+        "neck_radius_m": 0.005,
+        "neck_radius_uncertainty_m": 0.001,
+        "neck_radius_uncertainty_above_m": 0.002,
+    }
+
+
+def _feeding_zones() -> dict[str, Any]:
+    return {
+        "method": "mrfoundry.analysis.hot_spots.steepest_ascent_persistence",
+        "version": "5",
+        "modulus_method": "mrfoundry.analysis.modulus.region_volume_over_cooling_area",
+        "modulus_version": "21",
+        "min_prominence_m": 0.0017,
+        "max_radius_shortfall_m": 0.0009,
+    }
+
+
 def _analysis() -> dict[str, Any]:
     return {
         "name": "mrfoundry.analysis.distance_field",
@@ -106,6 +147,20 @@ CASES: list[Case] = [
     (ModulusRecord, _modulus, ("contact_area_m2",)),
     (ModulusRecord, _modulus, ("unattributed_area_m2",)),
     (ModulusRecord, _modulus, ("reference_volume_m3",)),
+    (HotSpotRecord, _hot_spot, ("position_m", 0)),
+    (HotSpotRecord, _hot_spot, ("core_centroid_m", 2)),
+    (HotSpotRecord, _hot_spot, ("inscribed_radius_m",)),
+    (HotSpotRecord, _hot_spot, ("prominence_m",)),
+    (HotSpotRecord, _hot_spot, ("volume_m3",)),
+    (HotSpotRecord, _hot_spot, ("modulus_m",)),
+    (HotSpotRecord, _hot_spot, ("cooling_area_m2",)),
+    (HotSpotRecord, _hot_spot, ("contact_area_m2",)),
+    (HotSpotRecord, _hot_spot, ("shape_factor",)),
+    (ZoneConnectionRecord, _zone_connection, ("neck_radius_m",)),
+    (ZoneConnectionRecord, _zone_connection, ("neck_radius_uncertainty_m",)),
+    (ZoneConnectionRecord, _zone_connection, ("neck_radius_uncertainty_above_m",)),
+    (FeedingZonesRecord, _feeding_zones, ("min_prominence_m",)),
+    (FeedingZonesRecord, _feeding_zones, ("max_radius_shortfall_m",)),
     (AnalysisRecord, _analysis, ("max_distance_m",)),
     (AnalysisRecord, _analysis, ("thinnest_wall_m",)),
     (AnalysisRecord, _analysis, ("thinnest_wall_uncertainty_m",)),
@@ -189,6 +244,9 @@ def test_every_float_field_of_the_stored_models_is_covered() -> None:
         AnalysisInputRef,
         AnalysisWarning,
         ModulusRecord,
+        HotSpotRecord,
+        ZoneConnectionRecord,
+        FeedingZonesRecord,
         AnalysisRecord,
         Project,
     ]
