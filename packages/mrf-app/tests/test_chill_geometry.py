@@ -153,6 +153,9 @@ def test_the_record_and_the_shape_need_neither_qt_nor_ocp() -> None:
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"
-    code = "import sys, mrfoundry.app.chill_solids; print('PySide6' in sys.modules)"
+    code = (
+        "import sys, mrfoundry.app.chill_solids; "
+        "print('PySide6' in sys.modules or 'OCP' in sys.modules)"
+    )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "False"

@@ -1,21 +1,19 @@
 """The solids of the chills of the panel "Chills", built with ``mrfoundry.cad.chills``.
 
-The module loads OCP, so the window must not import it at its start. There is no Qt here.
+``mrfoundry.cad`` loads OCP, so the functions import it only when they are called. There is no Qt
+here.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mrfoundry.app.chill_geometry import length_direction
 from mrfoundry.app.chill_record import BlockChill, Chill
-from mrfoundry.cad.chills import (
-    BlockChillGeometry,
-    ChillGeometry,
-    CylinderChillGeometry,
-    chill_solids,
-)
+
+if TYPE_CHECKING:
+    from mrfoundry.cad import ChillGeometry
 
 __all__ = ["chill_geometry", "solids_of_chills"]
 
@@ -26,6 +24,8 @@ def chill_geometry(chill: Chill) -> ChillGeometry:
     Raises:
         PartError: The direction out of the metal is the zero vector.
     """
+    from mrfoundry.cad import BlockChillGeometry, CylinderChillGeometry
+
     if isinstance(chill, BlockChill):
         return BlockChillGeometry(
             length_m=chill.length_m,
@@ -52,6 +52,8 @@ def solids_of_chills(chills: Iterable[Chill]) -> dict[str, Any]:
         ValueError: Two chills have the same name, or one cannot exist; the message names it.
         RuntimeError: OCCT fails to build a chill; the message names it.
     """
+    from mrfoundry.cad import chill_solids
+
     geometries: dict[str, ChillGeometry] = {}
     for chill in chills:
         if chill.name in geometries:
