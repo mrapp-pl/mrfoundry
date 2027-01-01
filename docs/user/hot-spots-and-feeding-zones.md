@@ -973,8 +973,9 @@ to a user yet:
   no step of the program fills it yet.
 - **A riser given by its position.** The app offers to pick a riser only by zone.
 - **A setting for the prominence threshold** in the app (see [Settings](#settings)).
-- **Not in the report.** [report.md](../report.md) has no section for hot spots or zones, so the "Geometric
-  method" label has not been added to a report yet.
+- **Not in the report.** The report has a
+  [section for hot spots and zones](../report.md#hot-spots-and-feeding-zones-analysis-n) with the "Geometric
+  method" label, but it shows only zones that the project stores, and no step stores them yet.
 - **No risers in this panel.** The panel [Riser proposals](risers.md#let-the-program-propose-risers) proposes
   risers for the zones and, with a mold top, their places on the casting, as
   [`mrf propose-risers`](../cli.md#mrf-propose-risers) does. You can also size

@@ -16,6 +16,7 @@ from mrfoundry.analysis.distance_analysis import BODY_GAP_QUANTITY
 from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.analysis.modulus import (
     MODULUS_CONTACT_GAPS_QUANTITY,
+    MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
     MODULUS_UNATTRIBUTED_SURFACE_QUANTITY,
@@ -27,6 +28,7 @@ from mrfoundry.analysis.modulus import (
     MODULUS_VOLUME_DEVIATION_RTOL,
     MODULUS_VOLUME_SAMPLED_QUANTITY,
 )
+from mrfoundry.analysis.zone_block import ZONE_BLOCK_MODULUS_QUANTITY
 from mrfoundry.app.cli_analysis import volume_method_text
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.modulus_text import (
@@ -168,9 +170,18 @@ def test_a_modulus_with_lost_walls_is_not_for_a_riser() -> None:
 
 
 def test_the_report_says_beside_the_modulus_that_it_is_not_for_a_riser() -> None:
-    from mrfoundry.report.html import _UNRESOLVED_WALLS_QUANTITY, _modulus_rows
+    from mrfoundry.report.html import (
+        _RISER_MODULUS_QUANTITIES,
+        _UNRESOLVED_WALLS_QUANTITY,
+        _modulus_rows,
+    )
 
     assert _UNRESOLVED_WALLS_QUANTITY == MODULUS_UNRESOLVED_WALLS_QUANTITY
+    assert {
+        MODULUS_UNRESOLVED_WALLS_QUANTITY,
+        ZONE_BLOCK_MODULUS_QUANTITY,
+        MODULUS_FOR_RISER_UNKNOWN_QUANTITY,
+    } == _RISER_MODULUS_QUANTITIES
     rows = _modulus_rows(CUBE_MODULUS, [_walls_warning(None)])
     assert [name for name, _ in rows][:2] == ["Solidification modulus", "Modulus for a riser"]
     assert dict(rows)["Modulus for a riser"].startswith("not V/A")

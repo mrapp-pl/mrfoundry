@@ -48,6 +48,9 @@ SI value is. It also says what is missing:
 > solidification times, riser sizes, gating results and the casting yield are not stored in the
 > project and are therefore not in this report.
 
+When an analysis stores its feeding zones, the note leaves hot spots, feeding zones and necks out of
+this list.
+
 With a [gating calculation](#gating-calculation) the note says that the numbers of that section are
 not from the stored records, and it leaves gating results and the casting yield out of the list of
 what is missing.
@@ -217,6 +220,40 @@ Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from t
 its key, or none for a count or a ratio; a number under a key without a known unit is shown
 without one. It is there for checking and reproducing a result, not for reading line by line.
 
+### Hot spots and feeding zones (analysis N)
+
+Shown only for an analysis that stores feeding zones (schema 4); an analysis without them, for
+example from a project migrated from schema 3, gets no such section. No step of the program stores
+zones yet. Everything is read from the stored record and nothing is recomputed. The section is marked
+as the **geometric method**: it works on the distance field alone, so corner overheating, cores and
+chills are not modeled. The project
+table then also has the row "Warnings of all hot spots and feeding zones" with their number, and the
+note under the title leaves these results out of the list of what is missing.
+
+"Warnings of the hot spots and zones" come first, in the same form as the analysis warnings. Then:
+
+| Row | Meaning |
+|---|---|
+| Method | The hot spot method and its version. |
+| Modulus method | The method of the zone moduli and its version. |
+| Modulus note | Another version of the modulus method gave the zone moduli: an older one, with both versions, or a newer one, with the advice to update mrFOUNDRY. |
+| Minimum prominence | The prominence threshold the hot spots were selected with (mm). |
+| Largest sphere larger than the inscribed radius by up to | How much too small an inscribed radius below can be because of the voxel grid (mm), or "not known". |
+| Feeding zones | Their number. |
+| Zone label file | The file in the project with the zone of every voxel, or "none". |
+
+One row per hot spot and zone follows: position, voxel indices, core centroid, inscribed radius and
+prominence (mm), volume (cm3), modulus (mm), cooling and contact area (cm2), the shape factor k and
+the number of warnings. k is a descriptor **for comparison only**, not a classification. A modulus with
+"not for a riser: see the warnings" is not the one to size a riser from: the warnings give another one,
+or say that the voxel grid gives none.
+
+"Necks between zones" has one row per neck: its radius, by how much the true radius can be smaller or
+larger because of the voxel grid (mm, or "not known"), and a note when the grid cannot tell whether the
+zones are connected there. "Warnings of zone N" follow for each zone that has any.
+
+The partition is our own method; the literature source is `TODO(source)`.
+
 ### Gating calculation
 
 Shown only when you ask for it: with **File > Export report with gating calculation...** in the
@@ -284,7 +321,8 @@ two separate notions:
 
 - **Literature source**: an entry of `docs/theory/refs.bib` (source key), or
   `TODO(source): no source recorded` where there is none. `refs.bib` has no entries yet, so the
-  largest distance and the solidification modulus show `TODO(source)`; a key is never invented.
+  largest distance, the solidification modulus and stored feeding zones show `TODO(source)`; a key is
+  never invented.
 - **Method and validation**: the method name and version, as stored in the record, so a
   measured method does not look like a missing citation.
 
@@ -513,4 +551,5 @@ HTML report; the look is plainer. Known limitations:
 - **Real source keys and validity ranges**: the sources table exists but `SOURCE_KEYS` is empty, so every
   literature source is still `TODO(source)` (the thinnest-wall rows are our own method and say so); keys come with the entries of `refs.bib`. A recorded **constants hash**: not
   yet; it comes with the constants registry.
-- **Modulus of other regions than the whole casting**: not yet.
+- **Modulus of other regions than the whole casting**: only for stored feeding zones, see
+  [Hot spots and feeding zones](#hot-spots-and-feeding-zones-analysis-n).
