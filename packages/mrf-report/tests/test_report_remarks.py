@@ -34,6 +34,12 @@ def test_remark_text_is_escaped(tmp_path: Path) -> None:
     assert "&lt;script&gt;alert(&#x27;x&#x27;)&lt;/script&gt; &amp; &quot;q&quot;" in page
 
 
+def test_an_open_bidi_override_does_not_reach_the_text_after_the_remark(tmp_path: Path) -> None:
+    remark = CasterRemark(text="left \u202eright", created_at=NOW)
+    page = render_project_file(_file(tmp_path, (remark,)))
+    assert "left \u202eright\u202c</p>" in page
+
+
 def test_no_remarks_says_so_and_integrity_stays_last(tmp_path: Path) -> None:
     page = render_project_file(_file(tmp_path, ()))
     assert "No remarks of the caster are stored" in page

@@ -1,0 +1,8 @@
+end_time_s = 20000.0
+sand_material = "fictitious_sand"
+pour_temperature_k = { value = 1000.0 }
+mold_temperature_k = { value = 300.0 }
+sand_thickness_m = [[0.05,0.05],[0.05,0.0],[0.05,0.05]]
+spacing_m = 0.005
+[outer.sides.y_max]
+kind = "symmetry_plane"

@@ -6,7 +6,9 @@ does) and stores the analysis in the project; a stored analysis is shown from it
 file without recomputing it.
 """
 
+import errno
 import io
+import os
 import re
 import sys
 import time
@@ -24,7 +26,7 @@ if TYPE_CHECKING:
 
     from mrfoundry.app.main_window import MainWindow
 
-pytestmark = pytest.mark.gui
+pytestmark = [pytest.mark.gui, pytest.mark.usefixtures("child_jobs_in_thread")]
 
 WaitUntil = Callable[[Callable[[], bool]], bool]
 Translate = Callable[[str, str, str], str]
@@ -65,10 +67,13 @@ def make_window(
     # question and block the run (headless CI included). Answer it with Discard.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Discard)
-        for window in windows:
+        try:
+            for window in windows:
+                dispose_window(qapp, window)
+        finally:
             # Translators are installed application-wide: leave the next test in English.
-            window.set_language("en")
-            dispose_window(qapp, window)
+            for window in windows:
+                window._switcher.set_language("en")
 
 
 @pytest.fixture
@@ -237,7 +242,7 @@ def test_reopened_project_lists_and_shows_the_stored_analysis(
     wait_until: WaitUntil,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
     from mrfoundry.project import load_project
     from mrfoundry.workflow import read_distance_field
 
@@ -249,8 +254,8 @@ def test_reopened_project_lists_and_shows_the_stored_analysis(
     def no_recomputing(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("a stored analysis must not be recomputed")
 
-    monkeypatch.setattr(analysis_worker, "run_distance_analysis", no_recomputing)
-    monkeypatch.setattr(analysis_worker, "analyze_casting_model", no_recomputing)
+    monkeypatch.setattr(child_jobs, "run_distance_analysis", no_recomputing)
+    monkeypatch.setattr(child_jobs, "analyze_casting_model", no_recomputing)
     window = make_window()
     assert window.open_project(project)
     _finish_job(window)
@@ -276,6 +281,60 @@ def test_reopened_project_lists_and_shows_the_stored_analysis(
     assert status.startswith("Stored analysis of ")
     if window.plotter is not None and sys.platform != "win32":
         assert window.slice_actor is not None
+
+
+def test_stored_analysis_time_out_of_local_range_is_shown_in_utc_in_the_status_bar(
+    make_window: Callable[[], "MainWindow"],
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored time at the start of the ``datetime`` range cannot be shown west of UTC.
+
+    ``astimezone()`` raises ``OverflowError`` for it; the status bar shows it in UTC, as the
+    project panel does, instead of failing.
+    """
+    from datetime import datetime
+
+    from mrfoundry.app.project_panel import DATE_TIME_FORMAT, UTC_SUFFIX
+    from mrfoundry.project import load_project, save_project
+
+    tzset = getattr(time, "tzset", None)
+    if tzset is None:
+        pytest.skip("time.tzset is not available on this platform (Windows)")
+    first = make_window()
+    project = _new_project(first, step_file, tmp_path)
+    _analyze(first, wait_until)
+    first.close()
+
+    earliest = datetime.fromisoformat("0001-01-01T00:00:00Z")
+    loaded = load_project(project)
+    record = loaded.project.analyses[0].model_copy(update={"created_at": earliest})
+    save_project(
+        loaded.project.model_copy(update={"analyses": [record]}),
+        project,
+        loaded.files,
+        provenance=loaded.provenance,
+    )
+
+    monkeypatch.setenv("TZ", "EST+5")
+    tzset()
+    try:
+        with pytest.raises(OverflowError):
+            earliest.astimezone()
+        window = make_window()
+        assert window.open_project(project)
+        _finish_job(window)
+        window.project_panel.select(0)
+        status = window.statusBar().currentMessage()
+    finally:
+        # Restore TZ first and then apply it, so a TZ set before the test is in effect again.
+        monkeypatch.undo()
+        tzset()
+    # Compared with strftime itself: "%Y" pads year 1 to "0001" on some platforms only.
+    date = earliest.strftime(DATE_TIME_FORMAT) + UTC_SUFFIX
+    assert status.startswith(f"Stored analysis of {date}. ")
 
 
 def test_gui_and_command_show_the_same_numbers(
@@ -652,7 +711,7 @@ def test_analyze_refuses_a_file_that_holds_another_casting_model(
     assert wait_until(lambda: bool(finished)), "the analysis did not finish"
 
     assert finished == [False]
-    assert shown == ["Analysis not run"]
+    assert shown == ["No new analysis"]
     assert project.read_bytes() == before  # nothing was stored in the other model's file
     assert window.loaded_project is held  # the window still holds its own model
     assert window.shown_analysis is None
@@ -701,7 +760,7 @@ def test_failed_analysis_replaces_the_status_of_the_shown_one(
 ) -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from mrfoundry.app import analysis_worker
+    from mrfoundry.app import child_jobs
 
     _new_project(window, step_file, tmp_path)
     _analyze(window, wait_until)
@@ -712,7 +771,7 @@ def test_failed_analysis_replaces_the_status_of_the_shown_one(
     def failing_analysis(*_args: object, **_kwargs: object) -> None:
         raise ValueError("the voxel grid would need too many cells")
 
-    monkeypatch.setattr(analysis_worker, "run_distance_analysis", failing_analysis)
+    monkeypatch.setattr(child_jobs, "run_distance_analysis", failing_analysis)
     monkeypatch.setattr(QMessageBox, "exec", lambda *_args: None)
     finished: list[bool] = []
     window.analysis_finished.connect(finished.append)
@@ -721,7 +780,9 @@ def test_failed_analysis_replaces_the_status_of_the_shown_one(
 
     assert finished == [False]
     status = window.statusBar().currentMessage()
-    assert status.startswith("The analysis failed. Stored analysis of ")
+    assert status.startswith(
+        "The analysis failed. The window shows the earlier stored analysis of "
+    )
     assert window.shown_analysis is shown_before  # the earlier field stays on view
 
     assert window.show_stored_analysis(0)  # showing an analysis clears the failure
@@ -823,6 +884,137 @@ def test_analysis_too_large_to_store_uses_the_polish_decimal_comma(
     assert re.search(r"zajmowałby \d+,\d+ MB, a limit wynosi \d+,\d+ MB", text)
 
 
+def _failed_analysis(
+    window: "MainWindow", wait_until: WaitUntil, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, str, str]:
+    """Run an analysis that must fail; return the title, text and details of its one dialog."""
+    from PySide6.QtWidgets import QMessageBox
+
+    shown: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda box: shown.append((box.windowTitle(), box.text(), box.detailedText())),
+    )
+    finished: list[bool] = []
+    window.analysis_finished.connect(finished.append)
+    assert window.start_analysis()
+    assert wait_until(lambda: bool(finished)), "the analysis did not finish"
+    assert finished == [False]
+    (dialog,) = shown
+    return dialog
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+@pytest.mark.parametrize(
+    ("error_number", "reason"),
+    [
+        (errno.EACCES, "Access to the file was denied."),
+        (
+            errno.ENOSPC,
+            "A file operation failed (disk, permissions, or the file is in use).",
+        ),
+    ],
+    ids=["read-only", "full-disk"],
+)
+def test_analysis_whose_project_cannot_be_written_says_the_result_is_lost(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    ui_translation: Translate,
+    error_number: int,
+    reason: str,
+    language: str,
+) -> None:
+    project = _new_project(window, step_file, tmp_path)
+    before = project.read_bytes()
+    files_before = sorted(project.parent.iterdir())
+    window.language_actions[language].trigger()
+
+    def failing_fsync(_descriptor: int) -> None:
+        raise OSError(error_number, os.strerror(error_number))
+
+    # The real save runs up to the end of writing its temporary file.
+    monkeypatch.setattr(os, "fsync", failing_fsync)
+    title, text, details = _failed_analysis(window, wait_until, monkeypatch)
+
+    expected_title = "Analysis could not be stored"
+    expected_text = (
+        "The analysis finished, but it could not be stored in the project {name}:\n{reason}\n"
+        "The result is lost."
+    )
+    if language != "en":
+        expected_title = ui_translation(language, "MainWindow", expected_title)
+        expected_text = ui_translation(language, "MainWindow", expected_text)
+        reason = ui_translation(language, "ErrorTexts", reason)
+    assert title == expected_title
+    assert text == expected_text.format(name=project.name, reason=reason)
+    assert os.strerror(error_number) in details
+    assert project.read_bytes() == before
+    assert sorted(project.parent.iterdir()) == files_before
+
+
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_failed_read_back_of_a_stored_analysis_does_not_say_the_result_is_lost(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+    ui_translation: Translate,
+    language: str,
+) -> None:
+    from mrfoundry.app import analysis_worker
+    from mrfoundry.project import load_project
+
+    project = _new_project(window, step_file, tmp_path)
+    window.language_actions[language].trigger()
+
+    def failing_load(_path: Path) -> None:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+    # Only the read-back after the save uses this name.
+    monkeypatch.setattr(analysis_worker, "load_project", failing_load)
+    title, text, _details = _failed_analysis(window, wait_until, monkeypatch)
+
+    expected_title = "Cannot show analysis"
+    expected_text = (
+        "The analysis finished and was stored in the project {name}, but the project could not "
+        "be read back:\n{reason}\nOpen the project again to see the result."
+    )
+    reason = "A file operation failed (disk, permissions, or the file is in use)."
+    if language != "en":
+        expected_title = ui_translation(language, "MainWindow", expected_title)
+        expected_text = ui_translation(language, "MainWindow", expected_text)
+        reason = ui_translation(language, "ErrorTexts", reason)
+    assert title == expected_title
+    assert text == expected_text.format(name=project.name, reason=reason)
+    assert len(load_project(project).project.analyses) == 1
+
+
+def test_file_error_before_the_result_is_stored_keeps_the_analysis_failed_text(
+    window: "MainWindow",
+    step_file: Path,
+    tmp_path: Path,
+    wait_until: WaitUntil,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mrfoundry.workflow import distance_analysis
+
+    _new_project(window, step_file, tmp_path)
+
+    def failing_import(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+
+    monkeypatch.setattr(distance_analysis, "import_casting_model_from_project", failing_import)
+    title, text, _details = _failed_analysis(window, wait_until, monkeypatch)
+
+    assert title == "Analysis failed"
+    assert text == "The distance field could not be computed:\nAccess to the file was denied."
+
+
 def _settle_layout(qapp: "QApplication", widgets: "list[QWidget]") -> None:
     """Process events and activate the layouts of ``widgets`` until no geometry changes."""
     previous = None
@@ -847,6 +1039,7 @@ def test_polish_side_panels_show_every_line_and_whole_headers(
     wait_until: WaitUntil,
     ui_translation: Translate,
     font_name: str,
+    dispose_window: Callable[["QApplication", "MainWindow"], None],
 ) -> None:
     from PySide6.QtCore import QSettings
     from PySide6.QtGui import QFont
@@ -935,9 +1128,10 @@ def test_polish_side_panels_show_every_line_and_whole_headers(
         assert sum(header.sectionSize(c) for c in range(columns)) <= tree.viewport().width()
         assert not tree.horizontalScrollBar().isVisible()
     finally:
-        window.set_language("en")
-        window.close()
-        qapp.processEvents()
+        try:
+            dispose_window(qapp, window)
+        finally:
+            window._switcher.set_language("en")
 
 
 def _stl_project(window: "MainWindow", tmp_path: Path) -> Path:
@@ -1221,16 +1415,23 @@ def test_polish_mold_top_texts(
 ) -> None:
     _stl_project(window, tmp_path)
     assert window.set_mold_top("-x")
+    minus_x = "\N{MINUS SIGN}X"
+    # the tool tip is the menu text without its number mnemonic (a tool tip shows "&" as is)
+    assert window.mold_top_actions["-x"].toolTip() == f"Mold top: {minus_x}"
     window.language_actions["pl"].trigger()
 
     def pl(context: str, source: str) -> str:
         return ui_translation("pl", context, source)
 
-    minus_x = "\N{MINUS SIGN}X"
     assert window.orientation_menu.title() == pl("MainWindow", "&Orientation")
-    assert window.mold_top_actions["-x"].text() == pl("MainWindow", "Mold top: {direction}").format(
-        direction=minus_x
-    )
+    # -X is the second entry of MOLD_TOP_LABELS, so its number mnemonic is &2
+    assert window.mold_top_actions["-x"].text() == "&2 " + pl(
+        "MainWindow", "Mold top: {direction}"
+    ).format(direction=minus_x)
+    assert window.mold_top_actions["-x"].toolTip() == pl(
+        "MainWindow", "Mold top: {direction}"
+    ).format(direction=minus_x)
+    assert not any("&" in action.toolTip() for action in window.mold_top_actions.values())
     panel_line = pl("ProjectPanel", "Mold top: {direction}").format(direction=minus_x)
     assert panel_line in window.project_panel.info_text()
     assert window.save_current_project()
@@ -1344,6 +1545,28 @@ def test_unchecking_removes_the_parting_plane(window: "MainWindow", tmp_path: Pa
     assert not panel.offset_spin.isEnabled()
     assert window.save_current_project()
     _finish_job(window)
+
+
+def test_a_new_project_does_not_show_the_previous_parting_height(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    panel = window.parting_plane_panel
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    _stl_project(window, first)
+    assert window.set_mold_top("+z")
+    assert window.set_parting_plane(0.005)
+    assert window.save_current_project()
+    _finish_job(window)
+    assert panel.offset_spin.text() == "5.00 mm"
+
+    _stl_project(window, second)  # File > New project from model: no mold top, no plane
+
+    assert window.parting_plane is None
+    assert panel.offset_spin.text() == panel.offset_spin.specialValueText()
+    assert (panel.offset_spin.minimum(), panel.offset_spin.maximum()) == (0.0, 0.0)
+    assert panel.offset_slider.value() == panel.offset_slider.minimum()
 
 
 def test_another_mold_top_removes_the_parting_plane(window: "MainWindow", tmp_path: Path) -> None:
@@ -1487,7 +1710,7 @@ def test_polish_parting_plane_texts(
 
     panel = window.parting_plane_panel
     assert panel.windowTitle() == pl("PartingPlanePanel", "Parting plane")
-    assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat parting plane")
+    assert panel.enabled_check.text() == pl("PartingPlanePanel", "Flat &parting plane")
     assert panel.hint_text() == pl("PartingPlanePanel", "Undercuts are not checked yet.")
     panel_line = pl("ProjectPanel", "Parting plane: {offset} mm along the mold top").format(
         offset="12,5"
@@ -1676,6 +1899,37 @@ def test_no_duplicate_mnemonics_between_menu_bar_and_docked_panels(
     assert not duplicates
 
 
+@pytest.mark.parametrize(("language", "letter"), [("en", "p"), ("pl", "i")])
+def test_flat_parting_plane_check_box_has_its_own_mnemonic(
+    window: "MainWindow", language: str, letter: str
+) -> None:
+    """Alt+letter reaches the check box, and no other control of the panel uses the letter."""
+    import re
+
+    from PySide6.QtWidgets import QAbstractButton, QGroupBox, QLabel
+
+    window.language_actions[language].trigger()
+    panel = window.parting_plane_panel
+    widget = panel.widget()
+    assert widget is not None
+
+    def letters(text: str) -> list[str]:
+        return [match.group(1).casefold() for match in re.finditer(r"&(?!&)(.)", text)]
+
+    assert letters(panel.enabled_check.text()) == [letter]
+    others = [
+        *(label.text() for label in widget.findChildren(QLabel)),
+        *(
+            button.text()
+            for button in widget.findChildren(QAbstractButton)
+            if button is not panel.enabled_check
+        ),
+        *(group.title() for group in widget.findChildren(QGroupBox)),
+    ]
+    assert any(letters(text) for text in others)  # the label and the button were found
+    assert [text for text in others if letter in letters(text)] == []
+
+
 # -- audit 2026-12-07: save action, pending spin input, UI-language numbers -----------------
 
 
@@ -1731,6 +1985,21 @@ def _type_pending_offset(window: "MainWindow", tmp_path: Path) -> None:
     _finish_job(window)
     window.parting_plane_panel.offset_spin.lineEdit().setText("20")
     assert not window.is_modified
+
+
+def test_typed_parting_plane_value_is_kept_by_a_language_switch(
+    window: "MainWindow", tmp_path: Path
+) -> None:
+    _type_pending_offset(window, tmp_path)
+    try:
+        window.language_actions["pl"].trigger()
+
+        assert window.parting_plane is not None
+        assert window.parting_plane.offset_m == pytest.approx(0.020)
+        assert window.parting_plane_panel.offset_spin.cleanText() == "20,00"
+        assert window.is_modified
+    finally:
+        window.set_language("en")
 
 
 def test_typed_parting_plane_value_makes_maybe_save_changes_ask(

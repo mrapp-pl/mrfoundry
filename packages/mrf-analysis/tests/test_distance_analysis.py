@@ -1,12 +1,15 @@
 """Tests of the distance-field analysis: resolution check, timings and provenance."""
 
 import json
+from fractions import Fraction
 
 import numpy as np
 import pytest
 
+from mrfoundry.analysis import distance_analysis
 from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_NAME,
+    ANALYSIS_VERSION,
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
     STAGE_THINNEST_WALL,
@@ -16,7 +19,12 @@ from mrfoundry.analysis.edt_field import distance_field_m
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import MIN_VOXELS_ACROSS_WALL, VoxelGrid, generate_voxel_grid
-from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.generate import CELL_LIMIT_QUANTITY
+from mrfoundry.mesh.resolution import (
+    EXPLICIT_INPUT_ADVICE,
+    EXPLICIT_WALL_ADVICE,
+    VOXELS_ACROSS_WALL_QUANTITY,
+)
 
 PLATE_THICKNESS_M = 0.02
 PLATE = t0.plate(PLATE_THICKNESS_M, 0.12, 0.1)
@@ -41,9 +49,7 @@ def test_fine_grid_resolves_the_plate_without_warnings() -> None:
     assert count == pytest.approx(analysis.thinnest_wall_m / h)
     assert count >= MIN_VOXELS_ACROSS_WALL
     # The field is the same as the one computed directly.
-    np.testing.assert_array_equal(
-        analysis.field.values_m, distance_field_m(generated.grid).values_m
-    )
+    np.testing.assert_array_equal(analysis.field.values_m, distance_field_m(generated).values_m)
     assert analysis.max_distance_m == analysis.field.max_m
 
 
@@ -60,6 +66,16 @@ def test_coarse_grid_warns_about_the_thinnest_wall() -> None:
     assert warning.value == pytest.approx(analysis.voxels_across_thinnest_wall)
     # The generator's own wall warning is replaced, not duplicated.
     assert any(w.quantity == VOXELS_ACROSS_WALL_QUANTITY for w in generated.warnings)
+
+
+@pytest.mark.parametrize("max_cells", [5_000, 100_000_000])
+def test_a_rechecked_wall_asks_for_a_spacing_only_when_it_can_be_finer(max_cells: int) -> None:
+    generated = generate_voxel_grid(PLATE.mesh, max_cells=max_cells)
+    analysis = analyze_distance_field(generated, min_voxels_across_wall=1000)
+    (warning,) = _wall_warnings(analysis.warnings)
+    limited = any(w.quantity == CELL_LIMIT_QUANTITY for w in generated.warnings)
+    assert limited == (max_cells == 5_000)
+    assert warning.message.endswith(EXPLICIT_WALL_ADVICE if limited else EXPLICIT_INPUT_ADVICE)
 
 
 def test_rechecked_given_wall_allows_the_rounding_of_the_grid() -> None:
@@ -135,6 +151,8 @@ def test_provenance_carries_the_grid_and_the_analysis() -> None:
     json.dumps(record)
     assert record["grid"] == generated.to_provenance()
     assert record["analysis"]["name"] == ANALYSIS_NAME
+    assert record["analysis"]["version"] == ANALYSIS_VERSION == "6"
+    assert record["analysis"]["distance_reference"] == "surface"
     assert record["analysis"]["max_distance_m"] == analysis.max_distance_m
     assert record["analysis"]["voxels_across_thinnest_wall"] == (
         analysis.voxels_across_thinnest_wall
@@ -142,6 +160,61 @@ def test_provenance_carries_the_grid_and_the_analysis() -> None:
     assert record["analysis"]["warnings"][0]["quantity"] == VOXELS_ACROSS_WALL_QUANTITY
     bare = analyze_distance_field(generated.grid).to_provenance()
     assert bare["grid"] == generated.grid.to_provenance()
+    assert bare["analysis"]["distance_reference"] == "outside_voxel_center"
+
+
+@pytest.mark.parametrize("name", ["min_voxels_across_wall", "grid_generation_s"])
+@pytest.mark.parametrize("value", [True, False, np.True_, "6", 1.0 + 0.0j])
+def test_a_bool_or_a_non_real_argument_is_rejected(name: str, value: object) -> None:
+    # Issue #1610: True passed as 1 (and "6" as 6.0 voxels across the wall).
+    grid = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 4).grid
+    with pytest.raises(TypeError, match=f"{name} must be a real number"):
+        analyze_distance_field(grid, **{name: value})  # type: ignore[arg-type]
+
+
+# Real numbers beyond the float range (issue #1664). Python refuses to print an integer as long
+# as 10**5000, so the message must not print the argument itself.
+HUGE = [10**400, -(10**400), Fraction(10**400), 10**5000]
+HUGE_IDS = ["10**400", "-10**400", "Fraction(10**400)", "10**5000"]
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("min_voxels_across_wall", "min_voxels_across_wall must be positive and finite"),
+        ("grid_generation_s", "grid_generation_s must be finite and not negative"),
+    ],
+)
+@pytest.mark.parametrize("huge", HUGE, ids=HUGE_IDS)
+def test_an_argument_beyond_the_float_range_is_rejected_before_the_transform(
+    name: str, message: str, huge: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #1664: an integer or Fraction too large for a float raised OverflowError.
+    def no_transform(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the distance transform ran")
+
+    monkeypatch.setattr(distance_analysis, "distance_field_m", no_transform)
+    grid = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 4).grid
+    with pytest.raises(ValueError, match=message):
+        analyze_distance_field(grid, **{name: huge})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "value", [3, np.int64(3), np.float32(2.6), np.float64(2.6), Fraction(13, 5)], ids=repr
+)
+def test_an_argument_of_another_real_type_is_used_and_recorded_as_its_float(value: float) -> None:
+    grid = generate_voxel_grid(PLATE.mesh, PLATE_THICKNESS_M / 2.5).grid
+    analysis = analyze_distance_field(grid, min_voxels_across_wall=value, grid_generation_s=value)
+    as_float = float(value)
+    assert type(analysis.min_voxels_across_wall) is float
+    assert type(analysis.timings_s[STAGE_GRID_GENERATION]) is float
+    record = json.loads(json.dumps(analysis.to_provenance()))["analysis"]
+    assert record["min_voxels_across_wall"] == as_float
+    assert record["timings_s"][STAGE_GRID_GENERATION] == as_float
+    expected = analyze_distance_field(grid, min_voxels_across_wall=as_float)
+    assert analysis.max_distance_m == expected.max_distance_m
+    assert analysis.voxels_across_thinnest_wall == expected.voxels_across_thinnest_wall
+    assert analysis.warnings == expected.warnings
 
 
 def test_rejects_invalid_input() -> None:

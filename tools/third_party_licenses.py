@@ -22,7 +22,9 @@ does quote; its entry names the file it covers), plus the third-party
 components inside CPython that its Doc/license.rst lists (mimalloc, SipHash24, dtoa, the
 Unicode database and others). They get their own entries,
 see ``runtime_notices``. So do the libraries in ``vtk.libs`` of the vtk wheel (HDF5,
-netCDF, libxml2, SQLite, zlib and others), whose texts are in ``notices_vtk.py``.
+netCDF, libxml2, SQLite, zlib and others), whose texts are in ``notices_vtk.py``, and the
+libraries compiled into our own extension module (``notices_native.py``). When ``mrf-app``
+depends on h5py, the libraries inside the h5py wheel are listed too (``notices_h5py.py``).
 
 Usage (from the repository root)::
 
@@ -214,15 +216,20 @@ def runtime_closure(root: str = ROOT_DISTRIBUTION) -> tuple[list[Distribution], 
     """Return the installed dependency closure of ``root`` and a list of problems.
 
     Requirements whose environment marker is false, and extras nobody asks for, are skipped.
-    A required distribution that is not installed is reported as a problem. Local (workspace)
-    distributions are followed but not returned.
+    The requirements of an extra that a followed package asks for, as in ``package[extra]``, are
+    followed. An extra of ``root`` itself is not seen, because nothing in the installed metadata
+    says that it was chosen. A required distribution that is not installed is reported as a
+    problem. Local (workspace) distributions are followed but not returned.
     """
     problems: list[str] = []
     seen: dict[str, Distribution] = {}
-    queue = [canonicalize_name(root)]
+    # The extras already followed; "" stands for the requirements without an extra.
+    followed: dict[str, set[str]] = {}
+    queue: list[tuple[str, set[str]]] = [(canonicalize_name(root), {""})]
     while queue:
-        name = queue.pop()
-        if name in seen:
+        name, extras = queue.pop()
+        new = extras - followed.get(name, set())
+        if not new:
             continue
         try:
             dist = distribution(name)
@@ -230,15 +237,18 @@ def runtime_closure(root: str = ROOT_DISTRIBUTION) -> tuple[list[Distribution], 
             problems.append(f"required distribution {name!r} is not installed")
             continue
         seen[name] = dist
+        followed.setdefault(name, set()).update(new)
         for line in dist.requires or []:
             try:
                 req = Requirement(line)
             except InvalidRequirement:
-                problems.append(f"{name}: unparsable requirement {line!r}")
+                problem = f"{name}: unparsable requirement {line!r}"
+                if problem not in problems:  # the package can be read again for another extra
+                    problems.append(problem)
                 continue
-            if req.marker is not None and not req.marker.evaluate({"extra": ""}):
-                continue
-            queue.append(canonicalize_name(req.name))
+            if req.marker is None or any(req.marker.evaluate({"extra": e}) for e in new):
+                wanted = {canonicalize_name(extra) for extra in req.extras}
+                queue.append((canonicalize_name(req.name), {"", *wanted}))
     external = [d for n, d in sorted(seen.items()) if not _is_local_install(d)]
     return external, problems
 
@@ -1107,6 +1117,8 @@ CPYTHON_LICENSE_NAMES = ("LICENSE.txt", "LICENSE")
 # terms (edition and release) govern the vcruntime140/msvcp140/vcomp140 copies that reach the
 # bundle through the CPython and conda-forge runtime packages is not established here; that is
 # a legal decision (ADR 0002), so no text is copied.
+# TODO(source): the page is about the DLLs. Which terms cover the code of the static libraries
+# that is linked into the compiled module of mrf-native (#1775) is not established either.
 MSVC_REDISTRIBUTION_DOC = (
     "https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files"
 )
@@ -1117,7 +1129,8 @@ MSVC_NOTE = (
     "Microsoft states that distributing these files is limited to licensed Visual Studio "
     f"users and subject to the Microsoft Software License Terms ({MSVC_REDISTRIBUTION_DOC}). "
     f"The terms are listed in the Visual Studio License Directory ({MSVC_LICENSE_DIRECTORY}). "
-    "Their text is not included in this file."
+    "Their text is not included in this file. "
+    "Code of the same runtime is also linked into the compiled module of mrf-native."
 )
 
 
@@ -1894,6 +1907,30 @@ CPYTHON_BUNDLE_FILES: dict[str, tuple[str, ...]] = {
 CPYTHON_BUNDLE_OWNERS = ("(none)", "(ambiguous)")
 
 
+def read_native_inventory(path: Path) -> dict[str, Any]:
+    """Parse ``native-binaries.json`` for ``cpython_bundle_file_problems``.
+
+    Raises ``ValueError`` (with the reason, not the path) for a file that cannot be read, is not
+    UTF-8 JSON, or is not an object with a ``groups`` list of objects whose ``files`` are objects
+    with a ``path`` string.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise ValueError(error.strerror or str(error)) from error
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"not UTF-8 JSON: {error}") from error
+    if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
+        raise ValueError('not a JSON object with a "groups" list')
+    for i, group in enumerate(data["groups"]):
+        if not isinstance(group, dict) or not isinstance(group.get("files", []), list):
+            raise ValueError(f'groups[{i}] is not an object with a "files" list')
+        for j, entry in enumerate(group.get("files", [])):
+            if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+                raise ValueError(f'groups[{i}].files[{j}] is not an object with a "path" string')
+    return data
+
+
 def cpython_bundle_file_problems(inventory: dict[str, Any]) -> list[str]:
     """Compare the ownerless files of a native binaries inventory with CPYTHON_BUNDLE_FILES.
 
@@ -2527,6 +2564,7 @@ def runtime_notices(
         found += vtk_notices()
         found += _sibling_module("notices_ocp").ocp_notices(sys.modules[__name__])
         found += _sibling_module("notices_qt").qt_notices(PackageNotice, LicenseFile)
+        found += _sibling_module("notices_native").native_notices(sys.modules[__name__])
     else:
         problems = []  # the notices only ship in the Windows bundle; other builds may lack it
     return found, problems
@@ -2545,6 +2583,11 @@ def collect_notices(root: str = ROOT_DISTRIBUTION) -> tuple[list[PackageNotice],
     if root == ROOT_DISTRIBUTION:
         extra, extra_problems = runtime_notices()
         notices += extra
+        for dist in dists:
+            if canonicalize_name(dist.metadata["Name"]) == "h5py":
+                notices += _sibling_module("notices_h5py").h5py_notices(
+                    sys.modules[__name__], dist.version, windows=sys.platform == "win32"
+                )
         problems += extra_problems
     return sorted(notices, key=lambda n: n.name.lower()), problems
 
@@ -2627,7 +2670,8 @@ def render_notices(notices: list[PackageNotice]) -> str:
         "OpenSSL, libffi and the libraries linked into",
         "CPython (expat, mpdecimal, zlib, xz, bzip2) and the third-party components inside CPython",
         "(mimalloc, SipHash24, dtoa, Unicode database and others, texts from CPython's",
-        "Doc/license.rst).",
+        "Doc/license.rst), and the libraries compiled into the application's own extension",
+        "module (nanobind, robin-map).",
         "",
         f"Copies of the license files are also in the {PACKAGES_DIRNAME}/ folder next to this",
         "file. The application's own packages (mrf-*) are not covered by this file.",
@@ -2751,6 +2795,14 @@ def main(argv: list[str] | None = None) -> int:
         help="native-binaries.json: also compare the CPython files of the bundle with the notices",
     )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    inventory: dict[str, Any] | None = None
+    if args.native_inventory is not None:
+        # Read before anything is written: a bad argument leaves no output behind.
+        try:
+            inventory = read_native_inventory(args.native_inventory)
+        except ValueError as error:
+            print(f"error: {args.native_inventory}: {error}", file=sys.stderr)
+            return 1
     notices, problems = collect_notices()
     try:
         write_output(notices, args.output_dir)
@@ -2767,8 +2819,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.check:
         problems += check_output(notices, args.output_dir)
-    if args.native_inventory is not None:
-        inventory = json.loads(args.native_inventory.read_text(encoding="utf-8"))
+    if inventory is not None:
         problems += cpython_bundle_file_problems(inventory)
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)

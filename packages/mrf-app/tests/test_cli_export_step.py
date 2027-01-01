@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 import trimesh
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
 
 from mrfoundry.app import step_export
 from mrfoundry.app.cli import build_registry, main
@@ -139,7 +140,7 @@ def test_export_step_errors_on_a_missing_or_damaged_project(
     assert main(["export-step", str(damaged), str(output)]) == 1
     err = capsys.readouterr().err
     assert err.startswith("error: ")
-    assert "unexpected" not in err
+    assert "unexpected" not in err.replace(str(tmp_path), "")
     assert not output.exists()
 
 
@@ -249,16 +250,37 @@ def test_export_step_read_back_mismatch_creates_no_file(
     assert not output.exists()
 
 
-def test_export_step_volume_line_has_no_exponent(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def _volume_line(text: str) -> str:
+    (line,) = (line for line in text.splitlines() if line.startswith("volume: "))
+    return line
+
+
+@pytest.mark.parametrize(
+    ("diameter_m", "height_m", "expected"),
+    [
+        (0.1, 0.1, "volume: 785.4 cm3"),
+        (0.002, 0.001, "volume: 0.003142 cm3"),  # no exponent
+        (1.0, 1.0, "volume: 785398 cm3"),  # every digit before the decimal point
+    ],
+    ids=["ordinary", "tiny", "large"],
+)
+def test_export_step_prints_the_volume_of_the_exact_solid_in_cm3(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    diameter_m: float,
+    height_m: float,
+    expected: str,
 ) -> None:
-    """The printed volume (a few 1e-05 m3 for this solid) is a plain decimal."""
-    project = _step_project(tmp_path)
-    capsys.readouterr()
-    assert main(["export-step", str(project), str(tmp_path / "out.step")]) == 0
-    line = next(x for x in capsys.readouterr().out.splitlines() if x.startswith("volume: "))
-    assert line.endswith(" m3")
-    assert "e" not in line.removeprefix("volume: ")
-    assert float(line.removeprefix("volume: ").removesuffix(" m3")) == pytest.approx(
-        volume_m3(SOLID), rel=1e-5
-    )
+    """The unit and digits of ``mrf import``, whose volume is that of the mesh, so smaller here."""
+    model = tmp_path / "cylinder.step"
+    write_step(BRepPrimAPI_MakeCylinder(diameter_m / 2.0, height_m).Shape(), model)
+    project = tmp_path / "cylinder.mrcast"
+    assert main(["import", str(model), "-o", str(project)]) == 0
+    of_mesh = _volume_line(capsys.readouterr().out)
+
+    assert main(["export-step", str(project), "-o", str(tmp_path / "out.step")]) == 0
+
+    of_solid = _volume_line(capsys.readouterr().out)
+    assert of_solid == expected
+    assert of_mesh.endswith(" cm3")
+    assert float(of_mesh.split()[1]) < float(of_solid.split()[1])

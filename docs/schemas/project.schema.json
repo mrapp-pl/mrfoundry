@@ -138,6 +138,7 @@
         "thinnest_wall_m": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0.0,
               "type": "number"
             },
             {
@@ -176,7 +177,7 @@
             }
           ],
           "default": null,
-          "description": "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a given wall, for an estimate of fewer than four voxels (not stated), and in analyses stored before it was recorded.",
+          "description": "Stated uncertainty of an estimated thinnest wall (plus or minus); None for a given wall, for an estimate of fewer than four voxels or with a warning about a narrow place (not stated), and in analyses stored before it was recorded.",
           "title": "Thinnest Wall Uncertainty M"
         },
         "timings_s": {
@@ -197,6 +198,7 @@
         "voxels_across_thinnest_wall": {
           "anyOf": [
             {
+              "exclusiveMinimum": 0.0,
               "type": "number"
             },
             {
@@ -416,6 +418,20 @@
           "title": "Hot Spots",
           "type": "array"
         },
+        "max_radius_shortfall_m": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How much larger than inscribed_radius_m the radius of the largest sphere at a hot spot can be at most, because of the voxel grid; one limit for all zones. None when no bound is known.",
+          "title": "Max Radius Shortfall M"
+        },
         "method": {
           "description": "Name of the hot spot method.",
           "minLength": 1,
@@ -427,6 +443,18 @@
           "minimum": 0.0,
           "title": "Min Prominence M",
           "type": "number"
+        },
+        "modulus_method": {
+          "description": "Name of the method of the zone moduli.",
+          "minLength": 1,
+          "title": "Modulus Method",
+          "type": "string"
+        },
+        "modulus_version": {
+          "description": "Version of the method of the zone moduli. It can differ from that of the modulus of the analysis, because the zones can be found later by another version of mrFOUNDRY.",
+          "minLength": 1,
+          "title": "Modulus Version",
+          "type": "string"
         },
         "results_file": {
           "anyOf": [
@@ -459,6 +487,8 @@
       "required": [
         "method",
         "version",
+        "modulus_method",
+        "modulus_version",
         "min_prominence_m"
       ],
       "title": "FeedingZonesRecord",
@@ -607,8 +637,17 @@
           "description": "inscribed_radius_m / modulus_m, a descriptor for comparison only (not a classification); None without a modulus.",
           "title": "Shape Factor"
         },
+        "undecided_with": {
+          "description": "Labels of the zones that a part of this zone could as well belong to, when a warning says so; else empty.",
+          "items": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "title": "Undecided With",
+          "type": "array"
+        },
         "volume_m3": {
-          "description": "Voxel volume of the feeding zone.",
+          "description": "Volume of the feeding zone, the V of its modulus.",
           "minimum": 0.0,
           "title": "Volume M3",
           "type": "number"
@@ -644,7 +683,7 @@
     "JsonValue": {},
     "ModulusRecord": {
       "additionalProperties": false,
-      "description": "Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).\n\nIn M0 the region is the whole casting (``region`` ``\"whole_casting\"``): ``V`` is the\nvoxel volume of the casting and ``A`` the area of its surface mesh. Analyses stored\nbefore the modulus was computed have no such record.",
+      "description": "Solidification modulus ``M = V/A`` of a region of the voxel grid (ADR 0005).\n\nIn M0 the region is the whole casting (``region`` ``\"whole_casting\"``): ``V`` is the\nvolume of the casting on the voxel grid and ``A`` the area of its surface mesh. Analyses stored\nbefore the modulus was computed have no such record.",
       "properties": {
         "contact_area_m2": {
           "default": 0.0,
@@ -690,7 +729,7 @@
             }
           ],
           "default": null,
-          "description": "Volume enclosed by the surface mesh, for the check.",
+          "description": "Volume enclosed by the surface mesh, for the check. Where separate bodies overlap, the overlap counts once.",
           "title": "Reference Volume M3"
         },
         "region": {
@@ -702,7 +741,7 @@
         },
         "unattributed_area_m2": {
           "default": 0.0,
-          "description": "Casting surface area with no region voxel near it.",
+          "description": "Casting surface area that belongs to no region.",
           "minimum": 0.0,
           "title": "Unattributed Area M2",
           "type": "number"
@@ -714,7 +753,7 @@
           "type": "string"
         },
         "volume_m3": {
-          "description": "Voxel volume of the region.",
+          "description": "Volume of the region on the voxel grid.",
           "minimum": 0.0,
           "title": "Volume M3",
           "type": "number"
@@ -783,6 +822,34 @@
           "minimum": 0.0,
           "title": "Neck Radius M",
           "type": "number"
+        },
+        "neck_radius_uncertainty_above_m": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How much larger than neck_radius_m the true radius can be at most, because of the voxel grid. None when no bound is known.",
+          "title": "Neck Radius Uncertainty Above M"
+        },
+        "neck_radius_uncertainty_m": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How much smaller than neck_radius_m the true radius can be at most, because of the voxel grid. Equal to neck_radius_m when the grid does not show that metal connects the zones here. None when no bound is known.",
+          "title": "Neck Radius Uncertainty M"
         },
         "zone_a": {
           "description": "The zone with the smaller label.",

@@ -12,6 +12,7 @@ Run only this suite with ``uv run pytest -m acceptance`` (see ``docs/m0-acceptan
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -105,28 +106,117 @@ def test_m0_6_analysis_time_is_measured(name: str) -> None:
     )
 
 
+@pytest.mark.parametrize("voxels_across", tool.FINE_EDT_VOXELS_ACROSS_WALL)
+@pytest.mark.parametrize("name", tool.FINE_EDT_SOLIDS)
+def test_m0_2_other_grids_of_the_t_and_x_junctions_are_measured(
+    name: str, voxels_across: int
+) -> None:
+    check = tool.check_edt_max_fine(name, voxels_across)
+    assert check.criterion == tool.fine_edt_criterion(voxels_across)
+    assert check.criterion in tool.CRITERIA
+    assert check.passed is None
+    assert check.status is tool.Status.MEASURED
+    assert not check.is_failure
+    assert check.details["voxels_across"] == pytest.approx(voxels_across)
+    error = check.details["error_voxels"]
+    assert check.details["margin_voxels"] == pytest.approx(tool.EDT_TOLERANCE_VOXELS - abs(error))
+    assert f"{error:+.3f} voxel" in check.measured
+    assert f"margin {check.details['margin_voxels']:+.3f} voxel" in check.measured
+
+
+def test_the_other_grids_are_the_t_and_x_junctions_at_5_and_7_voxels() -> None:
+    assert tool.FINE_EDT_SOLIDS == ("t_junction", "x_junction")
+    assert tool.FINE_EDT_VOXELS_ACROSS_WALL == (5, 7)
+
+
+@pytest.mark.parametrize("name", tool.T0_NAMES)
+def test_m0_2_rows_print_the_margin_to_half_a_voxel(name: str) -> None:
+    check = tool.check_edt_max(name)
+    margin = check.details["margin_voxels"]
+    assert margin == pytest.approx(tool.EDT_TOLERANCE_VOXELS - abs(check.details["error_voxels"]))
+    assert f"margin {margin:+.3f} voxel" in check.measured
+
+
+@pytest.mark.parametrize("name", tool.T0_NAMES)
+def test_m0_3_rows_print_the_margin_to_the_tolerance(name: str) -> None:
+    check = tool.check_modulus(name)
+    d = check.details
+    h = tool.default_analysis(name).analysis.grid.max_spacing_m
+    assert d["tolerance_m"] == pytest.approx(min(tool.MODULUS_RTOL_T0 * d["exact_m"], h))
+    assert d["margin_m"] == pytest.approx(d["tolerance_m"] - abs(d["modulus_m"] - d["exact_m"]))
+    # The margin only reports the criterion: without warnings, a positive margin is a pass.
+    warnings = tool.default_analysis(name).modulus.warnings
+    assert check.passed is (d["margin_m"] >= 0.0 and not warnings)
+    assert "margin " in check.measured
+
+
+@pytest.mark.parametrize("name", tool.T0_NAMES)
+def test_m0_5_modulus_at_half_spacing_is_measured_on_the_default_path(name: str) -> None:
+    check = tool.check_modulus_half_spacing(name)
+    assert check.passed is None
+    assert check.status is tool.Status.MEASURED
+    d = check.details
+    study = tool.default_study(name)
+    assert d["fine_spacing_m"] == study.fine.grid.max_spacing_m
+    assert d["fine_spacing_m"] == pytest.approx(study.coarse.grid.max_spacing_m / 2)
+    assert d["coarse_modulus_m"] == tool.default_analysis(name).modulus.modulus_m
+    assert d["fine_modulus_m"] is not None
+    assert d["fine_modulus_m"] > 0.0
+
+
+def test_m0_5_modulus_at_half_spacing_matches_the_default_path_on_that_grid() -> None:
+    """On an isotropic grid the h/2 modulus equals ``analyze_casting_model`` at h/2."""
+    from mrfoundry.workflow import analyze_casting_model
+
+    name = "l_junction"
+    check = tool.check_modulus_half_spacing(name)
+    direct = analyze_casting_model(tool.t0_case(name).solid.mesh, check.details["fine_spacing_m"])
+    assert direct.analysis.grid.shape == tool.default_study(name).fine.grid.shape
+    assert check.details["fine_modulus_m"] == pytest.approx(direct.modulus.modulus_m)
+
+
 def test_every_pending_decision_names_a_known_check_and_solid() -> None:
     for criterion, name in tool.PENDING_DECISIONS:
         assert criterion in tool.CRITERIA
         assert name in tool.T0_NAMES
 
 
-def test_the_only_pending_decision_of_criterion_2_is_issue_22() -> None:
-    reasons = [r for (c, _), r in tool.PENDING_DECISIONS.items() if c == "2"]
-    assert reasons
-    assert all("#22" in reason for reason in reasons)
+def test_the_gaps_of_the_sampled_maximum_cite_issue_1068() -> None:
+    """The exact field (issue #1067) closed #22; what is left waits for the refined radius."""
+    gaps = {key: r for key, r in tool.PENDING_DECISIONS.items() if "issue #1068" in r}
+    assert sorted(gaps) == [
+        ("2", "x_junction"),
+        ("5-controlled", "cylinder"),
+        ("5-controlled", "sphere"),
+        ("5-controlled", "t_junction"),
+        ("5-default", "plate"),
+    ]
+    assert all("#22" not in reason for reason in tool.PENDING_DECISIONS.values())
 
 
-def test_every_default_path_convergence_gap_cites_issue_91_not_issue_22() -> None:
-    """Criterion 5 on the default grid is tracked in issue #91; #22 is about criterion 2."""
+@pytest.mark.parametrize("criterion", ["5-default", "5-controlled"])
+def test_the_volume_still_converges_where_only_the_maximum_is_pending(criterion: str) -> None:
+    """A gap of the maximum must not hide a volume that stops converging."""
+    checks = {"5-default": tool.check_convergence_default}
+    checks["5-controlled"] = tool.check_convergence_controlled
+    for (found, name), reason in tool.PENDING_DECISIONS.items():
+        if found == criterion and "issue #1068" in reason:
+            measured = checks[criterion](name).measured
+            assert measured.split("; V ")[1].endswith("(decreased)"), measured
+
+
+def test_every_default_path_convergence_gap_cites_issue_91() -> None:
+    """Criterion 5 on the default grid is tracked in issue #91."""
     reasons = {n: r for (c, n), r in tool.PENDING_DECISIONS.items() if c == "5-default"}
-    assert sorted(reasons) == ["cylinder", "sphere", "x_junction"]
-    assert all("issue #91" in reason and "#22" not in reason for reason in reasons.values())
+    assert sorted(reasons) == ["cylinder", "plate", "sphere", "x_junction"]
+    assert all("issue #91" in reason for reason in reasons.values())
 
 
-@pytest.mark.parametrize("name", ["cylinder", "sphere"])
-def test_criterion_2_on_round_solids_passes_only_through_the_odd_voxel_count(name: str) -> None:
-    """docs/m0-acceptance.md and issue #91: within 1/2 voxel at h, -0.60 voxel at h/2."""
+@pytest.mark.parametrize(("name", "at_half_spacing"), [("cylinder", -0.71), ("sphere", -0.87)])
+def test_criterion_2_on_round_solids_passes_only_through_the_odd_voxel_count(
+    name: str, at_half_spacing: float
+) -> None:
+    """docs/m0-acceptance.md and issue #91: within 1/2 voxel at h, beyond it at h/2."""
     from mrfoundry.mesh import DEFAULT_ALIGNMENT
 
     case = tool.t0_case(name)
@@ -141,7 +231,7 @@ def test_criterion_2_on_round_solids_passes_only_through_the_odd_voxel_count(nam
     assert coarse_across % 2 == 1
     assert abs(coarse_error) <= tool.EDT_TOLERANCE_VOXELS
     assert fine_across % 2 == 0
-    assert fine_error == pytest.approx(-0.60, abs=0.005)
+    assert fine_error == pytest.approx(at_half_spacing, abs=0.005)
 
 
 @pytest.mark.parametrize(
@@ -173,17 +263,35 @@ def test_report_lists_pending_decisions_and_exits_zero(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     out = tmp_path / "m0.md"
-    status = tool.main(["--solids", "cube", "l_junction", "--out", str(out)])
+    status = tool.main(["--solids", "cube", "x_junction", "--out", str(out)])
     text = capsys.readouterr().out
     assert status == 0
     assert out.read_text(encoding="utf-8").strip() in text
     assert "| criterion | T0 solid | status | measured | required |" in text
-    assert "| 2 EDT max = r +- 1/2 voxel | l_junction | pending decision |" in text
+    assert "| 2 EDT max = r +- 1/2 voxel | x_junction | pending decision |" in text
     assert "| 2 EDT max = r +- 1/2 voxel | cube | pass |" in text
     assert "### Pending decisions" in text
-    assert "issue #22" in text
+    assert "issue #1068" in text
     assert "### Analysis time" in text
     assert "FAIL" not in text
+
+
+def test_report_prints_the_measured_rows(capsys: pytest.CaptureFixture[str]) -> None:
+    assert tool.main(["--solids", "x_junction"]) == 0
+    text = capsys.readouterr().out
+    for n in tool.FINE_EDT_VOXELS_ACROSS_WALL:
+        assert f"| 2 EDT max at {n} voxels across the wall | x_junction | measured |" in text
+    assert "| 5 modulus at h/2 (default path) | x_junction | measured |" in text
+    assert "| 2 EDT max = r +- 1/2 voxel | x_junction | pending decision | " in text
+    assert "| 3 modulus = V/A | x_junction | pass | " in text
+    assert "FAIL" not in text
+
+
+def test_other_grid_rows_only_for_the_t_and_x_junctions(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert tool.main(["--solids", "cube"]) == 0
+    assert "voxels across the wall |" not in capsys.readouterr().out
 
 
 def test_report_exits_nonzero_on_a_real_failure(
@@ -195,3 +303,25 @@ def test_report_exits_nonzero_on_a_real_failure(
     assert status == 1
     assert "| 3 modulus = V/A | cube | **FAIL** |" in captured.out
     assert "M0 acceptance failed: 3 cube" in captured.err
+
+
+def test_stdout_of_a_run_is_the_report_alone(tmp_path: Path) -> None:
+    """OCCT log lines and progress lines stay off stdout: every stdout line is a report line.
+
+    The tool runs in a child process, so output that OCCT writes straight to file
+    descriptor 1 (which ``capsys`` would not see) lands in the captured stdout too.
+    """
+    out = tmp_path / "m0.md"
+    proc = subprocess.run(
+        [sys.executable, str(TOOL), "--solids", "cube", "--out", str(out)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=600,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report_lines = out.read_text(encoding="utf-8").splitlines()
+    stray = [line for line in proc.stdout.splitlines() if line not in report_lines]
+    assert stray == [], f"stdout lines outside the report: {stray}"
+    assert proc.stdout == out.read_text(encoding="utf-8")
+    assert "importing cube ..." in proc.stderr.splitlines()

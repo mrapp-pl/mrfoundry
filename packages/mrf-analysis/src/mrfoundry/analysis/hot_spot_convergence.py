@@ -10,11 +10,13 @@ two sets with :func:`compare_hot_spots`:
 * the number of hot spots at both spacings;
 * the matched pairs, with the shift of the reported position, whether the coarse position
   lies where the fine grid places the hot spot, and the change of the inscribed radius;
-* the hot spots without a match on either grid.
+* the hot spots without a match on either grid;
+* the necks between the matched hot spots, with the change of the widest way between them.
 
 When the counts differ, a hot spot is unmatched or the position of a matched hot spot
 moves out of the place the fine grid gives it, the hot-spot set depends on the grid, and
-the comparison carries a warning (rule 11).
+the comparison carries a warning (rule 11). So do two hot spots that only one
+grid joins, or whose widest way changes by more than the grids allow.
 
 Grids
 -----
@@ -62,30 +64,40 @@ the voxel diagonal ``|spacing|`` of the grid, ``c`` the center of the voxel that
 1. Every point of a voxel lies within half a diagonal of its center
    (:data:`CELL_REACH_DIAGONALS`), so ``|x* - c| <= g / 2``. The true distance is
    1-Lipschitz, so the true distance at ``c`` is at least ``R - g / 2``.
-2. The field never underestimates the true distance, so ``D(c) >= R - g / 2``.
-3. The field overestimates the true distance by up to one diagonal in general
-   (:mod:`.hot_spots`, "Threshold"), so the peak of the hot spot is at most ``R + g``, and
-   steps 2 and 3 together guarantee only ``D(c) >= D_peak - 1.5 g``. The overestimate at
-   the peak of a hot spot is much smaller in practice, because the peak lies deep inside
-   the solid, where the nearest surface is a face and not an edge or a corner.
+2. A field measured to the surface (:attr:`~mrfoundry.analysis.edt_field.
+   DistanceReference.SURFACE`, the field of a generated grid) holds the true distance, so
+   ``D(c) >= R - g / 2``. The field of a bare grid never underestimates it, so the same holds.
+3. The peak of the hot spot in a field measured to the surface is at most ``R``, so
+   ``D(c) >= D_peak - g / 2``. The field of a bare grid overestimates the true distance by up
+   to one diagonal in general (:mod:`.hot_spots`, "Threshold"): its peak is at most ``R + g``,
+   and only ``D(c) >= D_peak - 1.5 g`` is guaranteed. The overestimate at the peak is much
+   smaller in practice, because the peak lies deep inside the solid, where the nearest surface
+   is a face and not an edge or a corner.
 4. The **position region** of the hot spot is the connected set of voxels of its feeding
    zone, containing the peak, whose distance is at least ``D_peak - g``
-   (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal). This depth is a measured
-   tolerance, not the bound of step 3: on 400 spheres and rotated cubes (radius 1.2 to 5
-   voxels, spacing anisotropic up to 1:3) and 60 T0-type solids the voxel holding the true
-   center always lay in the position region, and the largest distance from the true center
-   to the reported position was 0.42 of the reach. ``test_reach_covers_the_true_hot_spot``
-   checks it on the T0 solids. With the default prominence threshold (one diagonal) the
-   position region is the core of the hot spot.
+   (:data:`POSITION_REGION_DEPTH_DIAGONALS` = 1 diagonal) and, like the core
+   (:mod:`.hot_spots`, "Core and position"), above the highest saddle of an unresolved
+   maximum of the zone (:attr:`~mrfoundry.analysis.hot_spots.HotSpot.unresolved_saddle_m`).
+   Beyond that saddle lies the other maximum, which may be a separate hot spot that the
+   grid does not resolve (:mod:`.hot_spots`, "Warnings"); without the cut the region would
+   reach over the neck into it. For a field measured to the surface this depth is twice the
+   bound of step 3. For the field of a bare grid it is a measured tolerance: on 400 spheres
+   and rotated cubes (radius 1.2 to 5 voxels, spacing anisotropic up to 1:3) and 60 T0-type
+   solids the voxel holding the true center always lay in the position region, and the largest
+   distance from the true center to the reported position was 0.42 of the reach.
+   ``test_reach_covers_the_true_hot_spot`` checks it on the T0 solids. With the default
+   prominence threshold (one diagonal) the position region is the core of the hot spot, also
+   when the zone holds an unresolved maximum.
 
 Hence ``|p - x*| <= |p - c| + |c - x*| <= max over the region of |p - v| + g / 2``: the
-reach is the largest distance from the reported position to a voxel center of the
-position region plus half a voxel diagonal. It is a few voxel diagonals for a compact hot
-spot (2.5 diagonals for a cube whose faces lie on voxel faces) and spans the mid-plane of a
-plate or the axis of a bar, where the position of the hot spot is not determined by the
-geometry either. The bound rests on the measured depth of step 4 and assumes that the
-voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak above
-``D_peak - g``. It is a numerical
+reach is the largest distance from the reported position to a voxel center of the position
+region plus half a voxel diagonal (and the rounding of the voxel centers). It is a few voxel
+diagonals for a compact hot spot (2.5 diagonals for a cube whose faces lie on voxel faces)
+and spans the mid-plane of a plate or the axis of a bar, where the position of the hot spot
+is not determined by the geometry either. The bound rests on the depth of step 4 and assumes
+that the voxel ``c`` lies in the feeding zone of the hot spot and is connected to its peak
+above ``D_peak - g`` and above the highest saddle of an unresolved maximum of the zone: a
+true maximum beyond that saddle is taken to be a separate hot spot. It is a numerical
 tolerance derived from the grids, not a physical constant.
 
 Position convergence
@@ -110,11 +122,58 @@ voxel center of the fine position region. The distance from the coarse position 
 nearest such center is the **offset** of the pair. A larger offset means that the coarse
 grid puts the hot spot where the fine grid shows it is not, and the pair carries a
 warning. The test does not ask a plate's hot spot to sit at one point of the mid-plane,
-which the geometry does not determine, but it does catch a coarse position in the middle
-of a bar whose fine hot spot sits in the block at its end.
+which the geometry does not determine. It does catch a coarse position in the middle of a
+bar whose fine hot spot sits in the block at its end, as long as the fine position region
+does not reach into the bar: when the distance along the bar lies more than the depth of
+step 4 below the fine peak, or when the block at the other end is an unresolved maximum of
+the fine zone, at whose saddle the region stops (step 4). A bar whose distance lies within
+one fine diagonal of the block's peak, without such a saddle, is part of the fine position
+region: the fine grid does not tell it from the block either, and a coarse position in it
+counts as converged.
 
 The inscribed radius of a pair is reported as a change, not checked against a bound: the
 convergence of the maximum of the distance field is the M0 study.
+
+Neck convergence
+----------------
+
+The check compares, for every two matched hot spots whose zones have a neck on at least one grid,
+how large a ball can get from the one to the other. On each grid this is the **widest way** between
+the two zones through any zones: the largest radius ``b`` that the narrowest neck of a way has. For
+a neck of a feeding route it is the radius of the neck itself.
+
+It is not enough to compare the necks one by one. Where several zones meet around a point, the
+position of the grid decides which two of them touch across it, on every grid anew, while a way at
+least as wide leads around the point on both. So a neck that only one grid has is no disagreement
+by itself.
+
+The bounds of :mod:`.hot_spots`, "Neck radius", say that the true radius ``n`` lies between
+``sqrt(b^2 - g^2 / 4)`` (0 for ``b <= g / 2``) and ``b + g / 2``, with ``g`` the voxel diagonal of
+the grid. The two grids agree when their two ranges share a value. The distance from the larger
+``b`` down to the lower end of its range, plus ``g / 2`` of the other grid, is therefore the
+**radius limit** on the change of ``b``. The rounding error of the two field values is added. The
+limit is at most half the sum of the two voxel diagonals, apart from this rounding.
+
+A change so small that the rounding of the coordinates and of the field can make it has no
+direction: a file in inches can give a larger ``b`` on the one grid, and the same model in
+millimeters on the other. It gets the smaller of the limits for the two directions, which holds
+whichever ``b`` is larger (issue #2954).
+
+This takes ``n`` to be the same number for both grids, although each measures it between its own two
+hot spot voxels. It is, when the two voxels of a matched pair are joined by a way on which the
+distance is nowhere below ``n``, as it is when both lie on the same hot spot. A larger change means
+that the ways, or the hot spots they join, are not the same. It cannot come from the grid error
+alone, because both ranges hold ``n``. So a change within the limit does not show that the radius is
+accurate: a neck with less than one voxel across passes as well. How accurate a radius is, its
+range says.
+
+* **No way on one grid.** When one grid joins two hot spots and the other does not, the necks have
+  not converged, whatever the radius: a zone is fed on one grid and not on the other.
+* **No bound.** The field of a bare grid (:mod:`mrfoundry.analysis.edt_field`: also used when
+  bodies face each other across less than a voxel diagonal) has no bound on the radius, so when
+  either grid has such a field, there is no limit and the change is reported but not checked. It
+  does not count as a disagreement, and one warning says how many necks were not checked.
+* **A hot spot without a match** has a warning of its own, so its necks are not compared.
 
 All quantities are SI. Nothing here is a physical constant.
 """
@@ -122,25 +181,43 @@ All quantities are SI. Nothing here is a physical constant.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import numpy as np
-from scipy import ndimage
-from scipy.optimize import linear_sum_assignment
 
+from mrfoundry.analysis._checks import real_number_as_float
+from mrfoundry.analysis._provenance import warning_provenance
 from mrfoundry.analysis.convergence import REFINEMENT_FACTOR, ConvergenceStudy, convergence_study
+from mrfoundry.analysis.edt_field import DistanceField
 from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_METHOD,
     HOT_SPOT_METHOD_VERSION,
+    HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+    HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
     HotSpot,
     HotSpotAnalysis,
+    _neck_uncertainties_m,
+    _widest_ways_m,
+    difference_rounding_m,
     find_hot_spots,
 )
+from mrfoundry.core.limit_text import outside_limit_texts
+from mrfoundry.core.units import m_to_mm, mm_text
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.mesh import DEFAULT_ALIGNMENT, Alignment
+from mrfoundry.mesh.alignment import FLOAT32_EPS
+from mrfoundry.mesh.narrow_places import BALL_TOLERANCE, NARROW_PLACE_QUANTITY
+from mrfoundry.mesh.resolution import (
+    HIDDEN_SECTION_QUANTITY,
+    MIN_VOXELS_ACROSS_WALL,
+    VOXELS_ACROSS_WALL_QUANTITY,
+    WALL_ESTIMATE_UNCERTAINTY_VOXELS,
+)
 
 if TYPE_CHECKING:
+    from mrfoundry.analysis.distance_analysis import DistanceAnalysis
     from mrfoundry.geometry.surface_mesh import SurfaceMesh
 
 __all__ = [
@@ -150,23 +227,36 @@ __all__ = [
     "HOT_SPOT_COUNT_CHANGE_QUANTITY",
     "HOT_SPOT_POSITION_OFFSET_QUANTITY",
     "HOT_SPOT_UNMATCHED_QUANTITY",
+    "NECK_RADIUS_CHANGE_QUANTITY",
+    "NECK_RADIUS_UNCHECKED_QUANTITY",
+    "NECK_UNMATCHED_QUANTITY",
     "POSITION_REGION_DEPTH_DIAGONALS",
+    "POSITION_ROUNDING_EPS64",
     "GridName",
     "HotSpotComparison",
     "HotSpotConvergence",
     "HotSpotMatch",
+    "NeckComparison",
     "UnmatchedHotSpot",
     "compare_hot_spots",
+    "coordinate_rounding_m",
     "hot_spot_convergence",
     "position_reach_m",
+    "position_regions_m",
 ]
 
 HOT_SPOT_CONVERGENCE_NAME: Final = "mrfoundry.analysis.hot_spot_convergence"
 """Name of this comparison in the provenance."""
 
-HOT_SPOT_CONVERGENCE_VERSION: Final = "1"
+HOT_SPOT_CONVERGENCE_VERSION: Final = "4"
 """Version of the comparison. Bump it whenever the same two analyses would give different
 matches or warnings."""
+
+POSITION_ROUNDING_EPS64: Final = 16.0
+"""Rounding of the distance between two voxel centers, in double-precision epsilons of the
+largest coordinate of the grids. A center takes two roundings along each of the three axes and
+the origins of the grids carry a few of their own; a numerical allowance, not a physical
+constant."""
 
 CELL_REACH_DIAGONALS: Final = 0.5
 """Largest distance from a voxel center to a point of its voxel, in voxel diagonals: the
@@ -178,6 +268,20 @@ tolerance (module docstring, "Match tolerance", step 4), not a derived bound and
 physical constant: the guaranteed bound would be 1.5 diagonals, but no tested solid needed
 more than the half diagonal of the sampling (step 2) plus a small overestimate at the
 peak."""
+
+_NOT_ABOUT_EXISTENCE: Final = frozenset(
+    {
+        # Which zone some metal belongs to. Its hot spots are found either way.
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+    }
+)
+"""Quantity names of the warnings about a grid that cannot hide or invent a hot spot, so that they
+leave the agreement of two grids alone (:attr:`HotSpotConvergence.doubtful_warnings`)."""
+
+_ABOUT_THE_WALL_ESTIMATE: Final = frozenset({HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY})
+"""Quantity names of the warnings that the thinnest-wall estimate is too large. Their value is the
+thickness of the metal it misses."""
 
 HOT_SPOT_COUNT_CHANGE_QUANTITY: Final = "hot_spot_count_change"
 """Quantity name of the warning about a different number of hot spots on the two grids
@@ -191,6 +295,18 @@ HOT_SPOT_POSITION_OFFSET_QUANTITY: Final = "hot_spot_position_offset"
 the place the fine grid gives it (the offset of the pair, valid up to its offset limit;
 module docstring, "Position convergence")."""
 
+NECK_RADIUS_CHANGE_QUANTITY: Final = "neck_radius_change"
+"""Quantity name of the warning about a neck whose widest way changes by more than its limit (the
+size of the change in meters, valid up to the limit; module docstring, "Neck convergence")."""
+
+NECK_UNMATCHED_QUANTITY: Final = "neck_unmatched"
+"""Quantity name of the warning about a neck between two matched hot spots that are not joined at
+all on the other grid; its value is the radius of the neck, in meters."""
+
+NECK_RADIUS_UNCHECKED_QUANTITY: Final = "neck_radius_unchecked"
+"""Quantity name of the warning about necks whose radius has no known limit, so that its change was
+not checked; its value is their number."""
+
 GridName = Literal["coarse", "fine"]
 
 _STRUCTURE_26: Final = np.ones((3, 3, 3), dtype=bool)
@@ -200,26 +316,36 @@ def _voxel_diagonal_m(analysis: HotSpotAnalysis) -> float:
     return math.sqrt(math.fsum(step * step for step in analysis.field.grid.spacing_m))
 
 
-def _position_regions_m(
+def position_regions_m(
     analysis: HotSpotAnalysis,
 ) -> list[np.ndarray[Any, np.dtype[np.float64]]]:
     """Voxel centers of the position region of every hot spot (module docstring, "Match
     tolerance", step 4), one ``(n, 3)`` array per hot spot, in the order of the zone labels.
+
+    Like the core, the region keeps only the voxels above the highest saddle of an
+    unresolved maximum of the zone, so it does not reach over the neck to that maximum.
     """
     grid = analysis.field.grid
     values = analysis.field.values_m
     spacing = np.asarray(grid.spacing_m, dtype=np.float64)
     origin = np.asarray(grid.origin_m, dtype=np.float64)
     depth = POSITION_REGION_DEPTH_DIAGONALS * _voxel_diagonal_m(analysis)
+    from scipy import ndimage  # heavy: keep it off the import path of the CLI
+
     boxes = ndimage.find_objects(analysis.zones)
     regions: list[np.ndarray[Any, np.dtype[np.float64]]] = []
     for spot in analysis.hot_spots:
         box = boxes[spot.zone - 1]
         assert box is not None  # every zone holds at least its peak voxel
         start = np.array([s.start for s in box], dtype=np.int64)
+        # The core of the hot spot carries the same allowance for the rounding of the field.
+        rounding = difference_rounding_m(analysis.field, spot.inscribed_radius_m)
         candidate = (analysis.zones[box] == spot.zone) & (
-            values[box] >= spot.inscribed_radius_m - depth
+            values[box] >= spot.inscribed_radius_m - depth - rounding
         )
+        if spot.unresolved_saddle_m is not None:
+            # The peak lies above the saddle (its prominence is positive), so it stays in.
+            candidate &= values[box] > spot.unresolved_saddle_m + rounding
         labels, _ = ndimage.label(candidate, structure=_STRUCTURE_26)
         peak = tuple(int(i) for i in np.asarray(spot.peak_index, dtype=np.int64) - start)
         region = np.argwhere(labels == labels[peak]) + start
@@ -230,9 +356,11 @@ def _position_regions_m(
 def _reach_m(
     analysis: HotSpotAnalysis, regions_m: list[np.ndarray[Any, np.dtype[np.float64]]]
 ) -> tuple[float, ...]:
-    half_diagonal = CELL_REACH_DIAGONALS * _voxel_diagonal_m(analysis)
+    # With the rounding of the voxel centers, so that a distance that equals the match tolerance is
+    # within it.
+    margin = CELL_REACH_DIAGONALS * _voxel_diagonal_m(analysis) + _position_rounding_m(analysis)
     return tuple(
-        float(np.linalg.norm(centers - np.asarray(spot.position_m), axis=1).max()) + half_diagonal
+        float(np.linalg.norm(centers - np.asarray(spot.position_m), axis=1).max()) + margin
         for spot, centers in zip(analysis.hot_spots, regions_m, strict=True)
     )
 
@@ -247,7 +375,7 @@ def position_reach_m(analysis: HotSpotAnalysis) -> tuple[float, ...]:
     Returns:
         One reach in meters per hot spot, in the order of the zone labels.
     """
-    return _reach_m(analysis, _position_regions_m(analysis))
+    return _reach_m(analysis, position_regions_m(analysis))
 
 
 @dataclass(frozen=True)
@@ -268,7 +396,8 @@ class HotSpotMatch:
             position region of the fine hot spot (module docstring, "Position
             convergence").
         offset_limit_m: The largest offset of a coarse position that agrees with the fine
-            grid: half the sum of the two voxel diagonals.
+            grid: half the sum of the two voxel diagonals, plus the rounding of the voxel
+            centers (:data:`POSITION_ROUNDING_EPS64`).
         warning: The warning about the position (rule 11) when the offset exceeds its
             limit, otherwise ``None``.
     """
@@ -367,13 +496,77 @@ class UnmatchedHotSpot:
         }
 
 
-def _warning_to_dict(warning: RuleWarning) -> dict[str, Any]:
-    return {
-        "code": warning.code.value,
-        "quantity": warning.quantity,
-        "value": warning.value,
-        "message": warning.message,
-    }
+@dataclass(frozen=True)
+class NeckComparison:
+    """Two matched hot spots whose zones have a neck on at least one grid (module docstring,
+    "Neck convergence").
+
+    Attributes:
+        coarse_zones: Labels of the two zones on the coarse grid.
+        fine_zones: Labels of the zones matched to them on the fine grid, in the same order.
+        coarse_radius_m: Radius of the neck between the zones on the coarse grid; ``None`` when
+            they do not touch there.
+        fine_radius_m: The same on the fine grid.
+        coarse_way_m: Narrowest neck on the widest way between the zones through any zones on the
+            coarse grid; 0 when no way joins them. Never below ``coarse_radius_m``.
+        fine_way_m: The same on the fine grid.
+        coarse_range_m: Lowest and highest true radius that the coarse grid allows for that way;
+            ``None`` when no bound is known (the field of a bare grid).
+        fine_range_m: The same for the fine grid.
+        limit_m: The largest change of the widest way with which both grids can be right, for a
+            change within the rounding the smaller of the limits for the two directions;
+            ``None`` when no bound is known on one of them. A pair that only one grid joins
+            disagrees whatever the change.
+        warning: The warning (rule 11) when the grids disagree, otherwise ``None``.
+    """
+
+    coarse_zones: tuple[int, int]
+    fine_zones: tuple[int, int]
+    coarse_radius_m: float | None
+    fine_radius_m: float | None
+    coarse_way_m: float
+    fine_way_m: float
+    coarse_range_m: tuple[float, float] | None
+    fine_range_m: tuple[float, float] | None
+    limit_m: float | None
+    warning: RuleWarning | None = None
+
+    @property
+    def radius_change_m(self) -> float | None:
+        """Radius of the neck on the fine grid minus the one on the coarse grid; ``None`` when
+        only one grid has it."""
+        if self.coarse_radius_m is None or self.fine_radius_m is None:
+            return None
+        return self.fine_radius_m - self.coarse_radius_m
+
+    @property
+    def way_change_m(self) -> float:
+        """The widest way on the fine grid minus the one on the coarse grid."""
+        return self.fine_way_m - self.coarse_way_m
+
+    @property
+    def converged(self) -> bool | None:
+        """Whether both grids join the zones and the widest way changes by no more than its
+        limit; ``None`` when both join them and there is no limit."""
+        if min(self.coarse_way_m, self.fine_way_m) == 0.0:
+            return False
+        return None if self.limit_m is None else abs(self.way_change_m) <= self.limit_m
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record of the comparison."""
+        ranges = {"coarse": self.coarse_range_m, "fine": self.fine_range_m}
+        return {
+            "zones": {"coarse": list(self.coarse_zones), "fine": list(self.fine_zones)},
+            "neck_radius_m": {"coarse": self.coarse_radius_m, "fine": self.fine_radius_m},
+            "radius_change_m": self.radius_change_m,
+            "widest_way_m": {"coarse": self.coarse_way_m, "fine": self.fine_way_m},
+            "widest_way_range_m": {
+                grid: None if ends is None else list(ends) for grid, ends in ranges.items()
+            },
+            "widest_way_change_m": self.way_change_m,
+            "limit_m": self.limit_m,
+            "converged": self.converged,
+        }
 
 
 @dataclass(frozen=True, eq=False)
@@ -390,7 +583,10 @@ class HotSpotComparison:
         unmatched_fine: Fine hot spots without a match, in the order of the zone labels.
         warnings: Warnings of the comparison (rule 11): the count change first, then the
             unmatched hot spots, coarse first, then the matches whose position did not
-            converge. The warnings of the two analyses are not repeated here.
+            converge, then the necks that did not converge and the number of those not checked.
+            The warnings of the two analyses are not repeated here.
+        necks: The matched hot spots whose zones have a neck on at least one grid: those of the
+            coarse grid in the order of its analysis, then those that only the fine grid has.
     """
 
     coarse: HotSpotAnalysis
@@ -401,6 +597,7 @@ class HotSpotComparison:
     unmatched_coarse: tuple[UnmatchedHotSpot, ...]
     unmatched_fine: tuple[UnmatchedHotSpot, ...]
     warnings: tuple[RuleWarning, ...]
+    necks: tuple[NeckComparison, ...] = ()
 
     @property
     def coarse_count(self) -> int:
@@ -419,6 +616,23 @@ class HotSpotComparison:
 
     @property
     def agrees(self) -> bool:
+        """Whether neither the hot spots nor the necks are known to depend on the grid
+        (:attr:`hot_spots_agree` and :attr:`necks_agree`)."""
+        return self.hot_spots_agree and self.necks_agree
+
+    @property
+    def necks_agree(self) -> bool:
+        """Whether no neck is known to depend on the grid (:attr:`NeckComparison.converged`). A
+        neck without a limit does not count (:attr:`unchecked_neck_count`)."""
+        return all(neck.converged is not False for neck in self.necks)
+
+    @property
+    def unchecked_neck_count(self) -> int:
+        """Number of compared necks whose change has no limit to check it against."""
+        return sum(neck.converged is None for neck in self.necks)
+
+    @property
+    def hot_spots_agree(self) -> bool:
         """Whether every hot spot of each grid is matched to one of the other and the
         position of every match converged (:attr:`HotSpotMatch.position_converged`)."""
         return (
@@ -451,8 +665,9 @@ class HotSpotComparison:
                 "coarse": [u.to_provenance() for u in self.unmatched_coarse],
                 "fine": [u.to_provenance() for u in self.unmatched_fine],
             },
+            "necks": [n.to_provenance() for n in self.necks],
             "agrees": self.agrees,
-            "warnings": [_warning_to_dict(w) for w in self.warnings],
+            "warnings": [warning_provenance(w) for w in self.warnings],
         }
 
 
@@ -461,7 +676,7 @@ def _positions(spots: tuple[HotSpot, ...]) -> np.ndarray[Any, np.dtype[np.float6
 
 
 def _position_text(position_m: tuple[float, float, float]) -> str:
-    return "(" + ", ".join(f"{v:.6g}" for v in position_m) + ") m"
+    return "(" + ", ".join(mm_text(v) for v in position_m) + ") mm"
 
 
 def _unmatched(
@@ -482,20 +697,22 @@ def _unmatched(
         nearest_tolerance = reach_m + other_reach_m[j]
     where = (
         f"hot spot {spot.zone} on the {grid} grid at {_position_text(spot.position_m)} "
-        f"(inscribed radius {spot.inscribed_radius_m:.6g} m)"
+        f"(inscribed radius {mm_text(spot.inscribed_radius_m)} mm)"
     )
     if nearest_distance is None or nearest_tolerance is None:
         why = f"the {other} grid has no hot spot"
     elif nearest_distance > nearest_tolerance:
+        distance_text, tolerance_text = outside_limit_texts(
+            m_to_mm(nearest_distance), m_to_mm(nearest_tolerance), side="above"
+        )
         why = (
             f"the nearest hot spot on the {other} grid ({nearest_zone}) is "
-            f"{nearest_distance:.6g} m away, beyond the match tolerance of "
-            f"{nearest_tolerance:.6g} m"
+            f"{distance_text} mm away, beyond the match tolerance of {tolerance_text} mm"
         )
     else:
         why = (
             f"every hot spot on the {other} grid within the match tolerance, the nearest "
-            f"({nearest_zone}) {nearest_distance:.6g} m away, is matched to another one, so "
+            f"({nearest_zone}) {mm_text(nearest_distance)} mm away, is matched to another one, so "
             f"the {grid} grid has more hot spots here"
         )
     warning = RuleWarning(
@@ -573,8 +790,19 @@ def _match(
     # length would do.
     excluded = math.fsum(distance[admissible].tolist()) + 1.0
     cost = np.where(admissible, distance, excluded)
+    from scipy.optimize import linear_sum_assignment
+
     rows, cols = linear_sum_assignment(cost)
     return sorted((int(i), int(j)) for i, j in zip(rows, cols, strict=True) if admissible[i, j])
+
+
+def _position_rounding_m(analysis: HotSpotAnalysis) -> float:
+    """Bound on the rounding error of the distance between two voxel centers."""
+    grid = analysis.field.grid
+    low = np.asarray(grid.origin_m)
+    high = low + np.asarray(grid.shape) * np.asarray(grid.spacing_m)
+    largest_m = float(np.maximum(np.abs(low), np.abs(high)).max())
+    return POSITION_ROUNDING_EPS64 * float(np.finfo(np.float64).eps) * largest_m
 
 
 def _position_warning(
@@ -582,6 +810,7 @@ def _position_warning(
 ) -> RuleWarning | None:
     if offset_m <= limit_m:
         return None
+    offset_text, limit_text = outside_limit_texts(m_to_mm(offset_m), m_to_mm(limit_m), side="above")
     return RuleWarning(
         code=WarningCode.OUT_OF_RANGE,
         quantity=HOT_SPOT_POSITION_OFFSET_QUANTITY,
@@ -591,23 +820,153 @@ def _position_warning(
             f"hot spot {coarse_spot.zone} on the coarse grid at "
             f"{_position_text(coarse_spot.position_m)} is matched to hot spot "
             f"{fine_spot.zone} on the fine grid at {_position_text(fine_spot.position_m)} "
-            f"({shift_m:.6g} m away), but lies {offset_m:.6g} m from the position region of "
-            f"the fine hot spot, beyond the {limit_m:.6g} m that the two voxel sizes allow; "
+            f"({mm_text(shift_m)} mm away), but lies {offset_text} mm from the position region of "
+            f"the fine hot spot, beyond the {limit_text} mm that the two voxel sizes allow; "
             "the position of the hot spot depends on the grid"
         ),
     )
 
 
+def _way_range_m(field: DistanceField, way_m: float) -> tuple[float, float] | None:
+    """Lowest and highest true radius of a widest way (module docstring, "Neck convergence")."""
+    below_m, above_m = _neck_uncertainties_m(field, way_m, way_m)
+    return None if below_m is None or above_m is None else (way_m - below_m, way_m + above_m)
+
+
+def coordinate_rounding_m(field: DistanceField) -> float:
+    """How much the rounding of the coordinates of a file to float32 can change a distance on this
+    grid: on each axis half a unit in the last place for the surface and as much for the voxel
+    centers, which are laid out from it."""
+    grid = field.grid
+    ends = zip(grid.origin_m, grid.shape, grid.spacing_m, strict=True)
+    largest_m = max(max(abs(low), abs(low + n * step)) for low, n, step in ends)
+    return math.sqrt(3.0) * FLOAT32_EPS * largest_m
+
+
+def _way_limit_m(
+    coarse: DistanceField, fine: DistanceField, coarse_way_m: float, fine_way_m: float
+) -> float | None:
+    """Largest change of the widest way with which both grids can be right (module docstring,
+    "Neck convergence")."""
+    coarse_below_m, coarse_above_m = _neck_uncertainties_m(coarse, coarse_way_m, coarse_way_m)
+    fine_below_m, fine_above_m = _neck_uncertainties_m(fine, fine_way_m, fine_way_m)
+    if coarse_below_m is None or coarse_above_m is None:
+        return None
+    if fine_below_m is None or fine_above_m is None:
+        return None
+    falls_m, rises_m = coarse_below_m + fine_above_m, fine_below_m + coarse_above_m
+    rounding_m = coarse.rounding_rtol(coarse_way_m) * coarse_way_m
+    rounding_m += fine.rounding_rtol(fine_way_m) * fine_way_m
+    undirected_m = rounding_m + coordinate_rounding_m(coarse) + coordinate_rounding_m(fine)
+    if abs(fine_way_m - coarse_way_m) <= undirected_m:
+        return min(falls_m, rises_m) + rounding_m
+    return (rises_m if fine_way_m > coarse_way_m else falls_m) + rounding_m
+
+
+def _neck_warning(neck: NeckComparison) -> RuleWarning | None:
+    if neck.converged is not False:
+        return None
+    (a, b), (c, d) = neck.coarse_zones, neck.fine_zones
+    if min(neck.coarse_way_m, neck.fine_way_m) == 0.0:
+        grid, other = ("fine", "coarse") if neck.coarse_way_m == 0.0 else ("coarse", "fine")
+        radius_m = neck.fine_radius_m if grid == "fine" else neck.coarse_radius_m
+        assert radius_m is not None  # only the grid that joins the zones can have the neck
+        if grid == "fine":
+            a, b, c, d = c, d, a, b
+        return RuleWarning(
+            code=WarningCode.OUT_OF_RANGE,
+            quantity=NECK_UNMATCHED_QUANTITY,
+            value=radius_m,
+            message=(
+                f"the neck between zones {a} and {b} on the {grid} grid "
+                f"(radius {mm_text(radius_m)} mm) "
+                f"does not exist on the {other} grid, and nothing else joins their hot spots there "
+                f"(zones {c} and {d}); the necks depend on the grid"
+            ),
+        )
+    assert neck.limit_m is not None  # without a limit the neck is unchecked
+    change_m = abs(neck.way_change_m)
+    change_text, limit_text = outside_limit_texts(
+        m_to_mm(change_m), m_to_mm(neck.limit_m), side="above"
+    )
+    return RuleWarning(
+        code=WarningCode.OUT_OF_RANGE,
+        quantity=NECK_RADIUS_CHANGE_QUANTITY,
+        value=change_m,
+        valid_range=ValidityRange(min=0.0, max=neck.limit_m, unit="m"),
+        message=(
+            f"the narrowest neck on the widest way between zones {a} and {b} on the coarse grid "
+            f"has a radius of {mm_text(neck.coarse_way_m)} mm, but "
+            f"{mm_text(neck.fine_way_m)} mm on the fine "
+            f"grid (zones {c} and {d}): the change of {change_text} mm is beyond the "
+            f"{limit_text} mm that the two voxel sizes allow; the radius of the neck depends "
+            "on the grid"
+        ),
+    )
+
+
+def _compare_necks(
+    coarse: HotSpotAnalysis, fine: HotSpotAnalysis, pairs: list[tuple[int, int]]
+) -> tuple[NeckComparison, ...]:
+    """The necks between matched hot spots on both grids (module docstring, "Neck convergence").
+    ``pairs`` holds the indices of the matched hot spots, coarse and fine."""
+    to_fine = dict(pairs)
+    to_coarse = {j: i for i, j in pairs}
+
+    def radii_m(
+        analysis: HotSpotAnalysis, index: dict[int, int] | None
+    ) -> dict[tuple[int, int], float]:
+        """Radius of the necks by the indices of their coarse hot spots; ``index`` maps to them."""
+        radii: dict[tuple[int, int], float] = {}
+        for neck in analysis.connections:
+            ends = [neck.zone_a - 1, neck.zone_b - 1]
+            if index is not None:
+                ends = [index.get(end, -1) for end in ends]
+            if all(end in to_fine for end in ends):
+                radii[(min(ends), max(ends))] = neck.neck_radius_m
+        return radii
+
+    coarse_radii, fine_radii = radii_m(coarse, None), radii_m(fine, to_coarse)
+    between = list(coarse_radii | fine_radii)
+
+    def ways_m(analysis: HotSpotAnalysis, ends: list[tuple[int, int]]) -> list[float]:
+        """Widest way between every two hot spots of ``ends``, 0 without a way."""
+        necks = [(n.zone_a - 1, n.zone_b - 1, n.neck_radius_m) for n in analysis.connections]
+        # A neck of radius 0 between them is used only when there is no other way.
+        necks += [(a, b, 0.0) for a, b in ends]
+        return _widest_ways_m(necks, len(analysis.hot_spots))[len(analysis.connections) :]
+
+    fine_between = [(to_fine[a], to_fine[b]) for a, b in between]
+    result: list[NeckComparison] = []
+    for (a, b), (c, d), coarse_way_m, fine_way_m in zip(
+        between, fine_between, ways_m(coarse, between), ways_m(fine, fine_between), strict=True
+    ):
+        neck = NeckComparison(
+            coarse_zones=(a + 1, b + 1),
+            fine_zones=(c + 1, d + 1),
+            coarse_radius_m=coarse_radii.get((a, b)),
+            fine_radius_m=fine_radii.get((a, b)),
+            coarse_way_m=coarse_way_m,
+            fine_way_m=fine_way_m,
+            coarse_range_m=_way_range_m(coarse.field, coarse_way_m),
+            fine_range_m=_way_range_m(fine.field, fine_way_m),
+            limit_m=_way_limit_m(coarse.field, fine.field, coarse_way_m, fine_way_m),
+        )
+        result.append(replace(neck, warning=_neck_warning(neck)))
+    return tuple(result)
+
+
 def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpotComparison:
     """Match the hot spots of two grids of the same casting (module docstring, "Matching")
-    and check the positions of the pairs ("Position convergence").
+    and check the positions of the pairs ("Position convergence") and the necks between them
+    ("Neck convergence").
 
     Args:
         coarse: Hot spots on the grid with spacing h.
         fine: Hot spots on the grid with spacing h/2.
 
     Returns:
-        The matched pairs, the unmatched hot spots of both grids and the warnings.
+        The matched pairs, the unmatched hot spots of both grids, the necks and the warnings.
 
     Raises:
         TypeError: If an argument is not a
@@ -616,8 +975,8 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
             of the two grids do not overlap (module docstring, "Grids").
     """
     _check_pair(coarse, fine)
-    coarse_regions = _position_regions_m(coarse)
-    fine_regions = _position_regions_m(fine)
+    coarse_regions = position_regions_m(coarse)
+    fine_regions = position_regions_m(fine)
     coarse_reach = _reach_m(coarse, coarse_regions)
     fine_reach = _reach_m(fine, fine_regions)
     coarse_positions = _positions(coarse.hot_spots)
@@ -630,6 +989,8 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
     matched_coarse = {i for i, _ in pairs}
     matched_fine = {j for _, j in pairs}
     offset_limit = CELL_REACH_DIAGONALS * (_voxel_diagonal_m(coarse) + _voxel_diagonal_m(fine))
+    # An offset that equals the limit is within it, whatever the rounding of the coordinates.
+    offset_limit += max(_position_rounding_m(coarse), _position_rounding_m(fine))
 
     matches: list[HotSpotMatch] = []
     for i, j in pairs:
@@ -676,8 +1037,8 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
                 valid_range=ValidityRange(min=0.0, max=0.0, unit="1"),
                 message=(
                     f"the number of hot spots changes from {coarse_count} on the coarse grid "
-                    f"(voxel diagonal {_voxel_diagonal_m(coarse):.6g} m) to {fine_count} on "
-                    f"the fine grid (voxel diagonal {_voxel_diagonal_m(fine):.6g} m); the "
+                    f"(voxel diagonal {mm_text(_voxel_diagonal_m(coarse))} mm) to {fine_count} on "
+                    f"the fine grid (voxel diagonal {mm_text(_voxel_diagonal_m(fine))} mm); the "
                     "hot-spot set depends on the grid"
                 ),
             )
@@ -685,6 +1046,23 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
     warnings.extend(u.warning for u in unmatched_coarse)
     warnings.extend(u.warning for u in unmatched_fine)
     warnings.extend(m.warning for m in matches if m.warning is not None)
+    necks = _compare_necks(coarse, fine, pairs)
+    warnings.extend(n.warning for n in necks if n.warning is not None)
+    unchecked = sum(neck.converged is None for neck in necks)
+    if unchecked:
+        warnings.append(
+            RuleWarning(
+                code=WarningCode.OUT_OF_RANGE,
+                quantity=NECK_RADIUS_UNCHECKED_QUANTITY,
+                value=float(unchecked),
+                message=(
+                    f"the change of the radius of {unchecked} of {len(necks)} necks between "
+                    "the two grids was not checked: on at least one grid the distances were not "
+                    "measured to the surface of the casting, so the uncertainty of the neck radius "
+                    "is not known"
+                ),
+            )
+        )
     return HotSpotComparison(
         coarse=coarse,
         fine=fine,
@@ -694,7 +1072,56 @@ def compare_hot_spots(coarse: HotSpotAnalysis, fine: HotSpotAnalysis) -> HotSpot
         unmatched_coarse=unmatched_coarse,
         unmatched_fine=unmatched_fine,
         warnings=tuple(warnings),
+        necks=necks,
     )
+
+
+def _required_voxels(warning: RuleWarning) -> float:
+    """The required count of a thinnest-wall warning: the lower end of its range."""
+    return warning.valid_range.min if warning.valid_range is not None else -math.inf
+
+
+def _searched_below_m(analysis: DistanceAnalysis) -> float:
+    """The thickness below which the grid of the analysis was searched for narrow places."""
+    estimate = analysis.wall_estimate
+    if estimate is None or analysis.thinnest_wall_m is None:
+        return 0.0
+    return estimate.thickness_m - WALL_ESTIMATE_UNCERTAINTY_VOXELS * estimate.spacing_m
+
+
+def _same_width(one_m: float, other_m: float) -> bool:
+    """Whether two narrow places are as wide as each other, within the tolerance of the search."""
+    return abs(one_m - other_m) <= BALL_TOLERANCE * max(one_m, other_m)
+
+
+def _repeated_wall_warnings(
+    grid_warnings: tuple[RuleWarning, ...], hot_spot_warnings: tuple[RuleWarning, ...]
+) -> list[RuleWarning]:
+    """The copies of the thinnest-wall warning that :attr:`HotSpotConvergence.warnings`
+    leaves out for one grid.
+
+    A wall warning of the grid's analysis in the study and one of the hot spot analysis of
+    the same grid with the same count report the same wall, so one of the two is left out.
+    The copy with the larger required count stays; for the same required count, the hot
+    spot analysis's, whose advice (a finer voxel spacing) fits this check, which takes no
+    wall thickness.
+
+    Args:
+        grid_warnings: Warnings of the grid's analysis in the study.
+        hot_spot_warnings: Warnings of the hot spot analysis of the same grid.
+    """
+    grid_walls = [w for w in grid_warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    hot_spot_walls = [w for w in hot_spot_warnings if w.quantity == VOXELS_ACROSS_WALL_QUANTITY]
+    repeated: list[RuleWarning] = []
+    for grid_wall in grid_walls:
+        for hot_spot_wall in hot_spot_walls:
+            if grid_wall.value != hot_spot_wall.value:
+                continue
+            if _required_voxels(hot_spot_wall) >= _required_voxels(grid_wall):
+                repeated.append(grid_wall)
+            else:
+                repeated.append(hot_spot_wall)
+    return repeated
 
 
 @dataclass(frozen=True, eq=False)
@@ -725,12 +1152,114 @@ class HotSpotConvergence:
     @property
     def warnings(self) -> tuple[RuleWarning, ...]:
         """All warnings (rule 11): the study's, the hot spots' (coarse first), then the
-        comparison's."""
+        comparison's.
+
+        The grid generation and the hot spot analysis of one grid both check the thinnest
+        wall on the same field (:mod:`.hot_spots`, "Warnings"). When the study's analysis
+        and the hot spot analysis of the same grid both carry the warning
+        :data:`~mrfoundry.mesh.resolution.VOXELS_ACROSS_WALL_QUANTITY` with the same count,
+        it is listed once for that grid. Their required counts may differ: the study's
+        follows ``min_voxels_across_wall`` of :func:`hot_spot_convergence`, the hot spot
+        analysis always requires :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL`.
+        The copy with the larger required count stays, and for the same required count the
+        hot spot analysis's, whose advice (a finer voxel spacing) fits this check. A wall
+        warning with another count, or one that only one of the two carries, stays.
+        :attr:`study`, :attr:`coarse` and :attr:`fine` keep their own warnings unchanged.
+        """
+        repeated = _repeated_wall_warnings(
+            self.study.coarse.warnings, self.coarse.warnings
+        ) + _repeated_wall_warnings(self.study.fine.warnings, self.fine.warnings)
+        listed = self.study.warnings + self.coarse.warnings + self.fine.warnings
         return (
-            self.study.warnings
-            + self.coarse.warnings
-            + self.fine.warnings
+            tuple(w for w in listed if not any(w is left_out for left_out in repeated))
             + self.comparison.warnings
+        )
+
+    @property
+    def grid_warnings(self) -> tuple[tuple[RuleWarning, ...], tuple[RuleWarning, ...]]:
+        """The warnings of :attr:`warnings` about one grid: those at h and those at h/2."""
+        coarse, fine = (
+            tuple(
+                w
+                for w in grid + spots
+                if not any(w is left_out for left_out in _repeated_wall_warnings(grid, spots))
+            )
+            for grid, spots in (
+                (self.study.coarse.warnings, self.coarse.warnings),
+                (self.study.fine.warnings, self.fine.warnings),
+            )
+        )
+        return coarse, fine
+
+    @property
+    def doubtful_warnings(self) -> tuple[RuleWarning, ...]:
+        """The warnings that make an agreement of the two grids doubtful (issue #2208).
+
+        Those about the grid at h/2. What only the grid at h does not resolve is no doubt: the grid
+        at h/2 resolves it and finds the same hot spots. The quantities of
+        :data:`_NOT_ABOUT_EXISTENCE` are left out. So is a warning that the thinnest-wall estimate
+        misses a thinner section or a narrow place, when the metal there has at least
+        :data:`~mrfoundry.mesh.resolution.MIN_VOXELS_ACROSS_WALL` voxels across at h/2. That
+        warning is about the estimate, and a riser sunk into a block often gives it. This does not
+        show that no hot spot is missing: a grid at h/4 gave other hot spots in 4 of 42 made-up
+        castings with only this warning, and in 8 of 115 that were confirmed without it.
+
+        A low pin or rib is named from a height in voxels on
+        (:data:`~mrfoundry.mesh.narrow_places.LEAST_HEIGHT_VOXELS`), so the grid at h/2 can name one
+        that the grid at h leaves out. That one is left out here, too: it says nothing about the
+        other hot spots.
+        """
+        _, fine = self.grid_warnings
+        resolved_m = MIN_VOXELS_ACROSS_WALL * max(self.study.fine.grid.spacing_m)
+        return tuple(
+            w
+            for w in fine
+            if w.quantity not in _NOT_ABOUT_EXISTENCE
+            and not (
+                w.quantity in _ABOUT_THE_WALL_ESTIMATE
+                and w.value is not None
+                and (w.value >= resolved_m or self._only_low_at_h(w))
+            )
+        )
+
+    def _only_low_at_h(self, warning: RuleWarning) -> bool:
+        """Whether a narrow place at h/2 was left out at h for its small height alone.
+
+        Both grids search the same surface, so the height is the only reason where the search at h
+        covered that thickness. Each grid names only its narrowest low place. So one that only h
+        names, too thin for the grid at h/2, can be hidden there by this one, which then stays.
+        """
+        if warning.quantity != NARROW_PLACE_QUANTITY or warning.value is None:
+            return False
+        coarse, fine = self.study.coarse, self.study.fine
+        at_h, at_half = (
+            [w.value for w in one.warnings if w.quantity == NARROW_PLACE_QUANTITY and w.value]
+            for one in (coarse, fine)
+        )
+        resolved_m = MIN_VOXELS_ACROSS_WALL * max(fine.grid.spacing_m)
+        hides_another = any(
+            value < min(resolved_m, _searched_below_m(fine))
+            and not any(_same_width(value, other) for other in at_half)
+            for value in at_h
+        )
+        named = any(_same_width(warning.value, value) for value in at_h)
+        # A place within the tolerance of the limit can be missed at h, whatever its height.
+        surely_m = (1.0 - BALL_TOLERANCE) * _searched_below_m(coarse)
+        return warning.value < surely_m and not named and not hides_another
+
+    @property
+    def is_confirmed(self) -> bool:
+        """Whether the comparison finds no difference and nothing makes that doubtful.
+
+        Two grids can agree and both be wrong: a hot spot that neither of them resolves is
+        missing on both, and then only a warning tells (issue #2208). So
+        :attr:`HotSpotComparison.agrees` alone does not show that the hot spots have converged. A
+        neck without a limit does not count here either (:attr:`HotSpotComparison.necks_agree`).
+        """
+        return (
+            self.comparison.agrees
+            and not self.doubtful_warnings
+            and not self.study.comparison_warnings
         )
 
     @property
@@ -762,6 +1291,7 @@ def hot_spot_convergence(
     min_prominence_m: float | None = None,
     min_voxels_across_wall: float | None = None,
     parallel: int = 1,
+    check_cancelled: Callable[[], None] | None = None,
 ) -> HotSpotConvergence:
     """Find the hot spots at spacing h and h/2 and compare the two sets (module docstring).
 
@@ -771,10 +1301,15 @@ def hot_spot_convergence(
         alignment: Grid placement used for both grids.
         min_prominence_m: Prominence threshold for both grids; ``None`` uses the default of
             each grid (one voxel diagonal of that grid), so a hot spot whose prominence lies
-            between the two defaults is found only on the fine grid.
+            between the two defaults is found only on the fine grid. Any real number is
+            used and recorded as the ``float`` it converts to.
         min_voxels_across_wall: Required voxels across the thinnest wall (see
             :func:`~mrfoundry.analysis.convergence.convergence_study`).
-        parallel: Number of threads of the distance transform.
+        parallel: Number of threads of the exact distance to the surface and, in making the grids,
+            of the checks of narrow gaps and the search for thin places, at least 1. The distance
+            transform does not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
+        check_cancelled: Called before each grid, before the hot spots of each grid and before
+            the comparison; raises to stop.
 
     Returns:
         The study with the comparison of the hot spots.
@@ -783,20 +1318,32 @@ def hot_spot_convergence(
         ValueError: For an invalid spacing or threshold, for any error of the grid
             generator, or when the grid at h/2 is not finer than the one at h on any axis (a
             casting smaller than the spacing; module docstring, "Grids").
+        TypeError: If ``min_prominence_m`` is not a real number (a ``bool`` is not one), or
+            for an argument :func:`~mrfoundry.analysis.convergence.convergence_study` refuses
+            by its type.
     """
-    if min_prominence_m is not None and not (
-        math.isfinite(min_prominence_m) and min_prominence_m >= 0.0
-    ):
-        raise ValueError(f"min_prominence_m must be finite and >= 0, got {min_prominence_m}")
+    if min_prominence_m is not None:
+        # Issue #1662: the provenance records the float, not an np.float32 or a Fraction.
+        threshold_m = real_number_as_float(min_prominence_m, "min_prominence_m")
+        if not (math.isfinite(threshold_m) and threshold_m >= 0.0):
+            raise ValueError(f"min_prominence_m must be finite and >= 0, got {min_prominence_m}")
+        min_prominence_m = threshold_m
     study = convergence_study(
         surface_mesh,
         spacing_m,
         alignment=alignment,
         min_voxels_across_wall=min_voxels_across_wall,
         parallel=parallel,
+        check_cancelled=check_cancelled,
     )
+    if check_cancelled is not None:
+        check_cancelled()
     coarse = find_hot_spots(study.coarse.field, min_prominence_m=min_prominence_m)
+    if check_cancelled is not None:
+        check_cancelled()
     fine = find_hot_spots(study.fine.field, min_prominence_m=min_prominence_m)
+    if check_cancelled is not None:
+        check_cancelled()
     return HotSpotConvergence(
         study=study,
         comparison=compare_hot_spots(coarse, fine),

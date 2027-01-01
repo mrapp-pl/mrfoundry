@@ -289,6 +289,7 @@ def test_main_dispatches_the_run_command(
         return 7
 
     monkeypatch.setattr(tool, "run", fake_run)
+    monkeypatch.setattr(tool.shutil, "which", lambda name: name)
     assert tool.main(["run", str(tmp_path / "w"), "--freecadcmd", "fc.exe"]) == 7
     assert received == [(tmp_path / "w", "fc.exe")]
 
@@ -303,5 +304,6 @@ def test_main_defaults_the_freecad_command(
         return 0
 
     monkeypatch.setattr(tool, "run", fake_run)
+    monkeypatch.setattr(tool.shutil, "which", lambda name: name)
     assert tool.main(["run", str(tmp_path)]) == 0
     assert received == ["freecadcmd"]

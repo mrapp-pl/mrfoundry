@@ -8,8 +8,11 @@ application with its own STEP translation code.
 Steps (``run``), all in one work directory:
 
 1. Build test solids with mrf-cad (a box with a cylinder, three T0 solids, a casting fused
-   with a cylindrical riser and the PLACEHOLDER T1 and T4 solids), write each as a STEP
-   file and import it with ``mrf import``.
+   with a cylindrical riser, the same casting fused with two risers, the two risers alone as
+   a compound of two solids, and the PLACEHOLDER T1 and T4 solids), write each as a STEP
+   file and import it with ``mrf import``. The two risers are :class:`RiserSpec` records
+   (version 1, :func:`riser_specs`) built with ``build_risers`` and
+   ``riser_solids_from_specs``, the path the app uses for a casting with risers.
 2. ``mrf export-step`` each project as AP214 and AP242 (the "ours" files).
 3. ``freecadcmd`` opens every "ours" file (``tools/step_interop_freecad_probe.py``): valid
    shape, number of solids and faces, volume; it writes each shape back as a STEP file.
@@ -25,8 +28,10 @@ Usage (workspace synced; FreeCAD installed, ``freecadcmd`` on PATH)::
     uv run python tools/step_interop_freecad.py run WORK_DIR [--freecadcmd freecadcmd]
 
 Writes ``WORK_DIR/report.json`` and ``WORK_DIR/report.md`` (also appended to
-``$GITHUB_STEP_SUMMARY`` when set). Exit code 1 when any check fails. The comparison functions
-at the top of this file need no FreeCAD and no OCP (unit tested).
+``$GITHUB_STEP_SUMMARY`` when set). Exit code 1 when any check fails. When the FreeCAD console
+executable cannot be found (a name not on PATH, or a path that is not an executable file), the
+tool prints one ``error:`` line and exits with code 2 before it builds any model. The
+comparison functions at the top of this file need no FreeCAD and no OCP (unit tested).
 """
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -119,6 +125,35 @@ def _signature(path: Path) -> dict[str, Any]:
     return {"solids": sig.solids, "faces": sig.faces, "volume_m3": sig.volume_m3}
 
 
+def riser_specs() -> tuple[Any, ...]:
+    """The two :class:`mrfoundry.core.risers.RiserSpec` records of the riser test solids.
+
+    Test dimensions without a source (the same as
+    ``packages/mrf-cad/tests/test_casting_with_risers.py`` and ``test_build_risers.py``), not
+    engineering values: two risers on the top face of a 0.2 x 0.15 x 0.1 m box, one with a
+    neck (``with_neck``) and one without (``without_neck``). Needs only ``mrf-core``.
+    """
+    from mrfoundry.core.risers import RiserDimensions, RiserNeck, RiserPlacement, RiserSpec
+
+    up = (0.0, 0.0, 1.0)
+    return (
+        RiserSpec(
+            id="with_neck",
+            kind="open",
+            dimensions=RiserDimensions(
+                body_d_m=0.06, body_h_m=0.09, neck=RiserNeck(d_m=0.04, h_m=0.015)
+            ),
+            placement=RiserPlacement(base_m=(0.05, 0.075, 0.1), axis=up),
+        ),
+        RiserSpec(
+            id="without_neck",
+            kind="open",
+            dimensions=RiserDimensions(body_d_m=0.05, body_h_m=0.08, neck=None),
+            placement=RiserPlacement(base_m=(0.15, 0.075, 0.1), axis=up),
+        ),
+    )
+
+
 def _models() -> dict[str, Any]:
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 
@@ -129,12 +164,16 @@ def _models() -> dict[str, Any]:
         make_t0_solid,
     )
     from mrfoundry.cad.placeholder_parts import make_placeholder_solid
+    from mrfoundry.cad.risers import build_risers, riser_solids_from_specs
     from mrfoundry.geometry import t0
 
     # Test dimensions without a source (same as packages/mrf-cad/tests/test_cylindrical_riser.py):
     # a 0.2 x 0.15 x 0.1 m box with a cylindrical riser and neck fused on its top face.
     casting = BRepPrimAPI_MakeBox(0.2, 0.15, 0.1).Shape()
     riser = make_cylindrical_riser(0.06, 0.09, 0.04, 0.015, (0.1, 0.075, 0.1), (0.0, 0.0, 1.0))
+    # Two risers on the top face of the same box, from RiserSpec records (riser_specs): fused
+    # with the casting, and alone as a compound of two separate solids.
+    specs = riser_specs()
 
     return {
         "box_with_cylinder": make_box_with_cylinder(),
@@ -142,6 +181,8 @@ def _models() -> dict[str, Any]:
         "t0_cylinder": make_t0_solid(t0.cylinder(0.03, 0.08)),
         "t0_sphere": make_t0_solid(t0.sphere(0.04)),
         "casting_with_riser": fuse_with_casting(casting, riser),
+        "casting_with_two_risers": build_risers(casting, specs),
+        "riser_solids": riser_solids_from_specs(specs),
         # PLACEHOLDER solids (not real T1/T4 geometry; only the envelope comes from PLAN.md).
         "t1_placeholder": make_placeholder_solid("t1"),
         "t4_placeholder": make_placeholder_solid("t4"),
@@ -238,7 +279,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     runner.add_argument("work", type=Path, help="work directory (created)")
     runner.add_argument("--freecadcmd", default="freecadcmd", help="FreeCAD console executable")
     args = parser.parse_args(argv)
-    return run(args.work, args.freecadcmd)
+    # Resolve FreeCAD first: building and exporting the models takes a while, and a missing
+    # executable found only afterwards would end in a traceback.
+    freecadcmd = shutil.which(args.freecadcmd)
+    if freecadcmd is None:
+        print(f"error: FreeCAD console executable not found: {args.freecadcmd}", file=sys.stderr)
+        return 2
+    return run(args.work, freecadcmd)
 
 
 if __name__ == "__main__":
