@@ -220,33 +220,6 @@ Every number is the exact stored value, with its SI unit (`m`, `m3`, ...) from t
 its key, or none for a count or a ratio; a number under a key without a known unit is shown
 without one. It is there for checking and reproducing a result, not for reading line by line.
 
-### Gating calculation
-
-Shown only when you ask for it: with **File > Export report with gating calculation...** in the
-desktop app or with `mrf report --gating FILE` (see [below](#a-gating-calculation-in-the-report)).
-**Nothing of this section is stored in the project**: neither the inputs nor the results, the
-warnings or the yield. The section says so, and that it comes from the open window of the app or from
-an input file, with the name of the file.
-
-![The gating calculation in the report of an invented project](images/report-gating-calculation.png)
-
-A table under this text names what the calculation was made with:
-
-| Row | Meaning |
-| --- | --- |
-| Calculation from | The open window of the app, or the input file with its name. |
-| Calculated with model SHA-256 | The hash of the model file. It is always that of "Model import". |
-| Calculated with length unit | The length unit the model was read in and its scale to meters. It is always that of "Model import". |
-| Calculated with mold top | The direction the levels were measured along. The row says so when the project stores another direction or none. |
-| Calculated with gate level from | Where the reference gate level comes from, for example the parting plane of the project when the input file gives no level. The row says so when the level is that of a parting plane that is set in the window but not saved. |
-
-The rest is that of the page of [`mrf gating`](cli.md#mrf-gating): the warnings in full, the inputs
-with their sources and validity ranges, the method, the heights and the effective head, the masses
-with the **yield**, the ingate positions, the pour time, the choke and the areas, the velocities, the
-filters, the limits of the model and the source keys. Without a pour time the reason replaces the
-results that need one; the masses and the yield are still there. The warnings are those of the
-calculation only: they are not counted under "Warnings in all analyses".
-
 ### Hot spots and feeding zones (analysis N)
 
 Shown only for an analysis that stores feeding zones (schema 4); an analysis without them, for
@@ -273,6 +246,33 @@ chills are not modeled. It has, in this order:
 The partition is our own method; the literature source is `TODO(source)`. The project table then also
 counts the warnings of all hot spots and feeding zones, and the note under the title leaves them out
 of the list of what is missing.
+
+### Gating calculation
+
+Shown only when you ask for it: with **File > Export report with gating calculation...** in the
+desktop app or with `mrf report --gating FILE` (see [below](#a-gating-calculation-in-the-report)).
+**Nothing of this section is stored in the project**: neither the inputs nor the results, the
+warnings or the yield. The section says so, and that it comes from the open window of the app or from
+an input file, with the name of the file.
+
+![The gating calculation in the report of an invented project](images/report-gating-calculation.png)
+
+A table under this text names what the calculation was made with:
+
+| Row | Meaning |
+| --- | --- |
+| Calculation from | The open window of the app, or the input file with its name. |
+| Calculated with model SHA-256 | The hash of the model file. It is always that of "Model import". |
+| Calculated with length unit | The length unit the model was read in and its scale to meters. It is always that of "Model import". |
+| Calculated with mold top | The direction the levels were measured along. The row says so when the project stores another direction or none. |
+| Calculated with gate level from | Where the reference gate level comes from, for example the parting plane of the project when the input file gives no level. The row says so when the level is that of a parting plane that is set in the window but not saved. |
+
+The rest is that of the page of [`mrf gating`](cli.md#mrf-gating): the warnings in full, the inputs
+with their sources and validity ranges, the method, the heights and the effective head, the masses
+with the **yield**, the ingate positions, the pour time, the choke and the areas, the velocities, the
+filters, the limits of the model and the source keys. Without a pour time the reason replaces the
+results that need one; the masses and the yield are still there. The warnings are those of the
+calculation only: they are not counted under "Warnings in all analyses".
 
 ### Assumptions
 
