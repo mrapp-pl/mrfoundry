@@ -741,9 +741,12 @@ def _info(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         )
         zones = record.feeding_zones
         if zones is not None:
+            necks, warnings = len(zones.connections), len(zones.warnings)
             print(
                 f"  feeding zones: {len(zones.hot_spots)} "
-                f"({zones.method} v{zones.version}, {len(zones.connections)} necks)",
+                f"({zones.method} v{zones.version}, "
+                f"{necks} {'neck' if necks == 1 else 'necks'}, "
+                f"{warnings} {'warning' if warnings == 1 else 'warnings'})",
                 file=out,
             )
     if project.remarks:

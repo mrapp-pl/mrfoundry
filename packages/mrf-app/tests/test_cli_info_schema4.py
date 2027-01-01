@@ -10,6 +10,7 @@ from mrfoundry.app import cli
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
+    AnalysisWarning,
     CasterRemark,
     FeedingZonesRecord,
     HotSpotRecord,
@@ -73,6 +74,7 @@ def test_zones_and_remarks_are_counted(tmp_path: Path, capsys: pytest.CaptureFix
         min_prominence_m=0.0017,
         hot_spots=[_hot_spot(1), _hot_spot(2)],
         connections=[ZoneConnectionRecord(zone_a=1, zone_b=2, neck_radius_m=0.0008)],
+        warnings=[AnalysisWarning(code="out_of_range", message=text) for text in ("a", "b")],
         results_file=None,
     )
     remarks = (
@@ -83,7 +85,7 @@ def test_zones_and_remarks_are_counted(tmp_path: Path, capsys: pytest.CaptureFix
     before = path.read_bytes()
     assert cli.main(["info", str(path)]) == cli.EXIT_OK
     out = capsys.readouterr().out
-    assert f"  feeding zones: 2 ({METHOD} v5, 1 necks)\n" in out
+    assert f"  feeding zones: 2 ({METHOD} v5, 1 neck, 2 warnings)\n" in out
     assert "remarks: 2\n" in out
     assert "  remark 1 (2027-01-15T10:00:00+00:00): Pour at 1420 C\n" in out
     assert "  remark 2 (2027-01-15T10:00:00+00:00): Line one\n    Line two\n" in out
