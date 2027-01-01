@@ -13,16 +13,16 @@ from pathlib import Path
 import pytest
 
 from mrfoundry.app import cli_profile
+from mrfoundry.app.cli_args import EXIT_ERROR, EXIT_OK
 from mrfoundry.app.cli_profile import (
-    EXIT_ERROR,
-    EXIT_OK,
     NOT_BUNDLED_MESSAGE,
     public_layer,
     register,
     run_profile,
 )
 from mrfoundry.core.bibtex import BIBTEX_READ_ERRORS, bibtex_read_error, load_bibtex_keys
-from mrfoundry.core.profile import profile_content_hash
+from mrfoundry.core.profile import canonical_file_hash, profile_content_hash
+from mrfoundry.core.profile_check import CheckReport
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "profiles"
@@ -107,6 +107,67 @@ def test_check_passes_the_released_profile() -> None:
     assert err == ""
 
 
+def _draft_with_a_pour_left_out(tmp_path: Path) -> Path:
+    """A draft copy of profile A whose dataset has a third pour, poured with another system."""
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    pours = profile / "measurements" / "a_pours_fictitious.toml"
+    old_hash = canonical_file_hash(pours)
+    text = pours.read_text(encoding="utf-8")
+    pour = "[[records]]" + text.rsplit("[[records]]", 1)[1]
+    for old, new in (
+        ('id = "a_pour_002"', 'id = "a_pour_003"'),
+        ('system = "unpressurized"', 'system = "pressurized"'),
+    ):
+        assert pour.count(old) == 1, old
+        pour = pour.replace(old, new)
+    pours.write_text(f"{text}\n{pour}", encoding="utf-8")
+    loss = profile / "process" / "loss_coefficient.toml"
+    text = loss.read_text(encoding="utf-8")
+    assert text.count(old_hash) == 1
+    loss.write_text(text.replace(old_hash, canonical_file_hash(pours)), encoding="utf-8")
+    manifest = profile / "profile.toml"
+    text = manifest.read_text(encoding="utf-8")
+    assert text.count('status = "released"') == 1
+    manifest.write_text(text.replace('status = "released"', 'status = "draft"'), encoding="utf-8")
+    return profile
+
+
+def test_check_prints_the_left_out_pours_as_a_note(tmp_path: Path) -> None:
+    profile = _draft_with_a_pour_left_out(tmp_path)
+    code, out, err = _run("check", str(profile))
+    assert code == EXIT_OK, err
+    where = profile / "process" / "loss_coefficient.toml"
+    assert _lines(err, "note:") == [
+        f"note: {where}: a_loss_coefficient_steel_green_sand_filtered: left 1 of the 3 pour(s) "
+        "in dataset 'measurements/a_pours_fictitious.toml' out of its calibration and "
+        "sample_count: pour a_pour_003 has system 'pressurized', but applies_to says "
+        "system=unpressurized"
+    ]
+    assert _lines(err, "error:") == []
+    assert "note:" not in out
+    # The result line counts the notes, so stdout alone shows that pours were left out.
+    warnings = len(_lines(err, "warning:"))
+    assert out.endswith(f", 0 error(s), {warnings} warning(s), 1 note(s)\n"), out
+
+
+def test_check_prints_every_note_also_when_the_check_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report = CheckReport(errors=["broken"], notes=["first", "second"])
+    monkeypatch.setattr(cli_profile, "check_profile", lambda *_args, **_kwargs: report)
+    code, out, err = _run("check", str(PROFILE_A))
+    assert code == EXIT_ERROR
+    assert err.splitlines() == ["note: first", "note: second", "error: broken"]
+    assert out.endswith(", 1 error(s), 0 warning(s), 2 note(s)\n"), out
+
+
+def test_check_without_notes_does_not_mention_them() -> None:
+    _code, out, err = _run("check", str(PROFILE_A))
+    assert out.endswith(", 0 error(s), 0 warning(s)\n"), out
+    assert err == ""
+
+
 def _broken_manifest(tmp_path: Path) -> Path:
     profile = tmp_path / "profile"
     shutil.copytree(PROFILE_B, profile)
@@ -121,6 +182,59 @@ def test_a_broken_manifest_exits_1_with_one_error_line(tmp_path: Path, action: s
     errors = _lines(err, "error:")
     assert len(errors) == 1
     assert "profile.toml" in errors[0]
+    assert "error:" not in out
+
+
+DEEP_NESTING_LEVELS = 200_000
+"""Opening brackets in a TOML array; the parser recurses once per "[", so this exceeds the
+recursion limit (as in ``test_profile_setting``)."""
+
+
+def _deeply_nested(tmp_path: Path, relative: str) -> Path:
+    profile = tmp_path / "profile"
+    shutil.copytree(PROFILE_A, profile)
+    (profile / relative).write_text("a = " + "[" * DEEP_NESTING_LEVELS, encoding="utf-8")
+    return profile
+
+
+@pytest.mark.parametrize("action", ["show", "check"])
+@pytest.mark.parametrize("relative", ["profile.toml", "process/pouring_temperature.toml"])
+def test_a_deeply_nested_file_exits_1_with_one_error_line(
+    tmp_path: Path, action: str, relative: str
+) -> None:
+    profile = _deeply_nested(tmp_path, relative)
+    code, out, err = _run(action, str(profile))
+    assert code == EXIT_ERROR
+    errors = _lines(err, "error:")
+    assert len(errors) == 1
+    assert "unexpected" not in errors[0].replace(str(tmp_path), "")
+    assert "error:" not in out
+
+
+@pytest.mark.parametrize("option", ["--public-materials", "--constants-dir"])
+def test_check_reports_a_deeply_nested_public_file_as_one_error_line(
+    tmp_path: Path, option: str
+) -> None:
+    layer = public_layer()
+    assert layer is not None
+    public = {"--public-materials": layer.materials_dir, "--constants-dir": layer.constants_dir}
+    nested = tmp_path / "public"
+    shutil.copytree(public[option], nested)
+    (nested / "nested.toml").write_text("a = " + "[" * DEEP_NESTING_LEVELS, encoding="utf-8")
+    public[option] = nested
+    code, out, err = _run(
+        "check",
+        str(PROFILE_A),
+        "--public-materials",
+        str(public["--public-materials"]),
+        "--constants-dir",
+        str(public["--constants-dir"]),
+    )
+    assert code == EXIT_ERROR
+    errors = _lines(err, "error:")
+    assert len(errors) == 1
+    assert "unexpected" not in errors[0].replace(str(tmp_path), "")
+    assert str(PROFILE_A) not in errors[0]
     assert "error:" not in out
 
 
@@ -172,6 +286,16 @@ def test_check_rejects_a_missing_public_directory(tmp_path: Path, option: str) -
     code, out, err = _run("check", str(PROFILE_A), option, str(missing))
     assert code == EXIT_ERROR
     assert err.splitlines() == [f"error: {option}: {missing}: directory does not exist"]
+    assert out == ""
+
+
+@pytest.mark.parametrize("option", ["--public-materials", "--constants-dir"])
+def test_check_rejects_a_regular_file_as_a_public_directory(tmp_path: Path, option: str) -> None:
+    a_file = tmp_path / "bad.mrcast"
+    a_file.write_bytes(b"12345678")
+    code, out, err = _run("check", str(PROFILE_A), option, str(a_file))
+    assert code == EXIT_ERROR
+    assert err.splitlines() == [f"error: {option}: {a_file}: not a directory"]
     assert out == ""
 
 
@@ -278,6 +402,18 @@ def test_mrf_profile_errors_exit_1_through_mrf(tmp_path: Path) -> None:
     run = _mrf("profile", "show", str(tmp_path / "missing"))
     assert run.returncode == EXIT_ERROR
     assert len(_lines(run.stderr, "error:")) == 1
+
+
+@pytest.mark.parametrize("action", ["show", "check"])
+def test_mrf_profile_reports_a_deeply_nested_file_as_an_error(tmp_path: Path, action: str) -> None:
+    """Not as the "unexpected" error ``cli.main`` gives an exception it does not know."""
+    profile = _deeply_nested(tmp_path, "profile.toml")
+    run = _mrf("profile", action, str(profile))
+    assert run.returncode == EXIT_ERROR
+    errors = _lines(run.stderr, "error:")
+    assert len(errors) == 1
+    assert "unexpected" not in errors[0].replace(str(tmp_path), "")
+    assert "Traceback" not in run.stderr.replace(str(tmp_path), "")
 
 
 def test_mrf_profile_needs_an_action() -> None:

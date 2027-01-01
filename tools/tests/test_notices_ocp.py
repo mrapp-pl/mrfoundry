@@ -36,17 +36,47 @@ def tool() -> ModuleType:
 
 def test_every_license_file_is_the_upstream_bytes(ocp: ModuleType) -> None:
     files = [f for c in ocp.COMPONENTS for f in c.files]
-    assert len(files) == 34
+    assert len(files) == 48
+    assert len([f for f in files if isinstance(f, ocp.UpstreamExcerpt)]) == 12
     for f in files:
         content = f.content
         assert hashlib.sha256(content).hexdigest() == f.sha256, f.url
+        if isinstance(f, ocp.UpstreamExcerpt):
+            continue  # its git blob is of the whole file, see the test of the excerpts
         if f.git_blob is not None:
             assert ocp.git_blob_sha(content) == f.git_blob, f.url
         else:
             assert f.url.startswith(
                 "https://svn.code.sf.net/p/freeimage/svn/FreeImage/tags/3.18.0/"
             )
-        assert f.url.endswith(f.name)
+        # A name may carry a "<project>-<version>-" prefix where two files are called COPYING.
+        assert f.name.endswith(f.url.rsplit("/", 1)[1])
+
+
+def test_excerpts_name_the_lines_and_the_checksum_of_the_source_file(ocp: ModuleType) -> None:
+    owners = [*ocp.COMPONENTS, *ocp.BINDING_PACKAGES]
+    excerpts = [f for o in owners for f in o.files if isinstance(f, ocp.UpstreamExcerpt)]
+    assert len(excerpts) == 13
+    for f in excerpts:
+        source = f.member or f.url
+        assert f.name == source.rsplit("/", 1)[1] + ".notice.txt"
+        # The text is exactly the lines that the entry names.
+        assert f.text.endswith("\n")
+        assert f.text.count("\n") == f.last_line - f.first_line + 1, f.name
+        assert re.fullmatch(r"[0-9a-f]{64}", f.source_sha256), f.name
+        assert f.source_sha256 != f.sha256, f.name
+        # A file in an archive has no git blob; a file at a tag has one.
+        assert (f.git_blob is None) == (f.member is not None), f.name
+        assert f"lines {f.first_line} to {f.last_line} only" in f.origin
+        assert f.source_sha256 in f.origin
+        assert f.url in f.origin
+        assert re.search(r"copyright", f.text, re.I), f.name
+
+
+def test_file_names_of_an_entry_do_not_collide(ocp: ModuleType) -> None:
+    for owner in [*ocp.COMPONENTS, *ocp.BINDING_PACKAGES]:
+        names = [f.name.lower() for f in owner.files]
+        assert len(names) == len(set(names)), names
 
 
 def test_every_dll_of_the_folder_is_covered_exactly_once(ocp: ModuleType) -> None:
@@ -75,7 +105,7 @@ def test_installed_wheel_folder_matches_the_table(ocp: ModuleType) -> None:
 
 def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleType) -> None:
     notices = ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
-    assert len(notices) == len(ocp.COMPONENTS) == 21
+    assert len(notices) == len(ocp.COMPONENTS) == 22
     by_name = {n.name: n for n in notices}
     assert len(by_name) == len(notices)
     occt = by_name["Open CASCADE Technology (in cadquery-ocp-novtk)"]
@@ -84,6 +114,17 @@ def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleTyp
     assert [lf.relative_path for lf in occt.license_files] == [
         "LICENSE_LGPL_21.txt",
         "OCCT_LGPL_EXCEPTION.txt",
+        "ExprIntrp.tab.c.notice.txt",
+        "step.tab.cxx.notice.txt",
+        "bison-3.7.4-COPYING",
+        "flex-2.6.4-COPYING",
+        "FlexLexer.h.notice.txt",
+        "delabella.cpp.notice.txt",
+        "Standard_Strtod.cxx.notice.txt",
+        "OpenGl_HaltonSampler.hxx.notice.txt",
+        "OpenGl_khrplatform.h.notice.txt",
+        "OpenGl_glext.h.notice.txt",
+        "Font_DejavuSans_Latin_woff.pxx.notice.txt",
     ]
     assert "Open CASCADE exception (version 1.0)" in occt.license_files[1].text
     assert "TKernel-<hash>.dll" in occt.license_note
@@ -95,7 +136,8 @@ def test_notices_carry_versions_texts_and_notes(ocp: ModuleType, tool: ModuleTyp
         assert not re.search(r'[<>:"/\\|?*]', n.directory), n.directory
     assert by_name["Little CMS (in cadquery-ocp-novtk)"].version == "2.19.1"
     assert "2.19.0.0" in by_name["Little CMS (in cadquery-ocp-novtk)"].license_note
-    assert "TODO(source)" in by_name["FreeImage (in cadquery-ocp-novtk)"].license_note
+    assert "TODO(source)" not in by_name["FreeImage (in cadquery-ocp-novtk)"].license_note
+    assert "TODO(source)" not in by_name["jxrlib (in cadquery-ocp-novtk)"].license_note
     assert "TODO(source)" in by_name["LibRaw (in cadquery-ocp-novtk)"].license_note
 
 
@@ -147,6 +189,8 @@ def test_binding_license_files_are_the_upstream_bytes(ocp: ModuleType) -> None:
         for f in package.files:
             content = f.content
             assert hashlib.sha256(content).hexdigest() == f.sha256, f.url
+            if isinstance(f, ocp.UpstreamExcerpt):
+                continue
             assert ocp.git_blob_sha(content) == f.git_blob, f.url
             assert f.url.endswith("/" + f.name)
             assert content.startswith(b" " * 33 + b"Apache License\n")
@@ -266,11 +310,71 @@ def test_lcms2_resource_version_gap_is_explained_by_the_recipe(ocp: ModuleType) 
     assert "2,19,0,0" in lcms2.version_source
 
 
-def test_jxrlib_is_recorded_as_static_with_the_license_text_still_open(ocp: ModuleType) -> None:
+def test_jxrlib_has_an_entry_with_the_notice_of_its_source(
+    ocp: ModuleType, tool: ModuleType
+) -> None:
     freeimage = next(c for c in ocp.COMPONENTS if c.name == "FreeImage")
     assert "statically" in (freeimage.remark or "")
-    assert "TODO(source)" in (freeimage.remark or "")
-    assert all("jxr" not in f.name.lower() for f in freeimage.files)
+    jxrlib = next(c for c in ocp.COMPONENTS if c.name == "jxrlib")
+    assert jxrlib.version == "1.1"
+    assert jxrlib.dlls == ()
+    assert jxrlib.license_expression == "BSD-2-Clause"
+    (notice,) = jxrlib.files
+    assert notice.member == "jxrlib-1.1/image/sys/strcodec.c"
+    assert notice.content.count(b"\r\n") == 27  # the upstream file has CRLF line endings
+    assert b"// Copyright \xa9 Microsoft Corp.\r\n" in notice.content
+    assert "Redistributions in binary form must reproduce" in notice.text
+    # The tarball is identified by the checksum in the conda-forge recipe.
+    tarball = "c7287b86780befa0914f2eeb8be2ac83e672ebd4bd16dc5574a36a59d9708303"
+    assert tarball in jxrlib.version_source
+    assert "the tarball was downloaded from archive.ubuntu.com;" in (jxrlib.remark or "")
+    entry = next(
+        n
+        for n in ocp.ocp_notices(tool, installed=ocp.WHEEL_VERSION)
+        if n.name == f"jxrlib (in {ocp.WHEEL})"
+    )
+    assert entry.license_note.startswith("Compiled into cadquery_ocp_novtk.libs/FreeImage-<hash>")
+    assert "lines 1 to 27 only" in entry.license_note
+
+
+def test_occt_entry_has_the_notices_of_the_code_inside_occt(ocp: ModuleType) -> None:
+    occt = next(c for c in ocp.COMPONENTS if c.name == "Open CASCADE Technology")
+    texts = {f.name: f.text for f in occt.files}
+    for name in ("ExprIntrp.tab.c.notice.txt", "step.tab.cxx.notice.txt"):
+        assert "made by GNU Bison 3.7.4" in texts[name]
+        assert "As a special exception, you may create a larger work" in texts[name]
+        assert texts[name].rstrip().rstrip("*/ ").endswith("version 2.2 of Bison.")
+    assert "Version 3, 29 June 2007" in texts["bison-3.7.4-COPYING"]
+    assert '"flex.skl" scanner skeleton carries no copyright notice' in texts["flex-2.6.4-COPYING"]
+    assert "Kent Williams and Tom Epperly" in texts["FlexLexer.h.notice.txt"]
+    assert "GUMIX - Marcin Sokalski" in texts["delabella.cpp.notice.txt"]
+    assert "David M. Gay" in texts["Standard_Strtod.cxx.notice.txt"]
+    assert "Leonhard Gruenschloss" in texts["OpenGl_HaltonSampler.hxx.notice.txt"]
+    assert "The Khronos Group Inc." in texts["OpenGl_khrplatform.h.notice.txt"]
+    assert "SPDX-License-Identifier: MIT" in texts["OpenGl_glext.h.notice.txt"]
+    assert "Bitstream Vera is a trademark" in texts["Font_DejavuSans_Latin_woff.pxx.notice.txt"]
+
+
+def test_libraw_entry_has_the_dcb_fbdd_and_x3f_notices(ocp: ModuleType) -> None:
+    libraw = next(c for c in ocp.COMPONENTS if c.name == "LibRaw")
+    texts = {f.name: f.text for f in libraw.files}
+    dcb = texts["dcb_demosaic.cpp.notice.txt"]
+    assert "(3-clause) BSD license" in dcb
+    assert "FBDD denoising by Jacek Gozdz" in dcb
+    assert "Roland Karlsson" in texts["x3f_parse_process.cpp.notice.txt"]
+    # dcraw and the Adobe DNG SDK stay open, with the hosts that could not be reached.
+    remark = libraw.remark or ""
+    assert remark.count("TODO(source)") == 3
+    assert "DNGLab" in remark
+    assert "www.dechifro.org and www.cybercom.net could not be reached" in remark
+    assert "download.adobe.com, which has the SDK archive, could not be reached" in remark
+
+
+def test_binding_entry_has_the_cctbx_notice_of_pystreambuf(ocp: ModuleType) -> None:
+    notice = ocp.BINDING_PACKAGES[0].files[1]
+    assert notice.url == "https://github.com/CadQuery/OCP/blob/8.0.1.1/pystreambuf.h"
+    assert notice.git_blob == "99905fd6daaaf6a3090e9027722e906d927a1509"
+    assert "cctbx Copyright (c) 2006, The Regents of the University of" in notice.text
 
 
 def test_installed_module_has_the_pybind11_strings(ocp: ModuleType) -> None:
@@ -378,7 +482,7 @@ def test_installed_module_has_no_draco_namespace_or_flex_strings(ocp: ModuleType
 
 
 def test_installed_parser_dlls_have_the_flex_and_bison_strings(ocp: ModuleType) -> None:
-    """TKExpress and TKDESTEP carry the generated-parser strings the open notices rest on."""
+    """TKExpress and TKDESTEP carry the generated-parser strings the notices rest on."""
     if sys.platform != "win32":
         pytest.skip("the table describes the Windows wheel")
     libs = Path(str(_installed_wheel(ocp).locate_file(ocp.LIBS_DIRNAME)))
@@ -393,7 +497,23 @@ def test_installed_parser_dlls_have_the_flex_and_bison_strings(ocp: ModuleType) 
         data = dlls[0].read_bytes()
         for text in strings:
             assert text in data, (name, text)
-    open_items = " ".join(ocp.UNCONFIRMED)
-    assert "Bison 3.7.4" in open_items
-    assert "417ef432378ea937741163be101ee3611c3a7c5a" in open_items
-    assert "TODO(source)" in open_items
+
+
+def test_installed_dlls_have_the_code_the_occt_notices_name(ocp: ModuleType) -> None:
+    if sys.platform != "win32":
+        pytest.skip("the table describes the Windows wheel")
+    libs = Path(str(_installed_wheel(ocp).locate_file(ocp.LIBS_DIRNAME)))
+    expected = {
+        "TKDESTEP": (b".?AVFlexLexer@@", b".?AVstepFlexLexer@@"),
+        "TKMesh": (b".?AUCDelaBella@@", b".?AUIDelaBella@@"),
+        "TKService": (b"wOFF",),
+        "TKOpenGl": (b"hash function by Thomas Wang",),
+        "FreeImage": (b"jxr,wdp,hdp",),
+    }
+    for name, strings in expected.items():
+        dlls = list(libs.glob(f"{name}-*.dll"))
+        if len(dlls) != 1:
+            pytest.skip(f"no single {name} DLL")
+        data = dlls[0].read_bytes()
+        for text in strings:
+            assert text in data, (name, text)

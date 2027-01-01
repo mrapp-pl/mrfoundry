@@ -12,7 +12,7 @@ Alignment options:
   minimum corner of the bounding box, uses the requested spacing exactly and covers the
   maximum corner with a whole number of cells, so the maximum face of the bounding box
   generally lies inside a voxel.
-* ``Alignment.bounding_box()``: both faces of the bounding box lie on voxel faces on every
+* ``Alignment.with_bounding_box()``: both faces of the bounding box lie on voxel faces on every
   axis. The spacing on each axis is reduced to the extent divided by a whole number of
   cells; it is never increased by more than the coordinate band (see below), which an
   extent that exceeds a whole number of cells only by rounding may need.
@@ -20,7 +20,9 @@ Alignment options:
   voxel faces or through voxel centers, e.g. a parting plane or a symmetry plane. At most
   one plane per axis. Planes can be combined with the bounding-box alignment; the number of
   cells on that axis is then the smallest one (from the requested spacing up to half of
-  it) that satisfies both, and an impossible combination is an error.
+  it) that satisfies both, and an impossible combination is an error. The automatic spacing
+  (:mod:`mrfoundry.mesh.generate`) takes another spacing instead, a finer
+  one where the cell limit allows it.
 
 Every grid gets ``padding_voxels`` empty voxel layers on each side, outside the bounding
 box, so the solid never touches the grid border.
@@ -33,7 +35,7 @@ on it: the band is :data:`COORDINATE_BAND_ULPS` float32 ulps of the largest abso
 coordinate of the bounding box (see :func:`coordinate_band_voxels`), far above that
 rounding and far below anything the grid resolves. So both versions of the model get the
 same number of cells and, up to rounding, the same origin and spacing. The voxel fill uses
-the same band (see :mod:`mrfoundry.mesh.voxelize`). The same holds for a spacing that
+the same band (see :mod:`mrfoundry.mesh.voxelization`). The same holds for a spacing that
 carries rounding noise of its own, such as one derived from a single-precision distance
 field: an extent of 15.0000002 voxels gets 15 cells, not 16.
 """
@@ -41,9 +43,13 @@ field: an extent of 15.0000002 voxels gets 15 cells, not 16.
 from __future__ import annotations
 
 import math
+import numbers
+import operator
+import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Literal
+from typing import Final, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -92,6 +98,55 @@ tolerance, not a physical constant: a wider band would shift the sampled voxel c
 enough to bias the voxel volume. A model whose band is wider (coordinates more than about
 2600 voxels from the origin) gets a warning that float32 rounding of its coordinates may
 change the mask (rule 11)."""
+
+
+def _real_as_float(value: object, name: str) -> float:
+    """``value`` as a ``float``; a TypeError unless it is a real number other than a bool.
+
+    ``math.isfinite``, comparisons and NumPy read ``True`` as 1, NumPy parses ``"0.01"`` as
+    a number, and a NumPy scalar kept as given does not serialize to JSON (issue #1667).
+    Any ``numbers.Real`` except ``bool`` and ``numpy.bool_`` is accepted, as by the argument
+    checks of the analyses, and converted exactly as ``float(value)``. A real number beyond
+    the float range (``10**400``) becomes an infinity of its sign, so that the caller's
+    check of a finite range refuses it with its ``ValueError``.
+    """
+    if isinstance(value, bool | np.bool_) or not isinstance(value, numbers.Real):
+        raise TypeError(f"{name} must be a real number, got {value!r}")
+    try:
+        return float(value)
+    except OverflowError:
+        return -math.inf if value < 0 else math.inf
+
+
+def _real_triple(values: ArrayLike, name: str) -> tuple[float, float, float]:
+    """One value or three as three floats, each checked by :func:`_real_as_float`.
+
+    Each value is checked before it is converted: a float64 array would read ``True`` as 1
+    and parse ``"0.01"``. A value given as a 0-d array (``(np.array(0.01),) * 3``) is
+    checked as the NumPy scalar it holds. The range is left to the caller.
+    """
+    items = np.broadcast_to(np.asarray(values, dtype=object), (3,))
+    x, y, z = (
+        _real_as_float(item[()] if isinstance(item, np.ndarray) and item.ndim == 0 else item, name)
+        for item in items
+    )
+    return x, y, z
+
+
+def _integer(value: object, name: str) -> int:
+    """``value`` as an ``int``; a TypeError unless it is an integer other than a bool.
+
+    Any type that ``operator.index`` accepts (``int`` and the NumPy integers) is accepted,
+    except ``bool`` and ``numpy.bool_``; a float such as ``2.0``, ``1e8`` or NaN is not an
+    integer (issue #1667). The range is left to the caller.
+    """
+    message = f"{name} must be an integer, got {value!r}"
+    if isinstance(value, bool | np.bool_):
+        raise TypeError(message)
+    try:
+        return operator.index(value)  # type: ignore[arg-type]
+    except TypeError:
+        raise TypeError(message) from None
 
 
 def max_abs_coordinate_m(points_m: ArrayLike) -> float:
@@ -145,7 +200,8 @@ class ReferencePlane:
     Attributes:
         name: Name of the plane, e.g. ``"parting_plane"`` or ``"symmetry_x"``.
         axis: Normal axis of the plane: ``"x"``, ``"y"`` or ``"z"``.
-        coordinate_m: Position of the plane along ``axis``.
+        coordinate_m: Position of the plane along ``axis``; a real number other than a
+            bool, kept as ``float``.
         placement: Whether the plane lies on voxel faces or through voxel centers.
     """
 
@@ -159,9 +215,12 @@ class ReferencePlane:
             raise ValueError("a reference plane needs a name")
         if self.axis not in AXES:
             raise ValueError(f"axis must be one of {AXES}, got {self.axis!r}")
-        if not math.isfinite(self.coordinate_m):
+        # A bool, a string or a Decimal is refused, and the coordinate is kept as the float
+        # it converts to (issue #1667); one beyond the float range is a ValueError.
+        coordinate_m = _real_as_float(self.coordinate_m, "coordinate_m")
+        if not math.isfinite(coordinate_m):
             raise ValueError(f"coordinate_m must be finite, got {self.coordinate_m!r}")
-        object.__setattr__(self, "coordinate_m", float(self.coordinate_m))
+        object.__setattr__(self, "coordinate_m", coordinate_m)
         object.__setattr__(self, "placement", PlanePlacement(self.placement))
 
     @property
@@ -270,11 +329,10 @@ class GridLayout:
 
 
 def _spacing_vector(spacing_m: ArrayLike) -> tuple[float, float, float]:
-    spacing = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
-    if not np.all(np.isfinite(spacing)) or np.any(spacing <= 0.0):
+    spacing = _real_triple(spacing_m, "spacing_m")
+    if not all(math.isfinite(s) and s > 0.0 for s in spacing):
         raise ValueError(f"voxel spacing must be positive and finite, got {spacing_m!r}")
-    x, y, z = (float(v) for v in spacing)
-    return x, y, z
+    return spacing
 
 
 def _in_voxels(length_m: float, spacing_m: float, what: str) -> float:
@@ -349,6 +407,112 @@ def _layout_axis(
     return start, spacing, cells
 
 
+_COUNT_BLOCK: Final = 4096
+"""Cell counts that :func:`_aligned_spacing` tries at once; only the speed depends on it."""
+
+
+def _fewest_cells(extents: Sequence[float], spacing_m: float) -> int:
+    """A lower bound of the cells of any grid of ``spacing_m``. A Python integer: a spacing of
+    1e-300 m gives more cells than a float can hold."""
+    per_axis = (min(extent / spacing_m, sys.float_info.max) for extent in extents)
+    return math.prod(max(math.floor(cells) - 1, 1) for cells in per_axis)
+
+
+def _aligned_spacing(
+    bounds: NDArray[np.float64], spacing_m: float, alignment: Alignment, max_cells: int
+) -> float | None:
+    """An isotropic spacing, ``spacing_m`` or finer, at which the planes can be laid out.
+
+    A plane combined with the bounding-box alignment needs a cell count that puts it on the
+    grid, and :func:`layout_voxel_grid` looks for one from the ``n`` cells of the spacing up
+    to ``2 n + 1``. Where there is none, the spacing becomes the extent over the smallest
+    larger ``n`` that has one (:func:`_fewest_cells_that_fit`). A finer spacing for one plane
+    can put another one out of reach (through voxel centers only odd multiples of a count
+    do), so the planes are searched until none changes the spacing.
+
+    Returns:
+        The spacing, or ``None`` when the grid would have more than ``max_cells`` cells, at
+        ``spacing_m`` already or before the planes fit.
+    """
+    if not (alignment.bounding_box and alignment.planes):
+        return spacing_m
+    extents = [float(e) for e in bounds[1] - bounds[0]]
+    # Searching for a plane among the counts of a far too fine spacing could take forever.
+    if _fewest_cells(extents, spacing_m) > max_cells:
+        return None
+    # The band in meters: the one in voxels of 1 m.
+    band_m = float(coordinate_band_voxels(max_abs_coordinate_m(bounds), 1.0, capped=False)[0])
+    settled = False
+    while not settled:
+        settled = True
+        for plane in alignment.planes:
+            extent = extents[plane.axis_index]
+            distance = plane.coordinate_m - float(bounds[0, plane.axis_index])
+            band = min(band_m / spacing_m, MAX_COORDINATE_BAND_VOXELS)
+            first = _cells_to_cover(extent, spacing_m, band)
+            last = _MAX_REFINEMENT_FACTOR * first + 1
+            if _counts_that_fit(plane, distance, extent, np.arange(first, last + 1), band).any():
+                continue
+            settled = False
+            fewest = math.inf
+            start = first
+            while start <= _MAX_REFINEMENT_FACTOR * fewest + 1:  # one block after the other
+                counts = np.arange(start, start + _COUNT_BLOCK)
+                fewest = min(
+                    fewest, _fewest_cells_that_fit(plane, distance, extent, counts, band_m, first)
+                )
+                start += _COUNT_BLOCK
+                # No later count is reached from fewer cells than this.
+                reached = min(fewest, math.ceil((start - 1) / _MAX_REFINEMENT_FACTOR))
+                if _fewest_cells(extents, extent / reached) > max_cells:
+                    return None
+            spacing_m = extent / fewest
+    return spacing_m
+
+
+def _fewest_cells_that_fit(
+    plane: ReferencePlane,
+    distance_m: float,
+    extent_m: float,
+    counts: NDArray[np.int64],
+    band_m: float,
+    at_least: int,
+) -> float:
+    """The smallest cell number of a spacing, ``at_least`` or more, from which the layout reaches
+    one of these counts with the plane on the grid; infinite if there is none.
+
+    A count ``m`` is reached from ``ceil((m - 1) / 2)`` to ``m`` cells. The coordinate band is a
+    length, so in voxels it grows with the cells: a plane rounded to a micrometer can miss the
+    grid of ``m`` cells for the coarsest of these spacings and meet it for a finer one.
+    """
+    reached = np.maximum(np.ceil((counts - 1) / _MAX_REFINEMENT_FACTOR), at_least)
+    value = distance_m / (extent_m / counts) - _plane_offset(plane)
+    in_band = np.ceil(np.abs(value - np.round(value)) * (extent_m / band_m))
+    fewest = math.inf
+    # One cell more covers the rounding of in_band.
+    for cells in (reached, np.maximum(reached, in_band), np.maximum(reached, in_band + 1)):
+        bands = np.minimum(band_m / (extent_m / cells), MAX_COORDINATE_BAND_VOXELS)
+        fits = _counts_that_fit(plane, distance_m, extent_m, counts, bands) & (cells <= counts)
+        if fits.any():
+            fewest = min(fewest, float(cells[fits].min()))
+    return fewest
+
+
+def _counts_that_fit(
+    plane: ReferencePlane,
+    distance_m: float,
+    extent_m: float,
+    counts: NDArray[np.int64],
+    band_voxels: float | NDArray[np.float64],
+) -> NDArray[np.bool_]:
+    """The cell counts of an axis that put the plane, at this distance from the start, on
+    the grid: :func:`_is_whole` for many counts at once, with the arithmetic of
+    :func:`_layout_axis`, so that both decide alike at the edge of the band."""
+    value = distance_m / (extent_m / counts) - _plane_offset(plane)
+    tolerance = np.maximum(ALIGN_TOL * np.maximum(1.0, np.abs(value)), band_voxels)
+    return np.asarray(np.abs(value - np.round(value)) <= tolerance)
+
+
 def layout_voxel_grid(
     bounds_m: ArrayLike,
     spacing_m: ArrayLike,
@@ -363,12 +527,14 @@ def layout_voxel_grid(
         spacing_m: Requested voxel edge length, one value or one per axis. The bounding-box
             alignment may reduce it per axis (see the module docstring).
         alignment: Requested grid placement.
-        padding_voxels: Empty voxel layers on each side; at least 1.
+        padding_voxels: Empty voxel layers on each side; an integer, at least 1.
 
     Returns:
         The grid layout.
 
     Raises:
+        TypeError: If a spacing value is not a real number or is a bool, or
+            ``padding_voxels`` is not an integer or is a bool.
         ValueError: For an invalid bounding box, spacing or padding, a spacing so much
             finer than the bounding box (or than the distance to a reference plane) that
             the number of voxels overflows a float, or an alignment that cannot be
@@ -379,6 +545,7 @@ def layout_voxel_grid(
         raise ValueError(f"bounds_m must be a finite 2 x 3 array, got {bounds_m!r}")
     if np.any(bounds[1] <= bounds[0]):
         raise ValueError(f"the bounding box must have a positive extent on every axis: {bounds}")
+    padding_voxels = _integer(padding_voxels, "padding_voxels")
     if padding_voxels < 1:
         raise ValueError("padding_voxels must be at least 1 (an empty layer around the solid)")
     spacing = _spacing_vector(spacing_m)

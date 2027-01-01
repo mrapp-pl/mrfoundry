@@ -8,11 +8,13 @@ from OCP.gp import gp_Pnt
 
 from mrfoundry.cad import (
     area_m2,
+    compound_of,
     fuse_solids,
     fuse_with_casting,
     is_valid,
     make_box_with_cylinder,
     make_cylindrical_riser,
+    shape_signature,
     volume_m3,
 )
 
@@ -171,3 +173,14 @@ def test_riser_rejects_bad_input(kwargs: dict[str, object]) -> None:
     arguments.update(kwargs)
     with pytest.raises(ValueError, match=r"must be"):
         make_cylindrical_riser(**arguments)  # type: ignore[arg-type]
+
+
+def test_compound_of_keeps_every_solid_and_the_volume_they_share() -> None:
+    block = make_box_with_cylinder((0.2, 0.2, 0.2), 0.05, 0.1)
+    riser = make_cylindrical_riser(0.1, 0.1, 0.1, 0.0, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    other = make_cylindrical_riser(0.1, 0.1, 0.1, 0.0, (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    joined = compound_of([block, compound_of([riser, other])])
+    assert is_valid(joined)
+    assert shape_signature(joined).solids == 3
+    total_m3 = volume_m3(block) + volume_m3(riser) + volume_m3(other)
+    assert volume_m3(joined) == pytest.approx(total_m3, rel=1e-9)

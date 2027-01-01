@@ -7,6 +7,7 @@ from mrfoundry.core.bibtex import load_bibtex_keys
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
+    AnalysisWarning,
     CastingModelRef,
     ModulusRecord,
     Project,
@@ -22,7 +23,9 @@ TODO = "TODO(source): no source recorded"
 OWN = "Our own method, not taken from the literature"
 
 
-def _project_file(tmp_path: Path, *, with_modulus: bool = True) -> Path:
+def _project_file(
+    tmp_path: Path, *, with_modulus: bool = True, warnings: tuple[AnalysisWarning, ...] = ()
+) -> Path:
     modulus = ModulusRecord(
         method="volume_over_area",
         version="1",
@@ -45,7 +48,7 @@ def _project_file(tmp_path: Path, *, with_modulus: bool = True) -> Path:
         thinnest_wall_uncertainty_m=0.008,
         voxels_across_thinnest_wall=10.0,
         min_voxels_across_wall=4.0,
-        warnings=[],
+        warnings=list(warnings),
         modulus=modulus if with_modulus else None,
     )
     project = Project(
@@ -123,3 +126,17 @@ def test_method_ids_are_stable_identifiers_and_given_wall_has_no_row() -> None:
         "mrfoundry.analysis.distance_field@2:estimated:uncertainty",
     ]
     assert [own for *_, own in found] == [False, True, True]
+
+
+def test_a_wall_not_determined_has_no_sources_rows(tmp_path: Path) -> None:
+    # An older record still stores an estimate and its uncertainty on a grid that misses part
+    # of the solid. The analysis table reads "not determined", so the wall is no method result.
+    lost = AnalysisWarning(
+        code="out_of_range", message="x", quantity="unresolved_surface_fraction", value=0.5
+    )
+    page = render_project_file(_project_file(tmp_path, warnings=(lost,)))
+    sources = page.split("<h2>Sources and validity")[1].split("<h2>")[0]
+    assert "<td>Thinnest wall</td>" not in sources
+    assert "<td>Thinnest wall uncertainty</td>" not in sources
+    assert OWN not in sources
+    assert sources.count(TODO) == 2  # largest distance and modulus stay

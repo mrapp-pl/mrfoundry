@@ -46,7 +46,8 @@ runner vary between runs, so the start-up times are not evidence of a speed-up.
 
 Fourth measurement, from run [47698315088](https://github.com/mrapp-pl/mrfoundry/actions/runs/47698315088)
 (job [146236291997](https://github.com/mrapp-pl/mrfoundry/actions/runs/47698315088/job/146236291997)),
-started 2026-12-06 20:32 UTC. `Build Windows` does not run on pushes to `main`, so this is the
+started 2026-12-06 20:32 UTC. `Build Windows` did not run on pushes to `main` then (it does since
+#203, `512bb18`, 2026-12-07, for pushes that change the bundle inputs), so this is the
 pull request run of [#168](https://github.com/mrapp-pl/mrfoundry/pull/168), which changes only
 `.github/workflows/geometry.yml`. The checkout step of the log shows that the workflow built
 the merge of the PR head `32085a9` into `main` at `94ce83b` (merge commit `754d108`), so the
@@ -176,8 +177,10 @@ install 20.1 s (with SciPy: 150.7 s, 108.5 s and 15.6 s; first run: 104.9 s, 80.
   view renders. Replacing PySide6's `opengl32sw.dll` in the bundle with a current Mesa build
   would give users without a GPU driver a working, slow 3D view. That is a packaging decision
   (extra size, a third-party binary to track) for a new ADR; it is not done here.
-- The workflow downloads the latest mesa-dist-win release for the test, so the Mesa version
-  in that row can change between runs; the job summary records the archive name.
+- The workflow downloads a pinned mesa-dist-win release for the test: `MESA_TAG` in
+  `.github/workflows/build-windows.yml` names the release, and the step fails if the archive
+  does not match `MESA_SHA256`. The Mesa version in that row changes only when those two
+  variables are updated; the job summary records the archive name.
 
 ## Still to check on a real Windows PC
 

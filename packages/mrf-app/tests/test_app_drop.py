@@ -283,6 +283,9 @@ def test_cancelling_the_unit_question_of_a_dropped_stl_changes_nothing(
     assert not (tmp_path / "part.mrcast").exists()
 
 
+_ROOT = Path(Path.cwd().anchor)
+
+
 @pytest.mark.parametrize(
     ("make_urls", "message"),
     [
@@ -294,6 +297,18 @@ def test_cancelling_the_unit_question_of_a_dropped_stl_changes_nothing(
         pytest.param(lambda tmp: (tmp,), "{name} is not a file.", id="folder"),
         pytest.param(
             lambda tmp: (tmp / "missing.stl",), "missing.stl is not a file.", id="missing-file"
+        ),
+        pytest.param(
+            # Too long for one path component: Path.is_file raises OSError (ENAMETOOLONG).
+            lambda tmp: (tmp / f"{'x' * 300}.stl",),
+            f"{'x' * 300}.stl is not a file.",
+            id="name-too-long",
+        ),
+        pytest.param(
+            # The root of the test machine ("/" or a drive such as "C:\\") has no name.
+            lambda tmp: (_ROOT,),
+            f"{_ROOT} is not a file.",
+            id="root",
         ),
         pytest.param(
             lambda tmp: ("https://example.com/part.stl",),
@@ -404,6 +419,63 @@ def test_drop_suffixes_come_from_the_project_suffix_and_the_reader_registry(
     for name in ("b.stl", "c.STEP", "d.stp"):
         assert dropped_file(_mime(files[name])) == DroppedFile(files[name], DropKind.MODEL)
     assert dropped_file(_mime(files["e.obj"])) is Refusal.UNKNOWN_SUFFIX
+
+
+@pytest.mark.parametrize("name", [".mrcast", ".MRCAST"])
+def test_a_file_named_just_the_project_suffix_is_a_project_for_a_drop(
+    tmp_path: Path, name: str
+) -> None:
+    from mrfoundry.app.main_window_drop import DropKind, DroppedFile, dropped_file
+
+    # Such a name is kept as it is by project_output_path (New project, Save as,
+    # mrf import -o), although Path(name).suffix is empty for a dot-file name.
+    (tmp_path / "folder").mkdir()
+    project = _text_file(tmp_path / "folder" / name)
+
+    assert dropped_file(_mime(project)) == DroppedFile(project, DropKind.PROJECT)
+
+
+@pytest.mark.parametrize("name", [".mrcast", ".MRCAST", "folder/.mrcast", "a/b/.MRCAST"])
+def test_a_file_named_just_the_project_suffix_is_a_project_on_the_command_line(
+    name: str,
+) -> None:
+    from mrfoundry.app.main import split_file_argument
+    from mrfoundry.app.main_window_drop import DropKind, DroppedFile
+
+    found, rest = split_file_argument(["-platform", "offscreen", name])
+
+    assert found == DroppedFile(Path(name), DropKind.PROJECT)
+    assert rest == ["-platform", "offscreen"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Part.MRCAST", True),
+        (".mrcast", True),
+        ("x/.MRCAST", True),
+        ("project.zip", False),
+        ("a.mrcast.zip", False),
+        (".mrcast.zip", False),
+        ("mrcast", False),
+        ("", False),
+        (".", False),
+        ("/", False),
+        ("..", False),
+    ],
+)
+def test_is_project_path_follows_project_output_path(name: str, expected: bool) -> None:
+    from mrfoundry.app.main_window_drop import is_project_path
+
+    assert is_project_path(Path(name)) is expected
+
+
+def test_names_without_a_file_name_are_left_on_the_command_line() -> None:
+    from mrfoundry.app.main import split_file_argument
+
+    args = ["", ".", "/", "-platform", "offscreen"]
+
+    assert split_file_argument(args) == (None, args)
 
 
 def test_the_polish_refusal_texts_are_translated(

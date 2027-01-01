@@ -61,4 +61,4 @@ Not measured: assemblies, STEP files from other CAD programs, the angular deflec
 ## Questions (decisions, not made here)
 
 1. **K-Q2 / M-Q6:** whether the importer should warn about the tessellation deviation, and at what level. The volume deviation (up to -0.5 % here) and the wall deviation (up to -8.1 %) differ by more than an order of magnitude on the same tube, so a threshold on volume alone would not catch thin walls.
-2. Whether the default `DEFAULT_RELATIVE_LINEAR_DEFLECTION` (1e-3) should change, or be bounded by an absolute or feature-based size (#240 point 8). This page gives the cost and the error at 3e-4 and 1e-4 only.
+2. Whether the default `DEFAULT_RELATIVE_LINEAR_DEFLECTION` (1e-3) should change, or be bounded by an absolute or feature-based size (#240 point 8). This page gives the cost and the error at 3e-4 and 1e-4 only. A measurement of the deflection against the voxel spacing, with a proposed value, is in [`docs/theory/step-tessellation-tolerance.md`](../theory/step-tessellation-tolerance.md) (#558).

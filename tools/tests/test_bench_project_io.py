@@ -43,6 +43,42 @@ def test_finest_voxel_under_limit_is_consistent() -> None:
     assert tool.grid_voxels(bbox, voxel_mm * 0.99) * tool.FLOAT32_BYTES > limit
 
 
+@pytest.mark.parametrize("edge_mm", [0.5, 0.1, 1e-200])
+def test_finest_voxel_of_a_small_box_is_not_the_bisection_bound(edge_mm: float) -> None:
+    # At 1e-3 mm the field of these boxes still fits the limit, so the answer lies below it.
+    # 1e-200 mm checks that the bisection midpoint does not underflow to zero.
+    from mrfoundry.project import DEFAULT_MAX_UNCOMPRESSED_BYTES as limit
+
+    tool = _load_tool()
+    bbox = [edge_mm] * 3
+    voxel_mm = tool.finest_voxel_mm_under_limit(bbox, limit)
+    assert voxel_mm < 1e-3
+    assert tool.grid_voxels(bbox, voxel_mm) * tool.FLOAT32_BYTES <= limit
+    assert tool.grid_voxels(bbox, voxel_mm * 0.99) * tool.FLOAT32_BYTES > limit
+
+
+def test_finest_voxel_rejects_a_limit_no_voxel_size_can_exceed() -> None:
+    tool = _load_tool()
+    with pytest.raises(ValueError, match="fine enough"):
+        tool.finest_voxel_mm_under_limit([1.0, 1.0, 1.0], 10**1000)
+
+
+def test_main_prints_the_finest_voxel_of_a_small_box(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mrfoundry.project import DEFAULT_MAX_UNCOMPRESSED_BYTES as limit
+
+    tool = _load_tool()
+    monkeypatch.setattr(tool, "_free_memory_gb", lambda: 0.0)  # skip every benchmark run
+    argv = ["--edge-voxels", "8", "--min-free-gb", "1", "--estimate-bbox-mm", "0.5", "0.5", "0.5"]
+    assert tool.main(argv) == 0
+    line = capsys.readouterr().out.strip().splitlines()[-1]
+    assert line.startswith("Finest voxel size")
+    finest_mm = float(line.removesuffix(" mm").rsplit(" ", 1)[-1])
+    assert finest_mm == pytest.approx(tool.finest_voxel_mm_under_limit([0.5] * 3, limit), rel=1e-3)
+    assert finest_mm < 1e-3
+
+
 def test_extrapolate_linear() -> None:
     tool = _load_tool()
     assert tool.extrapolate_linear((10, 100.0), (20, 200.0), 40) == pytest.approx(400.0)
