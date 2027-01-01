@@ -1328,9 +1328,9 @@ def _method_quantities(record: AnalysisRecord) -> list[tuple[str, str, str, bool
         )
     if record.feeding_zones is not None:
         zones = record.feeding_zones
-        label = f"{_closed(zones.method)} v{_closed(zones.version)}"
+        method = f"{_closed(zones.method)} v{_closed(zones.version)}"
         found.append(
-            ("Hot spots, feeding zones and necks", f"{zones.method}@{zones.version}", label, False)
+            ("Hot spots, feeding zones and necks", f"{zones.method}@{zones.version}", method, False)
         )
         found.append(
             (
