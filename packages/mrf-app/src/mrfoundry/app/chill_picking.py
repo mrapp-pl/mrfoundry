@@ -39,10 +39,13 @@ from vtkmodules.vtkCommonCore import vtkIdList
 
 from mrfoundry.app.chill_geometry import ChillShape, ContactPlace
 from mrfoundry.app.ingate_picking import IngatePicker, Point, _is_drag
+from mrfoundry.app.thermocouple_place import surface_place
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
     from pyvistaqt import QtInteractor
+
+    from mrfoundry.geometry import SurfaceMesh
 
 __all__ = ["ChillPicker"]
 
@@ -68,9 +71,10 @@ class ChillPicker(IngatePicker):
     escaped = Signal()
     """The user ended the pick mode with Esc."""
 
-    def __init__(self, plotter: QtInteractor, model_actor: pv.Actor) -> None:
-        """Prepare the picker for the casting drawn as ``model_actor`` in ``plotter``."""
+    def __init__(self, plotter: QtInteractor, model_actor: pv.Actor, mesh: SurfaceMesh) -> None:
+        """Prepare the picker for the casting ``mesh`` drawn as ``model_actor`` in ``plotter``."""
         super().__init__(plotter, model_actor)
+        self._mesh = mesh
         self._shapes: list[ChillShape | None] = []
         """What the actors in ``_spheres`` draw, in the same order; ``None`` for a mark."""
         self._target: int | None = None
@@ -232,10 +236,10 @@ class ChillPicker(IngatePicker):
         point -= float((point - corners[0]) @ normal) * normal  # what rounding left
         x_m, y_m, z_m = point.tolist()
         bend_m = _bend_m(surface, cell, point, normal)
-        # The side that is seen is the outer one, also of a model that is turned inside out.
-        if normal @ (np.array(self._camera.GetPosition()) - point) < 0.0:
-            normal = -normal
-        nx, ny, nz = (normal + 0.0).tolist()  # no -0
+        nx, ny, nz = normal.tolist()
+        # The metal is looked for: a model can be inside out, and the camera inside the casting.
+        inward = surface_place(self._mesh, (x_m, y_m, z_m), (nx, ny, nz)).inward
+        nx, ny, nz = (0.0 - np.array(inward)).tolist()
         return ContactPlace((x_m, y_m, z_m), (nx, ny, nz), bend_m)
 
     def _position_of(self, index: int) -> QPointF:

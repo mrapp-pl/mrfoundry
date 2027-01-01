@@ -136,8 +136,9 @@ def _current_picker(window: MainWindow, *, create: bool) -> ChillPicker | None:
     if picker is None and create and _can_place(window):
         assert window.plotter is not None  # _can_place
         assert window._model_actor is not None
+        assert window._surface_mesh is not None
         panel = window.chill_panel
-        picker = ChillPicker(window.plotter, window._model_actor)
+        picker = ChillPicker(window.plotter, window._model_actor, window._surface_mesh)
         picker.placed.connect(
             lambda number, place: panel.set_place(number - 1, cast(ContactPlace, place))
         )

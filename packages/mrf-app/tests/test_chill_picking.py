@@ -356,6 +356,21 @@ def test_a_chill_stands_outside_a_model_that_is_inside_out(session: _Session) ->
 
 
 @needs_3d
+def test_a_chill_stands_outside_also_when_the_camera_is_inside(session: _Session) -> None:
+    window = session.start()
+    form = _add_block(window)
+    form.place_button.click()
+    camera = _view(window).renderer.GetActiveCamera()
+    camera.SetPosition(0.06, 0.05, 0.06)
+    camera.SetFocalPoint(0.06, 0.0, 0.06)
+    _view(window).renderer.ResetCameraClippingRange()
+    _click(window, _pixel(window, (0.06, 0.0, 0.06)))
+    assert form.contact_point_m() == pytest.approx((0.06, 0.0, 0.06), abs=_NEAR_M)
+    assert _vector(form, "out") == pytest.approx((0.0, -1.0, 0.0), abs=1e-6)
+    assert _drawn_m(window)[:, 1].max() == pytest.approx(0.0, abs=1e-6)
+
+
+@needs_3d
 def test_the_ways_to_end_the_placing(session: _Session) -> None:
     window = session.start()
     form = _add_block(window)
