@@ -172,7 +172,9 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "VTK keeps DICOMParser in Utilities/DICOMParser without update.sh or a version",
         _NOT_STATED,
         ("Utilities/DICOMParser/Copyright.txt",),
-        "the upstream version of DICOMParser is not stated in the VTK source tree",
+        "the upstream version of DICOMParser is not stated in the VTK source tree: its files and "
+        "vtk.module name no version and no upstream repository, and their history in VTK starts "
+        "with commit a9af5c164a979e01bc9359372dc92d967c87d4e2 (2003-05-28)",
     ),
     VendoredLibrary(
         "Exodus II (SEACAS) (vendored by VTK)",
@@ -492,10 +494,14 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         "ThirdParty/vpic",
         ("vtkvpic",),
         _NO_VERSION,
-        "ThirdParty/imported.md of VTK v9.7.2 lists vpic as copied, without update.sh",
+        "ThirdParty/imported.md of VTK v9.7.2 lists vpic as copied, without update.sh, and "
+        'ThirdParty/vpic/CMakeLists.txt declares VERSION "unknown"',
         _NOT_STATED,
         ("ThirdParty/vpic/vtkvpic/LICENSE",),
-        "the upstream version of vpic is not stated in the VTK source tree",
+        "the upstream version of vpic is not known to VTK itself, and the repository that its "
+        "CMakeLists.txt names (https://github.com/lanl/vpic) has no commit with the reader's "
+        "files (VPICGlobal, VPICHeader, VPICView, VPICDataSet, GridExchange) on any branch or "
+        "tag; its master was at 5d1aa3cceac48c5ff36e131cd26c89a85b118d75",
     ),
     VendoredLibrary(
         "XDMF2 (vendored by VTK)",
@@ -504,12 +510,17 @@ LIBRARIES: tuple[VendoredLibrary, ...] = (
         _NO_VERSION,
         "ThirdParty/imported.md of VTK v9.7.2 lists xdmf2 as copied, without update.sh; "
         'VTK commit 0b284a49fe6dc673c1c266eaeb81b95f5196ea8f ("xdmf2 2012-08-01 (reduced)") '
-        "extracted it from upstream commit 24470abd4314e60d2b8838447c75c7f7ea4d4132, without "
-        "naming the repository, and VTK has changed the copy since",
+        "extracted it from upstream commit 24470abd4314e60d2b8838447c75c7f7ea4d4132, and VTK has "
+        "changed the copy since; ThirdParty/xdmf2/CMakeLists.txt names the repository "
+        "https://gitlab.kitware.com/xdmf/xdmf.git",
         _NOT_STATED,
         ("ThirdParty/xdmf2/vtkxdmf2/Copyright.txt",),
-        "the upstream version of xdmf2 is not stated in the VTK source tree: the copy is a "
-        "2012 extract of an upstream commit in an unnamed repository, with VTK changes since",
+        "the VTK source tree gives two different versions of xdmf2, and neither is confirmed: "
+        'ThirdParty/xdmf2/CMakeLists.txt declares VERSION "1.2.11", but '
+        "ThirdParty/xdmf3/CMakeLists.txt declares the same number for the separate xdmf3 copy, "
+        'and vtkxdmf2/libsrc/XdmfObject.h defines XDMF_VERSION_STRING "2.1", which XdmfDOM.cxx '
+        "uses by default as the Version attribute of the XML root element; the upstream "
+        "repository could not be reached to look for a release that holds the 2012 commit",
     ),
     VendoredLibrary(
         "zlib (vendored by VTK)",

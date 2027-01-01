@@ -5,6 +5,8 @@ these tests run the real functions against files generated in ``tmp_path`` and c
 each one stores, which stage it reports and how the worker reports a failure.
 """
 
+import argparse
+import os
 import shutil
 from pathlib import Path
 from typing import Any, get_args
@@ -13,7 +15,8 @@ import numpy as np
 import pytest
 import trimesh
 
-from mrfoundry.app import analysis_worker
+from mrfoundry import workflow
+from mrfoundry.app import analysis_worker, cli_analysis
 from mrfoundry.app.analysis_resolution import AUTOMATIC
 from mrfoundry.app.background_jobs import (
     STAGE_PROJECT_FILE,
@@ -36,7 +39,7 @@ from mrfoundry.app.report_export import (
     write_project_report,
 )
 from mrfoundry.project import LoadedProject, ProjectFileError, load_project
-from mrfoundry.workflow import STAGE_MODEL_IMPORT, StageReporter
+from mrfoundry.workflow import STAGE_MODEL_IMPORT, STAGE_RESULTS_FILE, StageReporter
 
 BLOCK_M = (0.12, 0.08, 0.04)
 
@@ -123,6 +126,26 @@ def test_open_project_rejects_a_damaged_file(
         open_project(broken, registry_source, _Stages())
 
 
+_PROPERTIES = ("is_watertight", "area_m2", "volume_m3")
+
+
+def test_import_and_open_jobs_compute_the_mesh_properties_on_the_worker(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    """The panel reads watertightness, area and volume; the jobs have them ready (G11)."""
+    stl = _block_stl(tmp_path / "block.stl")
+    project = tmp_path / "block.mrcast"
+    imported = import_model(stl, "m", registry_source, _Stages())
+    created = create_project(stl, "m", project, registry_source, _Stages())
+    opened = open_project(project, registry_source, _Stages())
+    for mesh in (imported.mesh, created.result.mesh, opened.result.mesh):
+        assert all(name in mesh.__dict__ for name in _PROPERTIES)
+        fresh = type(mesh)(mesh.vertices_m.copy(), mesh.faces.copy())
+        assert mesh.is_watertight is fresh.is_watertight is True
+        assert mesh.area_m2 == fresh.area_m2
+        assert mesh.volume_m3 == fresh.volume_m3
+
+
 def test_save_project_writes_a_new_file_and_merges_into_an_existing_one(
     tmp_path: Path, registry_source: ReaderRegistryProvider
 ) -> None:
@@ -148,7 +171,7 @@ def test_export_report_replaces_an_existing_report(
     output = tmp_path / "report.html"
     output.write_text("old", encoding="utf-8")
     stages = _Stages()
-    assert export_report(opened.path, opened.loaded, output, stages) == output
+    assert export_report(opened.path, opened.loaded, output, stages).output == output
     assert stages.names == [STAGE_PROJECT_FILE]
     assert output.read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
 
@@ -187,11 +210,13 @@ def test_report_jobs_accept_a_project_file_with_added_analyses(
         opened.path, opened.loaded, registry_source, AUTOMATIC, _Stages()
     )
     output = tmp_path / "report.html"
-    assert export_report(opened.path, opened.loaded, output, _Stages()) == output
+    written = export_report(opened.path, opened.loaded, output, _Stages())
+    assert written.output == output
+    assert len(written.loaded.project.analyses) == 1  # the project of the file
     assert output.is_file()
-    _, source = render_report_pdf_source(
+    source = render_report_pdf_source(
         opened.path, opened.loaded, tmp_path / "report.pdf", _Stages()
-    )
+    ).html
     assert source.lstrip().lower().startswith("<!doctype html")
 
 
@@ -210,7 +235,7 @@ def test_report_jobs_write_the_bytes_of_the_command_line_report(
     export_report(opened.path, opened.loaded, output, _Stages())
     assert output.read_bytes() == expected.read_bytes()  # includes the project SHA-256
     pdf = tmp_path / "report.pdf"
-    _, source = render_report_pdf_source(opened.path, opened.loaded, pdf, _Stages())
+    source = render_report_pdf_source(opened.path, opened.loaded, pdf, _Stages()).html
     assert source == render_report_html(opened.path, pdf, overwrite=True, fmt="pdf")
 
 
@@ -232,8 +257,7 @@ def test_report_jobs_read_the_project_file_once(
 
     monkeypatch.setattr(Path, "read_bytes", counting_read_bytes)
     monkeypatch.setattr("mrfoundry.project.archive.load_project", fail)
-    monkeypatch.setattr("mrfoundry.report.html.load_project", fail)
-    monkeypatch.setattr("mrfoundry.report.html._sha256_file", fail)
+    monkeypatch.setattr("mrfoundry.report.html.load_project_bytes", fail)
     export_report(opened.path, opened.loaded, tmp_path / "r.html", _Stages())
     render_report_pdf_source(opened.path, opened.loaded, tmp_path / "r.pdf", _Stages())
     assert reads == [opened.path, opened.path]  # once per job
@@ -252,7 +276,81 @@ def test_analysis_jobs_store_and_return_an_analysis(
     assert stored.run.record.name == stored.loaded.project.analyses[0].name
 
     in_memory = analysis_worker.analyze_model(opened.result.mesh, AUTOMATIC, _Stages())
-    assert in_memory.analysis.max_distance_m == pytest.approx(stored.run.record.max_distance_m)
+    assert in_memory.result.analysis.max_distance_m == pytest.approx(
+        stored.run.record.max_distance_m
+    )
+
+
+def test_analysis_job_refuses_a_project_file_replaced_during_the_calculation(
+    tmp_path: Path, registry_source: ReaderRegistryProvider
+) -> None:
+    opened = create_project(
+        _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
+    )
+    other = create_project(
+        _block_stl(tmp_path / "other.stl", (0.03, 0.02, 0.01)),
+        "m",
+        tmp_path / "b.mrcast",
+        registry_source,
+        _Stages(),
+    )
+
+    def replace_at_the_end(stage: str) -> None:
+        if stage == STAGE_RESULTS_FILE:
+            shutil.copyfile(other.path, opened.path)
+
+    with pytest.raises(ProjectReplacedError):  # the window says "there is no new analysis"
+        analysis_worker.analyze_project(
+            opened.path, opened.loaded, registry_source, AUTOMATIC, replace_at_the_end
+        )
+    assert opened.path.read_bytes() == other.path.read_bytes()
+
+
+class _Parallel(Exception):
+    """Raised by a stand-in analysis to hand back its ``parallel`` argument."""
+
+    def __init__(self, parallel: int) -> None:
+        super().__init__(parallel)
+        self.parallel = parallel
+
+
+def _record_parallel(*_args: Any, parallel: int, **_kwargs: Any) -> Any:
+    raise _Parallel(parallel)
+
+
+@pytest.mark.parametrize(("process_cpus", "threads"), [(3, 3), (None, 1)])
+def test_analyses_use_the_cpus_the_process_may_run_on(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    registry_source: ReaderRegistryProvider,
+    process_cpus: int | None,
+    threads: int,
+) -> None:
+    opened = create_project(
+        _block_stl(tmp_path / "block.stl"), "m", tmp_path / "a.mrcast", registry_source, _Stages()
+    )
+    # The machine has more logical processors than the process may use (CPU affinity).
+    monkeypatch.setattr(os, "cpu_count", lambda: 64)
+    monkeypatch.setattr(os, "process_cpu_count", lambda: process_cpus)
+    monkeypatch.setattr(analysis_worker, "run_distance_analysis", _record_parallel)
+    monkeypatch.setattr(analysis_worker, "analyze_casting_model", _record_parallel)
+    monkeypatch.setattr(workflow, "run_distance_analysis", _record_parallel)
+
+    with pytest.raises(_Parallel) as in_project:
+        analysis_worker.analyze_project(
+            opened.path, opened.loaded, registry_source, AUTOMATIC, _Stages()
+        )
+    with pytest.raises(_Parallel) as in_memory:
+        analysis_worker.analyze_model(opened.result.mesh, AUTOMATIC, _Stages())
+    args = argparse.Namespace(
+        project=str(opened.path), spacing_mm=None, thinnest_wall_mm=None, no_field=False
+    )
+    with pytest.raises(_Parallel) as command_line:
+        cli_analysis._run_analysis_step(args, None)
+
+    assert in_project.value.parallel == threads
+    assert in_memory.value.parallel == threads
+    assert command_line.value.parallel == threads
 
 
 def _run(job: Job) -> tuple[list[str], list[object], list[BaseException]]:
@@ -365,7 +463,8 @@ def test_export_step_accepts_a_project_file_with_added_analyses(
     )
     output = tmp_path / "out.step"
 
-    assert export_step(opened.path, opened.loaded, output, "AP242", _Stages()) == output
+    on_disk = export_step(opened.path, opened.loaded, output, "AP242", _Stages())
+    assert on_disk.project == load_project(opened.path).project
     assert output.is_file()
 
 
@@ -374,7 +473,7 @@ def test_export_step_reads_the_project_file_exactly_once(
 ) -> None:
     opened = _step_project(tmp_path, registry_source)
     before = tmp_path / "before.step"
-    assert export_step(opened.path, opened.loaded, before, "AP214", _Stages()) == before
+    export_step(opened.path, opened.loaded, before, "AP214", _Stages())
 
     from mrfoundry.app import background_jobs, step_export
     from mrfoundry.project import load_project_bytes
@@ -403,7 +502,7 @@ def test_export_step_reads_the_project_file_exactly_once(
     monkeypatch.setattr("mrfoundry.app.report_export.load_project_bytes", counting_load)
 
     after = tmp_path / "after.step"
-    assert export_step(opened.path, opened.loaded, after, "AP214", _Stages()) == after
+    export_step(opened.path, opened.loaded, after, "AP214", _Stages())
 
     assert len(reads) == 1
     assert len(loads) == 1

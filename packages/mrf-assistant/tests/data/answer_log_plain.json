@@ -1,0 +1,418 @@
+{
+ "format": "mrfoundry-call-log",
+ "schema_version": 1,
+ "records": [
+  {
+   "call_id": "call-1",
+   "tool_name": "find_feeding_zones",
+   "tool_version": "1",
+   "inputs": {
+    "number_specs": [
+     {
+      "path": "/voxel_spacing_m",
+      "unit": "m",
+      "origin": "argument",
+      "valid_range": null
+     }
+    ],
+    "data": {
+     "voxel_spacing_m": 0.003
+    }
+   },
+   "output": {
+    "number_specs": [
+     {
+      "path": "/zones/0/label",
+      "unit": "1",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/0/modulus_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": {
+       "min": 0.003,
+       "max": 0.05,
+       "unit": "m"
+      }
+     },
+     {
+      "path": "/zones/0/volume_m3",
+      "unit": "m3",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/0/cooling_area_m2",
+      "unit": "m2",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/0/inscribed_radius_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/1/label",
+      "unit": "1",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/1/modulus_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": {
+       "min": 0.003,
+       "max": 0.05,
+       "unit": "m"
+      }
+     },
+     {
+      "path": "/zones/1/volume_m3",
+      "unit": "m3",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/1/cooling_area_m2",
+      "unit": "m2",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/1/inscribed_radius_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/2/label",
+      "unit": "1",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/2/modulus_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": {
+       "min": 0.003,
+       "max": 0.05,
+       "unit": "m"
+      }
+     },
+     {
+      "path": "/zones/2/volume_m3",
+      "unit": "m3",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/2/cooling_area_m2",
+      "unit": "m2",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/zones/2/inscribed_radius_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": null
+     }
+    ],
+    "data": {
+     "zones": [
+      {
+       "label": 1,
+       "modulus_m": 0.0125,
+       "volume_m3": 0.00123,
+       "cooling_area_m2": 0.0984,
+       "inscribed_radius_m": 0.0187
+      },
+      {
+       "label": 2,
+       "modulus_m": 0.0084,
+       "volume_m3": 0.00046,
+       "cooling_area_m2": 0.0548,
+       "inscribed_radius_m": 0.0112
+      },
+      {
+       "label": 3,
+       "modulus_m": 0.0231,
+       "volume_m3": 0.00312,
+       "cooling_area_m2": 0.1351,
+       "inscribed_radius_m": 0.0345
+      }
+     ]
+    }
+   },
+   "error": null,
+   "warnings": [],
+   "source_keys": [],
+   "started_at": "2026-01-01T00:00:00Z",
+   "duration_s": 0.0
+  },
+  {
+   "call_id": "call-2",
+   "tool_name": "size_riser",
+   "tool_version": "1",
+   "inputs": {
+    "number_specs": [
+     {
+      "path": "/zone",
+      "unit": "1",
+      "origin": "argument",
+      "valid_range": null
+     },
+     {
+      "path": "/height_to_diameter",
+      "unit": "1",
+      "origin": "argument",
+      "valid_range": null
+     }
+    ],
+    "data": {
+     "zone": 3,
+     "height_to_diameter": 1.5
+    }
+   },
+   "output": {
+    "number_specs": [
+     {
+      "path": "/riser/diameter_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/riser/height_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/riser/volume_m3",
+      "unit": "m3",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/riser/modulus_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": {
+       "min": 0.003,
+       "max": 0.05,
+       "unit": "m"
+      }
+     },
+     {
+      "path": "/riser/required_modulus_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/riser/margin",
+      "unit": "1",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/neck/diameter_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/neck/length_m",
+      "unit": "m",
+      "origin": "computed",
+      "valid_range": null
+     }
+    ],
+    "data": {
+     "riser": {
+      "diameter_m": 0.12,
+      "height_m": 0.18,
+      "volume_m3": 0.002036,
+      "modulus_m": 0.0279,
+      "required_modulus_m": 0.0277,
+      "margin": 1.21
+     },
+     "neck": {
+      "diameter_m": 0.046,
+      "length_m": 0.0155
+     }
+    }
+   },
+   "error": null,
+   "warnings": [],
+   "source_keys": [],
+   "started_at": "2026-01-01T00:00:00Z",
+   "duration_s": 0.0
+  },
+  {
+   "call_id": "call-3",
+   "tool_name": "calculate_gating",
+   "tool_version": "1",
+   "inputs": {
+    "number_specs": [
+     {
+      "path": "/pour_height_m",
+      "unit": "m",
+      "origin": "argument",
+      "valid_range": null
+     }
+    ],
+    "data": {
+     "pour_height_m": 0.25
+    }
+   },
+   "output": {
+    "number_specs": [
+     {
+      "path": "/casting_mass_kg",
+      "unit": "kg",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/poured_mass_kg",
+      "unit": "kg",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/pour_time_s",
+      "unit": "s",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/choke_area_m2",
+      "unit": "m2",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/ingate_velocity_m_per_s",
+      "unit": "m/s",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/velocity_limit_m_per_s",
+      "unit": "m/s",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/pour_temperature_k",
+      "unit": "K",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/liquidus_temperature_k",
+      "unit": "K",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/yield_ratio",
+      "unit": "1",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/ingates/0/id",
+      "unit": "1",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/ingates/0/area_m2",
+      "unit": "m2",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/ingates/1/id",
+      "unit": "1",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/ingates/1/area_m2",
+      "unit": "m2",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/ingates/2/id",
+      "unit": "1",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/ingates/2/area_m2",
+      "unit": "m2",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/ingates/3/id",
+      "unit": "1",
+      "origin": "computed",
+      "valid_range": null
+     },
+     {
+      "path": "/ingates/3/area_m2",
+      "unit": "m2",
+      "origin": "computed",
+      "valid_range": null
+     }
+    ],
+    "data": {
+     "casting_mass_kg": 32.6,
+     "poured_mass_kg": 45.2,
+     "pour_time_s": 11.8,
+     "choke_area_m2": 0.000435,
+     "ingate_velocity_m_per_s": 0.421,
+     "velocity_limit_m_per_s": 0.5,
+     "pour_temperature_k": 1623.15,
+     "liquidus_temperature_k": 1433.15,
+     "yield_ratio": 0.72,
+     "ingates": [
+      {
+       "id": 1,
+       "area_m2": 0.00021
+      },
+      {
+       "id": 2,
+       "area_m2": 0.00021
+      },
+      {
+       "id": 3,
+       "area_m2": 0.00026
+      },
+      {
+       "id": 4,
+       "area_m2": 0.00026
+      }
+     ]
+    }
+   },
+   "error": null,
+   "warnings": [],
+   "source_keys": [],
+   "started_at": "2026-01-01T00:00:00Z",
+   "duration_s": 0.0
+  }
+ ]
+}

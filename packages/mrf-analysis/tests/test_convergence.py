@@ -1,19 +1,21 @@
 """Convergence test h vs h/2 (M0 acceptance criterion) on the T0 solids.
 
-The grids are placed as ADR 0007 requires for a meaningful comparison: flat faces on voxel
-faces (bounding-box alignment) and the symmetry planes through the center of the
-inscribed sphere on voxel centers. With an uncontrolled placement the sampled maximum of
-the distance field jumps between "exact" and "half a voxel too large" as the spacing
-changes (see the module docstring of ``mrfoundry.analysis.convergence``), so the error of
-one grid is not monotone in h.
+The sampled maximum of the exact distance field never exceeds the inscribed radius and lies at
+most half a voxel diagonal below it. With the symmetry planes through the center of the inscribed
+sphere on voxel centers (the controlled placement of ADR 0007) it is exact on every grid where all
+three planes exist. On other placements the error depends on where the voxel centers fall, so it is
+not monotone in h; ADR 0015 therefore states the criterion for the refined radius (issue #1068).
 """
 
 import json
 import math
+from fractions import Fraction
+from typing import Any
 
 import numpy as np
 import pytest
 
+from mrfoundry.analysis import convergence
 from mrfoundry.analysis.convergence import (
     ZERO_ERROR_RTOL,
     ConvergenceQuantity,
@@ -22,6 +24,7 @@ from mrfoundry.analysis.convergence import (
 from mrfoundry.geometry import t0
 from mrfoundry.mesh import Alignment, PlanePlacement, ReferencePlane
 from mrfoundry.mesh.alignment import Axis
+from mrfoundry.mesh.generate import GeneratedVoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
 
 SIZE_M = 0.1
@@ -43,34 +46,59 @@ CASES: list[tuple[t0.T0Solid, Alignment]] = [
     (t0.cylinder(SIZE_M / 2, SIZE_M), _centered(x=0.0, y=0.0, z=0.0)),
     (t0.sphere(SIZE_M / 2), _centered(x=0.0, y=0.0, z=0.0)),
     (t0.plate(WALL_M, SIZE_M, SIZE_M), _centered(x=0.0, y=0.0, z=0.0)),
+    (t0.x_junction(WALL_M, SIZE_M, SIZE_M), _centered(x=0.0, y=0.0, z=SIZE_M / 2)),
     (t0.l_junction(WALL_M, SIZE_M, SIZE_M), _centered(z=SIZE_M / 2)),
     (t0.t_junction(WALL_M, SIZE_M, SIZE_M - WALL_M, SIZE_M), _centered(x=0.0, z=SIZE_M / 2)),
-    (t0.x_junction(WALL_M, SIZE_M, SIZE_M), _centered(x=0.0, y=0.0, z=SIZE_M / 2)),
 ]
+# The centers of the L and T junction's inscribed spheres lie on no symmetry plane on some axis.
+FULLY_CENTERED = ("cube", "cylinder", "sphere", "plate", "x_junction")
+
+
+def _mesh_inscribed_radius_m(solid: t0.T0Solid) -> float:
+    """Radius of the largest sphere in the surface mesh, not in the ideal solid.
+
+    The sphere and the cylinder are convex and centered at the origin, so it is the distance
+    from the origin to the nearest facet plane. The other solids have exact meshes.
+    """
+    if solid.name not in ("cylinder", "sphere"):
+        assert solid.inscribed_radius_m is not None
+        return solid.inscribed_radius_m
+    corners = solid.mesh.vertices_m[solid.mesh.faces]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    return float(np.abs(np.einsum("ij,ij->i", normals, corners[:, 0])).min())
 
 
 @pytest.mark.parametrize("spacing_m", [0.008, 0.005], ids=lambda h: f"h={h * 1e3:g}mm")
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c[0].name)
-def test_error_decreases_from_h_to_h_over_2_on_t0(
-    case: tuple[t0.T0Solid, Alignment], spacing_m: float
-) -> None:
+def test_h_and_h_over_2_on_t0(case: tuple[t0.T0Solid, Alignment], spacing_m: float) -> None:
     solid, alignment = case
-    assert solid.inscribed_radius_m is not None
+    radius_m = _mesh_inscribed_radius_m(solid)
     study = convergence_study(
         solid.mesh,
         spacing_m,
         alignment=alignment,
-        reference_max_distance_m=solid.inscribed_radius_m,
+        reference_max_distance_m=radius_m,
         reference_volume_m3=solid.volume_m3,
     )
-    edt_max, volume = study.max_distance, study.volume
-    assert edt_max.reference_kind == "given"
-    assert edt_max.coarse_spacing_m > edt_max.fine_spacing_m
-    # The distance field maximum: strictly smaller error at h/2 on every T0 solid.
-    fine_error = edt_max.fine_error
+    largest, volume = study.max_distance, study.volume
+    assert largest.reference_kind == "given"
+    assert largest.coarse_spacing_m > largest.fine_spacing_m
+    fine_error = largest.fine_error
     assert fine_error is not None
-    assert fine_error < edt_max.coarse_error
-    assert edt_max.error_decreased is True
+    # One-sided on every grid: never above the radius, at most half a voxel diagonal below it.
+    for analysis, zero_rtol in (
+        (study.coarse, largest.coarse_zero_rtol),
+        (study.fine, largest.fine_zero_rtol),
+    ):
+        half_diagonal_m = 0.5 * math.hypot(*analysis.grid.spacing_m)
+        assert -half_diagonal_m <= analysis.max_distance_m - radius_m <= zero_rtol * radius_m
+    if solid.name in FULLY_CENTERED:
+        # Exact up to rounding on both grids, which counts as converged (issue #26).
+        assert largest.coarse_error <= largest.coarse_zero_rtol
+        assert fine_error <= largest.fine_zero_rtol
+        assert largest.error_decreased is True
+        assert largest.observed_order is None
     # The voxel volume: exact for boxes on voxel faces, otherwise strictly smaller.
     assert volume.error_decreased is True
     # The volume stays within one voxel layer over the surface at both spacings.
@@ -135,6 +163,44 @@ def test_observed_order() -> None:
     assert math.isinf(ConvergenceQuantity("q", "m", 1.0, 0.0, 0.0, "finer", 1.0, 0.5).coarse_error)
 
 
+@pytest.mark.parametrize("name", ["reference_max_distance_m", "reference_volume_m3"])
+@pytest.mark.parametrize("flag", [True, np.True_])
+def test_a_bool_reference_is_rejected(name: str, flag: object) -> None:
+    # Issue #1610: True passed the check as a reference of 1.
+    with pytest.raises(TypeError, match=f"{name} must be a real number"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, **{name: flag})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("parallel", [2.5, True])
+def test_a_thread_count_that_is_not_an_integer_is_rejected_before_any_grid(
+    parallel: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #1610: the thread count was checked only after the coarse grid was generated.
+    def no_grid(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a grid was generated")
+
+    monkeypatch.setattr(convergence, "generate_voxel_grid", no_grid)
+    with pytest.raises(TypeError, match="parallel must be an integer number of threads"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, parallel=parallel)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="parallel must be at least 1"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, parallel=0)
+
+
+def test_both_grids_are_made_with_the_given_number_of_threads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #3147: the grids, with their checks of narrow gaps, were made with one thread.
+    threads: list[object] = []
+
+    def recording(*args: Any, **kwargs: Any) -> GeneratedVoxelGrid:
+        threads.append(kwargs.get("parallel"))
+        return generate_voxel_grid(*args, **kwargs)
+
+    monkeypatch.setattr(convergence, "generate_voxel_grid", recording)
+    convergence_study(t0.cube(0.05).mesh, 0.01, parallel=3)
+    assert threads == [3, 3]
+
+
 def test_rejects_invalid_input() -> None:
     mesh = t0.cube(0.05).mesh
     with pytest.raises(ValueError, match="spacing_m"):
@@ -145,11 +211,114 @@ def test_rejects_invalid_input() -> None:
         convergence_study(mesh, 0.01, reference_max_distance_m=math.nan)
 
 
+# Real numbers beyond the float range (issue #1662).
+HUGE_IDS = ["10**400", "-10**400", "Fraction(10**400)"]
+
+
+def _no_grid(*args: object, **kwargs: object) -> None:
+    raise AssertionError("a grid was generated")
+
+
+@pytest.mark.parametrize(
+    "spacing_m",
+    [
+        True,
+        np.True_,
+        (0.01, True, 0.01),
+        (0.01, np.True_, 0.01),
+        np.array([True, True, True]),
+        "0.01",
+        ("0.01", 0.01, 0.01),
+        1j,
+    ],
+    ids=repr,
+)
+def test_a_spacing_that_is_not_a_real_number_is_rejected_before_any_grid(
+    spacing_m: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #1662: True was read as a spacing of 1 m; NumPy also parsed a numeric string.
+    monkeypatch.setattr(convergence, "generate_voxel_grid", _no_grid)
+    with pytest.raises(TypeError, match="spacing_m must be a real number"):
+        convergence_study(t0.cube(0.05).mesh, spacing_m)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "spacing_m",
+    [10**400, -(10**400), Fraction(10**400), (0.01, 10**400, 0.01)],
+    ids=[*HUGE_IDS, "one axis"],
+)
+def test_a_spacing_beyond_the_float_range_is_rejected(
+    spacing_m: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #1662: an integer too large for a float raised OverflowError.
+    monkeypatch.setattr(convergence, "generate_voxel_grid", _no_grid)
+    with pytest.raises(ValueError, match="spacing_m must be positive and finite"):
+        convergence_study(t0.cube(0.05).mesh, spacing_m)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["reference_max_distance_m", "reference_volume_m3"])
+@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+def test_a_reference_beyond_the_float_range_is_rejected(
+    name: str, huge: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #1662: an integer too large for a float raised OverflowError.
+    monkeypatch.setattr(convergence, "generate_voxel_grid", _no_grid)
+    with pytest.raises(ValueError, match=f"{name} must be positive and finite"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, **{name: huge})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("huge", [10**400, -(10**400), Fraction(10**400)], ids=HUGE_IDS)
+def test_a_required_voxel_count_beyond_the_float_range_is_rejected(huge: object) -> None:
+    # Issue #1664: the argument reaches analyze_distance_field, which raised OverflowError.
+    with pytest.raises(ValueError, match="min_voxels_across_wall must be positive and finite"):
+        convergence_study(t0.cube(0.05).mesh, 0.01, min_voxels_across_wall=huge)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "value", [1, np.float64(0.025), np.float32(0.025), Fraction(1, 40)], ids=repr
+)
+def test_a_reference_of_another_real_type_is_used_and_recorded_as_its_float(
+    value: float,
+) -> None:
+    # Issue #1662: an np.float32 or Fraction reference was stored as given, and the
+    # provenance was not JSON.
+    mesh = t0.cube(0.05).mesh
+    study = convergence_study(mesh, 0.01, reference_max_distance_m=value, reference_volume_m3=value)
+    as_float = float(value)
+    expected = convergence_study(
+        mesh, 0.01, reference_max_distance_m=as_float, reference_volume_m3=as_float
+    )
+    record = json.loads(json.dumps(study.to_provenance()))
+    for quantity, recorded in zip(study.quantities, record["quantities"], strict=True):
+        assert type(quantity.reference) is float
+        assert recorded["reference"] == as_float
+        assert recorded["reference_kind"] == "given"
+    assert [q.to_provenance() for q in study.quantities] == [
+        q.to_provenance() for q in expected.quantities
+    ]
+
+
+@pytest.mark.parametrize(
+    "spacing_m",
+    [np.float64(0.01), np.float32(0.01), Fraction(1, 100), (Fraction(1, 100), 0.01, 0.01)],
+    ids=repr,
+)
+def test_a_spacing_of_another_real_type_acts_as_its_float(spacing_m: object) -> None:
+    mesh = t0.cube(0.05).mesh
+    study = convergence_study(mesh, spacing_m)  # type: ignore[arg-type]
+    as_float = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), (3,))
+    expected = convergence_study(mesh, tuple(float(h) for h in as_float))  # type: ignore[arg-type]
+    assert study.requested_spacing_m == expected.requested_spacing_m
+    assert all(type(h) is float for h in study.requested_spacing_m)
+    assert [q.to_provenance() for q in study.quantities] == [
+        q.to_provenance() for q in expected.quantities
+    ]
+
+
 # Even voxel counts across every wall: bounding-box alignment only, so the flat faces lie on
-# voxel faces and the inscribed sphere center on a voxel corner. The sampled maximum of the
-# distance field is then exact on both grids; only the single-precision rounding of the
-# edt package remains (issue #26).
-EXACT_CASES: list[tuple[t0.T0Solid, float]] = [
+# voxel faces and the inscribed sphere center on a voxel corner. The nearest voxel centers lie
+# half a voxel from the mid-planes, so the sampled maximum is half a voxel low on both grids.
+EVEN_CASES: list[tuple[t0.T0Solid, float]] = [
     (t0.plate(WALL_M, SIZE_M, SIZE_M), 0.005),  # 4 -> 8 voxels across the wall
     (t0.plate(WALL_M, SIZE_M, SIZE_M), 0.0025),  # 8 -> 16
     (t0.cube(SIZE_M), 0.0125),  # 8 -> 16 voxels across the cube
@@ -157,28 +326,27 @@ EXACT_CASES: list[tuple[t0.T0Solid, float]] = [
 ]
 
 
-@pytest.mark.parametrize("case", EXACT_CASES, ids=lambda c: f"{c[0].name}-h={c[1] * 1e3:g}mm")
-def test_exact_results_on_both_grids_count_as_converged(case: tuple[t0.T0Solid, float]) -> None:
+@pytest.mark.parametrize("case", EVEN_CASES, ids=lambda c: f"{c[0].name}-h={c[1] * 1e3:g}mm")
+def test_even_voxel_counts_converge_with_first_order(case: tuple[t0.T0Solid, float]) -> None:
     solid, spacing_m = case
-    assert solid.inscribed_radius_m is not None
+    radius_m = solid.inscribed_radius_m
+    assert radius_m is not None
     study = convergence_study(
         solid.mesh,
         spacing_m,
-        reference_max_distance_m=solid.inscribed_radius_m,
+        reference_max_distance_m=radius_m,
         reference_volume_m3=solid.volume_m3,
     )
     for analysis in (study.coarse, study.fine):
         # Even counts: the faces lie on voxel faces and the grid is not shifted.
         assert all(n % 2 == 0 for n in analysis.grid.shape)
-    edt_max = study.max_distance
-    fine_error = edt_max.fine_error
-    assert fine_error is not None
-    # Exact up to the single-precision rounding of the distance transform.
-    assert edt_max.coarse_error <= edt_max.coarse_zero_rtol
-    assert fine_error <= edt_max.fine_zero_rtol
-    assert edt_max.coarse_zero_rtol > ZERO_ERROR_RTOL
-    assert edt_max.error_decreased is True
-    assert edt_max.observed_order is None
+        half_voxel_m = 0.5 * analysis.grid.max_spacing_m
+        assert analysis.max_distance_m == pytest.approx(radius_m - half_voxel_m, rel=1e-6)
+    largest = study.max_distance
+    # The bound of a zero error covers only the single-precision rounding, not half a voxel.
+    assert ZERO_ERROR_RTOL < largest.coarse_zero_rtol < largest.coarse_error
+    assert largest.error_decreased is True
+    assert largest.observed_order == pytest.approx(1.0, abs=1e-5)
     assert study.volume.error_decreased is True
     assert study.volume.observed_order is None
 
