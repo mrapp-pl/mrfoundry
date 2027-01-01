@@ -317,6 +317,33 @@ def test_the_parts_of_the_gating_system(window: "MainWindow", changes: Changes) 
 
 
 @pytest.mark.gui
+def test_the_chills(window: "MainWindow", changes: Changes) -> None:
+    panel = window.chill_panel
+    panel.add_chill("cylinder")
+    [form] = panel.forms
+    form.material.edit.setText("fake_iron")
+    form.numbers["diameter_m"][0].edit.setText("20")
+    for name in ("contact_m", "out"):
+        for entry, text in zip(form.numbers[name], ("0", "0", "1"), strict=True):
+            entry.edit.setText(text)
+    length = form.numbers["length_m"][0].edit
+    with changes("a complete chill"):
+        length.setText("50")
+    with changes("another size"):
+        length.setText("60")
+    with changes("another place"):
+        form.numbers["contact_m"][0].edit.setText("5")
+    with changes("start the placing"):
+        form.place_button.click()
+    with changes("end the placing"):
+        form.place_button.click()
+    with changes("a missing size"):
+        length.setText("")
+    with changes("no chills"):
+        panel.clear()
+
+
+@pytest.mark.gui
 def test_placing_a_part_of_the_gating_system(window: "MainWindow", changes: Changes) -> None:
     from mrfoundry.app.gating_part_record import PartKind
 
@@ -391,6 +418,10 @@ the usual next ones."""
 _CHANGED_OWNERS = ("actor", "camera", "prop")
 """Setting an attribute of a variable or attribute with such a name changes the scene too."""
 _RENDERED_BY_CALLER = {
+    "chill_picking.ChillPicker._draw": "show_chills at its end",
+    "chill_picking.ChillPicker._new_body": "show_chills, after _draw",
+    "chill_picking.ChillPicker._resize_spheres": "whoever moves the camera; show_chills, after "
+    "_draw",
     "feeding_zone_view.ZoneMarkerView._add_chosen_label": "highlight",
     "feeding_zone_view.ZoneMarkerView._remove_chosen_label": "highlight; the callers of clear",
     "feeding_zone_view.ZoneMarkerView.clear": "show, also of the new markers in "

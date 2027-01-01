@@ -100,6 +100,261 @@
     </message>
 </context>
 <context>
+    <name>ChillPanel</name>
+    <message>
+        <source>Not drawn: the chill reaches so far from the casting that the 3D view cannot show both. Check the numbers and the unit, mm.</source>
+        <translation>Nie narysowano: ochładzalnik sięga tak daleko od odlewu, że widok 3D nie może pokazać obu. Sprawdź liczby i jednostkę, mm.</translation>
+    </message>
+    <message>
+        <source>The surface of the casting is not flat under the whole contact face: it bends at a distance of {distance} mm from the middle. There the chill leaves a gap or reaches into the metal. The simulation warns about gaps and overlaps.</source>
+        <translation>Powierzchnia odlewu nie jest płaska pod całą powierzchnią styku: zagina się w odległości {distance} mm od jej środka. Ochładzalnik zostawia tam szczelinę albo wchodzi w metal. Symulacja ostrzega o szczelinach i nachodzeniu na metal.</translation>
+    </message>
+    <message>
+        <source>Missing: {fields}.</source>
+        <translation>Brakuje: {fields}.</translation>
+    </message>
+    <message>
+        <source>Another chill has the same name.</source>
+        <translation>Inny ochładzalnik ma tę samą nazwę.</translation>
+    </message>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>{field}: enter a number greater than {limit}.</source>
+        <translation>{field}: wpisz liczbę większą od {limit}.</translation>
+    </message>
+    <message>
+        <source>{field}: the number is too large. Check it and the unit, mm.</source>
+        <translation>{field}: liczba jest za duża. Sprawdź ją i jednostkę, mm.</translation>
+    </message>
+    <message>
+        <source>{field}: x, y and z must not all be 0.</source>
+        <translation>{field}: x, y i z nie mogą wszystkie być równe 0.</translation>
+    </message>
+    <message>
+        <source>{field}: enter a number greater than 0.</source>
+        <translation>{field}: wpisz liczbę większą od 0.</translation>
+    </message>
+    <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
+        <source>Chills (*{suffix})</source>
+        <translation>Ochładzalniki (*{suffix})</translation>
+    </message>
+    <message>
+        <source>Open chills</source>
+        <translation>Otwórz ochładzalniki</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>{name} was not opened. The chills in the panel did not change.</source>
+        <translation>Plik {name} nie został otwarty. Ochładzalniki w panelu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>Cannot open chills</source>
+        <translation>Nie można otworzyć ochładzalników</translation>
+    </message>
+    <message>
+        <source>Save chills</source>
+        <translation>Zapisz ochładzalniki</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>Cannot save chills</source>
+        <translation>Nie można zapisać ochładzalników</translation>
+    </message>
+    <message>
+        <source>There is no chill to save.</source>
+        <translation>Nie ma ochładzalnika do zapisania.</translation>
+    </message>
+    <message>
+        <source>The chills are saved only when every one is complete.</source>
+        <translation>Ochładzalniki można zapisać dopiero wtedy, gdy każdy jest kompletny.</translation>
+    </message>
+    <message>
+        <source>The first field to correct is: {field}</source>
+        <translation>Pierwsze pole do poprawienia: {field}</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>{name} cannot be read, so changes by another program may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program mogą zostać utracone. Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Another program changed {name} after it was opened or saved here. Saving replaces those changes with the chills in the panel.</source>
+        <translation>Inny program zmienił plik {name} po jego otwarciu lub zapisaniu tutaj. Zapis zastąpi te zmiany ochładzalnikami z panelu.</translation>
+    </message>
+    <message>
+        <source>Cancel writes nothing and keeps the chills in the panel.</source>
+        <translation>Anuluj niczego nie zapisuje i zostawia ochładzalniki w panelu.</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zastąp</translation>
+    </message>
+    <message>
+        <source>Choose another file...</source>
+        <translation>Wybierz inny plik...</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The chills have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Ochładzalniki mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
+    </message>
+    <message>
+        <source>The chills have unsaved changes. Save them?</source>
+        <translation>Ochładzalniki mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>The reason, in English: {reason}</source>
+        <translation>Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>{name} was not saved.</source>
+        <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>Chills</source>
+        <translation>Ochładzalniki</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: save the chills to a file of their own. The sizes and the material are yours to enter; the program proposes none. It does not check here whether a chill touches the casting or reaches into it.</source>
+        <translation>Nie są zapisywane w projekcie: zapisz ochładzalniki do osobnego pliku. Wymiary i materiał podajesz samodzielnie; program żadnych nie proponuje. Nie sprawdza tutaj, czy ochładzalnik dotyka odlewu ani czy w niego wchodzi.</translation>
+    </message>
+    <message>
+        <source>Open...</source>
+        <translation>Otwórz...</translation>
+    </message>
+    <message>
+        <source>Save...</source>
+        <translation>Zapisz...</translation>
+    </message>
+    <message>
+        <source>Add a block</source>
+        <translation>Dodaj blok</translation>
+    </message>
+    <message>
+        <source>Add a cylinder</source>
+        <translation>Dodaj walec</translation>
+    </message>
+    <message>
+        <source>{number}. Block {name}</source>
+        <translation>{number}. Blok {name}</translation>
+    </message>
+    <message>
+        <source>{number}. Cylinder {name}</source>
+        <translation>{number}. Walec {name}</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Nazwa</translation>
+    </message>
+    <message>
+        <source>Material ID</source>
+        <translation>Identyfikator materiału</translation>
+    </message>
+    <message>
+        <source>Length (mm)</source>
+        <translation>Długość (mm)</translation>
+    </message>
+    <message>
+        <source>Width (mm)</source>
+        <translation>Szerokość (mm)</translation>
+    </message>
+    <message>
+        <source>Thickness (mm)</source>
+        <translation>Grubość (mm)</translation>
+    </message>
+    <message>
+        <source>Diameter (mm)</source>
+        <translation>Średnica (mm)</translation>
+    </message>
+    <message>
+        <source>Turn on the surface (degrees)</source>
+        <translation>Obrót na powierzchni (stopnie)</translation>
+    </message>
+    <message>
+        <source>Middle of the contact face (mm)</source>
+        <translation>Środek powierzchni styku (mm)</translation>
+    </message>
+    <message>
+        <source>Direction out of the metal</source>
+        <translation>Kierunek na zewnątrz metalu</translation>
+    </message>
+    <message>
+        <source>Chill {number}</source>
+        <translation>Ochładzalnik {number}</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Delete: {chill}</source>
+        <translation>Usuń: {chill}</translation>
+    </message>
+    <message>
+        <source>Place in the 3D view</source>
+        <translation>Wskaż w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Place in the 3D view: {chill}</source>
+        <translation>Wskaż w widoku 3D: {chill}</translation>
+    </message>
+    <message>
+        <source>Click on the casting to put the contact face there. Drag a chill to move it. Esc ends the placing.</source>
+        <translation>Kliknij odlew, aby przyłożyć tam powierzchnię styku. Przeciągnij ochładzalnik, aby go przesunąć. Esc kończy wskazywanie.</translation>
+    </message>
+    <message>
+        <source>File: none yet</source>
+        <translation>Plik: jeszcze żaden</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>There is no chill yet.</source>
+        <translation>Nie ma jeszcze żadnego ochładzalnika.</translation>
+    </message>
+    <message>
+        <source>Chills: {count}.</source>
+        <translation>Ochładzalniki: {count}.</translation>
+    </message>
+    <message>
+        <source>No value is missing or wrong.</source>
+        <translation>Nie ma wartości brakujących ani błędnych.</translation>
+    </message>
+    <message>
+        <source>Chills with a missing or wrong value: {names}.</source>
+        <translation>Ochładzalniki z brakującą lub błędną wartością: {names}.</translation>
+    </message>
+</context>
+<context>
     <name>ComputeSettingsDialog</name>
     <message>
         <source>Computation settings</source>
@@ -5492,6 +5747,14 @@ Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje br
     <message>
         <source>Without contact with any other part: {names}.</source>
         <translation>Bez styku z żadnym innym elementem: {names}.</translation>
+    </message>
+    <message>
+        <source>C&amp;hills</source>
+        <translation>Oc&amp;hładzalniki</translation>
+    </message>
+    <message>
+        <source>Enter chills as blocks and cylinders and place them on the casting; they are not saved in the project</source>
+        <translation>Podaj ochładzalniki jako bloki i walce i umieść je na odlewie; nie są zapisywane w projekcie</translation>
     </message>
 </context>
 <context>

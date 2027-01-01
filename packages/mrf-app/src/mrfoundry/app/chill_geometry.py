@@ -28,7 +28,15 @@ from mrfoundry.app.gating_part_geometry import (
 )
 from mrfoundry.app.gating_part_record import Vector3
 
-__all__ = ["SIDES", "ChillShape", "chill_shape", "length_direction", "unturned_direction"]
+__all__ = [
+    "SIDES",
+    "ChillShape",
+    "ContactPlace",
+    "chill_shape",
+    "length_direction",
+    "reaches_bend",
+    "unturned_direction",
+]
 
 _Floats = NDArray[np.float64]
 
@@ -123,3 +131,32 @@ def _prism(ring: _Floats, way: _Floats) -> ChillShape:
     ends = [tuple(reversed(range(count))), tuple(range(count, 2 * count))]
     corners = tuple((x, y, z) for x, y, z in np.concatenate([ring, ring + way]).tolist())
     return ChillShape(corners, (*sides, *ends))
+
+
+@dataclass(frozen=True)
+class ContactPlace:
+    """A place on the surface of the casting for the contact face of a chill.
+
+    Attributes:
+        point_m: The place.
+        normal: The normal of the surface there, out of the metal, of length 1.
+        bend_m: How far from the place the surface bends, or ``None`` if that is not known. Only the
+            edges of the triangle at the place are looked at, and no sharp edge, so the surface can
+            bend nearer than this, and also where this is ``None``.
+    """
+
+    point_m: Vector3
+    normal: Vector3
+    bend_m: float | None
+
+
+def reaches_bend(chill: Chill, place: ContactPlace) -> bool:
+    """Whether the surface is known to bend under the contact face of ``chill`` at ``place``.
+
+    The circle inside the contact face is compared, so that this holds at every turn.
+    """
+    if isinstance(chill, BlockChill):
+        half_m = min(chill.length_m, chill.width_m) / 2.0
+    else:
+        half_m = chill.diameter_m / 2.0
+    return place.bend_m is not None and place.bend_m < half_m
