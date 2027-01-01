@@ -1,6 +1,6 @@
 """Feeding zones of an opened project (mrfoundry.app.stored_feeding_zones)."""
 
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -8,8 +8,16 @@ from typing import Any
 import numpy as np
 import pytest
 
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_METHOD,
+    HOT_SPOT_METHOD_VERSION,
+    max_radius_shortfall_m,
+)
+from mrfoundry.analysis.modulus import MODULUS_METHOD, MODULUS_METHOD_VERSION
 from mrfoundry.app.feeding_zone_rows import MISSING, neck_rows, zone_rows
 from mrfoundry.app.stored_feeding_zones import load_stored_feeding_zones
+from mrfoundry.geometry.surface_mesh import SurfaceMesh
+from mrfoundry.geometry.t0 import boxes_union_mesh
 from mrfoundry.project import (
     AnalysisInputRef,
     AnalysisRecord,
@@ -25,6 +33,12 @@ from mrfoundry.project import (
     save_project,
 )
 from mrfoundry.project.feeding_zones import zone_labels_npz
+from mrfoundry.workflow import (
+    FeedingZone,
+    FeedingZoneAnalysis,
+    analyze_casting_model,
+    analyze_hot_spots,
+)
 
 NOW = datetime(2027, 1, 15, 9, 30, tzinfo=UTC)
 MODEL_PATH = "input/bracket.stl"
@@ -68,6 +82,8 @@ def _zones(**overrides: Any) -> FeedingZonesRecord:
     values: dict[str, Any] = {
         "method": "test.method",
         "version": "1",
+        "modulus_method": "test.modulus",
+        "modulus_version": "1",
         "min_prominence_m": 0.0001,
         "hot_spots": [_spot(1), _spot(2)],
         "connections": [ZoneConnectionRecord(zone_a=1, zone_b=2, neck_radius_m=0.0008)],
@@ -151,7 +167,7 @@ def test_rows_come_from_the_stored_values(tmp_path: Path) -> None:
     stored = load_stored_feeding_zones(loaded)
     assert stored is not None
     # the same texts as from the workflow types built by hand from the same numbers
-    assert stored.zone_rows() == zone_rows(stored.zones)
+    assert stored.zone_rows() == zone_rows(stored.zones, (0.001, 0.001, 0.001))
     rows = stored.zone_rows(",")
     assert rows[0].zone == "1"
     assert rows[0].position_mm == ("1,5", "1", "0,5")
@@ -236,3 +252,92 @@ def test_corrupted_label_file_is_an_error_naming_the_file(tmp_path: Path) -> Non
     )
     with pytest.raises(CorruptedProjectError, match=r"feeding_zones_001.npz"):
         load_stored_feeding_zones(loaded)
+
+
+def _record_of(result: FeedingZoneAnalysis, labels_file: str) -> FeedingZonesRecord:
+    """The record of a result: what the step that will store the zones has to write."""
+    return FeedingZonesRecord(
+        method=HOT_SPOT_METHOD,
+        version=HOT_SPOT_METHOD_VERSION,
+        modulus_method=MODULUS_METHOD,
+        modulus_version=MODULUS_METHOD_VERSION,
+        min_prominence_m=result.min_prominence_m,
+        max_radius_shortfall_m=max_radius_shortfall_m(result.hot_spots.field),
+        hot_spots=[
+            HotSpotRecord(
+                zone=zone.zone,
+                position_m=zone.position_m,
+                index=zone.index,
+                peak_index=spot.peak_index,
+                core_centroid_m=spot.core_centroid_m,
+                inscribed_radius_m=zone.inscribed_radius_m,
+                prominence_m=zone.prominence_m,
+                volume_m3=zone.volume_m3,
+                modulus_m=zone.modulus_m,
+                cooling_area_m2=zone.cooling_area_m2,
+                contact_area_m2=zone.contact_area_m2,
+                shape_factor=zone.shape_factor,
+                warnings=list(zone.warnings),
+                undecided_with=list(zone.undecided_with),
+            )
+            for zone, spot in zip(result.zones, result.hot_spots.hot_spots, strict=True)
+        ],
+        connections=[
+            ZoneConnectionRecord(
+                zone_a=neck.zone_a,
+                zone_b=neck.zone_b,
+                neck_radius_m=neck.neck_radius_m,
+                neck_radius_uncertainty_m=neck.neck_radius_uncertainty_m,
+                neck_radius_uncertainty_above_m=neck.neck_radius_uncertainty_above_m,
+            )
+            for neck in result.necks
+        ],
+        warnings=list(result.warnings),
+        results_file=labels_file,
+    )
+
+
+def _dumbbell_zones(spacing_m: float) -> FeedingZoneAnalysis:
+    """Two cubes joined by a thin bar: two zones with a neck."""
+    boxes = boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)),
+            ((0.08, 0.0, 0.0), (0.12, 0.04, 0.04)),
+            ((0.04, 0.015, 0.015), (0.08, 0.025, 0.025)),
+        ]
+    )
+    mesh = SurfaceMesh(vertices_m=boxes.vertices, faces=boxes.faces)
+    return analyze_hot_spots(analyze_casting_model(mesh, spacing_m=spacing_m), mesh)
+
+
+def test_a_stored_result_reads_back_as_it_was_computed(tmp_path: Path) -> None:
+    """A field that the analysis gains and the record lacks fails here, unless it is listed."""
+    not_stored = {"thick_part"}
+    result = _dumbbell_zones(0.004)
+    # A zone with a warning about undecided metal, which this simple shape does not have.
+    zones = (replace(result.zones[0], undecided_with=(2,)), *result.zones[1:])
+    result = replace(result, zones=zones)
+    grid = result.hot_spots.field.grid
+    labels = zone_labels_npz(result.hot_spots.zones, len(result.zones))
+    analysis = _analysis(
+        feeding_zones=_record_of(result, LABELS_FILE),
+        grid={"kind": "voxel_grid", "shape": list(grid.shape)},
+        spacing_m=grid.spacing_m,
+    )
+
+    stored = load_stored_feeding_zones(_save(tmp_path, _project(analysis), **{LABELS_FILE: labels}))
+
+    assert stored is not None
+    assert len(result.zones) == 2
+    for before, after in zip(result.zones, stored.zones, strict=True):
+        for field in fields(FeedingZone):
+            if field.name not in not_stored:
+                assert getattr(after, field.name) == getattr(before, field.name), field.name
+    assert stored.necks == result.necks
+    assert [neck.connection_shown for neck in stored.necks] == [False]
+    assert stored.warnings == result.warnings
+    assert stored.labels is not None
+    assert np.array_equal(stored.labels, result.hot_spots.zones)
+    assert stored.record.max_radius_shortfall_m == max_radius_shortfall_m(result.hot_spots.field)
+    assert stored.zone_rows() == zone_rows(result.zones, grid.spacing_m)
+    assert stored.neck_rows() == neck_rows(result.necks)

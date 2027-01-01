@@ -11,9 +11,9 @@ building blocks take, without computing anything:
   :class:`~mrfoundry.analysis.hot_spots.ZoneConnection`, the input of
   :func:`mrfoundry.app.feeding_zone_rows.zone_rows` and ``neck_rows``;
 * :meth:`StoredFeedingZones.hot_spot_markers` builds the markers of
-  :mod:`mrfoundry.app.hot_spot_markers`, which takes a workflow result that a stored record
-  cannot rebuild (it needs the distance field), so the markers are made from the stored
-  zones directly with the same marker builder.
+  :mod:`mrfoundry.app.hot_spot_markers` from the stored zones
+  (:func:`~mrfoundry.app.hot_spot_markers.markers_from_zones`), because the record cannot
+  rebuild the workflow result (that needs the distance field).
 
 All values stay in SI as stored (rule 1); the unit conversion is the job of the row builders.
 """
@@ -49,7 +49,10 @@ __all__ = [
 
 
 def feeding_zone_from_record(spot: HotSpotRecord) -> FeedingZone:
-    """The workflow :class:`~mrfoundry.workflow.FeedingZone` of a stored hot spot."""
+    """The workflow :class:`~mrfoundry.workflow.FeedingZone` of a stored hot spot.
+
+    ``thick_part`` is ``None``: it is not stored. The warnings of the zone give its modulus.
+    """
     return FeedingZone(
         zone=spot.zone,
         position_m=spot.position_m,
@@ -62,13 +65,18 @@ def feeding_zone_from_record(spot: HotSpotRecord) -> FeedingZone:
         contact_area_m2=spot.contact_area_m2,
         shape_factor=spot.shape_factor,
         warnings=tuple(spot.warnings),
+        undecided_with=tuple(spot.undecided_with),
     )
 
 
 def zone_connection_from_record(record: ZoneConnectionRecord) -> ZoneConnection:
     """The :class:`~mrfoundry.analysis.hot_spots.ZoneConnection` of a stored neck."""
     return ZoneConnection(
-        zone_a=record.zone_a, zone_b=record.zone_b, neck_radius_m=record.neck_radius_m
+        zone_a=record.zone_a,
+        zone_b=record.zone_b,
+        neck_radius_m=record.neck_radius_m,
+        neck_radius_uncertainty_m=record.neck_radius_uncertainty_m,
+        neck_radius_uncertainty_above_m=record.neck_radius_uncertainty_above_m,
     )
 
 
@@ -83,6 +91,7 @@ class StoredFeedingZones:
         zones: One entry per zone, in the order of the zone labels.
         necks: Necks between touching zones, as stored (sorted by their labels).
         warnings: All warnings of the hot spots and zones, as stored (rule 11).
+        spacing_m: Voxel edge lengths of the analysis along x, y and z.
     """
 
     record: FeedingZonesRecord
@@ -90,6 +99,7 @@ class StoredFeedingZones:
     zones: tuple[FeedingZone, ...]
     necks: tuple[ZoneConnection, ...]
     warnings: tuple[AnalysisWarning, ...]
+    spacing_m: tuple[float, float, float]
 
     @property
     def zone_count(self) -> int:
@@ -98,7 +108,7 @@ class StoredFeedingZones:
 
     def zone_rows(self, decimal_point: str = C_DECIMAL_POINT) -> tuple[ZoneRow, ...]:
         """The rows of the zone table (:func:`mrfoundry.app.feeding_zone_rows.zone_rows`)."""
-        return zone_rows(self.zones, decimal_point)
+        return zone_rows(self.zones, self.spacing_m, decimal_point)
 
     def neck_rows(self, decimal_point: str = C_DECIMAL_POINT) -> tuple[NeckRow, ...]:
         """The rows of the neck table (:func:`mrfoundry.app.feeding_zone_rows.neck_rows`)."""
@@ -153,4 +163,5 @@ def load_stored_feeding_zones(
         zones=tuple(feeding_zone_from_record(spot) for spot in stored.hot_spots),
         necks=tuple(zone_connection_from_record(neck) for neck in stored.connections),
         warnings=tuple(stored.warnings),
+        spacing_m=record.spacing_m,
     )
