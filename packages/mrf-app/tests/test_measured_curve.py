@@ -437,6 +437,36 @@ def test_a_file_with_decimal_commas_ms_and_kelvin(
     assert "Używane przesunięcie: 0,000 s." in window.curves_page.measured_label.full_text()
 
 
+@pytest.mark.parametrize(
+    ("times_s", "offset_s", "measured", "simulated"),
+    [
+        # Seconds since 1970.
+        (
+            (1767225600.1, 1767225605.1, 1767225620.1),
+            -1767225600.1,
+            ["1767225600.1", "1767225605.1", "1767225620.1"],
+            ["0", "5", "20"],
+        ),
+        ((1234567.8, 1234597.8), 0.0, ["1234567.8", "1234597.8"], ["1234567.8", "1234597.8"]),
+        ((1.001, 1.0012), -1.001, ["1.001", "1.0012"], ["0", "0.0002"]),
+    ],
+)
+def test_no_time_in_the_table_loses_its_decimals(
+    window: SolidificationResultsWindow,
+    times_s: tuple[float, ...],
+    offset_s: float,
+    measured: list[str],
+    simulated: list[str],
+) -> None:
+    from mrfoundry.app.measured_curve import MeasuredCurve
+
+    curve = _curve(times_s, (800.0,) * len(times_s))
+    window.curves_page.set_measured(MeasuredCurve("clock.csv", curve, 1), offset_s)
+    rows = _rows(window)
+    assert [row[0] for row in rows] == measured
+    assert [row[1] for row in rows] == simulated
+
+
 def test_the_offset_moves_the_curve_and_stays_visible(
     qapp: QApplication, window: SolidificationResultsWindow, tmp_path: Path
 ) -> None:
@@ -746,6 +776,8 @@ def test_a_file_with_a_million_rows_keeps_the_window_usable(
     page.offset_spin.setValue(1.0)
     table.grab()
     assert table.model().rowCount() == 1_000_000
+    table.selectAll()  # Ctrl+A, which would take seconds if it selected every row
+    assert len(table.selectionModel().selectedRows()) <= 1
     assert table.rowAt(table.viewport().height() // 2) > 999_000  # the place stays
     assert len(made) < 5000
     started = time.perf_counter()

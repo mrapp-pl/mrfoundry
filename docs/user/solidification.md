@@ -397,7 +397,7 @@ thermocouple in a casting recorded, you can see it in the same plot:
    together. The offset is added to every measured time, so a positive one moves the measured curve to the
    right. It starts at 0, and the program never aligns or fits the curves itself.
 
-![The temperature curves with an invented measured curve, which is black with squares](../images/solidification-measured-curve.png)
+![Invented temperature curves; the measured one is black with squares](../images/solidification-measured-curve.png)
 
 The measured curve is a thin line with squares and the letter M. The squares are on recorded points; a long file
 has many more points than squares. The tab "Measured curve" lists every measured time with both

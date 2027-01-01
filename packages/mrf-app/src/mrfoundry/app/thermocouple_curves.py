@@ -87,7 +87,6 @@ __all__ = [
     "celsius_text",
     "drawn_points",
     "recorded_index",
-    "recorded_time_text",
 ]
 
 _PLOT_MIN_SIZE_PX: Final = (240, 140)
@@ -206,7 +205,7 @@ def celsius_text(kelvin: float, decimal_point: str) -> str:
     return localize_number(f"{kelvin - CELSIUS_ZERO_K:z.1f}", decimal_point)
 
 
-def recorded_time_text(times_s: NDArray[np.float64], index: int, decimal_point: str) -> str:
+def _time_text(times_s: NDArray[np.float64], index: int, decimal_point: str) -> str:
     """A recorded time with enough digits to differ from the ones before and after it."""
     near = times_s[max(0, index - 1) : index + 2].tolist()
     digits = distinguishing_digits(near, _TIME_DIGITS)
@@ -759,7 +758,7 @@ class ThermocoupleCurvesPage(QWidget):
         point = self._decimal_point()
         self.time_label.setText(
             self.tr("Values recorded at {time} s:").format(
-                time=recorded_time_text(self._curves[0].times_s, self._index, point)
+                time=_time_text(self._curves[0].times_s, self._index, point)
             )
         )
         for number, curve in enumerate(self._curves):
@@ -824,7 +823,7 @@ class _CurveModel(QAbstractTableModel):
             return None
         point = self._table.decimal_point()
         if index.column() == 0:
-            return recorded_time_text(self.curves[0].times_s, index.row(), point)
+            return _time_text(self.curves[0].times_s, index.row(), point)
         curve = self.curves[index.column() - 1]
         return celsius_text(float(curve.temperature_k[index.row()]), point)
 

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any, Final
 
 import numpy as np
+from numpy.typing import NDArray
 from PySide6.QtCore import QAbstractTableModel, QEvent, QModelIndex, QPersistentModelIndex, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import (
 from mrfoundry.app.measured_curve import CurveComparison
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.side_panel import plain_tool_tip
-from mrfoundry.app.thermocouple_curves import celsius_text, recorded_time_text
+from mrfoundry.app.thermocouple_curves import celsius_text
 
 __all__ = ["MeasuredCurveTablePage"]
 
@@ -34,8 +35,23 @@ _CELL_MARGIN_PX: Final = 16
 _ROW_MARGIN_PX: Final = 12
 _WIDTH_SAMPLES: Final = 100
 """Rows whose times are measured for the width of a column."""
+_TIME_DECIMALS: Final = (3, 9)
+"""Least and most decimals of a time. At least those of the offset: a clock can count from 1970, and
+a number of significant digits would round away whole seconds there."""
 _MEASURED_TIME, _TIME, _MEASURED, _SIMULATED, _DIFFERENCE = range(5)
 """The columns, from left to right."""
+
+
+def _time_text(times_s: NDArray[np.float64], row: int, decimal_point: str) -> str:
+    """A time with enough decimals to differ from the ones before and after it."""
+    near = times_s[max(0, row - 1) : row + 2].tolist()
+    least, most = _TIME_DECIMALS
+    decimals = next(
+        (n for n in range(least, most) if len({f"{time_s:.{n}f}" for time_s in near}) == len(near)),
+        most,
+    )
+    text = f"{float(times_s[row]):z.{decimals}f}".rstrip("0").rstrip(".")
+    return localize_number(text, decimal_point)
 
 
 class _ComparisonModel(QAbstractTableModel):
@@ -100,6 +116,8 @@ class MeasuredCurveTablePage(QWidget):
         self._model = _ComparisonModel(self)
         self.table.setModel(self._model)
         self.table.setMinimumHeight(_MIN_HEIGHT_PX)
+        # One row: to select all of a long file would take seconds.
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         # Tab leaves the table; the arrow keys move in it.
         self.table.setTabKeyNavigation(False)
@@ -133,9 +151,9 @@ class MeasuredCurveTablePage(QWidget):
         """The text of a cell."""
         point = self.decimal_point()
         if column == _MEASURED_TIME:
-            return recorded_time_text(comparison.measured_time_s, row, point)
+            return _time_text(comparison.measured_time_s, row, point)
         if column == _TIME:
-            return recorded_time_text(comparison.time_s, row, point)
+            return _time_text(comparison.time_s, row, point)
         if column == _MEASURED:
             return celsius_text(float(comparison.measured_k[row]), point)
         if comparison.side[row]:
