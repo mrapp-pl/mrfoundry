@@ -544,8 +544,8 @@ class HotSpotRecord(_FiniteFrozenModel):
         ),
     )
     position_m: _CheckedVector3 = Field(
-        description="Reported position of the hot spot: center of the core voxel nearest to "
-        "the core centroid, in model coordinates in meters."
+        description="Reported position of the hot spot, in model coordinates in meters: the "
+        "center of a voxel with the peak value of the distance field."
     )
     index: _VoxelIndex = Field(description="Voxel index of position_m.")
     peak_index: _VoxelIndex = Field(description="Voxel index of the highest voxel of the zone.")
@@ -652,7 +652,7 @@ class FeedingZonesRecord(_FiniteFrozenModel):
         description=(
             "How much larger than inscribed_radius_m the radius of the largest sphere at a hot "
             "spot can be at most, because of the voxel grid; one limit for all zones. None when "
-            "no bound is known."
+            "no bound is known, also because the distances can belong to another surface."
         ),
     )
     hot_spots: list[HotSpotRecord] = Field(
