@@ -22,6 +22,8 @@ from mrfoundry.project import (
     AnalysisRecord,
     AnalysisWarning,
     CastingModelRef,
+    FeedingZonesRecord,
+    HotSpotRecord,
     ModulusRecord,
     Project,
     Provenance,
@@ -45,18 +47,49 @@ _HEADING = re.compile(r"<h[2-4][^>]*>(.*?)</h[2-4]>|<summary>(.*?)</summary>", r
 _ROW_LABEL = re.compile(r"<tr><th[^>]*>([^<]*)</th><td")
 _TAG = re.compile(r"<[^>]+>")
 _COUNT = re.compile(r" \(\d+\)$")  # "Warnings (2)" is documented as "Warnings (n)"
+_ZONES_TITLE = "Hot spots and feeding zones (analysis N)"
 _ANALYSIS = re.compile(r"^Analysis \d+: .*$")  # documented as "Analysis N: name"
 # Labels built from stored data: their fixed part is what the documentation names.
 _DATA_LABEL = (
     (re.compile(r"^File .* SHA-256$"), "File ... SHA-256"),
     (re.compile(r"^Tool: .*$"), "Tool: ..."),
     (re.compile(r"^Analysis \d+ version$"), "Analysis N version"),
+    (re.compile(r"^Hot spots and feeding zones \(analysis \d+\)$"), _ZONES_TITLE),
+    (re.compile(r"^Warnings of zone \d+$"), "Warnings of zone N"),
 )
 # The rows of the grid provenance table are stored keys, not titles: only its summary counts.
 _GRID_TABLE = re.compile(r"(<summary>[^<]*</summary>).*?</details>", re.S)
 
 
-def _sample_report(tmp_path: Path, *, modulus_m: float = 0.007, for_print: bool = False) -> str:
+def _zones() -> FeedingZonesRecord:
+    spot = HotSpotRecord(
+        zone=1,
+        position_m=(0.01, 0.01, 0.01),
+        index=(1, 1, 0),
+        peak_index=(1, 1, 0),
+        core_centroid_m=(0.01, 0.01, 0.01),
+        inscribed_radius_m=0.02,
+        volume_m3=2.0e-4,
+        cooling_area_m2=2.8e-2,
+        warnings=[AnalysisWarning(code="out_of_range", message="sample zone warning")],
+    )
+    return FeedingZonesRecord(
+        method="hot_spots",
+        version="1",
+        modulus_method="volume_over_area",
+        modulus_version="1",
+        min_prominence_m=0.002,
+        hot_spots=[spot],
+    )
+
+
+def _sample_report(
+    tmp_path: Path,
+    *,
+    modulus_m: float = 0.007,
+    for_print: bool = False,
+    zones: FeedingZonesRecord | None = None,
+) -> str:
     record = AnalysisRecord(
         name="mrfoundry.analysis.distance_field",
         version="4",
@@ -85,6 +118,7 @@ def _sample_report(tmp_path: Path, *, modulus_m: float = 0.007, for_print: bool 
             unattributed_area_m2=2.0e-3,
             reference_volume_m3=1.9e-4,
         ),
+        feeding_zones=zones,
     )
     project = Project(
         name="Sample",
@@ -196,7 +230,8 @@ def test_the_project_has_no_place_for_what_the_note_names() -> None:
         "analyses",
     }
     named = re.compile("hot_?spot|zone|neck|route|solidif|riser|gating|ingate|yield")
-    # Schema 4 has a place for the hot spots, zones and necks, but no step fills it yet.
+    # The note leaves out the hot spots, zones and necks when an analysis stores them
+    # (test_feeding_zones_section.py).
     assert [name for name in AnalysisRecord.model_fields if named.search(name)] == ["feeding_zones"]
 
 
@@ -260,7 +295,9 @@ def test_a_title_in_a_sentence_does_not_count() -> None:
 
 def test_docs_report_md_names_every_title_of_the_report(tmp_path: Path) -> None:
     doc = REPORT_DOC.read_text(encoding="utf-8")
-    missing = sorted(t for t in _titles(_sample_report(tmp_path)) if not _named(t, doc))
+    titles = _titles(_sample_report(tmp_path, zones=_zones()))
+    assert {_ZONES_TITLE, "Warnings of zone N"} <= titles
+    missing = sorted(t for t in titles if not _named(t, doc))
     assert not missing, f"docs/report.md does not name: {missing}"
 
 

@@ -226,26 +226,33 @@ Shown only for an analysis that stores feeding zones (schema 4); an analysis wit
 example from a project migrated from schema 3, gets no such section. No step of the program stores
 zones yet. Everything is read from the stored record and nothing is recomputed. The section is marked
 as the **geometric method**: it works on the distance field alone, so corner overheating, cores and
-chills are not modeled. It has, in this order:
+chills are not modeled. The project
+table then also has the row "Warnings of all hot spots and feeding zones" with their number, and the
+note under the title leaves these results out of the list of what is missing.
 
-- All warnings of the hot spots and zones, in the same form as the analysis warnings.
-- The hot spot method and the method of the zone moduli with their versions, the minimum prominence
-  (mm), by how much the largest sphere at a hot spot can be larger than the inscribed radius because
-  of the voxel grid (or "not known"), the number of zones and the zone label file. "Modulus note" is
-  there when another version of the modulus method gave the zone moduli, as in the analysis table.
-- One row per hot spot and zone: position, voxel indices, core centroid, inscribed radius and
-  prominence (mm), volume (cm3), modulus (mm), cooling and contact area (cm2), the shape factor k and
-  the number of warnings. k is a descriptor **for comparison only**, not a classification. A modulus
-  with "not for a riser: see the warnings" is too small to size a riser from, or the grid does not
-  tell.
-- One row per neck between touching zones: its radius, by how much the true radius can be smaller or
-  larger because of the voxel grid (or "not known"), and a note when the grid cannot tell whether the
-  zones are connected there.
-- The warnings of each zone.
+"Warnings of the hot spots and zones" come first, in the same form as the analysis warnings. Then:
 
-The partition is our own method; the literature source is `TODO(source)`. The project table then also
-counts the warnings of all hot spots and feeding zones, and the note under the title leaves them out
-of the list of what is missing.
+| Row | Meaning |
+|---|---|
+| Method | The hot spot method and its version. |
+| Modulus method | The method of the zone moduli and its version. |
+| Modulus note | As in the analysis table, when another version of the modulus method gave the zone moduli. |
+| Minimum prominence | The prominence threshold the hot spots were selected with (mm). |
+| Largest sphere larger than the inscribed radius by up to | How much too small an inscribed radius below can be because of the voxel grid (mm), or "not known". |
+| Feeding zones | Their number. |
+| Zone label file | The file in the project with the zone of every voxel, or "none". |
+
+One row per hot spot and zone follows: position, voxel indices, core centroid, inscribed radius and
+prominence (mm), volume (cm3), modulus (mm), cooling and contact area (cm2), the shape factor k and
+the number of warnings. k is a descriptor **for comparison only**, not a classification. A modulus with
+"not for a riser: see the warnings" is not the one to size a riser from: the warnings give another one,
+or say that the voxel grid gives none.
+
+"Necks between zones" has one row per neck: its radius, by how much the true radius can be smaller or
+larger because of the voxel grid (mm, or "not known"), and a note when the grid cannot tell whether the
+zones are connected there. "Warnings of zone N" follow for each zone that has any.
+
+The partition is our own method; the literature source is `TODO(source)`.
 
 ### Gating calculation
 
