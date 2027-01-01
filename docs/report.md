@@ -236,7 +236,7 @@ note under the title leaves these results out of the list of what is missing.
 |---|---|
 | Method | The hot spot method and its version. |
 | Modulus method | The method of the zone moduli and its version. |
-| Modulus note | As in the analysis table, when another version of the modulus method gave the zone moduli. |
+| Modulus note | Another version of the modulus method gave the zone moduli: an older one, with both versions, or a newer one, with the advice to update mrFOUNDRY. |
 | Minimum prominence | The prominence threshold the hot spots were selected with (mm). |
 | Largest sphere larger than the inscribed radius by up to | How much too small an inscribed radius below can be because of the voxel grid (mm), or "not known". |
 | Feeding zones | Their number. |

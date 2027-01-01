@@ -201,7 +201,7 @@ def test_both_methods_are_in_the_sources_table(tmp_path: Path) -> None:
     [
         (None, None),
         ("21", None),
-        ("22", "computed with an older modulus method (v21, current v22); run the analysis again"),
+        ("22", "computed with an older modulus method (v21, current v22)</td>"),
         ("20", "computed with a newer version of mrFOUNDRY (modulus method v21"),
     ],
 )

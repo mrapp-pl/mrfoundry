@@ -1867,15 +1867,18 @@ def _reference_volume(modulus: ModulusRecord, warnings: Iterable[AnalysisWarning
     return text
 
 
-def _modulus_note(version: str, *, older: bool, newer: bool) -> list[tuple[str, str]]:
-    """The note for a modulus of an ``older`` or ``newer`` method ``version`` than the current."""
+def _modulus_note(version: str, *, older: bool, newer: bool, advice: str) -> list[tuple[str, str]]:
+    """The note for a modulus of an ``older`` or ``newer`` method ``version`` than the current.
+
+    ``advice`` ends the note about an older one.
+    """
     current = _CURRENT_MODULUS_VERSION.get() or ""
     if older:
         return [
             (
                 "Modulus note",
                 f"computed with an older modulus method (v{_e(version)}, current "
-                f"v{_e(current)}); {_new_analysis_advice()}",
+                f"v{_e(current)}){advice}",
             )
         ]
     if newer:
@@ -1884,12 +1887,16 @@ def _modulus_note(version: str, *, older: bool, newer: bool) -> list[tuple[str, 
 
 
 def zone_moduli_note(zones: FeedingZonesRecord) -> list[tuple[str, str]]:
-    """The note for the moduli of stored feeding zones of another method version."""
+    """The note for the moduli of stored feeding zones of another method version.
+
+    It advises no new analysis: the analysis can be current although its zones are not.
+    """
     current = _CURRENT_MODULUS_VERSION.get()
     return _modulus_note(
         zones.modulus_version,
         older=current is not None and zones.has_older_moduli_than(current),
         newer=current is not None and zones.has_newer_moduli_than(current),
+        advice="",
     )
 
 
@@ -1905,6 +1912,7 @@ def _modulus_rows(
         modulus.version,
         older=current is not None and modulus.is_older_than(current),
         newer=current is not None and modulus.is_newer_than(current),
+        advice=f"; {_new_analysis_advice()}",
     )
     # Without a voxel in the casting there is no volume, so no method that gave it.
     volume_method: list[tuple[str, str]] = []
