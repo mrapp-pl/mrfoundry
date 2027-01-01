@@ -3,7 +3,7 @@
 :class:`RiserPanel` lets the engineer enter the cylindrical risers of a casting, one block of fields
 for each :class:`~mrfoundry.app.riser_rows.RiserRow`, and opens and saves them as the JSON file of
 :mod:`mrfoundry.app.riser_file`. It sizes and checks no riser, and nothing is stored in the project;
-the window can add risers with the sizes of the panel "Riser proposals"
+the window can add risers with the sizes and places of the panel "Riser proposals"
 (:meth:`RiserPanel.add_sized_risers`).
 Lengths are entered in mm; :mod:`mrfoundry.app.riser_rows` converts them.
 
@@ -117,7 +117,7 @@ from mrfoundry.app.side_panel import (
     set_scrollable_body,
 )
 from mrfoundry.core.constants import SourceRef
-from mrfoundry.core.risers import RiserKind, RiserSpec
+from mrfoundry.core.risers import RiserKind, RiserPlacement, RiserSpec
 from mrfoundry.core.units import m_to_mm, mm_to_m
 from mrfoundry.project import MoldOrientation
 
@@ -313,6 +313,12 @@ class _RiserForm(QWidget):
         for entry, value in zip((*self.base, *self.axis), (*row.base_mm, *row.axis), strict=True):
             entry.set_value(value, decimal_point)
 
+    def show_placement(self, placement: RiserPlacement, decimal_point: str) -> None:
+        """Fill the base point and the axis with ``placement``."""
+        base_mm = tuple(map(m_to_mm, placement.base_m))
+        for entry, value in zip((*self.base, *self.axis), (*base_mm, *placement.axis), strict=True):
+            entry.set_value(value, decimal_point)
+
     def base_point_m(self) -> _Point | None:
         """The base point in meters, or ``None`` while a coordinate is missing or wrong."""
         x, y, z = (entry.value for entry in self.base)
@@ -494,19 +500,24 @@ class RiserPanel(QDockWidget):
         self._on_forms_changed()
         form.body_d.editor.setFocus()
 
-    def add_sized_risers(self, sizes_m: Sequence[tuple[float, float]]) -> list[QWidget]:
-        """Add a riser as :meth:`add_riser` for each body diameter and height in ``sizes_m``.
+    def add_sized_risers(
+        self, risers: Sequence[tuple[float, float, RiserPlacement | None]]
+    ) -> list[QWidget]:
+        """Add a riser as :meth:`add_riser` for each of ``risers``.
 
-        Everything else is left for the user. The focus goes to the first value to enter. Return
-        the forms, which are among :attr:`forms` as long as the user does not delete them.
+        Each has a body diameter and a height, in meters, and a base point with an axis if it has a
+        place. Everything else is left for the user. The focus goes to the first value to enter.
+        Return the forms, which are among :attr:`forms` as long as the user does not delete them.
         """
         added = []
-        for diameter_m, height_m in sizes_m:
+        for diameter_m, height_m, placement in risers:
             form = self._add_new_form()
             self._loading = True
             try:
                 form.body_d.set_value(m_to_mm(diameter_m), self.decimal_point())
                 form.body_h.set_value(m_to_mm(height_m), self.decimal_point())
+                if placement is not None:
+                    form.show_placement(placement, self.decimal_point())
             finally:
                 self._loading = False
             added.append(form)

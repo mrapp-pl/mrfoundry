@@ -2,7 +2,7 @@
 
 The panel is read only. It lists the steps of
 :class:`~mrfoundry.app.workflow_status.WorkflowStep` in order, one row each: the step number
-and name, its state (done, not set, not available yet, not tracked) and, where
+and name, its state (done, not set, not tracked) and, where
 :func:`~mrfoundry.app.workflow_status.workflow_status` gives one, the reason. The states and
 reasons come from what the ``.mrcast`` project stores (see
 :mod:`mrfoundry.app.workflow_status`); this module only maps them to translated words.
@@ -155,7 +155,6 @@ class WorkflowStepsPanel(QDockWidget):
         texts = {
             StepState.DONE: self.tr("Done"),
             StepState.NOT_SET: self.tr("Not set"),
-            StepState.NOT_AVAILABLE_YET: self.tr("Not available yet"),
             StepState.NOT_TRACKED: self.tr("Not tracked"),
         }
         return texts[state]
@@ -174,7 +173,9 @@ class WorkflowStepsPanel(QDockWidget):
                 "No stored analysis fits the current model and modulus method; "
                 "run the analysis again."
             ),
-            StepReason.NEEDS_RISER_RULES: self.tr("The program does not size risers yet."),
+            StepReason.RISERS_NOT_STORED: self.tr(
+                "The list of risers is not saved in the project file, so its state is unknown."
+            ),
             StepReason.GATING_NOT_STORED: self.tr(
                 "A gating calculation is not saved in the project file, so its state is unknown."
             ),

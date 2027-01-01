@@ -162,7 +162,7 @@ def _parting_height_text(offset_m: float, decimal_point: str) -> str:
     return localize_number("0" if text == "-0" else text, decimal_point)
 
 
-_PANEL_MIN_WIDTH_PX = 370
+_PANEL_MIN_WIDTH_PX = 360
 _COLUMN_COUNT = 5
 _SPACING_COLUMN = 1
 _MODULUS_COLUMN = 3
