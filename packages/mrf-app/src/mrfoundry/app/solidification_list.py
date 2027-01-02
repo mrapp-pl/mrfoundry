@@ -384,7 +384,7 @@ class SolidificationList(QObject):
             self._take_saved_project(saved)
         if profile != self.profile:
             self.profile = profile
-            self._drop_estimates()
+            self._drop_answers()
         self._drop_estimates_of_other_threads()
         self.changed.emit()
 
@@ -392,14 +392,14 @@ class SolidificationList(QObject):
         """Take another foundry profile; every row needs a new estimate."""
         self._require_idle()
         self.profile = profile
-        self._drop_estimates()
+        self._drop_answers()
         self.changed.emit()
 
     def set_public_materials(self, folder: Path) -> None:
         """Take another folder of the public materials; every row needs a new estimate."""
         self._require_idle()
         self.public_materials = folder
-        self._drop_estimates()
+        self._drop_answers()
         self.changed.emit()
 
     def project_saved_as(self, project: Path, saved: LoadedProject) -> None:
@@ -431,6 +431,14 @@ class SolidificationList(QObject):
     def _drop_estimates(self) -> None:
         for row in self._rows:
             row._drop_estimate()
+
+    def _drop_answers(self) -> None:
+        """Drop the estimates, and the errors of estimates, which can be about the old profile."""
+        self._drop_estimates()
+        for row in self._rows:
+            if row.state is RowState.REFUSED:
+                row.error = None
+                row.state = RowState.NEW
 
     def has_old_profile(self, row: ListRow) -> bool:
         """Whether the last run of ``row`` used another profile or other public materials."""

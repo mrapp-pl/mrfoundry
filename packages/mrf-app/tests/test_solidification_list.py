@@ -788,6 +788,20 @@ def test_a_profile_that_changes_while_the_list_runs_costs_no_result(
     assert "sheets are not saved:\nb.toml" in answers.questions[-1]
 
 
+def test_an_error_of_the_old_profile_is_not_told_of_the_new_one(
+    qapp: QApplication, window: MainWindow, listed: SolidificationListWindow, bench: Any
+) -> None:
+    broken = bench.folder / "broken"
+    broken.mkdir()
+    (row,) = _add(listed, bench, "a")
+    window.set_profile_dir(broken)
+    _estimate(qapp, listed)
+    assert "The foundry profile cannot be used" in _cell(listed, 0, 4)
+    window.set_profile_dir(bench.profile)
+    assert row.state is RowState.NEW
+    assert _cell(listed, 0, 4) == "Not estimated"
+
+
 def test_inputs_or_a_results_file_changed_after_a_run_are_noticed(
     qapp: QApplication,
     window: MainWindow,

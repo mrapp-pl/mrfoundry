@@ -782,8 +782,7 @@ class SolidificationListWindow(QWidget):
                         "chosen after this simulation. The result is for the one before."
                     )
                 )
-        else:
-            notes += self._source_notes(row)
+        notes += self._source_notes(row)
         if row.sheet_file is not None:
             notes.append(self.tr("The sheet {file} was written.").format(file=row.sheet_file.name))
         elif _has_sheet(row):
