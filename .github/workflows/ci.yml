@@ -139,8 +139,8 @@ jobs:
             "packages/!(mrf-analysis|mrf-app|mrf-assistant|mrf-cad|mrf-flow|mrf-geometry|mrf-mesh)"
           )
           half_2=(
-            "$app/test_[d-l]*.py packages/mrf-assistant"
             "packages/mrf-mesh tools"
+            "$app/test_[d-l]*.py packages/mrf-assistant"
             "$app/test_[ab]*.py packages/mrf-cad packages/mrf-geometry"
             "$app/test_m*.py"
           )
@@ -445,8 +445,8 @@ jobs:
 
   # The Windows tests run in two jobs on two runners. In one job they took up to 56 minutes on a
   # slow runner, and at 60 minutes GitHub cancels the job although no test has failed (#3426).
-  # Nobody has checked how long the merge queue waits for its checks (setting "Status check
-  # timeout" of the branch rule), so do not raise `timeout-minutes` above 60 without looking there.
+  # According to #2838 the merge queue waits 120 minutes for its checks (setting "Status check
+  # timeout" of the branch rule), so each half has its own limit of 60 minutes.
   windows-tests-1:
     name: Windows tests, half 1
     runs-on: windows-latest
