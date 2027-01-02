@@ -362,6 +362,7 @@ def open_results(window: MainWindow, path: Path) -> SolidificationResultsWindow 
     )
     windows.results.append(player)
     player.reading_finished.connect(lambda _shown: _on_busy_changed(window))
+    player.measured_busy_changed.connect(lambda: _on_busy_changed(window))
     # After the slot of the window itself, which has begun to read the chosen file by then.
     player.open_button.clicked.connect(
         lambda: _on_busy_changed(window) if player.is_busy else None  # not when canceled

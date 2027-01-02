@@ -19,6 +19,11 @@ view has the others.
 these places in the 3D view, for every quantity. A click on a row moves the section there and shows
 the view.
 
+**Measured curve.** The page of the curves asks for a measured cooling curve, which the dialog of
+:mod:`mrfoundry.app.measured_curve_dialog` reads. While one is shown, a fifth tab lists both
+temperatures and their difference. It belongs to the open results file: another one drops it, and
+the window says so. Reading it counts as reading a file.
+
 **Solidification time.** It has nothing to play, so the controls of the player are off. Metal that
 was not solid at the end of the run has no time and gets a color of its own. The marker of the plot
 and of the table is at the end of the run then, and goes back with the next quantity to the frame
@@ -76,6 +81,8 @@ from mrfoundry.app.background_jobs import JobWorker
 from mrfoundry.app.error_texts import describe_error, log_error
 from mrfoundry.app.last_places import Cell
 from mrfoundry.app.last_places_page import LastPlaceMarkers, LastPlacesPage
+from mrfoundry.app.measured_curve_dialog import MeasuredCurveDialog
+from mrfoundry.app.measured_curve_table import MeasuredCurveTablePage
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, format_analysis_time
@@ -128,6 +135,8 @@ _NS_PER_S: Final = 1e9
 
 _VIEW_TAB, _CURVES_TAB, _VALUES_TAB, _PLACES_TAB = range(4)
 """The tabs, from left to right."""
+_MEASURED_TAB: Final = 4
+"""The last tab, which is there only with a measured curve."""
 
 _UNITS: Final = {TEMPERATURE: "°C", SOLID_FRACTION: "%", SOLIDIFICATION_TIME: "s"}
 """The unit that each quantity is shown in."""
@@ -225,6 +234,8 @@ class SolidificationResultsWindow(QWidget):
 
     reading_finished = Signal(bool)
     """A file has been read; the argument tells whether it is shown now."""
+    measured_busy_changed = Signal()
+    """The reading of a measured curve has started or ended."""
 
     def __init__(
         self,
@@ -246,6 +257,8 @@ class SolidificationResultsWindow(QWidget):
         self._problem: tuple[Path, BaseException] | None = None
         self._close_refused = False
         self._closed = False
+        self._dropped_measured = ""  # the file of the curve that went with the result before
+        self.measured_dialog: MeasuredCurveDialog | None = None
         self.player: TimeSeriesView | None = None
         self.plotter: QtInteractor | None = None
         self.last_place_markers: LastPlaceMarkers | None = None
@@ -308,6 +321,9 @@ class SolidificationResultsWindow(QWidget):
         self.values_table = ThermocoupleTable(self)
         self.values_table.decimal_point = decimal_point
         layout.addWidget(self.values_table, 1)
+        self.measured_page = MeasuredCurveTablePage(self)
+        self.measured_page.decimal_point = decimal_point
+        layout.addWidget(self.measured_page, 1)
         self.places_page = LastPlacesPage(self, has_view=self.plotter is not None)
         self.places_page.decimal_point = decimal_point
         layout.addWidget(self.places_page, 1)
@@ -333,6 +349,8 @@ class SolidificationResultsWindow(QWidget):
         self.open_button.clicked.connect(self.choose_file)
         self.quantity_combo.currentIndexChanged.connect(self._on_quantity_changed)
         self.tabs.currentChanged.connect(self._show_tab)
+        self.curves_page.load_requested.connect(self.choose_measured_curve)
+        self.curves_page.measured_changed.connect(self._on_measured_changed)
         self.places_page.place_chosen.connect(self._go_to_place)
         self.places_page.markers_toggled.connect(self._show_markers)
         self._show_tab()
@@ -363,6 +381,7 @@ class SolidificationResultsWindow(QWidget):
             view: tab == _VIEW_TAB,
             self.curves_page: tab == _CURVES_TAB and has_curves,
             self.values_table: tab == _VALUES_TAB and has_curves,
+            self.measured_page: tab == _MEASURED_TAB,
             self.places_page: tab == _PLACES_TAB,
             self.no_curves_label: tab in (_CURVES_TAB, _VALUES_TAB) and not has_curves,
         }
@@ -421,7 +440,7 @@ class SolidificationResultsWindow(QWidget):
     @property
     def is_busy(self) -> bool:
         """Whether a file is being read."""
-        return self._worker is not None
+        return self._worker is not None or self._reads_measured
 
     @property
     def path(self) -> Path | None:
@@ -448,6 +467,9 @@ class SolidificationResultsWindow(QWidget):
         """
         if self.is_busy or self._closed:
             return False
+        if self.measured_dialog is not None:
+            self.measured_dialog.reject()  # its thermocouples are those of the open result
+        self._dropped_measured = ""
         self._problem = None
         self._outcome = None
         self._reading = path
@@ -489,6 +511,68 @@ class SolidificationResultsWindow(QWidget):
         self._update_message()
         self.reading_finished.emit(shown)
 
+    # -- the measured curve ------------------------------------------------------------
+
+    @property
+    def _reads_measured(self) -> bool:
+        return self.measured_dialog is not None and self.measured_dialog.is_busy
+
+    def choose_measured_curve(self) -> None:
+        """Ask for a CSV file with a measured curve, and for how to read it."""
+        if self.is_busy or self._playback is None or not self._playback.thermocouples:
+            return
+        folder = "" if self._path is None else str(self._path.parent)
+        name, _filter = QFileDialog.getOpenFileName(
+            self,
+            self.tr("Load measured curve"),
+            folder,
+            self.tr("CSV files (*.csv *.txt);;All files (*)"),
+        )
+        if name:
+            self.open_measured_dialog(Path(name))
+
+    def open_measured_dialog(self, path: Path) -> None:
+        """Show the dialog that reads ``path``; it stays in front of this window."""
+        if self.is_busy or self._playback is None:
+            return
+        if self.measured_dialog is not None:
+            self.measured_dialog.reject()
+        dialog = MeasuredCurveDialog(path, self._playback.thermocouples, self)
+        dialog.busy_changed.connect(self._on_measured_busy_changed)
+        dialog.finished.connect(self._on_measured_dialog_finished)
+        self.measured_dialog = dialog
+        dialog.open()
+
+    def _on_measured_busy_changed(self) -> None:
+        self.open_button.setEnabled(not self.is_busy)
+        if not self.is_busy:
+            self._close_refused = False
+            self._update_message()
+        self.measured_busy_changed.emit()
+
+    def _on_measured_dialog_finished(self) -> None:
+        dialog, self.measured_dialog = self.measured_dialog, None
+        if dialog is None:
+            return
+        if dialog.measured is not None:
+            self._dropped_measured = ""
+            self._update_message()
+            self.curves_page.set_measured(dialog.measured)
+        dialog.deleteLater()
+
+    def _on_measured_changed(self) -> None:
+        """Show the values of the measured curve in a tab of their own, or take the tab away."""
+        comparison = self.curves_page.comparison
+        self.measured_page.set_comparison(comparison)
+        has_tab = self.tabs.count() > _MEASURED_TAB
+        if comparison is not None and not has_tab:
+            self.tabs.addTab(self._measured_tab_name())
+        elif comparison is None and has_tab:
+            self.tabs.removeTab(_MEASURED_TAB)
+
+    def _measured_tab_name(self) -> str:
+        return self.tr("Measured curve")
+
     # -- the result --------------------------------------------------------------------
 
     def _replace_result(self, path: Path, read: _ReadFile) -> None:
@@ -497,6 +581,8 @@ class SolidificationResultsWindow(QWidget):
         quantity = self.quantity_combo.currentIndex()
         frame = self._shown_series_frame()
         section = None if self.player is None else self.player.section
+        measured, offset_s = self.curves_page.measured, self.curves_page.offset_s
+        tab = self.tabs.currentIndex()
         try:
             self._show(path, read.playback, read.written_at)
         except Exception:
@@ -510,11 +596,15 @@ class SolidificationResultsWindow(QWidget):
                 self._show(old_path, old_playback, old_written_at)
                 self.quantity_combo.setCurrentIndex(quantity)
                 self._series_frame = frame
+                self.curves_page.set_measured(measured, offset_s)
+                self.tabs.setCurrentIndex(tab)
                 if self.player is not None and section is not None:
                     self.player.set_section(section)
                 if self.player is not None and not self.player.is_still:
                     self.player.set_frame(frame)
             raise
+        if measured is not None:
+            self._dropped_measured = measured.file_name
 
     def _show(
         self, path: Path, playback: SolidificationPlayback, written_at: datetime | None
@@ -661,6 +751,8 @@ class SolidificationResultsWindow(QWidget):
             self._close_refused = True
             self._update_message()
             return
+        if self.measured_dialog is not None:
+            self.measured_dialog.reject()
         self._closed = True
         self._remove_player()
         self._playback = None
@@ -700,11 +792,20 @@ class SolidificationResultsWindow(QWidget):
                     "{file} is still being read. Close the window when it has been read."
                 ).format(file=self._reading.name)
             return self.tr("Reading {file}...").format(file=self._reading.name)
+        if self._close_refused and self.measured_dialog is not None:
+            return self.tr(
+                "{file} is still being read. Close the window when it has been read."
+            ).format(file=self.measured_dialog.file_name)
         if self._problem is not None:
             path, error = self._problem
             return self.tr("{file} was not opened. {reason}").format(
                 file=path.name or str(path), reason=self._reason(error)
             )
+        if self._dropped_measured:
+            return self.tr(
+                "The measured curve {file} is no longer shown: it belonged to the results file "
+                "that was open before."
+            ).format(file=self._dropped_measured)
         return ""
 
     def _reason(self, error: BaseException) -> str:
@@ -803,6 +904,8 @@ class SolidificationResultsWindow(QWidget):
             _PLACES_TAB: self.tr("Last to freeze"),
         }.items():
             self.tabs.setTabText(tab, text)
+        if self.tabs.count() > _MEASURED_TAB:
+            self.tabs.setTabText(_MEASURED_TAB, self._measured_tab_name())
         self.tabs.setAccessibleName(self.tr("Views of the result"))
         self.no_curves_label.setText(
             self.tr(

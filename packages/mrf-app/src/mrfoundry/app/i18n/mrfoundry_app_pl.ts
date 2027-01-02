@@ -100,6 +100,261 @@
     </message>
 </context>
 <context>
+    <name>ChillPanel</name>
+    <message>
+        <source>Not drawn: the chill reaches so far from the casting that the 3D view cannot show both. Check the numbers and the unit, mm.</source>
+        <translation>Nie narysowano: ochładzalnik sięga tak daleko od odlewu, że widok 3D nie może pokazać obu. Sprawdź liczby i jednostkę, mm.</translation>
+    </message>
+    <message>
+        <source>The surface of the casting is not flat under the whole contact face: it bends at a distance of {distance} mm from the middle. There the chill leaves a gap or reaches into the metal. The simulation warns about gaps and overlaps.</source>
+        <translation>Powierzchnia odlewu nie jest płaska pod całą powierzchnią styku: zagina się w odległości {distance} mm od jej środka. Ochładzalnik zostawia tam szczelinę albo wchodzi w metal. Symulacja ostrzega o szczelinach i nachodzeniu na metal.</translation>
+    </message>
+    <message>
+        <source>Missing: {fields}.</source>
+        <translation>Brakuje: {fields}.</translation>
+    </message>
+    <message>
+        <source>Another chill has the same name.</source>
+        <translation>Inny ochładzalnik ma tę samą nazwę.</translation>
+    </message>
+    <message>
+        <source>Not a number. Type digits with a comma or a dot as the decimal separator, and no blanks.</source>
+        <translation>To nie jest liczba. Wpisz cyfry z przecinkiem lub kropką jako separatorem dziesiętnym, bez spacji.</translation>
+    </message>
+    <message>
+        <source>{field}: enter a number greater than {limit}.</source>
+        <translation>{field}: wpisz liczbę większą od {limit}.</translation>
+    </message>
+    <message>
+        <source>{field}: the number is too large. Check it and the unit, mm.</source>
+        <translation>{field}: liczba jest za duża. Sprawdź ją i jednostkę, mm.</translation>
+    </message>
+    <message>
+        <source>{field}: x, y and z must not all be 0.</source>
+        <translation>{field}: x, y i z nie mogą wszystkie być równe 0.</translation>
+    </message>
+    <message>
+        <source>{field}: enter a number greater than 0.</source>
+        <translation>{field}: wpisz liczbę większą od 0.</translation>
+    </message>
+    <message>
+        <source>Read as {value}. Type {grouped} without a separator if that is meant.</source>
+        <translation>Odczytano jako {value}. Jeśli chodziło o {grouped}, wpisz tę liczbę bez separatora.</translation>
+    </message>
+    <message>
+        <source>Chills (*{suffix})</source>
+        <translation>Ochładzalniki (*{suffix})</translation>
+    </message>
+    <message>
+        <source>Open chills</source>
+        <translation>Otwórz ochładzalniki</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>{name} was not opened. The chills in the panel did not change.</source>
+        <translation>Plik {name} nie został otwarty. Ochładzalniki w panelu się nie zmieniły.</translation>
+    </message>
+    <message>
+        <source>Cannot open chills</source>
+        <translation>Nie można otworzyć ochładzalników</translation>
+    </message>
+    <message>
+        <source>Save chills</source>
+        <translation>Zapisz ochładzalniki</translation>
+    </message>
+    <message>
+        <source>The name ends in .mrcast, the suffix of a project, or is a link to such a file.</source>
+        <translation>Nazwa kończy się na .mrcast, czyli rozszerzeniem projektu, albo jest dowiązaniem do takiego pliku.</translation>
+    </message>
+    <message>
+        <source>Cannot save chills</source>
+        <translation>Nie można zapisać ochładzalników</translation>
+    </message>
+    <message>
+        <source>There is no chill to save.</source>
+        <translation>Nie ma ochładzalnika do zapisania.</translation>
+    </message>
+    <message>
+        <source>The chills are saved only when every one is complete.</source>
+        <translation>Ochładzalniki można zapisać dopiero wtedy, gdy każdy jest kompletny.</translation>
+    </message>
+    <message>
+        <source>The first field to correct is: {field}</source>
+        <translation>Pierwsze pole do poprawienia: {field}</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>{name} cannot be read, so changes by another program may be lost. The reason, in English: {reason}</source>
+        <translation>Nie można odczytać pliku {name}, więc zmiany wprowadzone przez inny program mogą zostać utracone. Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>Another program changed {name} after it was opened or saved here. Saving replaces those changes with the chills in the panel.</source>
+        <translation>Inny program zmienił plik {name} po jego otwarciu lub zapisaniu tutaj. Zapis zastąpi te zmiany ochładzalnikami z panelu.</translation>
+    </message>
+    <message>
+        <source>Cancel writes nothing and keeps the chills in the panel.</source>
+        <translation>Anuluj niczego nie zapisuje i zostawia ochładzalniki w panelu.</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Zastąp</translation>
+    </message>
+    <message>
+        <source>Choose another file...</source>
+        <translation>Wybierz inny plik...</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>Niezapisane zmiany</translation>
+    </message>
+    <message>
+        <source>The chills have unsaved changes. They cannot be saved as they are.</source>
+        <translation>Ochładzalniki mają niezapisane zmiany. W obecnym stanie nie można ich zapisać.</translation>
+    </message>
+    <message>
+        <source>Discard the changes?</source>
+        <translation>Czy odrzucić zmiany?</translation>
+    </message>
+    <message>
+        <source>The chills have unsaved changes. Save them?</source>
+        <translation>Ochładzalniki mają niezapisane zmiany. Czy je zapisać?</translation>
+    </message>
+    <message>
+        <source>The reason, in English: {reason}</source>
+        <translation>Powód, po angielsku: {reason}</translation>
+    </message>
+    <message>
+        <source>{name} was not saved.</source>
+        <translation>Plik {name} nie został zapisany.</translation>
+    </message>
+    <message>
+        <source>Chills</source>
+        <translation>Ochładzalniki</translation>
+    </message>
+    <message>
+        <source>Not stored in the project: save the chills to a file of their own. The sizes and the material are yours to enter; the program proposes none. It does not check here whether a chill touches the casting or reaches into it.</source>
+        <translation>Nie są zapisywane w projekcie: zapisz ochładzalniki do osobnego pliku. Wymiary i materiał podajesz samodzielnie; program żadnych nie proponuje. Nie sprawdza tutaj, czy ochładzalnik dotyka odlewu ani czy w niego wchodzi.</translation>
+    </message>
+    <message>
+        <source>Open...</source>
+        <translation>Otwórz...</translation>
+    </message>
+    <message>
+        <source>Save...</source>
+        <translation>Zapisz...</translation>
+    </message>
+    <message>
+        <source>Add a block</source>
+        <translation>Dodaj blok</translation>
+    </message>
+    <message>
+        <source>Add a cylinder</source>
+        <translation>Dodaj walec</translation>
+    </message>
+    <message>
+        <source>{number}. Block {name}</source>
+        <translation>{number}. Blok {name}</translation>
+    </message>
+    <message>
+        <source>{number}. Cylinder {name}</source>
+        <translation>{number}. Walec {name}</translation>
+    </message>
+    <message>
+        <source>Name</source>
+        <translation>Nazwa</translation>
+    </message>
+    <message>
+        <source>Material ID</source>
+        <translation>Identyfikator materiału</translation>
+    </message>
+    <message>
+        <source>Length (mm)</source>
+        <translation>Długość (mm)</translation>
+    </message>
+    <message>
+        <source>Width (mm)</source>
+        <translation>Szerokość (mm)</translation>
+    </message>
+    <message>
+        <source>Thickness (mm)</source>
+        <translation>Grubość (mm)</translation>
+    </message>
+    <message>
+        <source>Diameter (mm)</source>
+        <translation>Średnica (mm)</translation>
+    </message>
+    <message>
+        <source>Turn on the surface (degrees)</source>
+        <translation>Obrót na powierzchni (stopnie)</translation>
+    </message>
+    <message>
+        <source>Middle of the contact face (mm)</source>
+        <translation>Środek powierzchni styku (mm)</translation>
+    </message>
+    <message>
+        <source>Direction out of the metal</source>
+        <translation>Kierunek na zewnątrz metalu</translation>
+    </message>
+    <message>
+        <source>Chill {number}</source>
+        <translation>Ochładzalnik {number}</translation>
+    </message>
+    <message>
+        <source>Delete</source>
+        <translation>Usuń</translation>
+    </message>
+    <message>
+        <source>Delete: {chill}</source>
+        <translation>Usuń: {chill}</translation>
+    </message>
+    <message>
+        <source>Place in the 3D view</source>
+        <translation>Wskaż w widoku 3D</translation>
+    </message>
+    <message>
+        <source>Place in the 3D view: {chill}</source>
+        <translation>Wskaż w widoku 3D: {chill}</translation>
+    </message>
+    <message>
+        <source>Click on the casting to put the contact face there. Drag a chill to move it. Esc ends the placing.</source>
+        <translation>Kliknij odlew, aby przyłożyć tam powierzchnię styku. Przeciągnij ochładzalnik, aby go przesunąć. Esc kończy wskazywanie.</translation>
+    </message>
+    <message>
+        <source>File: none yet</source>
+        <translation>Plik: jeszcze żaden</translation>
+    </message>
+    <message>
+        <source>File: {name}</source>
+        <translation>Plik: {name}</translation>
+    </message>
+    <message>
+        <source>There is no chill yet.</source>
+        <translation>Nie ma jeszcze żadnego ochładzalnika.</translation>
+    </message>
+    <message>
+        <source>Chills: {count}.</source>
+        <translation>Ochładzalniki: {count}.</translation>
+    </message>
+    <message>
+        <source>No value is missing or wrong.</source>
+        <translation>Nie ma wartości brakujących ani błędnych.</translation>
+    </message>
+    <message>
+        <source>Chills with a missing or wrong value: {names}.</source>
+        <translation>Ochładzalniki z brakującą lub błędną wartością: {names}.</translation>
+    </message>
+</context>
+<context>
     <name>ComputeSettingsDialog</name>
     <message>
         <source>Computation settings</source>
@@ -5498,7 +5753,7 @@ Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje br
         <translation>Bez styku z żadnym innym elementem: {names}.</translation>
     </message>
     <message>
-        <source>Export parts &amp;list...</source>
+        <source>E&amp;xport parts list...</source>
         <translation>Ek&amp;sportuj listę elementów...</translation>
     </message>
     <message>
@@ -5538,6 +5793,212 @@ Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje br
 {reason}</source>
         <translation>Nie udało się zapisać listy elementów {name}:
 {reason}</translation>
+    </message>
+    <message>
+        <source>Chi&amp;lls</source>
+        <translation>Oc&amp;hładzalniki</translation>
+    </message>
+    <message>
+        <source>Enter chills as blocks and cylinders and place them on the casting; they are not saved in the project</source>
+        <translation>Podaj ochładzalniki jako bloki i walce i umieść je na odlewie; nie są zapisywane w projekcie</translation>
+    </message>
+</context>
+<context>
+    <name>MeasuredCurveDialog</name>
+    <message>
+        <source>Reading {file}...</source>
+        <translation>Wczytywanie pliku {file}...</translation>
+    </message>
+    <message>
+        <source>There is not enough memory to read the file. Close other programs.</source>
+        <translation>Za mało pamięci, aby wczytać plik. Zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>Fill in every field to read the file.</source>
+        <translation>Wypełnij wszystkie pola, aby wczytać plik.</translation>
+    </message>
+    <message>
+        <source>The file cannot be read. Check that it exists.</source>
+        <translation>Nie można odczytać pliku. Sprawdź, czy istnieje.</translation>
+    </message>
+    <message>
+        <source>The file is not UTF-8 text. Save it again as CSV with the encoding UTF-8.</source>
+        <translation>Plik nie jest tekstem UTF-8. Zapisz go ponownie jako CSV z kodowaniem UTF-8.</translation>
+    </message>
+    <message>
+        <source>The comma cannot be the separator and the decimal mark at the same time.</source>
+        <translation>Przecinek nie może być jednocześnie separatorem i znakiem dziesiętnym.</translation>
+    </message>
+    <message>
+        <source>The time and the temperature are the same column.</source>
+        <translation>Czas i temperatura to ta sama kolumna.</translation>
+    </message>
+    <message>
+        <source>The file has fewer than two rows with values.</source>
+        <translation>Plik ma mniej niż dwa wiersze z wartościami.</translation>
+    </message>
+    <message>
+        <source>The file has no names of the columns. Its first row must hold them.</source>
+        <translation>Plik nie ma nazw kolumn. Musi je zawierać jego pierwszy wiersz.</translation>
+    </message>
+    <message>
+        <source>The name of the time column says another unit.</source>
+        <translation>Nazwa kolumny czasu podaje inną jednostkę.</translation>
+    </message>
+    <message>
+        <source>The name of the temperature column says another unit.</source>
+        <translation>Nazwa kolumny temperatury podaje inną jednostkę.</translation>
+    </message>
+    <message>
+        <source>A quotation mark is not closed in this line.</source>
+        <translation>W tym wierszu jest niezamknięty cudzysłów.</translation>
+    </message>
+    <message>
+        <source>The line does not have as many cells as the row with the names of the columns.</source>
+        <translation>Wiersz ma inną liczbę komórek niż wiersz z nazwami kolumn.</translation>
+    </message>
+    <message>
+        <source>A number has another decimal mark than the chosen one.</source>
+        <translation>Liczba ma inny znak dziesiętny niż wybrany.</translation>
+    </message>
+    <message>
+        <source>The cell in the time column is not a number.</source>
+        <translation>Komórka w kolumnie czasu nie jest liczbą.</translation>
+    </message>
+    <message>
+        <source>The cell in the temperature column is not a number.</source>
+        <translation>Komórka w kolumnie temperatury nie jest liczbą.</translation>
+    </message>
+    <message>
+        <source>The time is not later than in the row before.</source>
+        <translation>Czas nie jest późniejszy niż w poprzednim wierszu.</translation>
+    </message>
+    <message>
+        <source>The temperature is below absolute zero.</source>
+        <translation>Temperatura jest niższa od zera bezwzględnego.</translation>
+    </message>
+    <message>
+        <source>The file cannot be read with these choices.</source>
+        <translation>Nie można wczytać pliku z tymi ustawieniami.</translation>
+    </message>
+    <message>
+        <source>Line {line}: {problem}</source>
+        <translation>Wiersz {line}: {problem}</translation>
+    </message>
+    <message>
+        <source>{number}: {name}</source>
+        <translation>{number}: {name}</translation>
+    </message>
+    <message>
+        <source>{number} (voxel): {name}</source>
+        <translation>{number} (woksel): {name}</translation>
+    </message>
+    <message>
+        <source>Load measured curve</source>
+        <translation>Wczytaj krzywą zmierzoną</translation>
+    </message>
+    <message>
+        <source>File: {file}</source>
+        <translation>Plik: {file}</translation>
+    </message>
+    <message>
+        <source>&amp;First lines of the file:</source>
+        <translation>&amp;Pierwsze wiersze pliku:</translation>
+    </message>
+    <message>
+        <source>What is filled in below is a proposal from these lines and the names. Check every field before you read the file.</source>
+        <translation>To, co jest wypełnione poniżej, to propozycja na podstawie tych wierszy i nazw. Sprawdź każde pole, zanim wczytasz plik.</translation>
+    </message>
+    <message>
+        <source>&amp;Separator:</source>
+        <translation>&amp;Separator:</translation>
+    </message>
+    <message>
+        <source>&amp;Decimal mark:</source>
+        <translation>Znak &amp;dziesiętny:</translation>
+    </message>
+    <message>
+        <source>&amp;Time column:</source>
+        <translation>Kolumna &amp;czasu:</translation>
+    </message>
+    <message>
+        <source>&amp;Unit of the time:</source>
+        <translation>&amp;Jednostka czasu:</translation>
+    </message>
+    <message>
+        <source>T&amp;emperature column:</source>
+        <translation>Kolumna &amp;temperatury:</translation>
+    </message>
+    <message>
+        <source>U&amp;nit of the temperature:</source>
+        <translation>Jednostka te&amp;mperatury:</translation>
+    </message>
+    <message>
+        <source>Thermocouple of the si&amp;mulation:</source>
+        <translation>Termopara symu&amp;lacji:</translation>
+    </message>
+    <message>
+        <source>Choose...</source>
+        <translation>Wybierz...</translation>
+    </message>
+    <message>
+        <source>Semicolon ;</source>
+        <translation>Średnik ;</translation>
+    </message>
+    <message>
+        <source>Comma ,</source>
+        <translation>Przecinek ,</translation>
+    </message>
+    <message>
+        <source>Point .</source>
+        <translation>Kropka .</translation>
+    </message>
+    <message>
+        <source>&amp;Read</source>
+        <translation>&amp;Wczytaj</translation>
+    </message>
+</context>
+<context>
+    <name>MeasuredCurveTablePage</name>
+    <message>
+        <source>Measured time [s]</source>
+        <translation>Czas pomiaru [s]</translation>
+    </message>
+    <message>
+        <source>Time in the simulation [s]</source>
+        <translation>Czas w symulacji [s]</translation>
+    </message>
+    <message>
+        <source>Measured [°C]</source>
+        <translation>Zmierzona [°C]</translation>
+    </message>
+    <message>
+        <source>Simulated [°C]</source>
+        <translation>Obliczona [°C]</translation>
+    </message>
+    <message>
+        <source>Difference [K]</source>
+        <translation>Różnica [K]</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>brak</translation>
+    </message>
+    <message>
+        <source>before the simulation</source>
+        <translation>przed symulacją</translation>
+    </message>
+    <message>
+        <source>after the simulation</source>
+        <translation>po symulacji</translation>
+    </message>
+    <message>
+        <source>The difference is measured minus simulated. The simulated temperature is interpolated linearly between the two recorded steps around the measured time. Outside the time of the simulation there is no difference. Measured times within the simulation: {inside} of {total}.</source>
+        <translation>Różnica to temperatura zmierzona minus obliczona. Temperatura obliczona jest interpolowana liniowo między dwoma zapisanymi krokami wokół czasu pomiaru. Poza czasem symulacji nie ma różnicy. Czasy pomiaru w czasie symulacji: {inside} z {total}.</translation>
+    </message>
+    <message>
+        <source>Measured and simulated temperatures</source>
+        <translation>Temperatury zmierzone i obliczone</translation>
     </message>
 </context>
 <context>
@@ -8503,6 +8964,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach.</translation>
     </message>
     <message>
+        <source>The measured curve {file} is no longer shown: it belonged to the results file that was open before.</source>
+        <translation>Krzywa zmierzona {file} nie jest już pokazywana: należała do pliku wyników otwartego wcześniej.</translation>
+    </message>
+    <message>
         <source>The 3D view shows only the metal, without the mold.</source>
         <translation>Widok 3D pokazuje tylko metal, bez formy.</translation>
     </message>
@@ -8573,6 +9038,18 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>File: {file}, written {time}</source>
         <translation>Plik: {file}, zapisany {time}</translation>
+    </message>
+    <message>
+        <source>Load measured curve</source>
+        <translation>Wczytaj krzywą zmierzoną</translation>
+    </message>
+    <message>
+        <source>CSV files (*.csv *.txt);;All files (*)</source>
+        <translation>Pliki CSV (*.csv *.txt);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Measured curve</source>
+        <translation>Krzywa zmierzona</translation>
     </message>
     <message>
         <source>File: {file}</source>
@@ -8744,6 +9221,18 @@ Powód, po angielsku: {reason}</translation>
 <context>
     <name>ThermocoupleCurvesPage</name>
     <message>
+        <source>{file}, measured, belongs to thermocouple {number}: {name}. Offset in use: {offset} s.</source>
+        <translation>{file}, krzywa zmierzona, należy do termopary {number}: {name}. Używane przesunięcie: {offset} s.</translation>
+    </message>
+    <message>
+        <source>{file}, measured, belongs to thermocouple {number} (voxel): {name}. Offset in use: {offset} s.</source>
+        <translation>{file}, krzywa zmierzona, należy do termopary {number} (woksel): {name}. Używane przesunięcie: {offset} s.</translation>
+    </message>
+    <message>
+        <source>{sign}: measured, {file}</source>
+        <translation>{sign}: zmierzona, {file}</translation>
+    </message>
+    <message>
         <source>Values recorded at {time} s:</source>
         <translation>Wartości zapisane w chwili {time} s:</translation>
     </message>
@@ -8758,6 +9247,18 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Thermocouples and their values</source>
         <translation>Termopary i ich wartości</translation>
+    </message>
+    <message>
+        <source>Load measured &amp;curve...</source>
+        <translation>Wczytaj &amp;krzywą zmierzoną...</translation>
+    </message>
+    <message>
+        <source>&amp;Remove measured curve</source>
+        <translation>&amp;Usuń krzywą zmierzoną</translation>
+    </message>
+    <message>
+        <source>O&amp;ffset, added to the measured time:</source>
+        <translation>Przesun&amp;ięcie, dodawane do czasu pomiaru:</translation>
     </message>
 </context>
 <context>

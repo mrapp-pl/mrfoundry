@@ -6,6 +6,7 @@
 - [Gating calculation](gating.md): how to enter the inputs, place the ingates in the 3D view, read the result and save the inputs to a file, with a worked example.
 - [Parts of the gating system](gating-parts.md): how to enter a sprue, a runner, ingates and a filter, place them on the casting with the mouse and save them to a file.
 - [List of risers](risers.md): how to keep a list of the risers of a casting in the window, place them in the 3D view, and save the list to a file.
+- [Chills](chills.md): how to enter chills as blocks and cylinders, place them on the casting with the mouse and save them to a file.
 - [Solidification simulation](solidification.md): how to simulate the freezing of a casting with the command `mrf solidify` or in the app, from the STL file to the result, and what the usual errors mean.
 - [Solidification simulation: a worked example](solidification-example.md): a plate with one riser to repeat step by step, with every file, every command and the output, and what its warnings mean. All material values in it are invented.
 - [Order of filling, preview](filling-preview.md): how `mrf fill` shows the order in which a casting fills and the places that fill last, what the approximate preview leaves out and what its warnings mean.

@@ -98,6 +98,7 @@ from mrfoundry.assistant.tools import (
 )
 from mrfoundry.core.profile import EffectiveHeadMethod, MassBasis, MoldClass, SystemType
 from mrfoundry.core.validity import RuleWarning, WarningCode
+from mrfoundry.geometry.surface_area import SurfaceAreaProblem, surface_area_problem
 from mrfoundry.geometry.surface_mesh import (
     VOLUME_UNRELIABLE_CODES,
     ImportWarning,
@@ -155,6 +156,7 @@ __all__ = [
     "PROGRAM_QUANTITIES",
     "PROGRAM_WARNING_CODES",
     "ROUTES_NOT_CHECKED_CODE",
+    "SURFACE_AREA_NOT_GIVEN_CODE",
     "UNTURNED_TRIANGLES_CODE",
     "read_only_registry",
 ]
@@ -190,12 +192,15 @@ OTHER_VALUES_CODE: Final = "other_values_than_the_analysis"
 ROUTES_NOT_CHECKED_CODE: Final = "feeding_routes_not_checked"
 """Code of the warning that a grid check leaves out the feeding routes."""
 
+SURFACE_AREA_NOT_GIVEN_CODE: Final = "surface_area_not_given"
+"""Code of the warning that says why the summary of the model has no surface area."""
+
 PROGRAM_WARNING_CODES: Final = frozenset(
     {*(code.value for code in WarningCode), *(code.value for code in ImportWarningCode)}
     | {OLD_MODULUS_METHOD_CODE, INCONSISTENT_MODULUS_CODE, OLDER_ANALYSIS_CODE}
     | {OLD_DISTANCE_ANALYSIS_CODE, UNTURNED_TRIANGLES_CODE, FEWER_GRID_CHECKS_CODE}
     | {NEWER_DISTANCE_ANALYSIS_CODE, NEWER_MODULUS_METHOD_CODE}
-    | {OTHER_VALUES_CODE, ROUTES_NOT_CHECKED_CODE}
+    | {OTHER_VALUES_CODE, ROUTES_NOT_CHECKED_CODE, SURFACE_AREA_NOT_GIVEN_CODE}
     | {UNKNOWN_ERROR_CODE, EVEN_FLOW_CODE}
 )
 """Every code that a warning of these tools has. A stored analysis can hold any other text."""
@@ -310,7 +315,13 @@ class ModelSummary(ToolOutput):
     extent_m: Point = Field(description="Edge lengths of the bounding box along x, y and z.")
     triangle_count: Count
     is_watertight: bool
-    surface_area_m2: SquareMeters
+    surface_area_m2: SquareMeters | None = Field(
+        description=(
+            "Area of the surface of the casting; null, with a warning that gives the reason, when "
+            "bodies touch or overlap or this could not be checked. The area of a surface that is "
+            "not watertight is given unchecked."
+        )
+    )
     volume_m3: CubicMeters | None = Field(
         description="Volume of the casting; null when the surface does not give a reliable one."
     )
@@ -323,6 +334,23 @@ def _model_reference(context: ToolContext) -> CastingModelRef:
     return project.casting_model
 
 
+_NO_SURFACE_AREA: Final[Mapping[SurfaceAreaProblem, str]] = {
+    SurfaceAreaProblem.BODIES_OVERLAP: (
+        "separate bodies overlap, and the area of the model counts faces inside the metal"
+    ),
+    SurfaceAreaProblem.BODIES_TOUCH: (
+        "separate bodies or voids touch, and the area of the model counts the faces between them"
+    ),
+    SurfaceAreaProblem.RUNS_THROUGH_ITSELF: (
+        "the surface runs through itself, and the area of the model counts faces inside the metal"
+    ),
+    SurfaceAreaProblem.NOT_CHECKED: (
+        "it could not be checked whether separate bodies touch or overlap, and the area of the "
+        "model may count faces inside the metal"
+    ),
+}
+
+
 def _model_summary(_inputs: NoInput, context: ToolContext) -> ToolResult[ModelSummary]:
     reference = _model_reference(context)
     project = context.loaded.project
@@ -333,6 +361,11 @@ def _model_summary(_inputs: NoInput, context: ToolContext) -> ToolResult[ModelSu
     reliable = mesh.is_watertight and not any(
         warning.code in VOLUME_UNRELIABLE_CODES for warning in imported.warnings
     )
+    area_problem = surface_area_problem(mesh, imported.warnings)
+    own_warnings = []
+    if area_problem is not None:
+        text = f"the surface area is not given: {_NO_SURFACE_AREA[area_problem]}"
+        own_warnings.append(LoggedWarning(code=SURFACE_AREA_NOT_GIVEN_CODE, message=text))
     plane, orientation = reference.parting_plane, reference.mold_orientation
     alloy = project.alloy_id
     origins: dict[str, NumberOrigin] = {}
@@ -353,17 +386,17 @@ def _model_summary(_inputs: NoInput, context: ToolContext) -> ToolResult[ModelSu
             extent_m=tuple(mesh.extent_m.tolist()),
             triangle_count=len(mesh.faces),
             is_watertight=mesh.is_watertight,
-            surface_area_m2=mesh.area_m2,
+            surface_area_m2=mesh.area_m2 if area_problem is None else None,
             volume_m3=mesh.volume_m3 if reliable else None,
         ),
         origins=origins,
-        warnings=_warnings(imported.warnings),
+        warnings=(*_warnings(imported.warnings), *own_warnings),
     )
 
 
 MODEL_SUMMARY: Final = Tool(
     name="model_summary",
-    version="1",
+    version="2",
     description=(
         "Size, surface area and volume of the casting model of the open project, with its "
         "mold top, parting plane and alloy as far as they are set."

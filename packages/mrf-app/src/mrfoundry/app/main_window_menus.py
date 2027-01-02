@@ -129,6 +129,7 @@ def _add_analysis_menu_and_tool_bar(window: "MainWindow") -> None:
     window.analysis_menu.addAction(window.risers_action)
     window.analysis_menu.addAction(window.gating_parts_action)
     main_window_parts_page.add_export_action(window)
+    window.analysis_menu.addAction(window.chills_action)
     window.analysis_menu.addSeparator()
     window.solidification_action.triggered.connect(window.show_solidification_dialog)
     window.analysis_menu.addAction(window.solidification_action)
@@ -205,6 +206,7 @@ def _add_view_menu(window: "MainWindow") -> None:
         window.gating_result_panel,
         window.riser_panel,
         window.gating_parts_panel,
+        window.chill_panel,
         window.riser_proposal_panel,
     ):
         action = dock.toggleViewAction()

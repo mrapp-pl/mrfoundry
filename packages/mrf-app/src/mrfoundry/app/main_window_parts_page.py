@@ -107,7 +107,7 @@ def add_export_action(window: MainWindow) -> None:
 def retranslate_export_action(window: MainWindow) -> None:
     """Set the texts of the entry in the current language."""
     window.export_parts_action.setText(
-        QCoreApplication.translate("MainWindow", "Export parts &list...")
+        QCoreApplication.translate("MainWindow", "E&xport parts list...")
     )
     _show_tip(window)
 

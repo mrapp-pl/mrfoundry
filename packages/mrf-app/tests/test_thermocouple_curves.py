@@ -770,7 +770,11 @@ def test_the_curves_follow_the_language(
 def test_tab_reaches_the_curves_between_the_tabs_and_the_player(
     qapp: QApplication, window: SolidificationResultsWindow
 ) -> None:
-    parts = {_CURVES: window.curves_page.curve_list, _VALUES: window.values_table}
+    page = window.curves_page
+    parts: dict[int, list[QWidget]] = {
+        _CURVES: [page.curve_list, page.load_button],
+        _VALUES: [window.values_table],
+    }
     for tab, part in parts.items():
         window.tabs.setCurrentIndex(tab)
         for quantity in (0, 1):
@@ -779,8 +783,9 @@ def test_tab_reaches_the_curves_between_the_tabs_and_the_player(
             assert window.player is not None
             stops = window_tests._tab_stops(window)
             place = stops.index(window.tabs)
-            assert stops[place : place + 3] == [window.tabs, part, window.player.slider]
-        assert part.accessibleName()
+            expected = [window.tabs, *part, window.player.slider]
+            assert stops[place : place + len(expected)] == expected
+        assert part[0].accessibleName()
 
 
 @pytest.mark.parametrize("view_3d", [False, pytest.param(True, marks=_needs_opengl)])
@@ -841,7 +846,7 @@ def test_a_long_run_does_not_make_a_frame_slower(qapp: QApplication) -> None:
     asked: list[int] = []
     original_points, original_text = (
         thermocouple_curves.drawn_points,
-        thermocouple_curves._celsius_text,
+        thermocouple_curves.celsius_text,
     )
 
     def count_points(*args: Any) -> NDArray[np.intp]:
@@ -855,7 +860,7 @@ def test_a_long_run_does_not_make_a_frame_slower(qapp: QApplication) -> None:
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(thermocouple_curves, "drawn_points", count_points)
-        patch.setattr(thermocouple_curves, "_celsius_text", count_texts)
+        patch.setattr(thermocouple_curves, "celsius_text", count_texts)
         for widget in (page, table):
             widget.resize(800, 400)
             widget.show()
