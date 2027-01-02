@@ -432,7 +432,17 @@ def test_an_animation_has_the_chosen_frames_in_order(
     shown: list[int],
 ) -> None:
     from mrfoundry.app.time_series_view import Section
+    from mrfoundry.app.view_pictures import ViewCopy
 
+    titles: list[str] = []
+    draw = ViewCopy._draw_caption
+
+    def record(self: ViewCopy, painter: Any, title: str, width_px: int) -> int:
+        if painter is not None:
+            titles.append(title)
+        return draw(self, painter, title, width_px)
+
+    monkeypatch.setattr(ViewCopy, "_draw_caption", record)
     window = open_window()
     assert window.player is not None
     window.player.set_section(Section(1, 2))
@@ -449,6 +459,8 @@ def test_an_animation_has_the_chosen_frames_in_order(
     for pixels, index in zip(frames, shown, strict=True):
         # The metal inside has this temperature in that frame and in no other.
         assert _has_color(pixels, _color(950.0 - 100.0 * index, 500.0, 950.0), 6)
+    times = ("0.5", "1.5", "4", "4.25", "30")
+    assert titles == [f"Temperature [°C], t = {times[index]} s" for index in shown]
     # The time below the view is another one in every frame.
     assert window.plotter is not None
     captions = [pixels[window.plotter.height() :] for pixels in frames]
@@ -615,6 +627,63 @@ def test_a_failed_write_leaves_the_old_file_and_says_why(
 
 
 @_needs_opengl
+def test_a_failure_is_still_told_after_a_later_save(
+    open_window: Callable[..., SolidificationResultsWindow],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    window = open_window()
+
+    def answer(*_args: object, **_options: object) -> Any:
+        # The animation fails while the user chooses the name of a picture.
+        window.saver._say_failed(tmp_path / "run.gif", OSError(errno.ENOSPC, "full"))
+        return str(tmp_path / "one.png"), ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(answer))
+    window.saver.picture_action.trigger()
+    failed = "run.gif was not saved. There is not enough free disk space."
+    assert _box_text(window) == f"{failed}\none.png was saved."
+    assert window.saver.box is not None
+    assert window.saver.box.icon() == QMessageBox.Icon.Warning
+    _choose(monkeypatch, None)
+    window.saver.picture_action.trigger()
+    assert failed in _box_text(window)  # until the user closes it
+    window.saver.box.accept()
+    assert window.saver.box is None
+
+
+@_needs_opengl
+def test_the_end_checks_the_results_file_again_and_frees_the_copy(
+    qapp: QApplication,
+    open_window: Callable[..., SolidificationResultsWindow],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from mrfoundry.app.view_pictures import ViewCopy
+
+    closed: list[ViewCopy] = []
+    close = ViewCopy.close
+
+    def record(copy: ViewCopy) -> None:
+        closed.append(copy)
+        close(copy)
+
+    monkeypatch.setattr(ViewCopy, "close", record)
+    window = open_window()
+    other = tmp_path / "other.gif"
+    _choose(monkeypatch, other)
+    _start(window)
+    other.write_bytes(_RESULTS)
+    assert window.open_file(other)  # now it is the open results file
+    _wait(qapp, lambda: not window.saver.is_making and not window.is_busy)
+    assert "would replace the open results file" in _box_text(window)
+    assert other.read_bytes() == _RESULTS
+    assert len(closed) == 1
+
+
+@_needs_opengl
 def test_a_frame_that_fails_ends_the_animation(
     qapp: QApplication,
     open_window: Callable[..., SolidificationResultsWindow],
@@ -655,7 +724,7 @@ def test_the_open_results_file_and_a_project_are_never_replaced(
     # Another suffix is kept, and that of the picture is added after it.
     _choose(monkeypatch, results)
     window.saver.picture_action.trigger()
-    assert _box_text(window) == "run.h5.png was saved."
+    assert _box_text(window).splitlines()[-1] == "run.h5.png was saved."
     assert results.read_bytes() == _RESULTS
 
 

@@ -382,8 +382,8 @@ simulation. Each frame shows its own time." For equal steps, give equally spaced
 `output_times_s`. The last frame is the end of the run, which rarely fits them.
 
 **For exact colors use the PNG.** A GIF file has at most 256 colors. All frames share one table of them, so
-a color means the same value in every frame, but it can be up to half a percent of the color range off, and the shaded outside
-shows steps. A PNG keeps every color.
+a color means the same value in every frame, but on a section it can be up to half a percent of the color range off. The shaded
+outside shows steps and can be further off. A PNG keeps every color.
 
 While the frames are made, a small window shows the progress and has a button to cancel. You can go on
 using the results window: what you change there does not get into the animation, and the view stays as you

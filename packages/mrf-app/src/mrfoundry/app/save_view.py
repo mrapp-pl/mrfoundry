@@ -303,8 +303,14 @@ class ViewSaver(QObject):
     def _say(self, icon: QMessageBox.Icon, text: str, detail: str = "") -> None:
         """Tell how a save has ended, in a box that blocks nothing.
 
-        Not in the window itself: a further line there would make the 3D view lower.
+        Not in the window itself: a further line there would make the 3D view lower. A message that
+        is still open stays in the new box: an animation can fail while a picture is saved.
         """
+        if self.box is not None:
+            text = f"{self.box.text()}\n{text}"
+            detail = "\n".join(part for part in (self.box.detailedText(), detail) if part)
+            if self.box.icon() == QMessageBox.Icon.Warning:
+                icon = QMessageBox.Icon.Warning
         self._close_box()
         title = QCoreApplication.translate("SolidificationResultsWindow", "Solidification results")
         box = QMessageBox(icon, title, text, QMessageBox.StandardButton.Ok, self._window)
@@ -320,6 +326,11 @@ class ViewSaver(QObject):
         if box is not None:
             box.close()
             box.deleteLater()
+
+    def _close_read_box(self) -> None:
+        """Close the box before another save, unless it says that one has failed."""
+        if self.box is not None and self.box.icon() != QMessageBox.Icon.Warning:
+            self._close_box()
 
     def _say_saved(self, output: Path) -> None:
         text = self.tr("{file} was saved.").format(file=output.name)
@@ -409,7 +420,7 @@ class ViewSaver(QObject):
         shown = self._shown()
         if shown is None or self._no_picture_reason():
             return
-        self._close_box()
+        self._close_read_box()
         try:
             # Before the question: the frames can be playing on behind it.
             with closing(self._copy(shown)) as copy:
@@ -434,7 +445,7 @@ class ViewSaver(QObject):
         shown = self._shown()
         if shown is None or self._no_animation_reason() or self.dialog is not None:
             return
-        self._close_box()
+        self._close_read_box()
         dialog = AnimationDialog(shown.player, self._window)
         dialog.finished.connect(self._on_dialog_finished)
         self.dialog = dialog
