@@ -143,12 +143,14 @@ def test_a_flat_chill_on_a_round_casting_is_taken(tmp_path: Path) -> None:
 @pytest.mark.parametrize("sunk_m", [0.0, 1e-6, 1e-5])
 def test_a_round_bar_on_a_round_casting_is_taken(tmp_path: Path, sunk_m: float) -> None:
     """A boolean operation of OCCT misses the thin part that such a pair has in common."""
+    # Of this size: OCCT finds the common part of a bar of 12 mm by 15 mm.
+    wide = _moved(_BAR, diameter_m=0.02, length_m=0.01)
     bars = []
     for number, angle in enumerate((0.0, 1.234, 2.5, 4.0)):
         out = (math.cos(angle), 0.0, math.sin(angle))
         at_m = _ROUND_M - sunk_m
         contact_m = (at_m * out[0], 0.03, at_m * out[2])
-        bars.append(_moved(_BAR, name=f"bar {number}", out=out, contact_m=contact_m))
+        bars.append(_moved(wide, name=f"bar {number}", out=out, contact_m=contact_m))
     assert len(_build(tmp_path, "step", *bars, is_round=True).contents) == len(bars)
 
 
