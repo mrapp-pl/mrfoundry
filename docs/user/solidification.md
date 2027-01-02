@@ -635,6 +635,62 @@ The column "Note" says what you have to know about a row:
 A file that an older version of mrFOUNDRY wrote can lack the times of the bodies. It has one row, "All metal", and
 the tab says why. Run the simulation again to see the bodies.
 
+## Several simulations one after the other
+
+**Analysis > List of solidification simulations** runs several simulations of the open project while you are
+away, for example one for each set of risers, and compares two of them afterwards. Each one has an input file
+and a results file of its own. The project, the foundry profile and the number of threads are the same for all.
+
+![The list with three invented simulations: the first is complete, the second runs, the third waits](../images/simulation-list.png)
+
+*Three invented input files for one invented cube. The picture was made without a screen.*
+
+1. Make one input file for each variant, for example with the form of the window [Solidification
+   simulation](#in-the-app). Use the same `spacing_m` in all of them if you want to compare the times, see
+   [Compare two runs](#compare-two-runs).
+2. Press **Add input files...** and choose them; you can choose several at once. The results file gets the name
+   of the input file with `.h5`. **Choose results file...** gives the selected row another one. Two rows cannot
+   have the same results file. **Move up**, **Move down** and **Remove** change the list. Removing a row deletes
+   no file.
+3. Press **Estimate all**. A row with a missing input or an error says so at once. Select a row to see its
+   estimate, its warnings and what is missing below the table.
+4. Correct or remove the rows that cannot start. The list starts only when every row without a result has a
+   valid estimate. Above **Estimate all** is the sum of the durations with the preparation of the models. It is
+   an estimate, like the durations themselves.
+5. Press **Start the list**. If results files exist already, the app names them and asks once, before the start.
+   After that it asks nothing more.
+
+**Keep the computer awake.** The app does not stop it from going to sleep, and a sleeping computer calculates
+nothing. Change the power settings of the computer before you leave, if needed.
+
+**The list is not stored.** It is gone when you close the app or open another project. The results files stay.
+
+**When something goes wrong,** the row says why, and the next simulation starts. This also holds when an input
+file or a model was changed after the estimate: that row is refused. If a results file could not be written, the
+summary and the sheet of that run are still there; save the sheet with **Save sheet...**. A file that another
+program has written since the start is not replaced: that row fails.
+
+If the risers, the gating system or the chills of an input file are not those of the panels any more, the texts below the
+table say so. The simulation uses what is in the file, so that the rows can be variants.
+
+**There are three ways to stop:**
+
+| Button | The simulation that is running | The simulations after it |
+|---|---|---|
+| **Stop the list after this simulation** | goes on to its end | do not start |
+| **End this simulation now and keep its result** | ends after the current time step; its file is written | go on |
+| **Cancel without a result** (asks first) | ends; no file is written | do not start |
+
+Rows that have not started keep their estimate, so you can press **Start the list** again later. Rows with a
+result are left alone. To run one of them again, remove it and add it again.
+
+At the end every row says "Complete", "Ended early", "Canceled, no result" or "Not started", or that it failed
+and why. Select one row for its summary and warnings, and for **View results** and **Save sheet...**. Select two
+rows with a result (hold Ctrl for the second one) and press **Compare two simulations**: the window of [Compare
+two runs](#compare-two-runs) opens, with the upper row as A. The app does not say which one is better.
+
+While the list works, the window for a single simulation starts nothing, and the other way round.
+
 ## Compare two runs
 
 **Analysis > Compare solidification results** shows two results files side by side, for example a casting with

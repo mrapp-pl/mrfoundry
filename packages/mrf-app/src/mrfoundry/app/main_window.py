@@ -379,6 +379,7 @@ class MainWindow(QMainWindow):
     propose_risers_action: QAction
     # Created by main_window_solidification.add_actions.
     solidification_action: QAction
+    solidification_list_action: QAction
     open_solidification_results_action: QAction
     compare_solidification_results_action: QAction
     # Created by main_window_menus.build_menus, in the order of the menus.
