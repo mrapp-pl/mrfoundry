@@ -17,6 +17,12 @@ not after it, with the time of that step (:func:`recorded_index`).
 
 **Telling curves apart.** Each curve has a number, which stands on the curve, in the list and in the
 table. Color and dash pattern differ from one curve to the next as well.
+
+**A measured curve** can be shown beside them (:mod:`mrfoundry.app.measured_curve`), until the page
+gets the curves of another result. It is a thin line in the color of the text with squares on
+recorded points and the letter M. The time axis then covers both, each measured time with the offset
+of the user added. The page reads no file: it asks for one with
+:attr:`ThermocoupleCurvesPage.load_requested`.
 """
 
 from __future__ import annotations
@@ -30,12 +36,14 @@ from numpy.typing import NDArray
 from PySide6.QtCore import (
     QAbstractTableModel,
     QEvent,
+    QLocale,
     QModelIndex,
     QPersistentModelIndex,
     QPointF,
     QRectF,
     QSize,
     Qt,
+    Signal,
 )
 from PySide6.QtGui import (
     QColor,
@@ -55,14 +63,18 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QPushButton,
     QSizePolicy,
     QTableView,
     QVBoxLayout,
     QWidget,
 )
 
+from mrfoundry.app.languages import SUPPORTED_LANGUAGES, language_decimal_point
+from mrfoundry.app.measured_curve import CurveComparison, MeasuredCurve, compare
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
-from mrfoundry.app.side_panel import plain_tool_tip
+from mrfoundry.app.numeric_input import DecimalSpinBox
+from mrfoundry.app.side_panel import WrapAnywhereLabel, plain_tool_tip
 from mrfoundry.app.solidification_series import ThermocoupleCurve
 from mrfoundry.app.time_series_view import distinguishing_digits
 from mrfoundry.core.units import CELSIUS_ZERO_K, format_significant
@@ -72,6 +84,7 @@ __all__ = [
     "ThermocouplePlot",
     "ThermocoupleTable",
     "axis_ticks",
+    "celsius_text",
     "drawn_points",
     "recorded_index",
 ]
@@ -107,6 +120,17 @@ _TIME_DIGITS: Final = 6
 """Fewest significant digits of a time, as in the player."""
 _TICK_DIGITS: Final = 4
 _GRID_ALPHA: Final = 40
+_MEASURED_WIDTH_PX: Final = 1.2
+_SQUARE_PX: Final = 6.0
+_SQUARE_DISTANCE_PX: Final = 45
+"""About how far apart the squares on the measured curve are."""
+_MEASURED_SIGN: Final = "M"
+"""What stands on the measured curve, in place of a number."""
+_MEASURED_SIGN_SHARE: Final = 0.85
+"""Where that sign is, as a share of the time of the measured curve."""
+_MOST_OFFSET_S: Final = 1e10
+"""Greatest offset: enough for a clock that counts seconds since 1970."""
+_OFFSET_DECIMALS: Final = 3
 
 _LIGHT_COLORS: Final = (
     *("#257de0", "#f47230", "#00b894", "#f2a600"),
@@ -176,7 +200,7 @@ def axis_ticks(low: float, high: float, most: int) -> list[float]:
     return [number * step for number in range(first, last + 1)]
 
 
-def _celsius_text(kelvin: float, decimal_point: str) -> str:
+def celsius_text(kelvin: float, decimal_point: str) -> str:
     """A temperature in °C with one decimal; ``z`` keeps a rounded zero from reading "-0.0"."""
     return localize_number(f"{kelvin - CELSIUS_ZERO_K:z.1f}", decimal_point)
 
@@ -201,6 +225,15 @@ def _curve_pen(index: int, palette: QPalette) -> QPen:
     return pen
 
 
+def _draw_square(painter: QPainter, center: QPointF, palette: QPalette) -> None:
+    """One of the squares that tell the measured curve from the others."""
+    box = QRectF(0.0, 0.0, _SQUARE_PX, _SQUARE_PX)
+    box.moveCenter(center)
+    painter.setPen(QPen(palette.color(QPalette.ColorRole.Text), _MEASURED_WIDTH_PX))
+    painter.setBrush(palette.color(QPalette.ColorRole.Base))
+    painter.drawRect(box)
+
+
 class ThermocouplePlot(QWidget):
     """Temperature in °C over time in s, one line for each curve, and the marker.
 
@@ -215,6 +248,7 @@ class ThermocouplePlot(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         self._curves: tuple[ThermocoupleCurve, ...] = ()
+        self._measured: CurveComparison | None = None
         self._range_c = (0.0, 1.0)
         self._ends_c = (0.0, 1.0)
         self._marker_s: float | None = None
@@ -222,12 +256,20 @@ class ThermocouplePlot(QWidget):
         self.retranslate_ui()
 
     def set_curves(self, curves: Sequence[ThermocoupleCurve]) -> None:
-        """Show ``curves``, which have the same times, without a marker."""
+        """Show ``curves``, which have the same times, without a marker and a measured curve."""
         self._curves = tuple(curves)
         self._marker_s = None
-        if curves:
-            low = min(float(curve.temperature_k.min()) for curve in curves) - CELSIUS_ZERO_K
-            high = max(float(curve.temperature_k.max()) for curve in curves) - CELSIUS_ZERO_K
+        self.set_measured(None)
+
+    def set_measured(self, measured: CurveComparison | None) -> None:
+        """Show the measured curve of ``measured`` as well, at its times in the simulation."""
+        self._measured = measured
+        shown = [curve.temperature_k for curve in self._curves]
+        if measured is not None:
+            shown.append(measured.measured_k)
+        if shown:
+            low = min(float(values.min()) for values in shown) - CELSIUS_ZERO_K
+            high = max(float(values.max()) for values in shown) - CELSIUS_ZERO_K
             missing = max(0.0, _LEAST_SPAN_C - (high - low)) / 2.0
             margin = _MARGIN_SHARE * (high - low) + missing
             self._range_c = (low - margin, high + margin)
@@ -298,6 +340,9 @@ class ThermocouplePlot(QWidget):
     def _time_range(self) -> tuple[float, float]:
         times = self._curves[0].times_s
         start, end = float(times[0]), float(times[-1])
+        if self._measured is not None:
+            start = min(start, float(self._measured.time_s[0]))
+            end = max(end, float(self._measured.time_s[-1]))
         return (start, end) if end > start else (start, start + 1.0)
 
     # -- drawing -----------------------------------------------------------------------
@@ -342,23 +387,49 @@ class ThermocouplePlot(QWidget):
         area = self.plot_area()
         self._draw_axes(painter, area)
 
-        start_s, end_s = self._time_range()
-        low, high = self._range_c
+        columns = round(area.width() * ratio)
         painter.save()
         painter.setClipRect(area)
         for number, curve in enumerate(self._curves):
-            points = drawn_points(curve.times_s, curve.temperature_k, round(area.width() * ratio))
-            x = area.left() + (curve.times_s[points] - start_s) / (end_s - start_s) * area.width()
-            shown = curve.temperature_k[points] - CELSIUS_ZERO_K
-            y = area.bottom() - (shown - low) / (high - low) * area.height()
             painter.setPen(_curve_pen(number, palette))
-            painter.drawPolyline(
-                QPolygonF([QPointF(*point) for point in zip(x.tolist(), y.tolist(), strict=True)])
-            )
+            painter.drawPolyline(self._line(area, curve.times_s, curve.temperature_k, columns))
+        if self._measured is not None:
+            times_s, kelvin = self._measured.time_s, self._measured.measured_k
+            painter.setPen(QPen(palette.color(QPalette.ColorRole.Text), _MEASURED_WIDTH_PX))
+            painter.drawPolyline(self._line(area, times_s, kelvin, columns))
+            painter.setClipping(False)  # a square at the end of an axis stays whole
+            for index in self._square_points(area, times_s):
+                center = self.position(float(times_s[index]), float(kelvin[index]))
+                _draw_square(painter, center, palette)
         painter.restore()
         self._draw_numbers(painter, area)
         painter.end()
         return pixmap
+
+    def _line(
+        self,
+        area: QRectF,
+        times_s: NDArray[np.float64],
+        kelvin: NDArray[np.float64],
+        columns: int,
+    ) -> QPolygonF:
+        """The line of a curve, of the points that :func:`drawn_points` chooses."""
+        start_s, end_s = self._time_range()
+        low, high = self._range_c
+        points = drawn_points(times_s, kelvin, columns)
+        x = area.left() + (times_s[points] - start_s) / (end_s - start_s) * area.width()
+        shown = kelvin[points] - CELSIUS_ZERO_K
+        y = area.bottom() - (shown - low) / (high - low) * area.height()
+        return QPolygonF([QPointF(*point) for point in zip(x.tolist(), y.tolist(), strict=True)])
+
+    def _square_points(self, area: QRectF, times_s: NDArray[np.float64]) -> list[int]:
+        """The recorded points with a square: the first, the last and some between them."""
+        start_s, end_s = self._time_range()
+        first_s, last_s = float(times_s[0]), float(times_s[-1])
+        width = (last_s - first_s) / (end_s - start_s) * area.width()
+        count = 2 + int(width / _SQUARE_DISTANCE_PX)
+        places_s = np.linspace(first_s, last_s, count)
+        return sorted({recorded_index(times_s, float(place_s)) for place_s in places_s})
 
     def _draw_axes(self, painter: QPainter, area: QRectF) -> None:
         metrics = self.fontMetrics()
@@ -405,26 +476,52 @@ class ThermocouplePlot(QWidget):
         )
 
     def _draw_numbers(self, painter: QPainter, area: QRectF) -> None:
-        """The number of each curve on a recorded point of it, each at another time."""
-        metrics = self.fontMetrics()
-        start_s, end_s = self._time_range()
+        """The sign of each curve on a recorded point of it, each at another time."""
         palette = self.palette()
         for number, curve in enumerate(self._curves):
             share = (number + 0.5) / len(self._curves)
-            index = recorded_index(curve.times_s, start_s + share * (end_s - start_s))
-            center = self.position(float(curve.times_s[index]), float(curve.temperature_k[index]))
-            text = str(number + 1)
-            height = metrics.height()
-            width = max(height, metrics.horizontalAdvance(text) + 2 * _GAP_PX)
-            box = QRectF(0.0, 0.0, width, height)
-            box.moveCenter(center)
-            box.moveLeft(min(max(box.left(), area.left()), area.right() - width))
-            box.moveTop(min(max(box.top(), area.top()), area.bottom() - height))
-            painter.setPen(QPen(_curve_pen(number, palette).color(), 1.0))
-            painter.setBrush(palette.color(QPalette.ColorRole.Base))
-            painter.drawRoundedRect(box, height / 2, height / 2)
-            painter.setPen(palette.color(QPalette.ColorRole.Text))
-            painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+            color = _curve_pen(number, palette).color()
+            self._draw_sign(
+                painter, area, str(number + 1), color, share, curve.times_s, curve.temperature_k
+            )
+        if self._measured is not None:
+            self._draw_sign(
+                painter,
+                area,
+                _MEASURED_SIGN,
+                palette.color(QPalette.ColorRole.Text),
+                _MEASURED_SIGN_SHARE,
+                self._measured.time_s,
+                self._measured.measured_k,
+            )
+
+    def _draw_sign(
+        self,
+        painter: QPainter,
+        area: QRectF,
+        text: str,
+        color: QColor,
+        share: float,
+        times_s: NDArray[np.float64],
+        kelvin: NDArray[np.float64],
+    ) -> None:
+        """Draw ``text`` on the recorded point after ``share`` of the time of a curve."""
+        metrics = self.fontMetrics()
+        palette = self.palette()
+        start_s, end_s = float(times_s[0]), float(times_s[-1])
+        index = recorded_index(times_s, start_s + share * (end_s - start_s))
+        center = self.position(float(times_s[index]), float(kelvin[index]))
+        height = metrics.height()
+        width = max(height, metrics.horizontalAdvance(text) + 2 * _GAP_PX)
+        box = QRectF(0.0, 0.0, width, height)
+        box.moveCenter(center)
+        box.moveLeft(min(max(box.left(), area.left()), area.right() - width))
+        box.moveTop(min(max(box.top(), area.top()), area.bottom() - height))
+        painter.setPen(QPen(color, 1.0))
+        painter.setBrush(palette.color(QPalette.ColorRole.Base))
+        painter.drawRoundedRect(box, height / 2, height / 2)
+        painter.setPen(palette.color(QPalette.ColorRole.Text))
+        painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     # -- texts and events --------------------------------------------------------------
 
@@ -455,15 +552,27 @@ class ThermocouplePlot(QWidget):
 
 
 class ThermocoupleCurvesPage(QWidget):
-    """The plot, and beside it the list of the curves with their values at the marker."""
+    """The plot, and beside it the list of the curves with their values at the marker.
+
+    Below them is the button for a measured curve, and the offset of its time is beside the plot.
+    """
+
+    load_requested = Signal()
+    """The user wants to load a measured curve."""
+    measured_changed = Signal()
+    """Another measured curve or offset is shown, or none any more."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._curves: tuple[ThermocoupleCurve, ...] = ()
         self._decimal_point: Callable[[], str] = lambda: C_DECIMAL_POINT
         self._index = 0
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        self._measured: MeasuredCurve | None = None
+        self._comparison: CurveComparison | None = None
+        page = QVBoxLayout(self)
+        page.setContentsMargins(0, 0, 0, 0)
+        layout = QHBoxLayout()
+        page.addLayout(layout, 1)
         self.plot = ThermocouplePlot(self)
         layout.addWidget(self.plot, 3)
         side = QVBoxLayout()
@@ -482,15 +591,42 @@ class ThermocoupleCurvesPage(QWidget):
         self.curve_list.setTextElideMode(Qt.TextElideMode.ElideNone)
         self.time_label.setBuddy(self.curve_list)
         side.addWidget(self.curve_list, 1)
+        self.offset_label = QLabel(self)
+        self.offset_label.setWordWrap(True)
+        side.addWidget(self.offset_label)
+        self.offset_spin = DecimalSpinBox(self)
+        self.offset_spin.setDecimals(_OFFSET_DECIMALS)
+        self.offset_spin.setRange(-_MOST_OFFSET_S, _MOST_OFFSET_S)
+        self.offset_spin.setSuffix(" s")
+        self.offset_spin.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.offset_label.setBuddy(self.offset_spin)
+        side.addWidget(self.offset_spin)
         layout.addLayout(side, 1)
+        buttons = QHBoxLayout()
+        self.load_button = QPushButton(self)
+        self.load_button.setAutoDefault(False)
+        buttons.addWidget(self.load_button)
+        self.remove_button = QPushButton(self)
+        self.remove_button.setAutoDefault(False)
+        buttons.addWidget(self.remove_button)
+        buttons.addStretch(1)
+        page.addLayout(buttons)
+        self.measured_label = WrapAnywhereLabel(self)
+        page.addWidget(self.measured_label)
+        self.load_button.clicked.connect(self.load_requested)
+        self.remove_button.clicked.connect(lambda: self.set_measured(None))
+        self.offset_spin.valueChanged.connect(self._compare)
+        self._show_measured_widgets()
         self.retranslate_ui()
 
     def set_decimal_point(self, decimal_point: Callable[[], str]) -> None:
         """Set what gives the decimal separator of the UI language."""
         self._decimal_point = self.plot.decimal_point = decimal_point
+        self.retranslate_ui()
 
     def set_curves(self, curves: Sequence[ThermocoupleCurve]) -> None:
-        """Show ``curves``, which have the same times."""
+        """Show ``curves``, which have the same times; a measured curve goes with the old ones."""
+        self.set_measured(None)
         self._curves = tuple(curves)
         self._index = 0
         self.plot.set_curves(curves)
@@ -509,17 +645,109 @@ class ThermocoupleCurvesPage(QWidget):
         self.plot.set_marker(time_s)
         self._update_values()
 
+    # -- the measured curve ------------------------------------------------------------
+
+    @property
+    def measured(self) -> MeasuredCurve | None:
+        """The measured curve that is shown."""
+        return self._measured
+
+    @property
+    def comparison(self) -> CurveComparison | None:
+        """The measured curve and its thermocouple at the measured times, with the offset."""
+        return self._comparison
+
+    @property
+    def offset_s(self) -> float:
+        """What is added to the measured times."""
+        return self.offset_spin.value()
+
+    def set_measured(self, measured: MeasuredCurve | None, offset_s: float = 0.0) -> None:
+        """Show ``measured`` beside the curves, or none."""
+        if measured is None and self._measured is None:
+            return
+        if self._measured is not None:
+            self.curve_list.takeItem(len(self._curves))
+        self._measured = measured
+        self.offset_spin.blockSignals(True)
+        self.offset_spin.setValue(offset_s)
+        self.offset_spin.blockSignals(False)
+        if measured is not None:
+            item = QListWidgetItem(self.curve_list)
+            item.setToolTip(plain_tool_tip(measured.file_name))
+            self._update_samples()
+        elif self.focusWidget() in (self.remove_button, self.offset_spin):
+            self.load_button.setFocus()  # they are hidden now
+        self._show_measured_widgets()
+        self._compare()
+
+    def _compare(self) -> None:
+        """Compare again, after another curve or offset."""
+        measured = self._measured
+        self._comparison = None
+        if measured is not None:
+            curve = self._curves[measured.thermocouple]
+            self._comparison = compare(measured.curve, curve, self.offset_s)
+        self.plot.set_measured(self._comparison)
+        self._update_measured_texts()
+        self.measured_changed.emit()
+
+    def _show_measured_widgets(self) -> None:
+        shown = self._measured is not None
+        for widget in (
+            self.offset_label,
+            self.offset_spin,
+            self.remove_button,
+            self.measured_label,
+        ):
+            widget.setVisible(shown)
+
+    def _update_measured_texts(self) -> None:
+        measured = self._measured
+        if measured is None:
+            self.measured_label.set_full_text("")
+            return
+        point = self._decimal_point()
+        curve = self._curves[measured.thermocouple]
+        text = self.tr(
+            "{file}, measured, belongs to thermocouple {number}: {name}. Offset in use: {offset} s."
+        )
+        if not curve.interpolated:
+            text = self.tr(
+                "{file}, measured, belongs to thermocouple {number} (voxel): {name}. Offset in "
+                "use: {offset} s."
+            )
+        self.measured_label.set_full_text(
+            text.format(
+                file=measured.file_name,
+                number=measured.thermocouple + 1,
+                name=" ".join(curve.name.split()),
+                offset=localize_number(f"{self.offset_s:z.{_OFFSET_DECIMALS}f}", point),
+            )
+        )
+        self.curve_list.item(len(self._curves)).setText(
+            self.tr("{sign}: measured, {file}").format(sign=_MEASURED_SIGN, file=measured.file_name)
+        )
+
+    # -- the list ----------------------------------------------------------------------
+
     def _update_samples(self) -> None:
         """The piece of line of each curve in the list."""
         ratio = self.devicePixelRatioF()
         width, height = _SAMPLE_SIZE_PX
-        for number in range(len(self._curves)):
+        for number in range(self.curve_list.count()):
             pixmap = QPixmap(QSize(round(width * ratio), round(height * ratio)))
             pixmap.setDevicePixelRatio(ratio)
             pixmap.fill(self.palette().color(QPalette.ColorRole.Base))
             painter = QPainter(pixmap)
-            painter.setPen(_curve_pen(number, self.palette()))
+            is_measured = number == len(self._curves)
+            pen = _curve_pen(number, self.palette())
+            if is_measured:
+                pen = QPen(self.palette().color(QPalette.ColorRole.Text), _MEASURED_WIDTH_PX)
+            painter.setPen(pen)
             painter.drawLine(QPointF(0.0, height / 2), QPointF(width, height / 2))
+            if is_measured:
+                _draw_square(painter, QPointF(width / 2, height / 2), self.palette())
             painter.end()
             self.curve_list.item(number).setIcon(QIcon(pixmap))
 
@@ -537,7 +765,7 @@ class ThermocoupleCurvesPage(QWidget):
             text = self.tr("{number}: {value} °C, {name}")
             if not curve.interpolated:
                 text = self.tr("{number}: {value} °C (voxel), {name}")
-            value = _celsius_text(float(curve.temperature_k[self._index]), point)
+            value = celsius_text(float(curve.temperature_k[self._index]), point)
             self.curve_list.item(number).setText(
                 text.format(number=number + 1, value=value, name=" ".join(curve.name.split()))
             )
@@ -545,7 +773,17 @@ class ThermocoupleCurvesPage(QWidget):
     def retranslate_ui(self) -> None:
         """Set every text in the current language; the plot sets its own."""
         self.curve_list.setAccessibleName(self.tr("Thermocouples and their values"))
+        # The mnemonics must not repeat a letter of the results window.
+        self.load_button.setText(self.tr("Load measured &curve..."))
+        self.remove_button.setText(self.tr("&Remove measured curve"))
+        self.offset_label.setText(self.tr("O&ffset, added to the measured time:"))
+        point = self._decimal_point()
+        for language in SUPPORTED_LANGUAGES:
+            if language_decimal_point(language) == point:
+                self.offset_spin.setLocale(QLocale(language))
+                break
         self._update_values()
+        self._update_measured_texts()
 
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.LanguageChange:
@@ -587,7 +825,7 @@ class _CurveModel(QAbstractTableModel):
         if index.column() == 0:
             return _time_text(self.curves[0].times_s, index.row(), point)
         curve = self.curves[index.column() - 1]
-        return _celsius_text(float(curve.temperature_k[index.row()]), point)
+        return celsius_text(float(curve.temperature_k[index.row()]), point)
 
     def headerData(
         self,
