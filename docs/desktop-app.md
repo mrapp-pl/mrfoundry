@@ -686,6 +686,14 @@ file without thermocouples says there: "The file has no thermocouples. To record
 [[thermocouples]] to the input file and run the simulation again."
 [Solidification simulation](user/solidification.md#in-the-app) explains how to read the curves.
 
+"Load measured curve..." below the plot reads a measured cooling curve from a CSV file and shows it beside that
+of the thermocouple you choose. The dialog asks for the separator, the decimal mark, the columns and their
+units. What it proposes is visible and can be changed. The offset of the measured time is beside the plot and
+starts at 0. While a measured curve is shown, a fifth tab "Measured curve" lists both temperatures and their
+difference at each measured time, without a mean or a verdict. "Remove measured curve" takes it away, and so
+does another results file. Nothing is written into a file. Reading it counts as a job, like reading a results
+file. [The guide](user/solidification.md#in-the-app) has the steps.
+
 "Section" below the player cuts the metal in the 3D view open: "Off", or across the X, Y or Z axis, with a
 slider for the position in mm in model coordinates. The section goes through whole voxels and shows their
 stored values, without shading, so the colors are exactly those of the color bar. The part on the side of the

@@ -5495,6 +5495,204 @@ Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje br
     </message>
 </context>
 <context>
+    <name>MeasuredCurveDialog</name>
+    <message>
+        <source>Reading {file}...</source>
+        <translation>Wczytywanie pliku {file}...</translation>
+    </message>
+    <message>
+        <source>There is not enough memory to read the file. Close other programs.</source>
+        <translation>Za mało pamięci, aby wczytać plik. Zamknij inne programy.</translation>
+    </message>
+    <message>
+        <source>Fill in every field to read the file.</source>
+        <translation>Wypełnij wszystkie pola, aby wczytać plik.</translation>
+    </message>
+    <message>
+        <source>The file cannot be read. Check that it exists.</source>
+        <translation>Nie można odczytać pliku. Sprawdź, czy istnieje.</translation>
+    </message>
+    <message>
+        <source>The file is not UTF-8 text. Save it again as CSV with the encoding UTF-8.</source>
+        <translation>Plik nie jest tekstem UTF-8. Zapisz go ponownie jako CSV z kodowaniem UTF-8.</translation>
+    </message>
+    <message>
+        <source>The comma cannot be the separator and the decimal mark at the same time.</source>
+        <translation>Przecinek nie może być jednocześnie separatorem i znakiem dziesiętnym.</translation>
+    </message>
+    <message>
+        <source>The time and the temperature are the same column.</source>
+        <translation>Czas i temperatura to ta sama kolumna.</translation>
+    </message>
+    <message>
+        <source>The file has fewer than two rows with values.</source>
+        <translation>Plik ma mniej niż dwa wiersze z wartościami.</translation>
+    </message>
+    <message>
+        <source>The file has no names of the columns. Its first row must hold them.</source>
+        <translation>Plik nie ma nazw kolumn. Musi je zawierać jego pierwszy wiersz.</translation>
+    </message>
+    <message>
+        <source>The name of the time column says another unit.</source>
+        <translation>Nazwa kolumny czasu podaje inną jednostkę.</translation>
+    </message>
+    <message>
+        <source>The name of the temperature column says another unit.</source>
+        <translation>Nazwa kolumny temperatury podaje inną jednostkę.</translation>
+    </message>
+    <message>
+        <source>A quotation mark is not closed in this line.</source>
+        <translation>W tym wierszu jest niezamknięty cudzysłów.</translation>
+    </message>
+    <message>
+        <source>The line does not have as many cells as the row with the names of the columns.</source>
+        <translation>Wiersz ma inną liczbę komórek niż wiersz z nazwami kolumn.</translation>
+    </message>
+    <message>
+        <source>A number has another decimal mark than the chosen one.</source>
+        <translation>Liczba ma inny znak dziesiętny niż wybrany.</translation>
+    </message>
+    <message>
+        <source>The cell in the time column is not a number.</source>
+        <translation>Komórka w kolumnie czasu nie jest liczbą.</translation>
+    </message>
+    <message>
+        <source>The cell in the temperature column is not a number.</source>
+        <translation>Komórka w kolumnie temperatury nie jest liczbą.</translation>
+    </message>
+    <message>
+        <source>The time is not later than in the row before.</source>
+        <translation>Czas nie jest późniejszy niż w poprzednim wierszu.</translation>
+    </message>
+    <message>
+        <source>The temperature is below absolute zero.</source>
+        <translation>Temperatura jest niższa od zera bezwzględnego.</translation>
+    </message>
+    <message>
+        <source>The file cannot be read with these choices.</source>
+        <translation>Nie można wczytać pliku z tymi ustawieniami.</translation>
+    </message>
+    <message>
+        <source>Line {line}: {problem}</source>
+        <translation>Wiersz {line}: {problem}</translation>
+    </message>
+    <message>
+        <source>{number}: {name}</source>
+        <translation>{number}: {name}</translation>
+    </message>
+    <message>
+        <source>{number} (voxel): {name}</source>
+        <translation>{number} (woksel): {name}</translation>
+    </message>
+    <message>
+        <source>Load measured curve</source>
+        <translation>Wczytaj krzywą zmierzoną</translation>
+    </message>
+    <message>
+        <source>File: {file}</source>
+        <translation>Plik: {file}</translation>
+    </message>
+    <message>
+        <source>&amp;First lines of the file:</source>
+        <translation>&amp;Pierwsze wiersze pliku:</translation>
+    </message>
+    <message>
+        <source>What is filled in below is a proposal from these lines and the names. Check every field before you read the file.</source>
+        <translation>To, co jest wypełnione poniżej, to propozycja na podstawie tych wierszy i nazw. Sprawdź każde pole, zanim wczytasz plik.</translation>
+    </message>
+    <message>
+        <source>&amp;Separator:</source>
+        <translation>&amp;Separator:</translation>
+    </message>
+    <message>
+        <source>&amp;Decimal mark:</source>
+        <translation>Znak &amp;dziesiętny:</translation>
+    </message>
+    <message>
+        <source>&amp;Time column:</source>
+        <translation>Kolumna &amp;czasu:</translation>
+    </message>
+    <message>
+        <source>&amp;Unit of the time:</source>
+        <translation>&amp;Jednostka czasu:</translation>
+    </message>
+    <message>
+        <source>T&amp;emperature column:</source>
+        <translation>Kolumna &amp;temperatury:</translation>
+    </message>
+    <message>
+        <source>U&amp;nit of the temperature:</source>
+        <translation>Jednostka te&amp;mperatury:</translation>
+    </message>
+    <message>
+        <source>Thermocouple of the si&amp;mulation:</source>
+        <translation>Termopara symu&amp;lacji:</translation>
+    </message>
+    <message>
+        <source>Choose...</source>
+        <translation>Wybierz...</translation>
+    </message>
+    <message>
+        <source>Semicolon ;</source>
+        <translation>Średnik ;</translation>
+    </message>
+    <message>
+        <source>Comma ,</source>
+        <translation>Przecinek ,</translation>
+    </message>
+    <message>
+        <source>Point .</source>
+        <translation>Kropka .</translation>
+    </message>
+    <message>
+        <source>&amp;Read</source>
+        <translation>&amp;Wczytaj</translation>
+    </message>
+</context>
+<context>
+    <name>MeasuredCurveTablePage</name>
+    <message>
+        <source>Measured time [s]</source>
+        <translation>Czas pomiaru [s]</translation>
+    </message>
+    <message>
+        <source>Time in the simulation [s]</source>
+        <translation>Czas w symulacji [s]</translation>
+    </message>
+    <message>
+        <source>Measured [°C]</source>
+        <translation>Zmierzona [°C]</translation>
+    </message>
+    <message>
+        <source>Simulated [°C]</source>
+        <translation>Obliczona [°C]</translation>
+    </message>
+    <message>
+        <source>Difference [K]</source>
+        <translation>Różnica [K]</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>brak</translation>
+    </message>
+    <message>
+        <source>before the simulation</source>
+        <translation>przed symulacją</translation>
+    </message>
+    <message>
+        <source>after the simulation</source>
+        <translation>po symulacji</translation>
+    </message>
+    <message>
+        <source>The difference is measured minus simulated. The simulated temperature is interpolated linearly between the two recorded steps around the measured time. Outside the time of the simulation there is no difference. Measured times within the simulation: {inside} of {total}.</source>
+        <translation>Różnica to temperatura zmierzona minus obliczona. Temperatura obliczona jest interpolowana liniowo między dwoma zapisanymi krokami wokół czasu pomiaru. Poza czasem symulacji nie ma różnicy. Czasy pomiaru w czasie symulacji: {inside} z {total}.</translation>
+    </message>
+    <message>
+        <source>Measured and simulated temperatures</source>
+        <translation>Temperatury zmierzone i obliczone</translation>
+    </message>
+</context>
+<context>
     <name>ModelPanel</name>
     <message>
         <source>Casting model</source>
@@ -8457,6 +8655,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Symulacja przepływu ciepła, nieporównana z pomiarami na odlewach.</translation>
     </message>
     <message>
+        <source>The measured curve {file} is no longer shown: it belonged to the results file that was open before.</source>
+        <translation>Krzywa zmierzona {file} nie jest już pokazywana: należała do pliku wyników otwartego wcześniej.</translation>
+    </message>
+    <message>
         <source>The 3D view shows only the metal, without the mold.</source>
         <translation>Widok 3D pokazuje tylko metal, bez formy.</translation>
     </message>
@@ -8527,6 +8729,18 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>File: {file}, written {time}</source>
         <translation>Plik: {file}, zapisany {time}</translation>
+    </message>
+    <message>
+        <source>Load measured curve</source>
+        <translation>Wczytaj krzywą zmierzoną</translation>
+    </message>
+    <message>
+        <source>CSV files (*.csv *.txt);;All files (*)</source>
+        <translation>Pliki CSV (*.csv *.txt);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Measured curve</source>
+        <translation>Krzywa zmierzona</translation>
     </message>
     <message>
         <source>File: {file}</source>
@@ -8698,6 +8912,18 @@ Powód, po angielsku: {reason}</translation>
 <context>
     <name>ThermocoupleCurvesPage</name>
     <message>
+        <source>{file}, measured, belongs to thermocouple {number}: {name}. Offset in use: {offset} s.</source>
+        <translation>{file}, krzywa zmierzona, należy do termopary {number}: {name}. Używane przesunięcie: {offset} s.</translation>
+    </message>
+    <message>
+        <source>{file}, measured, belongs to thermocouple {number} (voxel): {name}. Offset in use: {offset} s.</source>
+        <translation>{file}, krzywa zmierzona, należy do termopary {number} (woksel): {name}. Używane przesunięcie: {offset} s.</translation>
+    </message>
+    <message>
+        <source>{sign}: measured, {file}</source>
+        <translation>{sign}: zmierzona, {file}</translation>
+    </message>
+    <message>
         <source>Values recorded at {time} s:</source>
         <translation>Wartości zapisane w chwili {time} s:</translation>
     </message>
@@ -8712,6 +8938,18 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Thermocouples and their values</source>
         <translation>Termopary i ich wartości</translation>
+    </message>
+    <message>
+        <source>Load measured &amp;curve...</source>
+        <translation>Wczytaj &amp;krzywą zmierzoną...</translation>
+    </message>
+    <message>
+        <source>&amp;Remove measured curve</source>
+        <translation>&amp;Usuń krzywą zmierzoną</translation>
+    </message>
+    <message>
+        <source>O&amp;ffset, added to the measured time:</source>
+        <translation>Przesun&amp;ięcie, dodawane do czasu pomiaru:</translation>
     </message>
 </context>
 <context>
