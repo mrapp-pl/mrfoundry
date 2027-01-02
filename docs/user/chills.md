@@ -10,8 +10,8 @@ Read this first:
 - **The chills are not stored in the project.** Save them to a file of their own.
 - **The panel does not check the contact.** A chill must touch the casting and must not reach into it. The panel
   only says what it knows about the [surface at the place](#curved-surfaces) that you clicked.
-- **The simulation of the solidification does not take the chills from this panel yet.** There a chill is a model
-  file that you draw in a CAD program: see [Solidification simulation](solidification.md).
+- **The simulation of the solidification takes the chills only when you press a button there:** see
+  [Use the chills in the simulation](#use-the-chills-in-the-simulation).
 
 Terms follow the [glossary](../GLOSSARY.md).
 
@@ -85,6 +85,13 @@ Every complete chill is drawn at once and follows the numbers of the panel. Chil
 is being placed is magenta. They stay in the 3D view when you close the panel. A chill that reaches farther from the
 center of the casting than 20 times the diagonal of the casting is not drawn, and the panel says so; it is still
 saved.
+
+## Use the chills in the simulation
+
+In the form of the input file of a [solidification simulation](solidification.md), "Take the chills" makes a model
+file of each chill and puts the chills into the inputs, each with its material. Only complete chills are taken. A
+chill that does not touch the casting and two chills that overlap are refused.
+[Taking the chills](solidification.md#taking-the-chills) explains it.
 
 ## Save and open the chills
 

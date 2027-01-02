@@ -643,6 +643,10 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   first refuses parts without contact and names those that are not connected to the casting; for a casting that is not one closed STEP solid it
   checks only the parts against each other, and says so.
   [Taking the gating system](user/solidification.md#taking-the-gating-system) explains it.
+- **Chills:** "Take the chills" does the same with the chills of the panel [Chills](#chills), each with its material.
+  The app first refuses a chill that does not touch the casting, and two chills that overlap. A chill that reaches into
+  the metal is taken, and the form says what the simulation does with it.
+  [Taking the chills](user/solidification.md#taking-the-chills) explains it.
 - **Thermocouples** can be placed on the casting with the mouse: "Place in the 3D view" in the row of the
   thermocouple, then a click in the main window, and a depth below the surface.
   [Placing a thermocouple in the 3D view](user/solidification.md#placing-a-thermocouple-in-the-3d-view)
@@ -1209,7 +1213,8 @@ blocks and cylinders and see them on the casting. It needs an opened model.
   with lengths in meters, the turn in radians and a version number. Only complete chills are saved.
 - The app asks about unsaved chills before another file, model or project replaces them, and before the window
   closes. Another model or project empties the panel.
-- Nothing else uses the chills yet, also not the simulation of the solidification.
+- The [solidification simulation](#solidification-simulation) can take them as bodies, with "Take the chills" in the
+  form of its input file.
 
 The fields and the file are described in [user/chills.md](user/chills.md).
 

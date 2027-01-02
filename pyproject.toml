@@ -292,6 +292,9 @@ ignore_imports = [
     "mrfoundry.app.gating_bodies -> mrfoundry.cad",
     # The chills of the panel "Chills" as solids; imported lazily too.
     "mrfoundry.app.chill_solids -> mrfoundry.cad",
+    # Their models for the simulation; imported lazily too.
+    "mrfoundry.app.chill_bodies -> mrfoundry.cad",
+    "mrfoundry.app.chill_bodies -> mrfoundry.cad.risers",
     # Risers from RiserSpec JSON (mrf risers); it imports mrf-cad lazily, like the CLI does.
     "mrfoundry.app.cli_risers -> mrfoundry.cad",
 ]

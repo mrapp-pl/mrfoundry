@@ -1,7 +1,7 @@
 """The parts of the panel "Gating system" as bodies of the solidification simulation.
 
 The gating system is a :class:`~mrfoundry.app.main_window_riser_bodies.BodySource` beside the list
-of risers; that module has all that the two share. The models come from
+of risers; that module has all that the sources share. The models come from
 :func:`mrfoundry.app.gating_bodies.build_gating_models`.
 
 **The filter is no body.** The runner goes through it full of metal. The user is told so at the
@@ -24,7 +24,12 @@ from typing import TYPE_CHECKING, Final
 from PySide6.QtCore import QCoreApplication
 
 from mrfoundry.app.gating_part_record import GatingParts, PartKind
-from mrfoundry.app.main_window_riser_bodies import BodySource, BuiltModels, choose
+from mrfoundry.app.main_window_riser_bodies import (
+    BodySource,
+    BuiltBody,
+    BuiltModels,
+    choose,
+)
 from mrfoundry.workflow import BodyRole
 
 if TYPE_CHECKING:
@@ -84,7 +89,7 @@ class _GatingSource(BodySource):
             return BuiltModels(
                 made_from=_without_filter(parts),
                 bodies=[
-                    (name, name == PartKind.SPRUE, content)
+                    BuiltBody(name, content, open_top=name == PartKind.SPRUE)
                     for name, content in models.contents.items()
                 ],
                 notes=partial(_notes, models.surface_only, models.unattached, models.unconnected),

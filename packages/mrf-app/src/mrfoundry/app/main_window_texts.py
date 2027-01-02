@@ -27,6 +27,7 @@ from mrfoundry.app.feeding_zone_extras_job import (
 from mrfoundry.app.field_analysis import ShownAnalysis
 from mrfoundry.app.field_panel import format_spacing_mm
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS, AnalysisFailure
+from mrfoundry.app.main_window_chill_bodies import JOB_CHILL_BODIES
 from mrfoundry.app.main_window_gating import JOB_GATING
 from mrfoundry.app.main_window_gating_bodies import JOB_GATING_BODIES
 from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT
@@ -126,6 +127,9 @@ def job_text(window: "MainWindow", kind: str) -> str:
         ),
         JOB_GATING_BODIES: QCoreApplication.translate(
             "MainWindow", "Building the models of the gating system..."
+        ),
+        JOB_CHILL_BODIES: QCoreApplication.translate(
+            "MainWindow", "Building the models of the chills..."
         ),
         JOB_PROPOSE_RISERS: QCoreApplication.translate("MainWindow", "Proposing risers..."),
     }

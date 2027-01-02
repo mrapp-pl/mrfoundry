@@ -4343,6 +4343,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Tworzenie modeli układu wlewowego...</translation>
     </message>
     <message>
+        <source>Building the models of the chills...</source>
+        <translation>Tworzenie modeli ochładzalników...</translation>
+    </message>
+    <message>
         <source>Proposing risers...</source>
         <translation>Dobieranie propozycji nadlewów...</translation>
     </message>
@@ -5755,6 +5759,66 @@ Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje br
     <message>
         <source>Enter chills as blocks and cylinders and place them on the casting; they are not saved in the project</source>
         <translation>Podaj ochładzalniki jako bloki i walce i umieść je na odlewie; nie są zapisywane w projekcie</translation>
+    </message>
+    <message>
+        <source>The chills are taken from the panel &quot;Chills&quot; (Analysis &gt; Chills) only when there is at least one chill and every chill is complete, with its material.</source>
+        <translation>Ochładzalniki są brane z panelu „Ochładzalniki” (Analiza &gt; Ochładzalniki) tylko wtedy, gdy jest co najmniej jeden ochładzalnik i każdy jest kompletny, także z materiałem.</translation>
+    </message>
+    <message>
+        <source>Where a chill reaches into the metal, the simulation counts the shared volume as metal, and it warns when that is more than a small part of the chill. Not checked here: whether a chill lies on the casting with its whole contact face.</source>
+        <translation>Gdzie ochładzalnik wchodzi w metal, symulacja zalicza wspólną objętość do metalu, a ostrzega, gdy jest to więcej niż mała część ochładzalnika. Nie sprawdzono tutaj, czy ochładzalnik przylega do odlewu całą powierzchnią styku.</translation>
+    </message>
+    <message>
+        <source>The chills {first} and {second} overlap. Correct them in the panel &quot;Chills&quot;.</source>
+        <translation>Ochładzalniki {first} i {second} nachodzą na siebie. Popraw je w panelu „Ochładzalniki”.</translation>
+    </message>
+    <message>
+        <source>The chill {name} does not touch the casting. Correct the middle of its contact face or its direction in the panel &quot;Chills&quot;.</source>
+        <translation>Ochładzalnik {name} nie styka się z odlewem. Popraw środek jego powierzchni styku lub kierunek w panelu „Ochładzalniki”.</translation>
+    </message>
+    <message>
+        <source>The model of the chill could not be made: {names}. See the details.</source>
+        <translation>Nie udało się utworzyć modelu ochładzalnika: {names}. Zobacz szczegóły.</translation>
+    </message>
+    <message>
+        <source>Chills of the panel</source>
+        <translation>Ochładzalniki z panelu</translation>
+    </message>
+    <message>
+        <source>The main window shows another casting model than the one for which these inputs were opened. The chills of the panel belong to that other model.</source>
+        <translation>Główne okno pokazuje inny model odlewu niż ten, dla którego otwarto te dane. Ochładzalniki z panelu należą do tego innego modelu.</translation>
+    </message>
+    <message>
+        <source>Some bodies look like chills of the panel, but the input file does not say which chills the panel had then. Press the button to take the present ones.</source>
+        <translation>Niektóre bryły wyglądają na ochładzalniki z panelu, ale plik danych nie mówi, jakie ochładzalniki były wtedy w panelu. Naciśnij przycisk, aby wziąć obecne.</translation>
+    </message>
+    <message>
+        <source>The chill bodies are not the present chills of the panel: they come from an older list. Press the button again to take the present ones.</source>
+        <translation>Bryły ochładzalników nie są obecnymi ochładzalnikami z panelu: pochodzą ze starszej listy. Naciśnij przycisk ponownie, aby wziąć obecne.</translation>
+    </message>
+    <message>
+        <source>The models of the chills are written into the folder of the input file, and these inputs have no file yet. Save the inputs first?</source>
+        <translation>Modele ochładzalników są zapisywane w folderze pliku danych, a te dane nie mają jeszcze pliku. Zapisać najpierw dane?</translation>
+    </message>
+    <message>
+        <source>These bodies look like earlier chills of the panel, but they were changed or read from a file, so it is not certain: {names}.
+
+Replace them with the present chills of the panel, or keep them as well?</source>
+        <translation>Te bryły wyglądają na wcześniejsze ochładzalniki z panelu, ale zostały zmienione albo wczytane z pliku, więc nie jest to pewne: {names}.
+
+Zastąpić je obecnymi ochładzalnikami z panelu, czy zachować je obok?</translation>
+    </message>
+    <message>
+        <source>These files already exist in the folder {folder}: {names}.
+
+Replace them with the models of the chills? Cancel writes nothing and keeps the bodies of the inputs.</source>
+        <translation>Te pliki już istnieją w folderze {folder}: {names}.
+
+Zastąpić je modelami ochładzalników? Anuluj nic nie zapisuje i zachowuje bryły w danych.</translation>
+    </message>
+    <message>
+        <source>Chills taken as bodies of the simulation: {count}</source>
+        <translation>Ochładzalniki wzięte jako bryły symulacji: {count}</translation>
     </message>
 </context>
 <context>
@@ -7407,6 +7471,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>Układ wlewowy nie jest już tym z tej symulacji. Wynik dotyczy układu wlewowego sprzed zmiany.</translation>
     </message>
     <message>
+        <source>The chills of the panel are not the ones of this simulation any more. The result is for the chills as they were before.</source>
+        <translation>Ochładzalniki z panelu nie są już tymi z tej symulacji. Wynik dotyczy ochładzalników sprzed zmiany.</translation>
+    </message>
+    <message>
         <source>The model file of a body was changed after this simulation. The result is for the body as it was before.</source>
         <translation>Plik modelu bryły zmieniono po tej symulacji. Wynik dotyczy bryły sprzed zmiany.</translation>
     </message>
@@ -7421,6 +7489,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>The gating bodies of the input file are not those of the present gating system. To simulate it, take it again in the form of the input file.</source>
         <translation>Bryły układu wlewowego w pliku danych nie są tymi z obecnego układu wlewowego. Aby go symulować, weź go ponownie w formularzu pliku danych.</translation>
+    </message>
+    <message>
+        <source>The chill bodies of the input file are not the present chills of the panel. To simulate those, take them again in the form of the input file.</source>
+        <translation>Bryły ochładzalników w pliku danych nie są obecnymi ochładzalnikami z panelu. Aby symulować obecne, weź je ponownie w formularzu pliku danych.</translation>
     </message>
     <message>
         <source>The project was changed after the estimate. Estimate again before you start.</source>
@@ -7441,6 +7513,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>The gating system was changed after the estimate. Estimate again before you start.</source>
         <translation>Układ wlewowy został zmieniony po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The chills were changed after the estimate. Estimate again before you start.</source>
+        <translation>Ochładzalniki zostały zmienione po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
     </message>
     <message>
         <source>The model file of a body was changed after the estimate. Estimate again before you start.</source>
@@ -8284,6 +8360,10 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Take the gating system</source>
         <translation>Weź układ wlewowy</translation>
+    </message>
+    <message>
+        <source>Take the chills</source>
+        <translation>Weź ochładzalniki</translation>
     </message>
     <message>
         <source>Materials and temperatures</source>
