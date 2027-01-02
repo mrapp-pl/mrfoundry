@@ -4368,6 +4368,10 @@ Projektowanie nadlewów i układów wlewowych odlewów, ze źródłem każdej li
         <translation>Eksportowanie pliku STEP...</translation>
     </message>
     <message>
+        <source>Exporting the parts list...</source>
+        <translation>Eksportowanie listy elementów...</translation>
+    </message>
+    <message>
         <source>Building the models of the risers...</source>
         <translation>Tworzenie modeli nadlewów...</translation>
     </message>
@@ -5796,6 +5800,48 @@ Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje br
     <message>
         <source>Without contact with any other part: {names}.</source>
         <translation>Bez styku z żadnym innym elementem: {names}.</translation>
+    </message>
+    <message>
+        <source>E&amp;xport parts list...</source>
+        <translation>Ek&amp;sportuj listę elementów...</translation>
+    </message>
+    <message>
+        <source>Not available: the parts list needs an open project</source>
+        <translation>Niedostępne: lista elementów wymaga otwartego projektu</translation>
+    </message>
+    <message>
+        <source>Not available: the panels Risers and Gating system are both empty</source>
+        <translation>Niedostępne: panele Nadlewy i Układ wlewowy są puste</translation>
+    </message>
+    <message>
+        <source>Write the risers and the parts of the gating system with their sizes, positions and volumes to an HTML or PDF file</source>
+        <translation>Zapisz nadlewy i elementy układu wlewowego z ich wymiarami, położeniem i objętością do pliku HTML lub PDF</translation>
+    </message>
+    <message>
+        <source>Export parts list</source>
+        <translation>Eksport listy elementów</translation>
+    </message>
+    <message>
+        <source>The parts list is exported only when every riser and every part of the gating system is complete.</source>
+        <translation>Lista elementów jest eksportowana tylko wtedy, gdy każdy nadlew i każdy element układu wlewowego jest kompletny.</translation>
+    </message>
+    <message>
+        <source>Cannot export parts list</source>
+        <translation>Nie można wyeksportować listy elementów</translation>
+    </message>
+    <message>
+        <source>Parts list written: {file}</source>
+        <translation>Zapisano listę elementów: {file}</translation>
+    </message>
+    <message>
+        <source>The output file must differ from the file of the risers and from the file of the gating system.</source>
+        <translation>Plik wynikowy musi być inny niż plik nadlewów i plik układu wlewowego.</translation>
+    </message>
+    <message>
+        <source>The parts list {name} could not be written:
+{reason}</source>
+        <translation>Nie udało się zapisać listy elementów {name}:
+{reason}</translation>
     </message>
     <message>
         <source>Chi&amp;lls</source>

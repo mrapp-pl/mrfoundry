@@ -29,6 +29,7 @@ from mrfoundry.app.field_panel import format_spacing_mm
 from mrfoundry.app.main_window_analysis import JOB_ANALYSIS, AnalysisFailure
 from mrfoundry.app.main_window_gating import JOB_GATING
 from mrfoundry.app.main_window_gating_bodies import JOB_GATING_BODIES
+from mrfoundry.app.main_window_parts_page import JOB_EXPORT_PARTS
 from mrfoundry.app.main_window_report import JOB_EXPORT_REPORT
 from mrfoundry.app.main_window_riser_bodies import JOB_RISER_BODIES
 from mrfoundry.app.main_window_riser_proposals import JOB_PROPOSE_RISERS
@@ -121,6 +122,7 @@ def job_text(window: "MainWindow", kind: str) -> str:
         JOB_GATING: QCoreApplication.translate("MainWindow", "Calculating the gating system..."),
         JOB_EXPORT_REPORT: QCoreApplication.translate("MainWindow", "Exporting the report..."),
         JOB_EXPORT_STEP: QCoreApplication.translate("MainWindow", "Exporting the STEP file..."),
+        JOB_EXPORT_PARTS: QCoreApplication.translate("MainWindow", "Exporting the parts list..."),
         JOB_RISER_BODIES: QCoreApplication.translate(
             "MainWindow", "Building the models of the risers..."
         ),

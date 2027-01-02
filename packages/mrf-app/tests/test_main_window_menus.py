@@ -49,6 +49,7 @@ _MENUS: Final[dict[str, list[str]]] = {
         "export_gating_action",
         "risers_action",
         "gating_parts_action",
+        "export_parts_action",
         "chills_action",
         _SEPARATOR,
         "solidification_action",

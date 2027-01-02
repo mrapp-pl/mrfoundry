@@ -53,6 +53,7 @@ meanwhile. Each kind of job has a ``JOB_*`` constant in the module that starts i
 - :mod:`mrfoundry.app.main_window_gating`: the gating calculation;
 - :mod:`mrfoundry.app.main_window_risers`: the list of the risers;
 - :mod:`mrfoundry.app.main_window_gating_parts`: the parts of the gating system;
+- :mod:`mrfoundry.app.main_window_parts_page`: the page that lists the risers and these parts;
 - :mod:`mrfoundry.app.main_window_chills`: the chills;
 - :mod:`mrfoundry.app.main_window_riser_proposals`: the risers that the program proposes;
 - :mod:`mrfoundry.app.main_window_report`: the report export;
@@ -120,6 +121,7 @@ from mrfoundry.app import (
     main_window_jobs,
     main_window_menus,
     main_window_mold,
+    main_window_parts_page,
     main_window_profile,
     main_window_project,
     main_window_recent,
@@ -368,6 +370,8 @@ class MainWindow(QMainWindow):
     # Created by main_window_gating_parts.add_gating_parts_panel.
     gating_parts_panel: GatingPartsPanel
     gating_parts_action: QAction
+    # Created by main_window_parts_page.add_export_action.
+    export_parts_action: QAction
     _gating_parts_view: GatingPartsView | None
     _gating_part_picker: GatingPartPicker | None
     # Created by main_window_chills.add_chill_panel.
@@ -755,6 +759,7 @@ class MainWindow(QMainWindow):
         main_window_gating.retranslate_gating_actions(self)
         main_window_risers.retranslate_riser_action(self)
         main_window_gating_parts.retranslate_gating_parts_action(self)
+        main_window_parts_page.retranslate_export_action(self)
         main_window_chills.retranslate_chill_action(self)
         main_window_riser_proposals.retranslate_riser_proposals(self)
         main_window_solidification.retranslate_actions(self)
@@ -1328,7 +1333,7 @@ class MainWindow(QMainWindow):
         """Ask for a file to write and return the path that will really be written.
 
         This is the one save dialog of the window (new project, Save as, and the exports of the
-        report, the STEP solid and the gating calculation).
+        report, the STEP solid, the gating calculation and the parts list).
         ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
         is cancelled, the final path is an existing folder, or the user declines to replace
@@ -1681,6 +1686,14 @@ class MainWindow(QMainWindow):
         """Write the shown gating calculation to ``output``, as HTML or PDF."""
         return main_window_gating_page.export_gating_page(self, output)
 
+    def export_parts_page_dialog(self) -> bool:
+        """Ask for an HTML or PDF file and write the risers and the gating parts to it."""
+        return main_window_parts_page.export_parts_page_dialog(self)
+
+    def export_parts_page(self, output: Path) -> bool:
+        """Write the page of the risers and the gating parts to ``output`` in the background."""
+        return main_window_parts_page.export_parts_page(self, output)
+
     def _update_gating(self) -> None:
         main_window_gating.update_gating(self)
         main_window_risers.update_risers(self)  # the panel depends on the same state
@@ -1828,6 +1841,7 @@ class MainWindow(QMainWindow):
         self.export_report_action.setEnabled(idle and self._loaded_project is not None)
         self.choose_alloy_action.setEnabled(idle and self._loaded_project is not None)
         self._update_step_action()
+        main_window_parts_page.update_export_action(self)
         self.recent_menu.menuAction().setEnabled(idle and bool(self.recent_project_actions))
         self.profile_menu.menuAction().setEnabled(idle)
         # Only the camera moves, so these actions stay available while a job runs.

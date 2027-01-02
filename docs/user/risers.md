@@ -227,6 +227,31 @@ full, and an overlap with the casting is not taken off. The volumes do not follo
 that gives other volumes, a note in the panel "Gating inputs" says so, and they stay until you press the
 button again. [The riser volumes](gating.md#the-riser-volumes) has the details.
 
+## Export the parts list
+
+**Analysis > Export parts list...** writes one page, HTML or a draft PDF, for the people who make the pattern. It
+lists the risers of this panel and the [parts of the gating system](gating-parts.md), each with its sizes, its
+position and its volume. The page is in English, also when the program is in Polish.
+
+- **The sizes are those of the model:** without an allowance for shrinkage or machining, and without any draft
+  that you did not enter. The page says so at the top.
+- **Positions** are x, y and z in mm from the origin of the casting model. The page names the model file and, if
+  the project has a mold top, the direction that is up in the mold.
+- **Each volume is that of the part alone.** The page has no sum, because parts can overlap each other or reach
+  into the casting, and a sum would count that metal twice.
+- **Every riser and every part must be complete.** Otherwise nothing is written, and the message names what is not.
+- **The page shows what the panels hold when you export,** saved to a file or not, with the date and the version
+  of the program. A later change does not change the page.
+
+The suggested name is the name of the project plus `-parts.html`. The entry is disabled without a project and
+while both panels are empty; its tool tip says which. It never replaces a project, or the file of the risers, of
+the gating system or of the gating inputs. If the solid of a gating part cannot be built, the page gives the
+reason in place of its volume.
+
+![The page with two risers and the four kinds of gating parts](../images/parts-list.png)
+
+*All values in the picture are invented.*
+
 ## Export the casting with its risers
 
 **File > Export STEP...** writes the casting and the risers of the panel to one STEP file. The list need
