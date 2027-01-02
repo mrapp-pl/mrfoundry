@@ -17,24 +17,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The same steps run in three jobs: on Ubuntu in this one and on Windows in the two jobs at the
+  # end of this file, each with half of the tests. TEST_HALF says which tests a job runs: "both",
+  # "1" or "2". The steps that are not tests are left out in half 2, so they run on Windows once.
   checks:
-    name: checks (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    # On a slow Windows runner the fast tests alone take more than 41 minutes: on 2026-12-27 the
-    # former limit of 45 minutes canceled three of five merge queue runs while no test had failed
-    # and pytest was at 95 % or more (for example job 161326101149, #2804). The merge queue waits
-    # longer than this limit for its checks (setting "Status check timeout" of the branch rule).
+    name: checks (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
       actions: read  # look up the merge queue run of a commit that was pushed to main
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
     env:
       UV_PYTHON_DOWNLOADS: automatic
-    steps:
+      TEST_HALF: both
+    steps: &checks-steps  # the two Windows jobs run the same list
       # The merge queue has just run these checks on almost every commit that is pushed to main
       # (#2359). For such a commit the steps with `steps.merge-queue.outputs.green != 'true'` are
       # skipped. The other steps fill the uv cache and the PoCL cache, which every run can read
@@ -85,22 +81,22 @@ jobs:
         run: uv run python -m mrfoundry.app.translation_build
 
       - name: ruff check
-        if: steps.merge-queue.outputs.green != 'true'
+        if: steps.merge-queue.outputs.green != 'true' && env.TEST_HALF != '2'
         run: uv run ruff check
 
       - name: ruff format --check
-        if: steps.merge-queue.outputs.green != 'true'
+        if: steps.merge-queue.outputs.green != 'true' && env.TEST_HALF != '2'
         run: uv run ruff format --check
 
       - name: mypy
-        if: steps.merge-queue.outputs.green != 'true'
+        if: steps.merge-queue.outputs.green != 'true' && env.TEST_HALF != '2'
         run: uv run mypy
 
       # `uv sync` hides the output of a successful build and may reuse a cached one. `uv build`
       # prints the compiler output and always compiles. The wheel is thrown away: the tests run
       # on the module that `uv sync` installed.
       - name: Compiler warnings of mrf-native (as errors)
-        if: steps.merge-queue.outputs.green != 'true'
+        if: steps.merge-queue.outputs.green != 'true' && env.TEST_HALF != '2'
         run: >-
           uv build --wheel --package mrf-native
           --out-dir "${{ runner.temp }}/mrf-native-warnings"
@@ -111,26 +107,43 @@ jobs:
       # BLAS thread: by default every process starts one for each core, and on a Linux machine with
       # four cores four processes were about 10 % faster with this limit (measurement in #2804).
       # The daily run on Python 3.14 (python-next.yml, Linux only) has no such limit, so there the
-      # tests still run with several threads. The parts were chosen on 2026-12-29 from the times of
-      # the test files in the logs of that day (#2804): app-1-solid is the mrf-app tests that match
-      # one pattern, mrf-solid and mrf-geometry, app-2 is the mrf-app tests that match another,
-      # app-3-mesh is the rest of mrf-app, mrf-mesh and mrf-cad, and others is everything else, so
-      # a new test file directly in a tests folder needs no change here. The step fails if a part
-      # fails or does not reach its summary line, or if the parts together do not select as many
-      # tests as an undivided run. Every output line starts with the name of its part. Each part
-      # lists its 20 slowest tests, to choose the parts again when their times drift apart.
+      # tests still run with several threads. Each of the four parts has two halves: Ubuntu runs
+      # both halves of a part in one process, each Windows job runs one of them. The halves were
+      # chosen on 2027-01-02 from the times of the test files in the Windows log of pull request
+      # #3423 (#3426). One half takes the test files of mrf-app whose names start with no letter
+      # named elsewhere, and one takes the packages not named elsewhere, so a new test file directly
+      # in a tests folder and a new package need no change here. The step fails if a part fails or
+      # does not reach its summary line. The parts together must select as many tests as an
+      # undivided run: on Ubuntu this step compares the numbers, on Windows the job
+      # `checks (windows-latest)` does, over both halves. Every output line starts with the name of
+      # its part. Each part lists its 20 slowest tests, to choose the halves again when their times
+      # drift apart.
       # The parts write to the log at the same time, so the failed tests of one part are followed
       # by the output of the others. What failed is therefore repeated at the end of the step and
       # in the job summary (#2129).
       - name: pytest (not slow)
+        id: pytest
         if: steps.merge-queue.outputs.green != 'true'
         shell: bash
         env:
           OMP_NUM_THREADS: "1"
           OPENBLAS_NUM_THREADS: "1"
         run: |
-          app_1='packages/mrf-app/tests/test_[a-c]*.py'
-          app_2='packages/mrf-app/tests/test_[d-m]*.py'
+          shopt -s extglob  # for !(a|b): every name but a and b
+          app=packages/mrf-app/tests
+          # The patterns stay unexpanded here. Half 1 and half 2 of a part have the same index.
+          half_1=(
+            "$app/test_s*.py"
+            "$app/test_c*.py packages/mrf-flow"
+            "$app/test_[!a-ms]*.py packages/mrf-analysis"
+            "packages/!(mrf-analysis|mrf-app|mrf-assistant|mrf-cad|mrf-flow|mrf-geometry|mrf-mesh)"
+          )
+          half_2=(
+            "$app/test_[d-l]*.py packages/mrf-assistant"
+            "packages/mrf-mesh tools"
+            "$app/test_[ab]*.py packages/mrf-cad packages/mrf-geometry"
+            "$app/test_m*.py"
+          )
           logs="$RUNNER_TEMP/pytest-parts"
           mkdir "$logs"
 
@@ -173,21 +186,29 @@ jobs:
             } >> "$logs/report.md"
           }
 
-          names=(app-1-solid app-2 app-3-mesh others all)
-          # shellcheck disable=SC2086  # the shell expands the pattern to the files
-          run_part app-1-solid $app_1 packages/mrf-solid packages/mrf-geometry &
-          pids=($!)
-          # shellcheck disable=SC2086
-          run_part app-2 $app_2 &
-          pids+=($!)
-          run_part app-3-mesh packages/mrf-app packages/mrf-mesh packages/mrf-cad \
-            --ignore-glob="$app_1" --ignore-glob="$app_2" &
-          pids+=($!)
-          run_part others packages tools --ignore=packages/mrf-app --ignore=packages/mrf-cad \
-            --ignore=packages/mrf-geometry --ignore=packages/mrf-mesh --ignore=packages/mrf-solid &
-          pids+=($!)
-          uv run pytest -m "not slow" --collect-only > "$logs/all.log" 2>&1 &
-          pids+=($!)
+          names=()
+          pids=()
+          for i in "${!half_1[@]}"; do
+            case "$TEST_HALF" in
+              1) paths="${half_1[$i]}" ;;
+              2) paths="${half_2[$i]}" ;;
+              both) paths="${half_1[$i]} ${half_2[$i]}" ;;
+              *) echo "::error::TEST_HALF is '$TEST_HALF', not 1, 2 or both."; exit 1 ;;
+            esac
+            name="part-$((i + 1))"
+            echo "[$name] $paths"
+            # shellcheck disable=SC2086  # the shell expands the patterns to the files
+            run_part "$name" $paths &
+            pids+=($!)
+            names+=("$name")
+          done
+          part_names=("${names[@]}")
+          # The undivided run only counts the tests. On Windows half 1 does it for both halves.
+          if [ "$TEST_HALF" != 2 ]; then
+            uv run pytest -m "not slow" --collect-only > "$logs/all.log" 2>&1 &
+            pids+=($!)
+            names+=(all)
+          fi
 
           rc=0
           : > "$logs/report.md"
@@ -212,15 +233,20 @@ jobs:
             fi
           done
 
-          all=$(selected "$logs/all.log")
           parts=0
-          for name in app-1-solid app-2 app-3-mesh others; do
+          for name in "${part_names[@]}"; do
             parts=$((parts + $(selected "$logs/$name.log")))
           done
-          echo "Tests selected: $parts in the four parts, $all in an undivided run."
-          if [ "$parts" -ne "$all" ] || [ "$all" -eq 0 ]; then
+          echo "selected=$parts" >> "$GITHUB_OUTPUT"
+          echo "Tests selected: $parts in the four parts of this job."
+          if [ "$TEST_HALF" != 2 ]; then
+            all=$(selected "$logs/all.log")
+            echo "undivided=$all" >> "$GITHUB_OUTPUT"
+            echo "Tests selected: $all in an undivided run."
+          fi
+          if [ "$TEST_HALF" = both ] && { [ "$parts" -ne "$all" ] || [ "$all" -eq 0 ]; }; then
             rc=1
-            echo "::error::The four parts do not hold the same number of tests as an undivided run (see the line above)."
+            echo "::error::The four parts do not hold the same number of tests as an undivided run (see the lines above)."
             echo "### The four parts selected $parts tests, an undivided run $all" >> "$logs/report.md"
           fi
           cat "$logs/report.md"
@@ -228,24 +254,24 @@ jobs:
           exit "$rc"
 
       - name: Constants check
-        if: steps.merge-queue.outputs.green != 'true'
+        if: steps.merge-queue.outputs.green != 'true' && env.TEST_HALF != '2'
         run: uv run python tools/check_constants.py
 
       - name: Materials check
-        if: steps.merge-queue.outputs.green != 'true'
+        if: steps.merge-queue.outputs.green != 'true' && env.TEST_HALF != '2'
         run: uv run python tools/check_materials.py
 
       # ADR 0017 section 3 and AGENTS.md rule 7: a profile.toml may only live under the
       # fictitious fixtures in tests/fixtures/profiles/<id>/; real profiles never enter this repo.
       - name: Profile location guard (profile.toml only in tests/fixtures/profiles/)
-        if: steps.merge-queue.outputs.green != 'true'
+        if: steps.merge-queue.outputs.green != 'true' && env.TEST_HALF != '2'
         run: uv run python tools/check_profile_locations.py
 
       # Every directory under tests/fixtures/profiles/ is checked, so a new fixture cannot go
       # unchecked. bash (also on Windows) runs with -e, so the loop stops at the first failing
       # profile; each passing profile prints one "check_profile: OK" summary line.
       - name: Profile check (every fixture in tests/fixtures/profiles/)
-        if: steps.merge-queue.outputs.green != 'true'
+        if: steps.merge-queue.outputs.green != 'true' && env.TEST_HALF != '2'
         shell: bash
         run: |
           shopt -s nullglob
@@ -259,11 +285,11 @@ jobs:
           done
 
       - name: Geometry fixtures manifest (licence + SHA-256 per file)
-        if: steps.merge-queue.outputs.green != 'true'
+        if: steps.merge-queue.outputs.green != 'true' && env.TEST_HALF != '2'
         run: uv run python tools/check_fixtures_manifest.py
 
       - name: Import contracts (import-linter)
-        if: steps.merge-queue.outputs.green != 'true'
+        if: steps.merge-queue.outputs.green != 'true' && env.TEST_HALF != '2'
         run: uv run lint-imports
 
       # The .ts sources must be complete: every tr() text of the code present and translated,
@@ -414,5 +440,74 @@ jobs:
           uv run pytest -v --color=no tools/tests/test_bench_opencl_stencil.py | tee "$RUNNER_TEMP/opencl-tests.log"
           if ! grep -q '::test_opencl_devices_agree_with_numpy PASSED' "$RUNNER_TEMP/opencl-tests.log"; then
             echo "::error::test_opencl_devices_agree_with_numpy did not run on the PoCL device (skipped, renamed or removed; see the log above)."
+            exit 1
+          fi
+
+  # The Windows tests run in two jobs on two runners. In one job they took up to 56 minutes on a
+  # slow runner, and at 60 minutes GitHub cancels the job although no test has failed (#3426).
+  # Nobody has checked how long the merge queue waits for its checks (setting "Status check
+  # timeout" of the branch rule), so do not raise `timeout-minutes` above 60 without looking there.
+  windows-tests-1:
+    name: Windows tests, half 1
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read  # look up the merge queue run of a commit that was pushed to main
+    env:
+      UV_PYTHON_DOWNLOADS: automatic
+      TEST_HALF: "1"
+    outputs:
+      green: ${{ steps.merge-queue.outputs.green }}
+      selected: ${{ steps.pytest.outputs.selected }}
+      undivided: ${{ steps.pytest.outputs.undivided }}
+    steps: *checks-steps
+
+  windows-tests-2:
+    name: Windows tests, half 2
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read  # look up the merge queue run of a commit that was pushed to main
+    env:
+      UV_PYTHON_DOWNLOADS: automatic
+      TEST_HALF: "2"
+    outputs:
+      green: ${{ steps.merge-queue.outputs.green }}
+      selected: ${{ steps.pytest.outputs.selected }}
+    steps: *checks-steps
+
+  # The required check for Windows: it stands for the two jobs above. GitHub counts a skipped
+  # required check as passed, so this job always runs, also after a failed or canceled half, and
+  # passes only if both halves ended with `success`. It runs on Ubuntu because it runs no test.
+  windows-checks:
+    name: checks (windows-latest)
+    needs: [windows-tests-1, windows-tests-2]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Both halves passed and together hold every test
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result), tests selected: \(.value.outputs.selected // "none")"' <<< "$NEEDS"
+          if ! jq -e 'length == 2 and all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null; then
+            echo "::error::Not every job with Windows tests ended with success. See the jobs 'Windows tests, half 1' and 'Windows tests, half 2'."
+            exit 1
+          fi
+          # Without the tests there is nothing to count. A half leaves them out only when it found
+          # the successful merge queue run of this commit, and that run compared the numbers.
+          if jq -e 'any(.[]; .outputs.green == "true")' <<< "$NEEDS" > /dev/null; then
+            echo "The numbers are not compared: the tests passed on this commit in the merge queue."
+            exit 0
+          fi
+          parts=$(jq '[.[].outputs.selected // "0" | tonumber] | add' <<< "$NEEDS")
+          all=$(jq '."windows-tests-1".outputs.undivided // "0" | tonumber' <<< "$NEEDS")
+          echo "Tests selected: $parts in the two halves, $all in an undivided run." | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$parts" -ne "$all" ] || [ "$all" -eq 0 ]; then
+            echo "::error::The two halves do not hold the same number of tests as an undivided run (see the line above)."
             exit 1
           fi
