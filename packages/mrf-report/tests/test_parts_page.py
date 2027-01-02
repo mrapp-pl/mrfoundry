@@ -90,13 +90,14 @@ def test_the_page_is_a_complete_document_in_the_style_of_the_report() -> None:
 def test_a_riser_has_its_sizes_its_place_and_its_volume() -> None:
     text = _text(_page(risers=(RISER, OPEN_RISER)))
     assert (
-        "| 1 | riser_1 | blind | 40 | 100 | 22.5 | 7.5 | 50, -25, 100.5 | 0, 0, 1 | 125 |" in text
+        "| 1 | riser_1 | blind | diameter 40 | height 100 | diameter 22.5 | height 7.5 | "
+        "x 50 | y -25 | z 100.5 | x 0 | y 0 | z 1 | 125 |" in text
     )
     assert (
-        "| 2 | top | open | 60 | 90 | no neck | no neck | 0, 0, 0 | 0.707107, 0, 0.707107 | 250 |"
-        in text
+        "| 2 | top | open | diameter 60 | height 90 | no neck | x 0 | y 0 | z 0 | "
+        "x 0.707107 | y 0 | z 0.707107 | 250 |" in text
     )
-    assert "Body diameter (mm) | Body height (mm) | Neck diameter (mm) | Neck height (mm)" in text
+    assert "Body (mm) | Neck (mm) | Base point (mm) | Axis | Volume (cm3)" in text
     assert "The base point is the center of the end of the neck at the casting" in text
     assert "Sleeve" not in text
 

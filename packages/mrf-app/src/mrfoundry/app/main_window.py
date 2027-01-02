@@ -1319,7 +1319,7 @@ class MainWindow(QMainWindow):
         """Ask for a file to write and return the path that will really be written.
 
         This is the one save dialog of the window (new project, Save as, and the exports of the
-        report, the STEP solid and the gating calculation).
+        report, the STEP solid, the gating calculation and the parts list).
         ``finalize(chosen, selected_filter)`` turns the name the dialog returned into the
         final path, adding a suffix when the name has none. Returns ``None`` when the dialog
         is cancelled, the final path is an existing folder, or the user declines to replace

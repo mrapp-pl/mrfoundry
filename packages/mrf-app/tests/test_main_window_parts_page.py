@@ -180,7 +180,8 @@ def session(
 def test_risers_only(session: _Session) -> None:
     session.enter_risers(_RISER)
     text = session.text()
-    row = "| 1 | riser_1 | blind | 40 | 100 | 20 | 10 | 50, 25, 100 | 0, 0, 1 | 128.805 |"
+    row = "| 1 | riser_1 | blind | diameter 40 | height 100 | diameter 20 | height 10 | "
+    row += "x 50 | y 25 | z 100 | x 0 | y 0 | z 1 | 128.805 |"
     assert row in text
     assert "The list of the parts of the gating system was empty." in text
     assert session.window.statusBar().currentMessage() == "Parts list written: list.html"
@@ -462,6 +463,18 @@ def test_the_project_and_the_files_of_the_lists_are_never_replaced(
         session.messages.clear()
         assert output.name in text
         assert reason in text
+
+
+def test_the_file_of_the_gating_inputs_is_never_replaced(
+    session: _Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session.enter_risers(_RISER)
+    inputs = session.folder / "inputs.toml"
+    inputs.write_text("the inputs", encoding="utf-8")
+    monkeypatch.setattr(type(session.window.gating_input_panel), "path", inputs)
+    assert not session.window.export_parts_page(inputs)
+    assert "must differ from the file of the gating inputs" in session.messages[0][1]
+    assert inputs.read_text("utf-8") == "the inputs"
 
 
 def test_a_list_saved_to_the_output_during_the_job_is_not_replaced(session: _Session) -> None:

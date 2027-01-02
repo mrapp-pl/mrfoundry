@@ -71,12 +71,10 @@ _RISER_COLUMNS: Final = (
     "No.",
     "ID",
     "Kind",
-    "Body diameter (mm)",
-    "Body height (mm)",
-    "Neck diameter (mm)",
-    "Neck height (mm)",
-    "Base point x, y, z (mm)",
-    "Axis x, y, z",
+    "Body (mm)",
+    "Neck (mm)",
+    "Base point (mm)",
+    "Axis",
     "Volume (cm3)",
 )
 _PART_COLUMNS: Final = ("Part", "Sizes", "Points and directions", "Volume (cm3)")
@@ -238,12 +236,10 @@ def _risers(risers: Sequence[ListedRiser]) -> str:
             str(number),
             _e(riser.spec.id),
             _e(riser.spec.kind),
-            _length(size.body_d_m),
-            _length(size.body_h_m),
-            "no neck" if neck is None else _length(neck.d_m),
-            "no neck" if neck is None else _length(neck.h_m),
-            _point(riser.spec.placement.base_m),
-            _direction(riser.spec.placement.axis),
+            _cylinder(size.body_d_m, size.body_h_m),
+            "no neck" if neck is None else _cylinder(neck.d_m, neck.h_m),
+            _by_axis(_point(riser.spec.placement.base_m)),
+            _by_axis(_direction(riser.spec.placement.axis)),
             _volume(riser.volume),
         ]
         if has_sleeve:
@@ -253,6 +249,15 @@ def _risers(risers: Sequence[ListedRiser]) -> str:
     return f"<p>{_BASE_POINT_NOTE}</p>{_grid(columns, rows)}"
 
 
+def _cylinder(d_m: float, h_m: float) -> str:
+    return f"diameter {_length(d_m)}<br>height {_length(h_m)}"
+
+
+def _by_axis(components: Sequence[str]) -> str:
+    """One component on each line: side by side, a PDF breaks long ones between their digits."""
+    return "<br>".join(f"{name} {text}" for name, text in zip("xyz", components, strict=True))
+
+
 def _parts(parts: Sequence[ListedPart]) -> str:
     if not parts:
         return "<p>The list of the parts of the gating system was empty.</p>"
@@ -260,8 +265,12 @@ def _parts(parts: Sequence[ListedPart]) -> str:
     for part in parts:
         sizes = [f"{_e(label)}: {_length(value_m)} mm" for label, value_m in part.lengths_m]
         sizes += [f"{_e(label)}: {_angle(rad)} degrees" for label, rad in part.angles_rad]
-        places = [f"{_e(label)}: {_point(point_m)} mm" for label, point_m in part.points_m]
-        places += [f"{_e(label)}: {_direction(vector)}" for label, vector in part.directions]
+        places = [
+            f"{_e(label)}: {', '.join(_point(point_m))} mm" for label, point_m in part.points_m
+        ]
+        places += [
+            f"{_e(label)}: {', '.join(_direction(vector))}" for label, vector in part.directions
+        ]
         rows.append([_e(part.name), "<br>".join(sizes), "<br>".join(places), _volume(part.volume)])
     # Above the table and once for parts with the same note, such as the ingates.
     notes = dict.fromkeys(part.note for part in parts if part.note)
@@ -292,18 +301,18 @@ def _angle(angle_rad: float) -> str:
     return _number(angle_rad, math.degrees(angle_rad), "rad")
 
 
-def _point(point_m: Vector3) -> str:
-    return ", ".join(
+def _point(point_m: Vector3) -> list[str]:
+    return [
         _number(value_m, m_to_mm(display_zero(value_m, LENGTH_ZERO_BELOW_M)), "m")
         for value_m in point_m
-    )
+    ]
 
 
-def _direction(vector: Vector3) -> str:
-    return ", ".join(
+def _direction(vector: Vector3) -> list[str]:
+    return [
         format_significant(display_zero(component, VECTOR_COMPONENT_ZERO_BELOW))
         for component in vector
-    )
+    ]
 
 
 def _volume(volume: PartVolume) -> str:

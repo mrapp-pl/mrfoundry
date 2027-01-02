@@ -5499,7 +5499,7 @@ Zastąpić je modelami układu wlewowego? Anuluj nic nie zapisuje i zachowuje br
     </message>
     <message>
         <source>Export parts &amp;list...</source>
-        <translation>Ekspor&amp;tuj listę elementów...</translation>
+        <translation>Ek&amp;sportuj listę elementów...</translation>
     </message>
     <message>
         <source>Not available: the parts list needs an open project</source>
