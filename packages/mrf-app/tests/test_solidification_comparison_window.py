@@ -451,3 +451,30 @@ def test_no_shortcut_letter_is_used_twice(
         switcher.set_language(language)
         texts: list[Any] = [button.text() for button in window.open_buttons]
         assert [text[text.index("&") + 1] for text in texts] == ["A", "B"]
+
+
+def test_two_files_from_outside_take_the_place_of_those_shown(
+    qapp: QApplication, window: SolidificationComparisonWindow, files: dict[str, Path]
+) -> None:
+    first, second, third = files["base"], files["coarse"], files["unfinished"]
+    _open(qapp, window, 0, third)
+    _open(qapp, window, 1, third)
+    assert window.open_files(first, second)
+    assert not window.open_files(second, first)  # one file is being read
+    _wait(qapp, lambda: not window.is_busy)
+    assert window.paths == (first, second)
+    assert window.comparison is not None
+
+
+def test_a_first_file_from_outside_that_cannot_be_read_is_named(
+    qapp: QApplication,
+    window: SolidificationComparisonWindow,
+    files: dict[str, Path],
+    tmp_path: Path,
+) -> None:
+    _open(qapp, window, 0, files["base"])
+    _open(qapp, window, 1, files["coarse"])
+    assert window.open_files(tmp_path / "gone.h5", files["base"])
+    _wait(qapp, lambda: not window.is_busy)
+    assert window.paths == (None, None)  # no run of before beside the message
+    assert "gone.h5 was not opened" in window.message_text()

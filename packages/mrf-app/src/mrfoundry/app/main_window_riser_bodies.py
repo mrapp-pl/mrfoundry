@@ -419,6 +419,8 @@ def _on_built(window: MainWindow, source: BodySource, path: Path, models: object
     if windows.dialog is not None:
         windows.dialog.follow_models()
         windows.dialog.follow_sources()
+    if windows.list_window is not None:
+        windows.list_window.inputs_saved()  # the models that its input files name
     window._job_done_message = source.done_text(len(models.bodies))
 
 

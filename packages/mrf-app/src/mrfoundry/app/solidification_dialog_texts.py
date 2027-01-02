@@ -87,6 +87,7 @@ __all__ = [
     "error_detail",
     "error_message",
     "is_about_old_place",
+    "obstacle_text",
     "outcome_lines",
     "preview_lines",
     "run_stage_text",
@@ -135,6 +136,48 @@ def run_stage_text(stage: str) -> str:
 
 
 # --- before the run -------------------------------------------------------------------------
+
+
+def obstacle_text(
+    project: Path | None,
+    *,
+    needs_public_materials: bool,
+    blocked: bool,
+    modified: bool,
+    inputs_modified: bool,
+) -> str:
+    """Why no estimate and no run can start in a window now, apart from its own job; else empty.
+
+    ``needs_public_materials`` tells that their folder is still to be chosen, ``blocked`` that
+    another job runs, ``modified`` that the project has changes that are not in its file, and
+    ``inputs_modified`` that the form has such changes of an input file of the window.
+    """
+    if needs_public_materials:
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "This installation has no public materials, on which a foundry profile builds. "
+            "Choose their folder first. An empty folder is enough when the profile has every "
+            "material of the run.",
+        )
+    if project is None:
+        return QCoreApplication.translate("SolidificationDialog", "Open or create a project first.")
+    if blocked:  # first: it can be the save of the changes
+        return QCoreApplication.translate(
+            "SolidificationDialog", "Please wait until the current operation has finished."
+        )
+    if modified:
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The project has unsaved changes. The simulation reads the file, so save the "
+            "project first.",
+        )
+    if inputs_modified:
+        return QCoreApplication.translate(
+            "SolidificationDialog",
+            "The inputs in the form have unsaved changes. The simulation reads the file, so "
+            "save or discard them first.",
+        )
+    return ""
 
 
 def preview_lines(
