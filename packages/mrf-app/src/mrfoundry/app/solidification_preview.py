@@ -18,6 +18,7 @@ import tempfile
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 from mrfoundry.app.child_jobs import ChildJob, _name_temporary_paths, _temporary_folder
 from mrfoundry.app.cli_solidify import _ONLY_CHECKED, _PROPERTIES
@@ -27,6 +28,7 @@ from mrfoundry.app.solidification_job import (
     SolidificationRequest,
     _prepare,
     _read,
+    _require_results_place,
 )
 from mrfoundry.app.solidification_rows import casting_size_m
 from mrfoundry.app.solver_process import JobReport
@@ -215,9 +217,17 @@ class SolidificationPreview:
     preparation_s: float | None
 
 
-def solidification_preview_job(request: SolidificationRequest) -> ChildJob[SolidificationPreview]:
-    """The estimate of ``request`` with its inputs and materials, as a job in a child process."""
-    return ChildJob(_preview_job, (request, _temporary_folder()), _unchanged)
+def solidification_preview_job(
+    request: SolidificationRequest, results: Path | None = None
+) -> ChildJob[SolidificationPreview]:
+    """The estimate of ``request`` with its inputs and materials, as a job in a child process.
+
+    With ``results``, the job first refuses a place where a run could not write its results file,
+    with the errors of the run. A file that is there is no error: whether it may be replaced is for
+    the user to say.
+    """
+    place = None if results is None else results.absolute()
+    return ChildJob(_preview_job, (request, _temporary_folder(), place), _unchanged)
 
 
 def _unchanged(received: SolidificationPreview) -> SolidificationPreview:
@@ -228,11 +238,17 @@ def _unchanged(received: SolidificationPreview) -> SolidificationPreview:
 
 
 def _preview_job(
-    report: JobReport, request: SolidificationRequest, temporary_folder: str | None
+    report: JobReport,
+    request: SolidificationRequest,
+    temporary_folder: str | None,
+    results: Path | None = None,
 ) -> SolidificationPreview:
     # As in the estimate job: a cancel must not leave the unpacked casting model behind.
     tempfile.tempdir = temporary_folder
     _name_temporary_paths(report, request.project)
+    if results is not None:
+        # The files of the bodies are not known yet; the run refuses to replace one.
+        _require_results_place(report, request, results, (), overwrite=True)
 
     start_s = time.perf_counter()
     read = _read(request, report)

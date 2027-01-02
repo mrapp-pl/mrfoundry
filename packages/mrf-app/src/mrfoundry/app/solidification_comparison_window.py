@@ -169,6 +169,8 @@ class SolidificationComparisonWindow(QWidget):
         self._comparison: Comparison | None = None
         self._worker: JobWorker | None = None
         self._reading: tuple[int, Path] | None = None
+        self._next: Path | None = None
+        """The file that is read as run B after the present one."""
         self._outcome: object = None
         self._problem: tuple[Path, BaseException] | None = None
         self._close_refused = False
@@ -333,6 +335,27 @@ class SolidificationComparisonWindow(QWidget):
         """
         if self.is_busy or self._blocked_text:
             return False
+        self._next = None
+        self._begin_reading(number, path)
+        return True
+
+    def open_files(self, first: Path, second: Path) -> bool:
+        """Show the runs of two files in place of those that are shown, as A and B.
+
+        They are read one after the other. When the first one cannot be read, the second one is not
+        read: the message is about one file. Returns as :meth:`open_file`.
+        """
+        if self.is_busy or self._blocked_text:
+            return False
+        self._runs = [None, None]
+        self._changed = [False, False]
+        self._compare()
+        self._update_texts()
+        self._next = second
+        self._begin_reading(0, first)
+        return True
+
+    def _begin_reading(self, number: int, path: Path) -> None:
         self._problem = None
         self._outcome = None
         self._reading = number, path
@@ -346,7 +369,6 @@ class SolidificationComparisonWindow(QWidget):
         self._update_message()
         worker.start()
         self.busy_changed.emit()
-        return True
 
     def _keep_outcome(self, outcome: object) -> None:
         """Keep what the job returned until its thread has ended."""
@@ -378,6 +400,11 @@ class SolidificationComparisonWindow(QWidget):
             # It also frees the traceback, which holds the arrays that were read.
             log_error(_log, f"Results file {path.name} not compared", outcome)
             self._problem = (path, outcome)
+        following, self._next = self._next, None
+        if following is not None and self._problem is None:
+            self._update_texts()
+            self._begin_reading(1, following)
+            return
         self._update_buttons()
         self._update_message()
         self._update_texts()

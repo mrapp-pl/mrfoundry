@@ -94,7 +94,7 @@ from mrfoundry.app.model_readers import build_reader_registry, close_idle_step_r
 from mrfoundry.app.number_text import C_DECIMAL_POINT
 from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
 from mrfoundry.app.project_file_name import writes_to_project_name
-from mrfoundry.app.report_export import read_project_once
+from mrfoundry.app.report_export import ProjectReplacedError, read_project_once
 from mrfoundry.app.solidification_input_file import (
     LoadedBodies,
     SolidificationInputFile,
@@ -111,7 +111,7 @@ from mrfoundry.app.solver_process import JobReport, _picklable, _rebuild_error
 from mrfoundry.core.materials import load_materials
 from mrfoundry.core.profile import ProfileResolver, load_profile
 from mrfoundry.geometry.model_readers import ReaderRegistry
-from mrfoundry.project import AnalysisWarning, LoadedProject
+from mrfoundry.project import AnalysisWarning, LoadedProject, ProjectFileError
 from mrfoundry.solid import DEFAULT_MAX_RESULTS_BYTES, NativeUpdateStep, results_file
 from mrfoundry.solid.results_file import ResultsFileTooLargeError
 from mrfoundry.workflow import (
@@ -141,6 +141,8 @@ __all__ = [
     "SolidificationRequest",
     "SolidificationRunJob",
     "file_mark",
+    "is_about_project",
+    "sheet_is_all_that_is_left",
     "solidification_estimate_job",
     "solidification_run_job",
 ]
@@ -257,6 +259,28 @@ def file_mark(path: Path) -> FileMark | None:
     return FileMark(status.st_size, status.st_mtime_ns)
 
 
+def _was_changed(path: Path, mark: FileMark | None) -> bool:
+    """Whether ``path`` has another mark than ``mark``; ``False`` when one cannot be read."""
+    now = file_mark(path)
+    return mark is not None and now is not None and now != mark
+
+
+def _is_lost(results: Path, mark: FileMark | None) -> bool:
+    """Whether the file that a run wrote is gone or has another mark than ``mark``.
+
+    ``False`` when that is not known, as without access to the file. Windows also says "not found"
+    for a network share that does not answer; then the root of the path is not found either. A
+    volume that was mounted in a folder and is no longer there cannot be told from a deleted file.
+    """
+    try:
+        if path_exists(results):
+            return _was_changed(results, mark)
+        root = Path(os.path.realpath(results)).anchor  # of the target, when ``results`` is a link
+        return path_exists(Path(root))
+    except OSError:
+        return False
+
+
 @dataclass(frozen=True)
 class SolidificationOutcome:
     """The result of a run, without its fields.
@@ -279,6 +303,27 @@ class SolidificationOutcome:
     results: Path | None
     requested_results: Path
     mark: FileMark | None = None
+
+
+def sheet_is_all_that_is_left(outcome: SolidificationOutcome, sheet_file: Path | None) -> bool:
+    """Whether a run has an unsaved sheet and no results file, or not its own any more.
+
+    ``sheet_file`` is where its sheet was saved. Looks at the results file, so it is only for a
+    moment when the sheet would go.
+    """
+    return (
+        not isinstance(outcome.sheet, SheetFailure)
+        and sheet_file is None
+        and (outcome.results is None or _is_lost(outcome.results, outcome.mark))
+    )
+
+
+def is_about_project(error: object, project: Path | None) -> bool:
+    """Whether ``error`` tells that the file ``project`` is not the open project any more."""
+    return isinstance(error, (ProjectMissingError, ProjectReplacedError, ProjectFileError)) or (
+        # The error of a folder in place of the file; an input file can be a folder, too.
+        isinstance(error, IsADirectoryError) and error.filename == str(project)
+    )
 
 
 class ResultsNotSavedError(RuntimeError):

@@ -461,6 +461,7 @@ _RENDERED_BY_CALLER = {
     "time_series_view.TimeSeriesView._draw_section": "_draw",
     "time_series_view.TimeSeriesView._remove_legend_labels": "clear; the callers of _fit_legend",
     "time_series_view.TimeSeriesView._fit_legend": "_draw; _refit_legend; retranslate_ui",
+    "view_pictures.ViewCopy.__init__": "ViewCopy.picture, whose screenshot renders",
 }
 """Functions that change the view without a ``render()`` of their own, and what renders then."""
 

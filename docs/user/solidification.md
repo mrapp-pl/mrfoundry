@@ -360,6 +360,42 @@ solidification results**. It needs no project, and each file gets a window of it
 while the app works. To see the times of two runs side by side, use
 [Compare two runs](#compare-two-runs).
 
+**To take the 3D view into a report or a presentation**, press "Save" at the top right of the window.
+
+![A saved picture of an invented block with a riser: a section across Y, the two last places to freeze, and below it what the picture shows](../images/solidification-saved-picture.png)
+
+- "Save picture..." writes the 3D view as a PNG file, as you see it: with the section, the markers and the
+  color bar, in the size that it has in the window. For a larger picture make the window larger first.
+- "Save animation..." writes the frames one after the other into an animated GIF file. The dialog asks for
+  every n-th frame, where 1 takes all, and for the speed. It says how many frames the file gets, which times they show and
+  how long it plays. A presentation or a browser plays the file again and again.
+- Below each picture are the quantity with its unit, the time of the frame, and "Simulation of the heat
+  flow, not compared with measured castings." Leave this line in when you pass the picture on. The text has
+  the language of the window.
+
+![The dialog for an animation with the number of frames, the times and the length](../images/solidification-save-animation.png)
+
+**The time in an animation does not run evenly** when the output times of the run are not equally far
+apart. Every frame is shown equally long, whatever time lies between two of them. The dialog says so then: "The
+frames are not equal steps of time, so the animation does not run evenly through the time of the
+simulation. Each frame shows its own time." For equal steps, give equally spaced times in
+`output_times_s`. The last frame is the end of the run, which rarely fits them.
+
+**For exact colors use the PNG.** A GIF file has at most 256 colors. All frames share one table of them, so
+a color means the same value in every frame, but on a section it can be up to half a percent of the color range off. The shaded
+outside shows steps and can be further off. A PNG keeps every color.
+
+While the frames are made, a small window shows the progress and has a button to cancel. You can go on
+using the results window: what you change there does not get into the animation, and the view stays as you
+left it. The file is written at the end, so after a cancel or an error there is no new file, and an old one
+is as it was. Closing the results window cancels the animation. Frames are kept compressed in memory until
+then: 100 frames of 878 x 389 pixels of an invented cylinder with 82 512 metal voxels took about 1 MB and
+5 s on a computer without a graphics card. With 1.3 million metal voxels a frame took 0.4 s there.
+
+"Save animation..." is off for the solidification time, which is one picture for the whole run, and for a
+file with one frame. Both entries are off on a computer that cannot show the 3D view. The entry says why
+when you point at it.
+
 **Compare only runs of the same solver version.** The solver is the part of the program that calculates the
 temperatures. A newer one can give other times for the same inputs. If the window says "An older version of
 the solver calculated this run. Its times and temperatures can differ from those of today. Run the simulation
@@ -601,6 +637,62 @@ The column "Note" says what you have to know about a row:
 
 A file that an older version of mrFOUNDRY wrote can lack the times of the bodies. It has one row, "All metal", and
 the tab says why. Run the simulation again to see the bodies.
+
+## Several simulations one after the other
+
+**Analysis > List of solidification simulations** runs several simulations of the open project while you are
+away, for example one for each set of risers, and compares two of them afterwards. Each one has an input file
+and a results file of its own. The project, the foundry profile and the number of threads are the same for all.
+
+![The list with three invented simulations: the first is complete, the second runs, the third waits](../images/simulation-list.png)
+
+*Three invented input files for one invented cube. The picture was made without a screen.*
+
+1. Make one input file for each variant, for example with the form of the window [Solidification
+   simulation](#in-the-app). Use the same `spacing_m` in all of them if you want to compare the times, see
+   [Compare two runs](#compare-two-runs).
+2. Press **Add input files...** and choose them; you can choose several at once. The results file gets the name
+   of the input file with `.h5`. **Choose results file...** gives the selected row another one. Two rows cannot
+   have the same results file. **Move up**, **Move down** and **Remove** change the list. Removing a row deletes
+   no file.
+3. Press **Estimate all**. A row with a missing input or an error says so at once. Select a row to see its
+   estimate, its warnings and what is missing below the table.
+4. Correct or remove the rows that cannot start. The list starts only when every row without a result has a
+   valid estimate. Above **Estimate all** is the sum of the durations with the preparation of the models. It is
+   an estimate, like the durations themselves.
+5. Press **Start the list**. If results files exist already, the app names them and asks once, before the start.
+   After that it asks nothing more.
+
+**Keep the computer awake.** The app does not stop it from going to sleep, and a sleeping computer calculates
+nothing. Change the power settings of the computer before you leave, if needed.
+
+**The list is not stored.** It is gone when you close the app or open another project. The results files stay.
+
+**When something goes wrong,** the row says why, and the next simulation starts. This also holds when an input
+file or a model was changed after the estimate: that row is refused. If a results file could not be written, the
+summary and the sheet of that run are still there; save the sheet with **Save sheet...**. A file that another
+program has written since the start is not replaced: that row fails.
+
+If the risers or the gating system of an input file are not those of the panels any more, the texts below the
+table say so. The simulation uses what is in the file, so that the rows can be variants.
+
+**There are three ways to stop:**
+
+| Button | The simulation that is running | The simulations after it |
+|---|---|---|
+| **Stop the list after this simulation** | goes on to its end | do not start |
+| **End this simulation now and keep its result** | ends after the current time step; its file is written | go on |
+| **Cancel without a result** (asks first) | ends; no file is written | do not start |
+
+Rows that have not started keep their estimate, so you can press **Start the list** again later. Rows with a
+result are left alone. To run one of them again, remove it and add it again.
+
+At the end every row says "Complete", "Ended early", "Canceled, no result" or "Not started", or that it failed
+and why. Select one row for its summary and warnings, and for **View results** and **Save sheet...**. Select two
+rows with a result (hold Ctrl for the second one) and press **Compare two simulations**: the window of [Compare
+two runs](#compare-two-runs) opens, with the upper row as A. The app does not say which one is better.
+
+While the list works, the window for a single simulation starts nothing, and the other way round.
 
 ## Compare two runs
 

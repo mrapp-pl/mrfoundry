@@ -100,6 +100,39 @@
     </message>
 </context>
 <context>
+    <name>AnimationDialog</name>
+    <message>
+        <source>Frames in the file: {count}, from t = {first} s to t = {last} s.
+One pass plays {duration} s, then it starts again.</source>
+        <translation>Klatki w pliku: {count}, od t = {first} s do t = {last} s.
+Jedno odtworzenie trwa {duration} s, potem animacja zaczyna się od nowa.</translation>
+    </message>
+    <message>
+        <source>The frames are not equal steps of time, so the animation does not run evenly through the time of the simulation. Each frame shows its own time.</source>
+        <translation>Klatki nie są równymi krokami czasu, więc czas symulacji nie płynie w animacji równomiernie. Każda klatka pokazuje swój czas.</translation>
+    </message>
+    <message>
+        <source>Save animation</source>
+        <translation>Zapisz animację</translation>
+    </message>
+    <message>
+        <source>&amp;Every n-th frame, n =</source>
+        <translation>&amp;Co n-ta klatka, n =</translation>
+    </message>
+    <message>
+        <source>1 takes every frame, 2 every second one</source>
+        <translation>1 bierze każdą klatkę, 2 co drugą</translation>
+    </message>
+    <message>
+        <source>&amp;Speed in frames/s:</source>
+        <translation>&amp;Szybkość w klatkach/s:</translation>
+    </message>
+    <message>
+        <source>Choose &amp;file...</source>
+        <translation>Wybierz &amp;plik...</translation>
+    </message>
+</context>
+<context>
     <name>ChillPanel</name>
     <message>
         <source>Not drawn: the chill reaches so far from the casting that the 3D view cannot show both. Check the numbers and the unit, mm.</source>
@@ -5447,6 +5480,22 @@ Nadal ustawiony jest katalog wybrany wcześniej: {kept}
         <translation>Trwa szacowanie symulacji krzepnięcia. Anuluj je w oknie symulacji, a potem zamknij program.</translation>
     </message>
     <message>
+        <source>List of solidification sim&amp;ulations...</source>
+        <translation>L&amp;ista symulacji krzepnięcia...</translation>
+    </message>
+    <message>
+        <source>Run several simulations of the open project one after the other, each with an input file of its own, and compare two of them</source>
+        <translation>Uruchom kolejno kilka symulacji otwartego projektu, każdą z własnym plikiem danych, i porównaj dwie z nich</translation>
+    </message>
+    <message>
+        <source>The simulations of the list are being estimated. Cancel that in the window of the list, then close.</source>
+        <translation>Trwa szacowanie symulacji z listy. Anuluj je w oknie listy, a potem zamknij program.</translation>
+    </message>
+    <message>
+        <source>The list of solidification simulations is running. Stop or cancel it in its window, then close.</source>
+        <translation>Trwa lista symulacji krzepnięcia. Zatrzymaj ją lub anuluj w jej oknie, a potem zamknij program.</translation>
+    </message>
+    <message>
         <source>&amp;Open solidification results...</source>
         <translation>Otwórz &amp;wyniki symulacji krzepnięcia...</translation>
     </message>
@@ -8890,6 +8939,369 @@ Powód, po angielsku: {reason}</translation>
     </message>
 </context>
 <context>
+    <name>SolidificationListWindow</name>
+    <message>
+        <source>Another foundry profile, or another folder of the public materials, was chosen after this simulation. The result is for the one before.</source>
+        <translation>Po tej symulacji wybrano inny profil odlewni lub inny folder materiałów publicznych. Wynik dotyczy poprzedniego.</translation>
+    </message>
+    <message>
+        <source>The riser bodies of the input file are not those of the present list of risers. The simulation uses those of the file.</source>
+        <translation>Nadlewy w pliku danych nie są tymi z obecnej listy nadlewów. Symulacja używa nadlewów z pliku.</translation>
+    </message>
+    <message>
+        <source>The gating bodies of the input file are not those of the present gating system. The simulation uses those of the file.</source>
+        <translation>Elementy układu wlewowego w pliku danych nie są tymi z obecnego układu. Symulacja używa elementów z pliku.</translation>
+    </message>
+    <message>
+        <source>Add input files</source>
+        <translation>Dodaj pliki danych</translation>
+    </message>
+    <message>
+        <source>Input files (*.toml);;All files (*)</source>
+        <translation>Pliki danych (*.toml);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Choose the results file</source>
+        <translation>Wybierz plik wyników</translation>
+    </message>
+    <message>
+        <source>Results files (*.h5);;All files (*)</source>
+        <translation>Pliki wyników (*.h5);;Wszystkie pliki (*)</translation>
+    </message>
+    <message>
+        <source>Another simulation of the list already has this results file, so nothing was changed for it:
+{files}
+
+Give every simulation a results file of its own.</source>
+        <translation>Inna symulacja na liście ma już ten plik wyników, więc nic dla niego nie zmieniono:
+{files}
+
+Każda symulacja musi mieć własny plik wyników.</translation>
+    </message>
+    <message>
+        <source>Results file used twice</source>
+        <translation>Plik wyników użyty dwa razy</translation>
+    </message>
+    <message>
+        <source>Choose the foundry profile</source>
+        <translation>Wybierz profil odlewni</translation>
+    </message>
+    <message>
+        <source>Choose the folder of the public materials</source>
+        <translation>Wybierz folder materiałów publicznych</translation>
+    </message>
+    <message>
+        <source>These results files exist already:
+{files}
+
+Replace each of them when its simulation has ended? With No, the list does not start.</source>
+        <translation>Te pliki wyników już istnieją:
+{files}
+
+Zastąpić każdy z nich po zakończeniu jego symulacji? Po odpowiedzi Nie lista się nie rozpocznie.</translation>
+    </message>
+    <message>
+        <source>Replace files</source>
+        <translation>Zastąp pliki</translation>
+    </message>
+    <message>
+        <source>Cancel the list</source>
+        <translation>Anuluj listę</translation>
+    </message>
+    <message>
+        <source>The simulation that is running ends without a result, and those after it do not start. The results files that are already written stay. Cancel the list?</source>
+        <translation>Trwająca symulacja zakończy się bez wyniku, a następne się nie rozpoczną. Zapisane już pliki wyników pozostaną. Anulować listę?</translation>
+    </message>
+    <message>
+        <source>These simulations of the list have no results file of their own any more, and their sheets are not saved:
+{files}
+
+The sheets cannot be made later. Go on without them?</source>
+        <translation>Te symulacje z listy nie mają już własnego pliku wyników, a ich karty nie są zapisane:
+{files}
+
+Kart nie da się utworzyć później. Kontynuować bez nich?</translation>
+    </message>
+    <message>
+        <source>Sheets not saved</source>
+        <translation>Karty nie są zapisane</translation>
+    </message>
+    <message>
+        <source>{file} is a file that a simulation of the list reads. Choose another results file.</source>
+        <translation>{file} to plik, który czyta jedna z symulacji na liście. Wybierz inny plik wyników.</translation>
+    </message>
+    <message>
+        <source>Not estimated</source>
+        <translation>Nieoszacowana</translation>
+    </message>
+    <message>
+        <source>Estimating...</source>
+        <translation>Szacowanie...</translation>
+    </message>
+    <message>
+        <source>Cannot start. {reason}</source>
+        <translation>Nie można rozpocząć. {reason}</translation>
+    </message>
+    <message>
+        <source>Cannot start: inputs are missing. They are listed below.</source>
+        <translation>Nie można rozpocząć: brakuje danych. Ich lista jest poniżej.</translation>
+    </message>
+    <message>
+        <source>Ready to start</source>
+        <translation>Gotowa do rozpoczęcia</translation>
+    </message>
+    <message>
+        <source>Waiting</source>
+        <translation>Czeka</translation>
+    </message>
+    <message>
+        <source>Running</source>
+        <translation>Trwa</translation>
+    </message>
+    <message>
+        <source>Complete</source>
+        <translation>Ukończona</translation>
+    </message>
+    <message>
+        <source>Ended early</source>
+        <translation>Zakończona wcześniej</translation>
+    </message>
+    <message>
+        <source>Failed. {reason}</source>
+        <translation>Nie powiodła się. {reason}</translation>
+    </message>
+    <message>
+        <source>Canceled, no result</source>
+        <translation>Anulowana, bez wyniku</translation>
+    </message>
+    <message>
+        <source>Not started</source>
+        <translation>Nierozpoczęta</translation>
+    </message>
+    <message>
+        <source>{state} (with older inputs)</source>
+        <translation>{state} (dla wcześniejszych danych)</translation>
+    </message>
+    <message>
+        <source>at most {duration}</source>
+        <translation>najwyżej {duration}</translation>
+    </message>
+    <message>
+        <source>Simulations that can start: {count}. The duration of at least one is not known.</source>
+        <translation>Symulacje, które można rozpocząć: {count}. Czas obliczeń co najmniej jednej nie jest znany.</translation>
+    </message>
+    <message>
+        <source>Simulations that can start: {count}. Estimate for all of them together, with the preparation of the models: at most about {duration}.</source>
+        <translation>Symulacje, które można rozpocząć: {count}. Szacowany czas wszystkich razem, z przygotowaniem modeli: najwyżej około {duration}.</translation>
+    </message>
+    <message>
+        <source>Simulations that can start: {count}. Estimate for all of them together, with the preparation of the models: about {duration}.</source>
+        <translation>Symulacje, które można rozpocząć: {count}. Szacowany czas wszystkich razem, z przygotowaniem modeli: około {duration}.</translation>
+    </message>
+    <message>
+        <source>Add the input files of the simulations, then estimate them.</source>
+        <translation>Dodaj pliki danych symulacji, a potem je oszacuj.</translation>
+    </message>
+    <message>
+        <source>Every simulation has its result. To run one again, remove it and add it again.</source>
+        <translation>Każda symulacja ma wynik. Aby powtórzyć którąś, usuń ją z listy i dodaj ponownie.</translation>
+    </message>
+    <message>
+        <source>Check the estimates and the warnings, then start the list.</source>
+        <translation>Sprawdź oszacowania i ostrzeżenia, a potem rozpocznij listę.</translation>
+    </message>
+    <message>
+        <source>The number of threads was changed after the estimate. Estimate again before you start.</source>
+        <translation>Liczba wątków została zmieniona po oszacowaniu. Przed rozpoczęciem oszacuj ponownie.</translation>
+    </message>
+    <message>
+        <source>The list starts only when every simulation without a result has a valid estimate. Estimate them, and correct or remove those that cannot start.</source>
+        <translation>Listę można rozpocząć dopiero, gdy każda symulacja bez wyniku ma ważne oszacowanie. Oszacuj je, a te, których nie można rozpocząć, popraw lub usuń.</translation>
+    </message>
+    <message>
+        <source>Simulation {number} of {count}: {file}</source>
+        <translation>Symulacja {number} z {count}: {file}</translation>
+    </message>
+    <message>
+        <source>Estimate {number} of {count}: {file}</source>
+        <translation>Szacowanie {number} z {count}: {file}</translation>
+    </message>
+    <message>
+        <source>Canceling...</source>
+        <translation>Anulowanie...</translation>
+    </message>
+    <message>
+        <source>Too late to cancel this simulation: its result is being saved or is ready. No other one starts.</source>
+        <translation>Za późno, aby anulować tę symulację: jej wynik jest zapisywany lub gotowy. Następna się nie rozpocznie.</translation>
+    </message>
+    <message>
+        <source>Stopping after the current time step. The result is kept.</source>
+        <translation>Zatrzymywanie po bieżącym kroku czasowym. Wynik zostanie zachowany.</translation>
+    </message>
+    <message>
+        <source>The list stops after this simulation.</source>
+        <translation>Lista zatrzyma się po tej symulacji.</translation>
+    </message>
+    <message>
+        <source>Stop or cancel the list before you close this window.</source>
+        <translation>Zatrzymaj lub anuluj listę, zanim zamkniesz to okno.</translation>
+    </message>
+    <message>
+        <source>Cancel the estimates before you close this window.</source>
+        <translation>Anuluj szacowanie, zanim zamkniesz to okno.</translation>
+    </message>
+    <message>
+        <source>Another program made {file} during the run, and that file was kept.</source>
+        <translation>W trakcie obliczeń inny program utworzył plik {file} i ten plik pozostał bez zmian.</translation>
+    </message>
+    <message>
+        <source>The project was changed after this simulation. The result is for the project as it was before.</source>
+        <translation>Projekt został zmieniony po tej symulacji. Wynik dotyczy projektu sprzed zmiany.</translation>
+    </message>
+    <message>
+        <source>The input file, or a model that it names, was changed after this simulation. The result is for the inputs as they were before.</source>
+        <translation>Plik danych lub wskazany w nim model zmieniono po tej symulacji. Wynik dotyczy danych sprzed zmiany.</translation>
+    </message>
+    <message>
+        <source>The sheet {file} was written.</source>
+        <translation>Zapisano kartę {file}.</translation>
+    </message>
+    <message>
+        <source>Save the sheet now if you need it: it goes with this row and cannot be made later.</source>
+        <translation>Zapisz kartę teraz, jeśli jej potrzebujesz: zniknie razem z tym wierszem i nie da się jej utworzyć później.</translation>
+    </message>
+    <message>
+        <source>List of solidification simulations</source>
+        <translation>Lista symulacji krzepnięcia</translation>
+    </message>
+    <message>
+        <source>Simulations of the heat flow, not compared with measured castings. They run one after the other.
+The list is not stored: it is gone when you close the program or open another project. The program does not keep the computer awake: make sure that it does not go to sleep while the list runs.</source>
+        <translation>Symulacje przepływu ciepła, nieporównane z pomiarami na odlewach. Są wykonywane jedna po drugiej.
+Lista nie jest zapisywana: znika po zamknięciu programu lub otwarciu innego projektu. Program nie blokuje uśpienia komputera: zadbaj, aby komputer nie został uśpiony, gdy lista trwa.</translation>
+    </message>
+    <message>
+        <source>Project:</source>
+        <translation>Projekt:</translation>
+    </message>
+    <message>
+        <source>Foundry profile:</source>
+        <translation>Profil odlewni:</translation>
+    </message>
+    <message>
+        <source>Public materials:</source>
+        <translation>Materiały publiczne:</translation>
+    </message>
+    <message>
+        <source>Choose &amp;profile...</source>
+        <translation>Wybierz &amp;profil...</translation>
+    </message>
+    <message>
+        <source>Choose public &amp;materials...</source>
+        <translation>Wybierz &amp;materiały publiczne...</translation>
+    </message>
+    <message>
+        <source>&amp;Add input files...</source>
+        <translation>&amp;Dodaj pliki danych...</translation>
+    </message>
+    <message>
+        <source>Choose &amp;results file...</source>
+        <translation>Wybierz plik &amp;wyników...</translation>
+    </message>
+    <message>
+        <source>Remo&amp;ve</source>
+        <translation>&amp;Usuń</translation>
+    </message>
+    <message>
+        <source>Move &amp;up</source>
+        <translation>Przesuń w &amp;górę</translation>
+    </message>
+    <message>
+        <source>Move &amp;down</source>
+        <translation>Przesuń w dó&amp;ł</translation>
+    </message>
+    <message>
+        <source>View resul&amp;ts</source>
+        <translation>P&amp;okaż wyniki</translation>
+    </message>
+    <message>
+        <source>Save s&amp;heet...</source>
+        <translation>Zapisz &amp;kartę...</translation>
+    </message>
+    <message>
+        <source>Compare t&amp;wo simulations</source>
+        <translation>Porównaj dw&amp;ie symulacje</translation>
+    </message>
+    <message>
+        <source>Select two simulations that have a result. The upper one is run A.</source>
+        <translation>Zaznacz dwie symulacje, które mają wynik. Górna to symulacja A.</translation>
+    </message>
+    <message>
+        <source>&amp;Estimate all</source>
+        <translation>O&amp;szacuj wszystkie</translation>
+    </message>
+    <message>
+        <source>&amp;Start the list</source>
+        <translation>&amp;Rozpocznij listę</translation>
+    </message>
+    <message>
+        <source>Stop the &amp;list after this simulation</source>
+        <translation>Zatrzymaj listę po &amp;tej symulacji</translation>
+    </message>
+    <message>
+        <source>End this simulation now and &amp;keep its result</source>
+        <translation>Zakończ tę symulację teraz i &amp;zachowaj wynik</translation>
+    </message>
+    <message>
+        <source>&amp;Cancel without a result</source>
+        <translation>&amp;Anuluj bez wyniku</translation>
+    </message>
+    <message>
+        <source>Progress of this simulation</source>
+        <translation>Postęp tej symulacji</translation>
+    </message>
+    <message>
+        <source>Simulations</source>
+        <translation>Symulacje</translation>
+    </message>
+    <message>
+        <source>Input file</source>
+        <translation>Plik danych</translation>
+    </message>
+    <message>
+        <source>Results file</source>
+        <translation>Plik wyników</translation>
+    </message>
+    <message>
+        <source>Estimated duration</source>
+        <translation>Szacowany czas</translation>
+    </message>
+    <message>
+        <source>Warnings</source>
+        <translation>Ostrzeżenia</translation>
+    </message>
+    <message>
+        <source>State</source>
+        <translation>Stan</translation>
+    </message>
+    <message>
+        <source>Estimate, warnings and result</source>
+        <translation>Oszacowanie, ostrzeżenia i wynik</translation>
+    </message>
+    <message>
+        <source>not chosen</source>
+        <translation>nie wybrano</translation>
+    </message>
+    <message>
+        <source>Starting...</source>
+        <translation>Uruchamianie...</translation>
+    </message>
+    <message>
+        <source>The model is prepared again for the run. {stage}</source>
+        <translation>Model jest ponownie przygotowywany do symulacji. {stage}</translation>
+    </message>
+</context>
+<context>
     <name>SolidificationResultsWindow</name>
     <message>
         <source>Open results file</source>
@@ -9382,6 +9794,10 @@ Powód, po angielsku: {reason}</translation>
         <translation>{axis} = {position} mm</translation>
     </message>
     <message>
+        <source>{quantity}, t = {time} s</source>
+        <translation>{quantity}, t = {time} s</translation>
+    </message>
+    <message>
         <source>Metal voxels in this frame: no values.</source>
         <translation>Woksele metalu w tej klatce: brak wartości.</translation>
     </message>
@@ -9416,6 +9832,101 @@ Powód, po angielsku: {reason}</translation>
     <message>
         <source>Color range: {low}{dash}{high} {unit}</source>
         <translation>Zakres kolorów: {low}{dash}{high} {unit}</translation>
+    </message>
+</context>
+<context>
+    <name>ViewSaver</name>
+    <message>
+        <source>No results file is open.</source>
+        <translation>Nie otwarto żadnego pliku wyników.</translation>
+    </message>
+    <message>
+        <source>An animation is being made.</source>
+        <translation>Trwa tworzenie animacji.</translation>
+    </message>
+    <message>
+        <source>This is one picture for the whole run. It has no frames to animate.</source>
+        <translation>To jeden obraz dla całej symulacji. Nie ma klatek do animacji.</translation>
+    </message>
+    <message>
+        <source>The file has only one frame. To get more, add output_times_s to the input file and run the simulation again.</source>
+        <translation>Plik ma tylko jedną klatkę. Aby mieć ich więcej, dodaj output_times_s do pliku danych wejściowych i wykonaj symulację ponownie.</translation>
+    </message>
+    <message>
+        <source>Sa&amp;ve</source>
+        <translation>Z&amp;apisz</translation>
+    </message>
+    <message>
+        <source>Save &amp;picture...</source>
+        <translation>Zapisz &amp;obraz...</translation>
+    </message>
+    <message>
+        <source>Save &amp;animation...</source>
+        <translation>Zapisz &amp;animację...</translation>
+    </message>
+    <message>
+        <source>{file} was saved.</source>
+        <translation>Zapisano plik {file}.</translation>
+    </message>
+    <message>
+        <source>{file} was not saved. {reason}</source>
+        <translation>Nie zapisano pliku {file}. {reason}</translation>
+    </message>
+    <message>
+        <source>It would replace the open results file. Choose another name.</source>
+        <translation>Zastąpiłby otwarty plik wyników. Wybierz inną nazwę.</translation>
+    </message>
+    <message>
+        <source>This is the name of a project. Choose another name.</source>
+        <translation>To jest nazwa projektu. Wybierz inną nazwę.</translation>
+    </message>
+    <message>
+        <source>There is not enough memory. Close other programs or take fewer frames.</source>
+        <translation>Za mało pamięci. Zamknij inne programy lub wybierz mniej klatek.</translation>
+    </message>
+    <message>
+        <source>The folder was not found. Choose another one.</source>
+        <translation>Nie znaleziono folderu. Wybierz inny.</translation>
+    </message>
+    <message>
+        <source>A folder has this name. Choose another name.</source>
+        <translation>Folder ma już taką nazwę. Wybierz inną nazwę.</translation>
+    </message>
+    <message>
+        <source>There is not enough free disk space.</source>
+        <translation>Za mało wolnego miejsca na dysku.</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Save picture</source>
+        <translation>Zapisz obraz</translation>
+    </message>
+    <message>
+        <source>PNG pictures (*.png)</source>
+        <translation>Obrazy PNG (*.png)</translation>
+    </message>
+    <message>
+        <source>Save animation</source>
+        <translation>Zapisz animację</translation>
+    </message>
+    <message>
+        <source>GIF animations (*.gif)</source>
+        <translation>Animacje GIF (*.gif)</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Anuluj</translation>
+    </message>
+    <message>
+        <source>{file}: {done} of {count} frames are made.</source>
+        <translation>{file}: gotowe klatki: {done} z {count}.</translation>
     </message>
 </context>
 <context>

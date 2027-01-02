@@ -24,6 +24,7 @@ PACKAGES = ROOT / "packages"
 # missing entry here shows up as an undeclared dependency, never as a silent pass.
 IMPORT_TO_DISTRIBUTION = {
     "OCP": "cadquery-ocp-novtk",
+    "PIL": "pillow",
     "vtkmodules": "vtk",
 }
 

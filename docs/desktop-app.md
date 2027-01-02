@@ -648,6 +648,25 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   [Placing a thermocouple in the 3D view](user/solidification.md#placing-a-thermocouple-in-the-3d-view)
   explains it.
 
+**Analysis > List of solidification simulations** runs several simulations of the open project one after the
+other, in a window of its own. [Several simulations one after the
+other](user/solidification.md#several-simulations-one-after-the-other) explains its use.
+
+- **Rows.** Each row has an input file and a results file. The profile is that of **File > Foundry profile**,
+  until you choose another one in this window. Two rows with the same results file are refused, also when two
+  paths lead to one file. A results file that a simulation of the list reads, such as a model, is refused after
+  the estimate.
+- **Estimates first.** "Estimate all" estimates every row without a result. The list starts only when all of
+  them have a valid estimate. A change of the project, of an input file, of a model or of the number of threads
+  drops the estimate. The estimate also finds a results file that cannot be written where it should go.
+- **Runs.** One simulation runs at a time, as in the window for a single one. An error stays with its row, and
+  the next one starts. A file is replaced only if you agreed before the start and nothing has changed it since.
+- **What drops the results.** Another project removes the rows. Another profile drops the estimates and keeps
+  the results. **File > Save as** keeps the rows and the results, but drops the estimates. The results files
+  always stay. If a sheet is all that is left of a run, the app asks first, also before it closes. If the
+  project, the inputs or the profile were changed after a run, its row says "(with older inputs)".
+- The list is not stored, and the app does not keep the computer awake. The window says both.
+
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
 several of these windows can be open to compare runs. Each shows beside the name of its file when that file
@@ -702,6 +721,18 @@ camera is hidden, also after the camera has moved to the other side. "Outline" d
 metal as well. The section stays while the frames are played and when the quantity changes, and is off when
 another file opens. The color range and the lowest and highest value stay those of the whole metal, and the
 text says so. A voxel without a value is left out; in the picture of the solidification time it is red. Without a 3D view the window does not offer the section.
+
+"Save" at the top right saves the 3D view. "Save picture..." writes a PNG of the view with its section, markers
+and color bar. "Save animation..." writes all frames, or every n-th one, as an animated GIF with up to 50
+frames per second. The view is drawn a second time off the screen for that, so it keeps its frame, section, camera and
+size, and the window can be used while the frames are made. Each picture has a caption in the language of the
+window: the quantity with its unit, the time of the frame, what red means when there is red metal, and that the
+simulation was not compared with measured castings. A GIF has 256 colors, the same ones for every frame; a PNG
+is exact. The file is written at the end, through a temporary file, so a cancel or an error leaves no file and
+an old one as it was. It never replaces the open results file or a project: the window refuses such a name.
+Saving does not count as a job, so the main window can work or close meanwhile; closing cancels the
+animation. While a results file is read, nothing can be saved.
+[The guide](user/solidification.md#in-the-app) says when an entry is off.
 
 The tab "Last to freeze" has a row for each body, such as the casting and every riser: when it was solid and
 where the voxel is that froze last, in mm in model coordinates. The 3D view marks each of these voxels with a
@@ -1530,8 +1561,8 @@ dialog "Replace file": "\<name> already exists. Do you want to replace it?" (pre
 Declining writes nothing. The form of the simulation inputs has other buttons, see below. A name that
 was not changed gets no second question, except for the gating inputs and the inputs of a simulation
 in the cases below. The results file of a solidification simulation is different: the same dialog
-"Replace file" asks once, when you press "Start simulation". For the sheet of a simulation it asks
-once too, after you have chosen the name.
+"Replace file" asks once, when you press "Start simulation". For the sheet of a simulation, and for a
+picture or an animation of its results, it asks once too, after you have chosen the name.
 
 Saving the gating inputs also asks when the save would lose comments in the file, or changes that
 another program made to the file shown in the panel after it was loaded or saved there, and when
@@ -1616,6 +1647,9 @@ every job, a save included: close the window again after it has finished. During
 simulation it says "A solidification simulation is running. Stop or cancel it in its window, then close."
 During an estimate, which can only be canceled, it says "An estimate of the solidification simulation is
 running. Cancel it in its window, then close."
+For the list of simulations it says "The list of solidification simulations is running. Stop or cancel it in its
+window, then close.", or "The simulations of the list are being estimated. Cancel that in the window of the
+list, then close."
 The window of the simulation does not close during its job either.
 
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved

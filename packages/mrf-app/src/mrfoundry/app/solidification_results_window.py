@@ -24,6 +24,9 @@ the view.
 temperatures and their difference. It belongs to the open results file: another one drops it, and
 the window says so. Reading it counts as reading a file.
 
+**Save.** :mod:`mrfoundry.app.save_view` saves the 3D view as a picture and the run as an animation.
+It draws them from a copy, so this window stays as it is and can be used meanwhile.
+
 **Solidification time.** It has nothing to play, so the controls of the player are off. Metal that
 was not solid at the end of the run has no time and gets a color of its own. The marker of the plot
 and of the table is at the end of the run then, and goes back with the next quantity to the frame
@@ -86,6 +89,7 @@ from mrfoundry.app.measured_curve_table import MeasuredCurveTablePage
 from mrfoundry.app.number_text import C_DECIMAL_POINT, localize_number
 from mrfoundry.app.opengl import REQUIRED_OPENGL_VERSION
 from mrfoundry.app.project_panel import DATE_TIME_FORMAT, format_analysis_time
+from mrfoundry.app.save_view import ShownView, ViewSaver
 from mrfoundry.app.side_panel import WrapAnywhereLabel
 from mrfoundry.app.solidification_job import FileMark, file_mark
 from mrfoundry.app.solidification_rows import time_cell
@@ -262,6 +266,7 @@ class SolidificationResultsWindow(QWidget):
         self.player: TimeSeriesView | None = None
         self.plotter: QtInteractor | None = None
         self.last_place_markers: LastPlaceMarkers | None = None
+        self.view_unavailable_label: QLabel | None = None
 
         layout = QVBoxLayout(self)
         layout.addStrut(_MIN_WIDTH_PX)
@@ -282,6 +287,8 @@ class SolidificationResultsWindow(QWidget):
         self.quantity_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.quantity_label.setBuddy(self.quantity_combo)
         top.addWidget(self.quantity_combo)
+        self.saver = ViewSaver(self, self._shown_view, self._no_save_text)
+        top.addWidget(self.saver.button)
         layout.addLayout(top)
         self.message_label = self._file_text_label()
         layout.addWidget(self.message_label)
@@ -295,7 +302,6 @@ class SolidificationResultsWindow(QWidget):
         for _tab in (_VIEW_TAB, _CURVES_TAB, _VALUES_TAB, _PLACES_TAB):
             self.tabs.addTab("")
         layout.addWidget(self.tabs)
-        self.view_unavailable_label: QLabel | None = None
         if view_3d:
             # Here, because main_window loads every panel of the main window.
             from mrfoundry.app.main_window import View3D
@@ -398,7 +404,7 @@ class SolidificationResultsWindow(QWidget):
         layout, top, label = self.layout(), self._top_row, self.file_label
         assert isinstance(layout, QVBoxLayout)
         margins = layout.contentsMargins()
-        others = (self.open_button, self.quantity_label, self.quantity_combo)
+        others = (self.open_button, self.quantity_label, self.quantity_combo, self.saver.button)
         free_px = self.width() - margins.left() - margins.right()
         free_px -= sum(widget.sizeHint().width() + top.spacing() for widget in others)
         beside = label.fontMetrics().horizontalAdvance(label.full_text()) <= free_px
@@ -411,7 +417,7 @@ class SolidificationResultsWindow(QWidget):
         else:
             top.removeWidget(label)
             layout.insertWidget(layout.indexOf(self.message_label), label)
-            QWidget.setTabOrder(self.quantity_combo, label)
+            QWidget.setTabOrder(self.saver.button, label)
 
     def _keep_texts_whole(self) -> None:
         """Place the texts for the present width and let the window be no lower than they need.
@@ -467,6 +473,8 @@ class SolidificationResultsWindow(QWidget):
         """
         if self.is_busy or self._closed:
             return False
+        if self.saver.dialog is not None:
+            self.saver.dialog.reject()  # its frames are those of the open result
         if self.measured_dialog is not None:
             self.measured_dialog.reject()  # its thermocouples are those of the open result
         self._dropped_measured = ""
@@ -480,6 +488,7 @@ class SolidificationResultsWindow(QWidget):
         worker.finished.connect(self._reading_ended)
         self._worker = worker
         self.open_button.setEnabled(False)
+        self.saver.update_state()
         self._update_message()
         worker.start()
         return True
@@ -509,6 +518,7 @@ class SolidificationResultsWindow(QWidget):
             log_error(_log, f"Results file {path.name} not opened", outcome)
             self._problem = (path, outcome)
         self._update_message()
+        self.saver.update_state()
         self.reading_finished.emit(shown)
 
     # -- the measured curve ------------------------------------------------------------
@@ -702,6 +712,31 @@ class SolidificationResultsWindow(QWidget):
         self.player = player
         player.frame_changed.connect(self._follow_player)
         self._follow_player()
+        self.saver.update_state()
+
+    def _shown_view(self) -> ShownView | None:
+        """What the 3D view shows, to save it."""
+        playback = self._playback
+        if playback is None or self._path is None or self.player is None or self.plotter is None:
+            return None
+        grid, visible = (
+            playback.solidification_time.grid,
+            self.places_page.markers_check.isChecked(),
+        )
+
+        def add_markers(plotter: QtInteractor) -> None:
+            markers = LastPlaceMarkers(plotter)
+            markers.set_visible(visible)
+            markers.show(playback.last_places, grid)
+
+        return ShownView(
+            player=self.player,
+            plotter=self.plotter,
+            results=self._path,
+            quantity=self.quantity_combo.currentData(),
+            notes=(self._not_validated_text(),),
+            add_markers=add_markers,
+        )
 
     def _remove_player(self) -> None:
         if self.player is None:
@@ -715,6 +750,7 @@ class SolidificationResultsWindow(QWidget):
         self.player.hide()
         self.player.deleteLater()
         self.player = None
+        self.saver.update_state()
 
     def _on_quantity_changed(self, _index: int) -> None:
         """Show the chosen quantity; the time, speed, section, camera and playing stay.
@@ -754,6 +790,7 @@ class SolidificationResultsWindow(QWidget):
         if self.measured_dialog is not None:
             self.measured_dialog.reject()
         self._closed = True
+        self.saver.close()
         self._remove_player()
         self._playback = None
         self._show_curves()
@@ -783,6 +820,25 @@ class SolidificationResultsWindow(QWidget):
         return self.tr("Not solid at the end of the run: {count} of {total}.").format(
             count=count, total=total
         )
+
+    def _not_validated_text(self) -> str:
+        # The same words as NOT_VALIDATED of ``mrf solidify``.
+        return self.tr("Simulation of the heat flow, not compared with measured castings.")
+
+    def _no_view_text(self) -> str:
+        """Why there is no 3D view; empty if there is one."""
+        if self.view_unavailable_label is None:
+            return ""
+        return self.tr(
+            "The 3D view is not available: this computer does not support OpenGL "
+            "{version}. Install or update the graphics card driver."
+        ).format(version=REQUIRED_OPENGL_VERSION)
+
+    def _no_save_text(self) -> str:
+        """Why the 3D view cannot be saved now; empty if it can."""
+        if self._reading is not None:  # another result can take its place at any moment
+            return self.tr("Reading {file}...").format(file=self._reading.name)
+        return self._no_view_text()
 
     def message_text(self) -> str:
         """What happens to the file that was asked for last; empty once it is shown."""
@@ -842,8 +898,7 @@ class SolidificationResultsWindow(QWidget):
         if playback is None:
             return ""
         notes = [
-            # The same words as NOT_VALIDATED of ``mrf solidify``.
-            self.tr("Simulation of the heat flow, not compared with measured castings."),
+            self._not_validated_text(),
             self.tr("The 3D view shows only the metal, without the mold."),
         ]
         if playback.older_solver:
@@ -916,12 +971,8 @@ class SolidificationResultsWindow(QWidget):
         if self.plotter is not None:
             self.plotter.setAccessibleName(view_name)
         if self.view_unavailable_label is not None:
-            self.view_unavailable_label.setText(
-                self.tr(
-                    "The 3D view is not available: this computer does not support OpenGL "
-                    "{version}. Install or update the graphics card driver."
-                ).format(version=REQUIRED_OPENGL_VERSION)
-            )
+            self.view_unavailable_label.setText(self._no_view_text())
+        self.saver.retranslate_ui()
         self._update_message()
         self._update_result_texts()
 
