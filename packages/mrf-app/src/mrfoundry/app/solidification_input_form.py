@@ -22,12 +22,12 @@ opened and saved again as it is. The notes are no full check: the estimate of th
 Fields that are not in use, such as those of a convection where none is chosen, are hidden and not
 saved.
 
-Bodies from the list of risers and from the gating system
----------------------------------------------------------
+Bodies from the list of risers, the gating system and the chills
+----------------------------------------------------------------
 
 :attr:`SolidificationInputForm.bodies_requested` asks the owner to build the models of the risers of
-the list, or of the parts of the gating system; it answers with
-:meth:`SolidificationInputForm.put_bodies`. Their role tells the two sources apart
+the list, of the parts of the gating system or of the chills; it answers with
+:meth:`SolidificationInputForm.put_bodies`. Their role tells the sources apart
 (:data:`TAKEN_ROLES`). Such a body is known as one of its source until the user changes it or the
 inputs of a file are shown, because the file does not say where a body comes from.
 :meth:`SolidificationInputForm.uncertain_bodies` then finds those that the name of their model file
@@ -61,6 +61,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.chill_bodies import is_chill_file_name
 from mrfoundry.app.gating_bodies import is_gating_file_name
 from mrfoundry.app.input_entries import Allowed as _Allowed
 from mrfoundry.app.input_entries import ChoiceEntry as _ChoiceEntry
@@ -103,12 +104,14 @@ from mrfoundry.workflow.solidification import CASTING_BODY_NAME
 
 __all__ = ["TAKEN_ROLES", "SolidificationInputForm", "empty_content"]
 
-TAKEN_ROLES: Final = (BodyRole.RISER, BodyRole.GATING)
+TAKEN_ROLES: Final = (BodyRole.RISER, BodyRole.GATING, BodyRole.CHILL)
 """The roles of the bodies that a button takes from a panel of the main window: the risers from the
-list of risers, the gating from the parts of the gating system."""
+list of risers, the gating from the parts of the gating system, the chills from the panel
+"Chills"."""
 _IS_FILE_NAME: Final = {
     BodyRole.RISER: is_riser_file_name,
     BodyRole.GATING: is_gating_file_name,
+    BodyRole.CHILL: is_chill_file_name,
 }
 """Whether a file name looks like that of a model which the program wrote for such a body."""
 
@@ -416,9 +419,11 @@ class SolidificationInputForm(QWidget):
         self.bodies_heading = self._section()
         self.take_risers_button = QPushButton(self)
         self.take_gating_button = QPushButton(self)
+        self.take_chills_button = QPushButton(self)
         self._take_buttons = {
             BodyRole.RISER: self.take_risers_button,
             BodyRole.GATING: self.take_gating_button,
+            BodyRole.CHILL: self.take_chills_button,
         }
         taking = QHBoxLayout()
         for role, button in self._take_buttons.items():
@@ -429,7 +434,12 @@ class SolidificationInputForm(QWidget):
         self._layout.addLayout(taking)
         self.risers_note = self._text()
         self.gating_note = self._text()
-        self._take_notes = {BodyRole.RISER: self.risers_note, BodyRole.GATING: self.gating_note}
+        self.chills_note = self._text()
+        self._take_notes = {
+            BodyRole.RISER: self.risers_note,
+            BodyRole.GATING: self.gating_note,
+            BodyRole.CHILL: self.chills_note,
+        }
         for note in self._take_notes.values():
             note.hide()
         self.bodies = ItemList(self, self._new_body_row)
@@ -1233,6 +1243,7 @@ class SolidificationInputForm(QWidget):
         self.bodies_heading.setText(self.tr("Bodies besides the casting"))
         self.take_risers_button.setText(self.tr("Take the risers of the list"))
         self.take_gating_button.setText(self.tr("Take the gating system"))
+        self.take_chills_button.setText(self.tr("Take the chills"))
         self.bodies.add_button.setText(self.tr("Add a body"))
         self.thermocouples_heading.setText(self.tr("Thermocouples"))
         self.thermocouples.add_button.setText(self.tr("Add a thermocouple"))

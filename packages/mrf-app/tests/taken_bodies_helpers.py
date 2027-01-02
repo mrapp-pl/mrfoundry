@@ -1,5 +1,5 @@
 """A window, the form of an input file and answers to its questions, for tests of the bodies that
-come from a panel of the main window: the risers of the list and the gating system.
+come from a panel of the main window: the risers of the list, the gating system and the chills.
 
 The casting is an invented block, and every value is FICTITIOUS.
 """
@@ -15,6 +15,8 @@ import pytest
 import trimesh
 
 from mrfoundry.app import cli
+from mrfoundry.app.chill_file import write_chill_file
+from mrfoundry.app.chill_record import Chill, Chills
 from mrfoundry.app.gating_parts_file import write_gating_parts_file
 from mrfoundry.app.riser_file import write_riser_file
 
@@ -141,6 +143,12 @@ class Session:
         assert panel.open_file(file)
         assert panel.is_complete
 
+    def show_chills(self, *chills: Chill) -> None:
+        """Show ``chills`` in the panel "Chills", as the user does with a file."""
+        file = self.folder / "chills.json"
+        write_chill_file(file, Chills(chills=chills))
+        assert self.window.chill_panel.open_file(file)
+
     def wait(self) -> None:
         helpers.wait_until(self.app, lambda: not self.window.is_busy)
         self.app.processEvents()
@@ -162,6 +170,10 @@ class Session:
     def take_gating(self, *press: str) -> list[str]:
         """The same for the parts of the gating system."""
         return self.press_and_answer(self.form.take_gating_button, *press)
+
+    def take_chills(self, *press: str) -> list[str]:
+        """The same for the chills."""
+        return self.press_and_answer(self.form.take_chills_button, *press)
 
     def press_and_answer(self, button: QPushButton, *press: str) -> list[str]:
         self.boxes.press, self.boxes.texts = list(press), []
@@ -226,6 +238,7 @@ def make_session(
         session.window.set_language("en")
         session.window.riser_panel.clear()
         session.window.gating_parts_panel.clear()
+        session.window.chill_panel.clear()
         form = session.window._solidification.form
         if form is not None:
             form._show(form._saved_content)  # nothing is unsaved

@@ -12,8 +12,8 @@ new one is made when the model is drawn anew. The drawn chills stay when the pan
 the placing ends. Esc gives the focus back to the button that started the placing.
 
 The chills belong to a casting: when the window shows another one, the panel is emptied. The user
-was asked about unsaved chills before, as about the risers. Nothing else in the window uses the
-chills yet.
+was asked about unsaved chills before, as about the risers. The simulation can take them as bodies
+(:mod:`mrfoundry.app.main_window_chill_bodies`).
 """
 
 from __future__ import annotations

@@ -4,9 +4,9 @@ A block of :mod:`mrfoundry.app.main_window_solidification` in its own module, wi
 functions that take the window as their first argument, and texts in the ``MainWindow`` context.
 
 A :class:`BodySource` is a panel whose content can become bodies: :data:`RISER_SOURCE` is the list
-of risers, and :data:`mrfoundry.app.main_window_gating_bodies.GATING_SOURCE` the gating system. It
-knows its checks, how the models are built and its texts. All the rest is the same for both and
-stands here.
+of risers, :data:`mrfoundry.app.main_window_gating_bodies.GATING_SOURCE` the gating system, and
+:data:`mrfoundry.app.main_window_chill_bodies.CHILL_SOURCE` the chills. It knows its checks, how the
+models are built and its texts. All the rest is the same for all of them and stands here.
 
 The button of the source in the form of the input file calls :func:`take_bodies`. The models are
 built and checked in a job of the main window. The questions about bodies and files come after that,
@@ -16,7 +16,7 @@ user saves the inputs as after any other change of them.
 
 **Which bodies are replaced.** The form knows the bodies that it got from the source. For one that
 was changed since or read from a file, and whose name and file look like one of the source, the user
-is asked. Every other body stays, also those of the other source.
+is asked. Every other body stays, also those of the other sources.
 
 **Another list.** :class:`TakenBodies` is kept for the inputs in the form and, when they are saved,
 for the input file. While it differs from what the panel has, the form and the window of the
@@ -64,6 +64,7 @@ __all__ = [
     "JOB_RISER_BODIES",
     "RISER_SOURCE",
     "BodySource",
+    "BuiltBody",
     "BuiltModels",
     "TakenBodies",
     "check_models_read",
@@ -96,13 +97,26 @@ class TakenBodies:
 
 
 @dataclass(frozen=True, eq=False)
+class BuiltBody:
+    """One body of a source, with its model."""
+
+    name: str
+    content: bytes
+    """The content of its STEP file."""
+    open_top: bool = False
+    material: str | None = None
+    """The ID of its material; ``None`` for metal, which has that of the casting."""
+    file_word: str | None = None
+    """The word for the body in the name of its file; ``None`` if that is its name."""
+
+
+@dataclass(frozen=True, eq=False)
 class BuiltModels:
     """The models of one source, checked and not written yet."""
 
     made_from: object
     """What :meth:`BodySource.present` gave for it."""
-    bodies: Sequence[tuple[str, bool, bytes]]
-    """The name of each body, whether its top is open, and the content of its STEP file."""
+    bodies: Sequence[BuiltBody]
     notes: Callable[[], Sequence[str]]
     """As in :class:`TakenBodies`."""
     project: LoadedProject
@@ -139,6 +153,10 @@ class BodySource(ABC):
     def keeps_top(self) -> bool:
         """Whether a body keeps the open or closed top that the user gave it when it is replaced."""
         return False
+
+    def notes_before(self, window: MainWindow) -> list[str]:
+        """What to say below the button while the inputs have no body of this source."""
+        return []
 
     def form_notes(self, window: MainWindow, rows: Sequence[BodyRow]) -> list[str]:
         """What to say about the bodies ``rows`` as they are in the form now."""
@@ -270,7 +288,7 @@ def update_taken_bodies(window: MainWindow) -> None:
 
 def _note(window: MainWindow, form: SolidificationInputPanel, source: BodySource) -> str:
     if not _has_bodies(form, source.role):
-        return ""
+        return "\n".join(source.notes_before(window))
     taken = window._solidification.form_bodies.get(source.role)
     if taken is None:
         return source.unknown_text()
@@ -374,8 +392,8 @@ def _on_built(window: MainWindow, source: BodySource, path: Path, models: object
         if answer:
             replaced += uncertain
     files = {
-        path.with_name(model_file_name(file_stem(path), name)): content
-        for name, _open_top, content in models.bodies
+        path.with_name(model_file_name(file_stem(path), body.file_word or body.name)): body.content
+        for body in models.bodies
     }
     kept = [row for row in form.form.bodies.rows if row not in replaced]
     obstacle = _file_obstacle(files, kept)
@@ -430,14 +448,14 @@ def _body_files(source: BodySource, models: BuiltModels, files: Sequence[Path]) 
 
     return [
         BodyFile(
-            name=name,
+            name=body.name,
             role=source.role,
             path=file,
             unit=MODEL_FILE_UNIT,
-            material=None,
-            open_top=open_top,
+            material=body.material,
+            open_top=body.open_top,
         )
-        for (name, open_top, _content), file in zip(models.bodies, files, strict=True)
+        for body, file in zip(models.bodies, files, strict=True)
     ]
 
 
@@ -478,7 +496,7 @@ class _RiserSource(BodySource):
             return BuiltModels(
                 made_from=models.specs,
                 bodies=[
-                    (spec.id, spec.kind == "open", content)
+                    BuiltBody(spec.id, content, open_top=spec.kind == "open")
                     for spec, content in zip(models.specs, models.contents, strict=True)
                 ],
                 notes=partial(_riser_notes, models.surface_only, sleeves),

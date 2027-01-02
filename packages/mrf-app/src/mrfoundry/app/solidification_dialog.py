@@ -49,9 +49,9 @@ file...", "Estimate" or "Start simulation", before any question, and not in betw
 on a slow network drive. As after a save in the form, the estimate goes when the content is another
 one, and the result stays with a note. A new comment counts as a change, too.
 
-**The risers of the list** in the panel "Risers" and **the parts of the gating system** can be
-bodies of the input file. For the role of each, the owner knows what they were made from
-(:attr:`SolidificationDialog.sources_of`) and what the panel has now
+**The risers of the list** in the panel "Risers", **the parts of the gating system** and **the
+chills** can be bodies of the input file. For the role of each, the owner knows what they were made
+from (:attr:`SolidificationDialog.sources_of`) and what the panel has now
 (:attr:`SolidificationDialog.present_sources`), and calls
 :meth:`SolidificationDialog.follow_sources` when that has changed and
 :meth:`SolidificationDialog.follow_models` when model files were written anew. The window says as
@@ -1282,6 +1282,13 @@ class SolidificationDialog(QWidget):
                         "is for the gating system as it was before."
                     )
                 )
+            if BodyRole.CHILL in old_sources:
+                texts.append(
+                    self.tr(
+                        "The chills of the panel are not the ones of this simulation any more. The "
+                        "result is for the chills as they were before."
+                    )
+                )
             if self._result_has_old_models and not old_sources:
                 texts.append(
                     self.tr(
@@ -1309,6 +1316,13 @@ class SolidificationDialog(QWidget):
                 self.tr(
                     "The gating bodies of the input file are not those of the present gating "
                     "system. To simulate it, take it again in the form of the input file."
+                )
+            )
+        if BodyRole.CHILL in old_in_inputs:
+            texts.append(
+                self.tr(
+                    "The chill bodies of the input file are not the present chills of the panel. "
+                    "To simulate those, take them again in the form of the input file."
                 )
             )
         obstacle = self._obstacle_text()
@@ -1352,11 +1366,18 @@ class SolidificationDialog(QWidget):
                         "you start."
                     )
                 )
-            elif self._changed_sources:
+            elif BodyRole.GATING in self._changed_sources:
                 texts.append(
                     self.tr(
                         "The gating system was changed after the estimate. Estimate again before "
                         "you start."
+                    )
+                )
+            elif self._changed_sources:
+                texts.append(
+                    self.tr(
+                        "The chills were changed after the estimate. Estimate again before you "
+                        "start."
                     )
                 )
             elif self._models_changed:

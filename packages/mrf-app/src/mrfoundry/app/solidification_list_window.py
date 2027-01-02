@@ -815,6 +815,13 @@ class SolidificationListWindow(QWidget):
                     "system. The simulation uses those of the file."
                 )
             )
+        if BodyRole.CHILL in roles:
+            notes.append(
+                self.tr(
+                    "The chill bodies of the input file are not the present chills of the panel. "
+                    "The simulation uses those of the file."
+                )
+            )
         return notes
 
     def sources_changed(self) -> None:

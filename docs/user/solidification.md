@@ -297,8 +297,8 @@ the input file of [step 2](#step-2-write-the-input-file), which has a form of it
    save a file that you wrote by hand, the app asks before its comments are lost.
    The foundry profile is the one of the app; you can choose another one for this window.
    Risers can be [taken from the list](#taking-the-risers-of-the-list) in the panel "Risers", the sprue, the
-   runner and the ingates [from the panel "Gating system"](#taking-the-gating-system), and
-   thermocouples can be placed with the mouse, see [below](#placing-a-thermocouple-in-the-3d-view).
+   runner and the ingates [from the panel "Gating system"](#taking-the-gating-system), chills
+   [from the panel "Chills"](#taking-the-chills), and thermocouples can be placed with the mouse, see [below](#placing-a-thermocouple-in-the-3d-view).
 3. Press **Estimate**. The window lists every missing input at once, or shows the estimate, the warnings,
    your inputs with °C and mm, the size of every body, the voxel size, and the values of the materials. Check them as in
    [step 3](#step-3-look-at-the-estimate). The line "Casting volume in voxels" is the line
@@ -544,6 +544,39 @@ Everything else is as for the risers: the question before a file is replaced, wh
 replaces, and what the app says when the parts have changed. Only a change of the filter does not count, because
 it changes no body.
 
+### Taking the chills
+
+The chills of the panel "Chills" ([Chills](chills.md)) can become bodies in the same way. Complete the chills, open
+the input file in the form, and press "Take the chills" beside the other two buttons. Nothing happens without this
+click.
+
+![The section with the bodies in the form, after the chills were taken](../images/simulation-chills.png)
+
+*Invented chills with an invented material. The picture was made without a screen.*
+
+**What you get.** Each chill becomes a body of the kind "chill" with its name and its material ID. Its model is a
+STEP file in the folder of the input file: for `solidify.toml` and the chill `chill_1` it is
+`solidify-chill_1.step`. For another name, `chill_` stands before it, and a character that is no letter or digit
+becomes `_`: the chill `top plate` gets `solidify-chill_top_plate.step`.
+
+**The heat transfer coefficient between the chill and the metal is not filled in.** It comes from the foundry
+profile, as does the material. When one of them is missing, the estimate names it, and the run does not start.
+
+**What is refused.** Nothing changes, and the message names the chill, when a chill does not touch the casting, when
+two chills overlap, when a chill has no material or another missing or wrong value, or when there is no chill. Two
+chills may touch each other.
+
+**What is not refused.** Look at these places yourself, and read the warnings of the estimate:
+
+- A chill that reaches into the metal. The simulation counts the shared volume as metal, and it warns when that is
+  more than a small part of the chill. The form says so below the button.
+- A chill that does not lie on the casting with its whole contact face, such as a flat chill on a round casting, which
+  touches along a line only. The form says that this is not checked.
+
+The app asks before it replaces a file or a body that it is not certain about, and it says when the chills have changed
+since, as for [the risers](#taking-the-risers-of-the-list). Risers, parts of the gating system and bodies that you
+entered yourself stay.
+
 ### Placing a thermocouple in the 3D view
 
 A thermocouple needs a name and a point. Type the coordinates into "X (mm)", "Y (mm)" and "Z (mm)", in the
@@ -673,7 +706,7 @@ file or a model was changed after the estimate: that row is refused. If a result
 summary and the sheet of that run are still there; save the sheet with **Save sheet...**. A file that another
 program has written since the start is not replaced: that row fails.
 
-If the risers or the gating system of an input file are not those of the panels any more, the texts below the
+If the risers, the gating system or the chills of an input file are not those of the panels any more, the texts below the
 table say so. The simulation uses what is in the file, so that the rows can be variants.
 
 **There are three ways to stop:**

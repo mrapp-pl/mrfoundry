@@ -18,6 +18,7 @@ from mrfoundry.cad import (
     chill_solids,
     is_closed_solid,
     is_valid,
+    solid_distance_m,
     volume_m3,
 )
 from mrfoundry.cad.solids import center_and_inertia
@@ -100,3 +101,26 @@ def test_an_impossible_chill_is_named(
 
 def test_the_solids_keep_their_names_and_order() -> None:
     assert list(chill_solids({"b": CYLINDER, "a": BLOCK})) == ["b", "a"]
+
+
+@pytest.mark.parametrize(
+    ("moved_m", "distance_m"), [(0.0, 0.0), (-1e-6, 0.0), (-0.01, 0.0), (1e-5, 1e-5), (0.01, 0.01)]
+)
+@pytest.mark.parametrize("angle_rad", [0.0, 1.234, 2.5])
+def test_the_distance_of_a_bar_from_a_round_solid(
+    moved_m: float, distance_m: float, angle_rad: float
+) -> None:
+    """Also where the two touch at a point only."""
+    casting = CylinderChillGeometry(0.05, 0.075, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)).solid()
+    out = (math.cos(angle_rad), 0.0, math.sin(angle_rad))
+    at_m = 0.025 + moved_m
+    bar = CylinderChillGeometry(0.02, 0.01, (at_m * out[0], 0.0375, at_m * out[2]), out).solid()
+    assert solid_distance_m(bar, casting) == pytest.approx(distance_m, abs=1e-9)
+
+
+def test_a_solid_inside_another_one_has_no_distance_from_it() -> None:
+    small = replace(
+        BLOCK, length_m=0.01, width_m=0.01, thickness_m=0.005, contact_m=(0.1, 0.05, 0.105)
+    )
+    assert solid_distance_m(small.solid(), BLOCK.solid()) == 0.0
+    assert solid_distance_m(BLOCK.solid(), small.solid()) == 0.0

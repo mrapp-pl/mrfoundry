@@ -846,17 +846,45 @@ def test_a_file_changed_during_the_question_is_not_replaced(
     assert row.results.read_bytes() == b"the work of another program"
 
 
-def test_a_row_says_that_its_risers_are_not_those_of_the_list(
-    window: MainWindow, listed: SolidificationListWindow, bench: Any
+@pytest.mark.parametrize(
+    ("role", "panel", "signal", "text"),
+    [
+        (
+            BodyRole.RISER,
+            "riser_panel",
+            "risers_changed",
+            "The riser bodies of the input file are not those of the present list",
+        ),
+        (
+            BodyRole.GATING,
+            "gating_parts_panel",
+            "parts_changed",
+            "The gating bodies of the input file are not those of the present gating system",
+        ),
+        (
+            BodyRole.CHILL,
+            "chill_panel",
+            "chills_changed",
+            "The chill bodies of the input file are not the present chills of the panel",
+        ),
+    ],
+)
+def test_a_row_says_that_its_bodies_are_not_those_of_the_panel(
+    window: MainWindow,
+    listed: SolidificationListWindow,
+    bench: Any,
+    role: BodyRole,
+    panel: str,
+    signal: str,
+    text: str,
 ) -> None:
     (row,) = _add(listed, bench, "a")
     _select(listed, 0)
-    text = "The riser bodies of the input file are not those of the present list"
     assert text not in listed.details_text.toPlainText()
-    taken = TakenBodies("risers of before", lambda: (), {})
-    saved = window._solidification.saved_bodies[BodyRole.RISER]
+    taken = TakenBodies("bodies of before", lambda: (), {})
+    saved = window._solidification.saved_bodies[role]
     saved[os.path.realpath(row.inputs)] = taken
-    window.riser_panel.risers_changed.emit()
+    getattr(getattr(window, panel), signal).emit()
     assert text in listed.details_text.toPlainText()
 
 

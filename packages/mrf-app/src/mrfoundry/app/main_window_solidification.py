@@ -37,9 +37,10 @@ that need both sides:
   for which the inputs were opened, and it has to be that of the project file, which the simulation
   reads (:func:`_other_model_text`).
 
-- **The risers of the list and the parts of the gating system can be bodies** of the input file:
-  :mod:`mrfoundry.app.main_window_riser_bodies` and
-  :mod:`mrfoundry.app.main_window_gating_bodies`.
+- **The risers of the list, the parts of the gating system and the chills can be bodies** of the
+  input file: :mod:`mrfoundry.app.main_window_riser_bodies`,
+  :mod:`mrfoundry.app.main_window_gating_bodies` and
+  :mod:`mrfoundry.app.main_window_chill_bodies`.
 
 The dialog calculates with the number of threads of Analysis > Computation settings
 (:func:`threads_of_run`), which it asks for when a job starts.
@@ -62,6 +63,7 @@ from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.compute_settings import ThreadChoice, load_compute_settings, threads_to_use
 from mrfoundry.app.input_file_replacement import is_same_file
+from mrfoundry.app.main_window_chill_bodies import CHILL_SOURCE
 from mrfoundry.app.main_window_gating_bodies import GATING_SOURCE
 from mrfoundry.app.main_window_riser_bodies import (
     RISER_SOURCE,
@@ -117,7 +119,7 @@ __all__ = [
 ]
 
 _BODY_SOURCES: Final[dict[BodyRole, BodySource]] = {
-    source.role: source for source in (RISER_SOURCE, GATING_SOURCE)
+    source.role: source for source in (RISER_SOURCE, GATING_SOURCE, CHILL_SOURCE)
 }
 """The panels that bodies of a simulation can be taken from, by the role of these bodies."""
 
@@ -324,6 +326,7 @@ def show_dialog(window: MainWindow) -> None:
         }
         window.riser_panel.risers_changed.connect(lambda: _on_sources_changed(window))
         window.gating_parts_panel.parts_changed.connect(lambda: _on_sources_changed(window))
+        window.chill_panel.chills_changed.connect(lambda: _on_sources_changed(window))
         windows.dialog = dialog
     window.parting_plane_panel.commit_pending_input()  # it can change the project
     update_state(window)
@@ -349,6 +352,7 @@ def show_list(window: MainWindow) -> None:
         listed.outdated_bodies = lambda inputs: _outdated_bodies(window, inputs)
         window.riser_panel.risers_changed.connect(listed.sources_changed)
         window.gating_parts_panel.parts_changed.connect(listed.sources_changed)
+        window.chill_panel.chills_changed.connect(listed.sources_changed)
         listed.list.busy_changed.connect(lambda: _on_busy_changed(window))
         listed.list.project_read.connect(lambda on_disk: note_file_read(window, on_disk))
         listed.list.project_refused.connect(lambda error: note_file_error(window, error))
