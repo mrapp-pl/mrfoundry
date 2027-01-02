@@ -360,6 +360,42 @@ solidification results**. It needs no project, and each file gets a window of it
 while the app works. To see the times of two runs side by side, use
 [Compare two runs](#compare-two-runs).
 
+**To take the 3D view into a report or a presentation**, press "Save" at the top right of the window.
+
+![A saved picture of an invented block with a riser: a section across Y, the two last places to freeze, and below it what the picture shows](../images/solidification-saved-picture.png)
+
+- "Save picture..." writes the 3D view as a PNG file, as you see it: with the section, the markers and the
+  color bar, in the size that it has in the window. For a larger picture make the window larger first.
+- "Save animation..." writes the frames one after the other into an animated GIF file. The dialog asks for
+  every n-th frame, where 1 takes all, and for the speed. It says how many frames the file gets, which times they show and
+  how long it plays. A presentation or a browser plays the file again and again.
+- Below each picture are the quantity with its unit, the time of the frame, and "Simulation of the heat
+  flow, not compared with measured castings." Leave this line in when you pass the picture on. The text has
+  the language of the window.
+
+![The dialog for an animation with the number of frames, the times and the length](../images/solidification-save-animation.png)
+
+**The time in an animation does not run evenly** when the output times of the run are not equally far
+apart. Every frame is shown equally long, whatever time lies between two of them. The dialog says so then: "The
+frames are not equal steps of time, so the animation does not run evenly through the time of the
+simulation. Each frame shows its own time." For equal steps, give equally spaced times in
+`output_times_s`. The last frame is the end of the run, which rarely fits them.
+
+**For exact colors use the PNG.** A GIF file has at most 256 colors. All frames share one table of them, so
+a color means the same value in every frame, but on a section it can be up to half a percent of the color range off. The shaded
+outside shows steps and can be further off. A PNG keeps every color.
+
+While the frames are made, a small window shows the progress and has a button to cancel. You can go on
+using the results window: what you change there does not get into the animation, and the view stays as you
+left it. The file is written at the end, so after a cancel or an error there is no new file, and an old one
+is as it was. Closing the results window cancels the animation. Frames are kept compressed in memory until
+then: 100 frames of 878 x 389 pixels of an invented cylinder with 82 512 metal voxels took about 1 MB and
+5 s on a computer without a graphics card. With 1.3 million metal voxels a frame took 0.4 s there.
+
+"Save animation..." is off for the solidification time, which is one picture for the whole run, and for a
+file with one frame. Both entries are off on a computer that cannot show the 3D view. The entry says why
+when you point at it.
+
 **Compare only runs of the same solver version.** The solver is the part of the program that calculates the
 temperatures. A newer one can give other times for the same inputs. If the window says "An older version of
 the solver calculated this run. Its times and temperatures can differ from those of today. Run the simulation
