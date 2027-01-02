@@ -154,6 +154,10 @@ class BodySource(ABC):
         """Whether a body keeps the open or closed top that the user gave it when it is replaced."""
         return False
 
+    def notes_before(self, window: MainWindow) -> list[str]:
+        """What to say below the button while the inputs have no body of this source."""
+        return []
+
     def form_notes(self, window: MainWindow, rows: Sequence[BodyRow]) -> list[str]:
         """What to say about the bodies ``rows`` as they are in the form now."""
         return []
@@ -284,7 +288,7 @@ def update_taken_bodies(window: MainWindow) -> None:
 
 def _note(window: MainWindow, form: SolidificationInputPanel, source: BodySource) -> str:
     if not _has_bodies(form, source.role):
-        return ""
+        return "\n".join(source.notes_before(window))
     taken = window._solidification.form_bodies.get(source.role)
     if taken is None:
         return source.unknown_text()

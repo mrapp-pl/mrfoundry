@@ -16,6 +16,7 @@ from mrfoundry.cad.chills import (
     ChillGeometry,
     CylinderChillGeometry,
     chill_solids,
+    solid_distance_m,
 )
 from mrfoundry.cad.gating_parts import (
     FilterGeometry,
@@ -126,6 +127,7 @@ __all__ = [
     "shape_from_step_bytes",
     "shape_signature",
     "shape_to_step_bytes",
+    "solid_distance_m",
     "tessellate",
     "verify_step_file",
     "volume_m3",

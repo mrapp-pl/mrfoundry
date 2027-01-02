@@ -78,6 +78,9 @@ class _ChillSource(BodySource):
 
         return build
 
+    def notes_before(self, window: MainWindow) -> list[str]:
+        return self.form_notes(window, ()) if window.chill_panel.chills().chills else []
+
     def form_notes(self, window: MainWindow, rows: Sequence[BodyRow]) -> list[str]:
         return [
             QCoreApplication.translate(

@@ -124,7 +124,8 @@ def test_a_chill_with_a_gap_is_refused_with_its_name(
 def test_a_chill_that_reaches_into_the_metal_is_taken(tmp_path: Path, kind: str) -> None:
     sunk = _moved(_PLATE, contact_m=(0.03, 0.02, 0.035))
     inside = _moved(_BAR, contact_m=(0.045, 0.02, 0.01), length_m=0.005)  # touches no surface
-    assert len(_build(tmp_path, kind, sunk, inside).contents) == 2
+    block = _moved(_PLATE, name="block", contact_m=(0.015, 0.02, 0.01), length_m=0.01)
+    assert len(_build(tmp_path, kind, sunk, inside, block).contents) == 3
 
 
 def test_a_flat_chill_on_a_round_casting_is_taken(tmp_path: Path) -> None:
@@ -137,6 +138,27 @@ def test_a_flat_chill_on_a_round_casting_is_taken(tmp_path: Path) -> None:
     off = _moved(flat, contact_m=(1.01 * x, y, 1.01 * z))
     (tmp_path / "off").mkdir()
     assert _refused(tmp_path / "off", "step", off, is_round=True).refusal is ChillRefusal.APART
+
+
+@pytest.mark.parametrize("sunk_m", [0.0, 1e-6, 1e-5])
+def test_a_round_bar_on_a_round_casting_is_taken(tmp_path: Path, sunk_m: float) -> None:
+    """A boolean operation of OCCT misses the thin part that such a pair has in common."""
+    bars = []
+    for number, angle in enumerate((0.0, 1.234, 2.5, 4.0)):
+        out = (math.cos(angle), 0.0, math.sin(angle))
+        at_m = _ROUND_M - sunk_m
+        contact_m = (at_m * out[0], 0.03, at_m * out[2])
+        bars.append(_moved(_BAR, name=f"bar {number}", out=out, contact_m=contact_m))
+    assert len(_build(tmp_path, "step", *bars, is_round=True).contents) == len(bars)
+
+
+def test_the_turn_of_a_block_counts_for_its_contact(tmp_path: Path) -> None:
+    # Beside the casting: only the length of 20 mm reaches it, not the width of 4 mm.
+    beside = _moved(_PLATE, contact_m=(0.065, 0.02, 0.02), width_m=0.004, turn_rad=0.0)
+    assert _build(tmp_path, "stl", beside).contents
+    (tmp_path / "turned").mkdir()
+    turned = _moved(beside, turn_rad=math.pi / 2.0)
+    assert _refused(tmp_path / "turned", "stl", turned).refusal is ChillRefusal.APART
 
 
 @pytest.mark.parametrize(

@@ -151,7 +151,7 @@ def build_chill_models(
     """
     # Imported here: they load OCP (about a second), which is why this runs in the job.
     from mrfoundry.app.chill_solids import chill_geometry
-    from mrfoundry.cad import StepError, shape_to_step_bytes
+    from mrfoundry.cad import StepError, shape_to_step_bytes, solid_distance_m
 
     loaded = read_same_casting(project, held)
     solids = []
@@ -165,14 +165,22 @@ def build_chill_models(
     touch_m = max(tolerance_m, _TOUCH_M)
     for (first, _), (second, solid) in itertools.combinations(zip(chills, solids, strict=True), 2):
         # Without its skin, the first chill meets the second one only if they share a volume.
-        if _meets(_resized(first, -touch_m), solid, (first.name, second.name)):
+        if _meets(_shrunk(first, touch_m), solid, (first.name, second.name)):
             message = f"the chills {first.name!r} and {second.name!r} overlap"
             raise ChillModelError(ChillRefusal.OVERLAP, (first.name, second.name), message)
 
-    unreached = [chill for chill in chills if _is_apart(mesh, chill, tolerance_m)]
+    unreached = [
+        (chill, solid)
+        for chill, solid in zip(chills, solids, strict=True)
+        if _is_apart(mesh, chill, tolerance_m)
+    ]
     casting = single_solid(loaded) if unreached else None
-    for chill in unreached:
-        if casting is None or not _meets(_resized(chill, touch_m), casting, (chill.name,)):
+    for chill, solid in unreached:
+        try:
+            is_apart_too = casting is None or solid_distance_m(solid, casting) > touch_m
+        except RuntimeError as error:
+            raise ChillModelError(ChillRefusal.NOT_BUILT, (chill.name,), str(error)) from error
+        if is_apart_too:
             message = f"the chill {chill.name!r} does not touch the casting"
             raise ChillModelError(ChillRefusal.APART, (chill.name,), message)
 
@@ -185,16 +193,16 @@ def build_chill_models(
     return ChillModels(tuple(chills), tuple(contents), loaded)
 
 
-def _resized(chill: Chill, by_m: float) -> Chill:
-    """``chill`` with every face moved outward by ``by_m``, or inward if that is negative."""
-    contact_m = np.array(chill.contact_m) - by_m * _unit("out", chill.out)
+def _shrunk(chill: Chill, by_m: float) -> Chill:
+    """``chill`` with every face moved inward by ``by_m``."""
+    contact_m = np.array(chill.contact_m) + by_m * _unit("out", chill.out)
     x, y, z = contact_m.tolist()
     sizes = (
         ("length_m", "width_m", "thickness_m")
         if isinstance(chill, BlockChill)
         else ("diameter_m", "length_m")
     )
-    changes: dict[str, object] = {name: getattr(chill, name) + 2.0 * by_m for name in sizes}
+    changes: dict[str, object] = {name: getattr(chill, name) - 2.0 * by_m for name in sizes}
     return chill.model_copy(update={**changes, "contact_m": (x, y, z)})
 
 

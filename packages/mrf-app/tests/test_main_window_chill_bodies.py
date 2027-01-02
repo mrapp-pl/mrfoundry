@@ -87,6 +87,7 @@ def test_from_the_panel_to_a_finished_simulation(
     before = session.files().keys()
     session.show_chills(_PLATE, _BAR)
     assert session.files().keys() == before  # nothing without the click
+    assert "counts the shared volume as metal" in session.form.chills_note.text()
 
     assert session.take_chills() == []
 

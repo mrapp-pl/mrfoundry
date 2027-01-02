@@ -7,7 +7,8 @@ size has a default: the caller gives every one.
 
 ``contact_m`` is the center of the contact face, which is the flat face toward the metal, and
 ``out`` points from there out of the metal. The thickness of a block and the length of a cylinder
-run along ``out``. Whether the chill touches the casting, or reaches into it, is not checked here.
+run along ``out``. Building a chill does not check whether it touches the casting or reaches
+into it; :func:`solid_distance_m` tells how far the two are apart.
 """
 
 from __future__ import annotations
@@ -17,9 +18,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax2
-from OCP.TopoDS import TopoDS_Solid
+from OCP.TopoDS import TopoDS_Shape, TopoDS_Solid
 
 from mrfoundry.cad.gating_parts import (
     _direction,
@@ -31,7 +33,13 @@ from mrfoundry.cad.gating_parts import (
 )
 from mrfoundry.cad.solids import Vector3, _checked_build, _occt_errors, _to_solid
 
-__all__ = ["BlockChillGeometry", "ChillGeometry", "CylinderChillGeometry", "chill_solids"]
+__all__ = [
+    "BlockChillGeometry",
+    "ChillGeometry",
+    "CylinderChillGeometry",
+    "chill_solids",
+    "solid_distance_m",
+]
 
 
 @dataclass(frozen=True)
@@ -149,3 +157,21 @@ def chill_solids(chills: Mapping[str, ChillGeometry]) -> dict[str, TopoDS_Solid]
         except RuntimeError as error:
             raise RuntimeError(f"{name}: {error}") from error
     return solids
+
+
+def solid_distance_m(first: TopoDS_Shape, second: TopoDS_Shape) -> float:
+    """Return the smallest distance between two solids; 0 when they touch or share a volume.
+
+    Unlike a boolean operation, this also holds for two round faces that touch along a line or at a
+    point, or reach into each other by a few micrometers only.
+
+    Raises:
+        RuntimeError: OCCT cannot find the distance.
+    """
+    with _occt_errors("measure the distance between two solids"):
+        measured = BRepExtrema_DistShapeShape(first, second)
+        done = measured.IsDone()
+        distance_m = float(measured.Value()) if done else math.nan
+    if not done:
+        raise RuntimeError("OCCT found no distance between two solids")
+    return distance_m

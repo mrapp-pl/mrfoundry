@@ -474,6 +474,10 @@ casting, then the risers, then the parts of the gating system in the order of th
 in the result is less than that of its model. In an invented example with voxels of 2 mm, the volume of the
 whole gating system was 0.2 % smaller than that of the joined solids.
 
+Everything else is as for the risers: the question before a file is replaced, which bodies a second click
+replaces, and what the app says when the parts have changed. Only a change of the filter does not count, because
+it changes no body.
+
 ### Taking the chills
 
 The chills of the panel "Chills" ([Chills](chills.md)) can become bodies in the same way. Complete the chills, open
@@ -506,10 +510,6 @@ chills may touch each other.
 The app asks before it replaces a file or a body that it is not certain about, and it says when the chills have changed
 since, as for [the risers](#taking-the-risers-of-the-list). Risers, parts of the gating system and bodies that you
 entered yourself stay.
-
-Everything else is as for the risers: the question before a file is replaced, which bodies a second click
-replaces, and what the app says when the parts have changed. Only a change of the filter does not count, because
-it changes no body.
 
 ### Placing a thermocouple in the 3D view
 
