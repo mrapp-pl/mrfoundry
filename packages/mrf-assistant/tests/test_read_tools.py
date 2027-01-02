@@ -43,6 +43,7 @@ from mrfoundry.assistant.read_tools import (
     PROGRAM_QUANTITIES,
     PROGRAM_WARNING_CODES,
     ROUTES_NOT_CHECKED_CODE,
+    SURFACE_AREA_NOT_GIVEN_CODE,
     _warnings,
     read_only_registry,
 )
@@ -56,6 +57,7 @@ from mrfoundry.core.units import m_to_mm, si_unit_id_suffix
 from mrfoundry.core.validity import RuleWarning, ValidityRange, WarningCode
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.geometry.model_readers import ReaderRegistry, StlReader
+from mrfoundry.geometry.surface_area import SurfaceAreaProblem
 from mrfoundry.geometry.surface_mesh import (
     VOLUME_UNRELIABLE_CODES,
     ImportWarning,
@@ -392,6 +394,93 @@ def test_unreliable_volume_is_left_out_with_its_warning(tmp_path: Path) -> None:
     record = _run(ToolContext(loaded=loaded, readers=STL_ONLY), "model_summary")
     assert _output(record)["volume_m3"] is None
     assert "inverted" in [warning.code for warning in record.warnings]
+
+
+def _two_blocks(
+    folder: Path, low_m: tuple[float, float, float], *, turned: slice = slice(0)
+) -> ToolContext:
+    """The invented block of issue #3234 and a second one, 60 x 60 x 80 mm, as separate bodies.
+
+    The second one has its lowest corner at ``low_m``. The ``turned`` triangles face the wrong way.
+    """
+    high_m = (low_m[0] + 0.06, low_m[1] + 0.06, low_m[2] + 0.08)
+    first, second = (
+        t0.boxes_union_mesh([box])
+        for box in (((0.0, 0.0, 0.0), (0.12, 0.08, 0.04)), (low_m, high_m))
+    )
+    faces = np.vstack([first.faces, second.faces + len(first.vertices)])
+    faces[turned] = faces[turned, ::-1]
+    vertices = np.vstack([first.vertices, second.vertices])
+    mesh = SurfaceMesh.from_arrays(vertices, faces, merge_vertices=False)
+    return ToolContext(loaded=_write_project(folder, mesh, analyze=False), readers=STL_ONLY)
+
+
+ON_THE_BLOCK = (0.03, 0.01, 0.04)
+IN_THE_BLOCK = (0.03, 0.01, 0.0)
+BESIDE_THE_BLOCK = (0.125, 0.01, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("low_m", "turned", "reason", "has_volume"),
+    [
+        (ON_THE_BLOCK, slice(0), "separate bodies or voids touch,", True),
+        (IN_THE_BLOCK, slice(0), "separate bodies overlap,", False),
+        (ON_THE_BLOCK, slice(12), "it could not be checked whether separate bodies touch", False),
+    ],
+    ids=["touching", "overlapping", "touching, one inside out"],
+)
+def test_an_area_that_counts_faces_inside_the_metal_is_left_out(
+    tmp_path: Path,
+    low_m: tuple[float, float, float],
+    turned: slice,
+    reason: str,
+    has_volume: bool,
+) -> None:
+    context = _two_blocks(tmp_path, low_m, turned=turned)
+    record = _run(context, "model_summary")
+    assert _output(record)["surface_area_m2"] is None
+    assert (_output(record)["volume_m3"] is not None) is has_volume
+    *imported, own = record.warnings
+    assert imported == [logged_warning(w) for w in context.imported.warnings]
+    assert own.code == SURFACE_AREA_NOT_GIVEN_CODE
+    assert own.message.startswith(f"the surface area is not given: {reason}")
+    assert own.from_project is False
+    assert SURFACE_AREA_NOT_GIVEN_CODE in PROGRAM_WARNING_CODES
+
+
+def test_bodies_apart_keep_their_area(tmp_path: Path) -> None:
+    record = _run(_two_blocks(tmp_path, BESIDE_THE_BLOCK), "model_summary")
+    # 352 cm2 of the block and 264 cm2 of the other one, by hand.
+    assert _output(record)["surface_area_m2"] == pytest.approx(0.0616)
+    assert record.warnings == ()
+
+
+def test_every_reason_against_the_area_has_a_text() -> None:
+    assert set(read_tools._NO_SURFACE_AREA) == set(SurfaceAreaProblem)
+
+
+def test_the_answer_says_why_there_is_no_surface_area(tmp_path: Path) -> None:
+    """The program writes the reason, whatever the language model says."""
+    result = answer_question(
+        ScriptedProvider(
+            [
+                AssistantMessage("", (ToolRequest("a", "model_summary", {}),)),
+                AssistantMessage("Here is the result: [[call-1:/volume_m3]]."),
+            ]
+        ),
+        read_only_registry(),
+        CallLog(),
+        _two_blocks(tmp_path, ON_THE_BLOCK),
+        [UserMessage("How large are the surface and the volume?")],
+        StandIns(),
+        language="en",
+        instructions="",
+        max_turns=2,
+        max_tool_calls=1,
+    )
+    assert result.answer is not None
+    assert "volume of the model: 672 cm" in result.answer.text
+    assert "the surface area is not given: separate bodies or voids touch" in result.answer.text
 
 
 def _expected(context: ToolContext) -> FeedingZoneAnalysis:

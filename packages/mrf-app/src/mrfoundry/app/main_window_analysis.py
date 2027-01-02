@@ -491,6 +491,7 @@ def _panel_sharing_the_column(window: "MainWindow") -> QDockWidget | None:
         window.gating_result_panel,
         window.riser_panel,
         window.gating_parts_panel,
+        window.chill_panel,
     ):
         if (
             not panel.isHidden()

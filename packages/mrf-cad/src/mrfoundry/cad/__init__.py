@@ -7,9 +7,16 @@ composition root in ``mrf-app`` registers it in the reader registry (ADR 0008).
 :mod:`mrfoundry.cad.project_solids` stores STEP solids in the ``cad/`` folder of a
 ``.mrcast`` project and reads them back. :func:`build_risers` and
 :func:`riser_solids_from_specs` turn ``mrfoundry.core.risers.RiserSpec`` into riser solids.
-:mod:`mrfoundry.cad.gating_parts` builds the parts of a gating system as solids.
+:mod:`mrfoundry.cad.gating_parts` builds the parts of a gating system as solids, and
+:mod:`mrfoundry.cad.chills` the chills.
 """
 
+from mrfoundry.cad.chills import (
+    BlockChillGeometry,
+    ChillGeometry,
+    CylinderChillGeometry,
+    chill_solids,
+)
 from mrfoundry.cad.gating_parts import (
     FilterGeometry,
     GatingPartGeometry,
@@ -73,6 +80,9 @@ __all__ = [
     "STEP_SUFFIXES",
     "STEP_VERIFY_RTOL",
     "T0_SOLID_NAMES",
+    "BlockChillGeometry",
+    "ChillGeometry",
+    "CylinderChillGeometry",
     "FilterGeometry",
     "GatingPartGeometry",
     "IngateGeometry",
@@ -96,6 +106,7 @@ __all__ = [
     "area_m2",
     "build_risers",
     "casting_model_to_cad",
+    "chill_solids",
     "close_idle_step_readers",
     "compound_of",
     "fuse_solids",

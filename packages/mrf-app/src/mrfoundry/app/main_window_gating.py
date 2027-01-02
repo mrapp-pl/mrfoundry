@@ -31,8 +31,8 @@ The keyboard focus
 ------------------
 
 Qt lets a panel behind another tab keep the focus, so a key press could change an input that nobody
-sees. When one of the two panels, or a panel beside them (Risers, Gating system), covers the one
-with the focus, it therefore takes the focus over, on its scroll area: the arrow keys scroll the
+sees. When one of the two panels, or a panel beside them (Risers, Gating system, Chills), covers the
+one with the focus, it therefore takes the focus over, on its scroll area: the arrow keys scroll the
 panel there and change nothing. Tab also reaches the fields of a covered panel, which then comes to
 the front (:class:`_FocusKeeper`). The scroll area also has the focus while the button that
 calculates is disabled, because Qt would give it to the next input field.
@@ -98,6 +98,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from mrfoundry.app.chill_panel import ChillPanel
 from mrfoundry.app.error_texts import describe_error, log_error, show_error_dialog
 from mrfoundry.app.gating_input_panel import GatingInputPanel
 from mrfoundry.app.gating_parts_panel import GatingPartsPanel
@@ -193,7 +194,7 @@ class GatingState:
 # -- panels and actions ----------------------------------------------------------------
 
 
-type _TabPanel = GatingInputPanel | GatingResultPanel | RiserPanel | GatingPartsPanel
+type _TabPanel = GatingInputPanel | GatingResultPanel | RiserPanel | GatingPartsPanel | ChillPanel
 
 
 def _tab_panels(window: MainWindow) -> tuple[_TabPanel, ...]:
@@ -203,15 +204,16 @@ def _tab_panels(window: MainWindow) -> tuple[_TabPanel, ...]:
         window.gating_result_panel,
         window.riser_panel,
         window.gating_parts_panel,
+        window.chill_panel,
     )
 
 
 def add_gating_panels(window: MainWindow) -> None:
     """Create the two panels, hidden, as tabs of the Casting model panel.
 
-    The panels Risers and Gating system, which are there already
-    (:mod:`mrfoundry.app.main_window_risers`, :mod:`mrfoundry.app.main_window_gating_parts`), become
-    the tabs after them.
+    The panels Risers, Gating system and Chills, which are there already
+    (:mod:`mrfoundry.app.main_window_risers`, :mod:`mrfoundry.app.main_window_gating_parts`,
+    :mod:`mrfoundry.app.main_window_chills`), become the tabs after them.
 
     As tabs they take no room from the 3D view but the width of the wider panel or of the tabs.
     """
@@ -224,7 +226,7 @@ def add_gating_panels(window: MainWindow) -> None:
         panel.hide()
         panel.decimal_point = window.decimal_point
         _put_scroll_area_before_body(panel)
-    for later in (window.riser_panel, window.gating_parts_panel):
+    for later in (window.riser_panel, window.gating_parts_panel, window.chill_panel):
         window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, later)
         later.hide()
     _stack_panels(window)

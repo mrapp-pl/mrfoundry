@@ -64,6 +64,7 @@ MIN_PARAGRAPH_WORDS = 4  # a line of a source counts on its own only if it is a 
 MIN_FIXED_WORD_LETTERS = 4  # shorter ones are units and signs (mm, GiB, min) or say little (at)
 DOCS = (
     "docs/desktop-app.md",
+    "docs/user/chills.md",
     "docs/user/computer-resources.md",
     "docs/user/gating.md",
     "docs/user/gating-parts.md",
