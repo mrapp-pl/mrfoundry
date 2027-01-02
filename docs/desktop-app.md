@@ -43,15 +43,16 @@ driver).
 - The 3D view in the middle, with axes in the corner. Once an analysis is shown, the model turns
   semi-transparent and a slice of the distance field is drawn inside it, with a color legend
   titled "Distance to the surface [mm]".
-- Eleven panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
-  model**, **Distance field**, **Gating inputs**, **Gating calculation**, **Risers** and
-  **Gating system** (right), and **Feeding zones** and **Riser proposals** (bottom). Each appears
+- Twelve panels (docks): **Project**, **Parting plane** and **Workflow steps** (left), **Casting
+  model**, **Distance field**, **Gating inputs**, **Gating calculation**, **Risers**,
+  **Gating system** and **Chills** (right), and **Feeding zones** and **Riser proposals** (bottom). Each appears
   when it has something to show; the Parting plane and Workflow
   steps panels appear with a project open, the Feeding zones panel after Analysis > Find hot spots,
   the two gating panels with the commands described in
   [Gating inputs and Gating calculation](#gating-inputs-and-gating-calculation), the Risers panel
   with [Analysis > Risers](#risers), the Gating system panel with
-  [Analysis > Gating system](#gating-system), and the Riser proposals panel with
+  [Analysis > Gating system](#gating-system), the Chills panel with [Analysis > Chills](#chills), and
+  the Riser proposals panel with
   [Analysis > Propose risers](#riser-proposals).
 - The status bar at the bottom, and a progress bar in its corner while the app works. The bar is
   a busy indicator; when a job reports how far it is, the bar shows that fraction until the next
@@ -837,12 +838,12 @@ saved alloy. The model's mass stays a `TODO(source)`: no density with a source e
 Each panel can be closed with the button in its title bar. The **View** menu ("Widok" in
 Polish) brings it back: it first lists the panels "Project", "Parting plane", "Workflow steps",
 "Casting model", "Distance field", "Feeding zones", "Gating inputs", "Gating calculation",
-"Risers", "Gating system" and "Riser proposals", each with a check mark while the panel is shown. Choosing a panel shows it, or closes it if
+"Risers", "Gating system", "Chills" and "Riser proposals", each with a check mark while the panel is shown. Choosing a panel shows it, or closes it if
 it is shown.
 
 The panels still appear and hide by themselves as described below. An entry is disabled while its
 panel has nothing to show and is hidden: the Project, Parting plane and Workflow steps entries
-without an open project, Casting model, Gating inputs, Risers and Gating system before a model is opened, Distance field
+without an open project, Casting model, Gating inputs, Risers, Gating system and Chills before a model is opened, Distance field
 without a shown analysis, Feeding zones and Riser proposals until Analysis > Find hot spots has run for the shown
 analysis, and Gating calculation without a result. A shown panel can always be closed from the
 menu. The same entries are in the menu that opens with a right click on a panel title bar or on
@@ -1199,6 +1200,29 @@ The fields and the file are described in [user/gating-parts.md](user/gating-part
 
 ![A complete runner that one sees through, the red marks of an ingate and its fields in the panel](images/gating-parts-placing.png)
 
+### Chills
+
+**Analysis > Chills** opens the panel "Chills", one more tab beside the Casting model panel, to enter chills as
+blocks and cylinders and see them on the casting. It needs an opened model.
+
+- **No size and no material has a default, and none is proposed.** What is missing or wrong is named below the
+  fields. The material is an ID of the foundry profile; the panel does not check whether the profile has it.
+- **"Place in the 3D view"** puts the contact face of a chill on the casting with a click, along the surface. A
+  drag moves the chill, and a number turns a block on the surface. Esc ends the placing.
+- **Complete chills are drawn in the 3D view**, purple, and follow the numbers. They stay there when the panel is
+  closed.
+- **The contact is not checked.** After a click the panel says so if the surface is known to bend under the contact
+  face. It refuses no place.
+- **The chills are not stored in the project.** "Save..." and "Open..." write and read a JSON file of their own,
+  with lengths in meters, the turn in radians and a version number. Only complete chills are saved.
+- The app asks about unsaved chills before another file, model or project replaces them, and before the window
+  closes. Another model or project empties the panel.
+- Nothing else uses the chills yet, also not the simulation of the solidification.
+
+The fields and the file are described in [user/chills.md](user/chills.md).
+
+![Panel Chills with a block on an inclined face and a cylinder on a flat one](images/chills-panel.png)
+
 ## Warnings
 
 Warnings are shown, never hidden, in the panels with a bullet each. The count appears in the
@@ -1509,7 +1533,7 @@ even if you already agreed to replace the file in the system dialog. If the app 
 both questions are in this one dialog. "Replace" writes the file, "Choose another file..." opens
 the save dialog again, and Cancel (preselected) writes nothing. The texts are in
 [user/gating.md](user/gating.md#when-saving-asks-before-it-replaces-a-file).
-Saving the [risers](#risers) or the parts of the [gating system](#gating-system) asks in the same way about changes of another program; a JSON file has no
+Saving the [risers](#risers), the parts of the [gating system](#gating-system) or the [chills](#chills) asks in the same way about changes of another program; a JSON file has no
 comments.
 
 The form "Inputs of the solidification simulation" asks in the same cases, also when you press "Save"
@@ -1597,8 +1621,8 @@ Discard drops the ones that the file lacks. If the file holds another casting mo
 read as a project, the dialog says so and offers **Save as...** instead of Save. Unsaved inputs of
 the Gating inputs panel, which are saved to a file of their own, are asked about in the same way,
 after the project if both have unsaved changes. If one of these inputs is missing or wrong, only
-Discard and Cancel are offered. The same holds for the list in the Risers panel and
-the parts in the Gating system panel.
+Discard and Cancel are offered. The same holds for the list in the Risers panel,
+the parts in the Gating system panel and the chills in the Chills panel.
 The last questions are about the sheet of a
 [solidification simulation](#solidification-simulation) whose results file was not written, or was
 changed, moved or deleted since, and about unsaved inputs in the [form of the simulation](#the-form-of-the-input-file).

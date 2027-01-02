@@ -96,7 +96,7 @@ def test_the_close_buttons_have_a_polish_description(
     the text now: the app's own translation is then not needed any more.
     """
     panels = len(window.panel_view_actions)
-    assert panels == 11
+    assert panels == 12
     for language, description in (
         ("pl", "Zamyka panel"),
         ("en", "Closes the dock widget"),
@@ -130,7 +130,7 @@ def test_the_title_bar_buttons_follow_the_language(
 ) -> None:
     from PySide6.QtCore import QCoreApplication
 
-    assert len(window.panel_view_actions) == 11
+    assert len(window.panel_view_actions) == 12
     english = _texts(window)
     assert english == _expected(window)
     assert {(name, description) for _, _, name, description in english} == {
