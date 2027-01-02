@@ -100,6 +100,39 @@
     </message>
 </context>
 <context>
+    <name>AnimationDialog</name>
+    <message>
+        <source>Frames in the file: {count}, from t = {first} s to t = {last} s.
+One pass plays {duration} s, then it starts again.</source>
+        <translation>Klatki w pliku: {count}, od t = {first} s do t = {last} s.
+Jedno odtworzenie trwa {duration} s, potem animacja zaczyna się od nowa.</translation>
+    </message>
+    <message>
+        <source>The frames are not equal steps of time, so the animation does not run evenly through the time of the simulation. Each frame shows its own time.</source>
+        <translation>Klatki nie są równymi krokami czasu, więc czas symulacji nie płynie w animacji równomiernie. Każda klatka pokazuje swój czas.</translation>
+    </message>
+    <message>
+        <source>Save animation</source>
+        <translation>Zapisz animację</translation>
+    </message>
+    <message>
+        <source>&amp;Every n-th frame, n =</source>
+        <translation>&amp;Co n-ta klatka, n =</translation>
+    </message>
+    <message>
+        <source>1 takes every frame, 2 every second one</source>
+        <translation>1 bierze każdą klatkę, 2 co drugą</translation>
+    </message>
+    <message>
+        <source>&amp;Speed in frames/s:</source>
+        <translation>&amp;Szybkość w klatkach/s:</translation>
+    </message>
+    <message>
+        <source>Choose &amp;file...</source>
+        <translation>Wybierz &amp;plik...</translation>
+    </message>
+</context>
+<context>
     <name>ChillPanel</name>
     <message>
         <source>Not drawn: the chill reaches so far from the casting that the 3D view cannot show both. Check the numbers and the unit, mm.</source>
@@ -9715,6 +9748,10 @@ Lista nie jest zapisywana: znika po zamknięciu programu lub otwarciu innego pro
         <translation>{axis} = {position} mm</translation>
     </message>
     <message>
+        <source>{quantity}, t = {time} s</source>
+        <translation>{quantity}, t = {time} s</translation>
+    </message>
+    <message>
         <source>Metal voxels in this frame: no values.</source>
         <translation>Woksele metalu w tej klatce: brak wartości.</translation>
     </message>
@@ -9749,6 +9786,101 @@ Lista nie jest zapisywana: znika po zamknięciu programu lub otwarciu innego pro
     <message>
         <source>Color range: {low}{dash}{high} {unit}</source>
         <translation>Zakres kolorów: {low}{dash}{high} {unit}</translation>
+    </message>
+</context>
+<context>
+    <name>ViewSaver</name>
+    <message>
+        <source>No results file is open.</source>
+        <translation>Nie otwarto żadnego pliku wyników.</translation>
+    </message>
+    <message>
+        <source>An animation is being made.</source>
+        <translation>Trwa tworzenie animacji.</translation>
+    </message>
+    <message>
+        <source>This is one picture for the whole run. It has no frames to animate.</source>
+        <translation>To jeden obraz dla całej symulacji. Nie ma klatek do animacji.</translation>
+    </message>
+    <message>
+        <source>The file has only one frame. To get more, add output_times_s to the input file and run the simulation again.</source>
+        <translation>Plik ma tylko jedną klatkę. Aby mieć ich więcej, dodaj output_times_s do pliku danych wejściowych i wykonaj symulację ponownie.</translation>
+    </message>
+    <message>
+        <source>Sa&amp;ve</source>
+        <translation>Z&amp;apisz</translation>
+    </message>
+    <message>
+        <source>Save &amp;picture...</source>
+        <translation>Zapisz &amp;obraz...</translation>
+    </message>
+    <message>
+        <source>Save &amp;animation...</source>
+        <translation>Zapisz &amp;animację...</translation>
+    </message>
+    <message>
+        <source>{file} was saved.</source>
+        <translation>Zapisano plik {file}.</translation>
+    </message>
+    <message>
+        <source>{file} was not saved. {reason}</source>
+        <translation>Nie zapisano pliku {file}. {reason}</translation>
+    </message>
+    <message>
+        <source>It would replace the open results file. Choose another name.</source>
+        <translation>Zastąpiłby otwarty plik wyników. Wybierz inną nazwę.</translation>
+    </message>
+    <message>
+        <source>This is the name of a project. Choose another name.</source>
+        <translation>To jest nazwa projektu. Wybierz inną nazwę.</translation>
+    </message>
+    <message>
+        <source>There is not enough memory. Close other programs or take fewer frames.</source>
+        <translation>Za mało pamięci. Zamknij inne programy lub wybierz mniej klatek.</translation>
+    </message>
+    <message>
+        <source>The folder was not found. Choose another one.</source>
+        <translation>Nie znaleziono folderu. Wybierz inny.</translation>
+    </message>
+    <message>
+        <source>A folder has this name. Choose another name.</source>
+        <translation>Folder ma już taką nazwę. Wybierz inną nazwę.</translation>
+    </message>
+    <message>
+        <source>There is not enough free disk space.</source>
+        <translation>Za mało wolnego miejsca na dysku.</translation>
+    </message>
+    <message>
+        <source>Replace file</source>
+        <translation>Zastąp plik</translation>
+    </message>
+    <message>
+        <source>{name} already exists. Do you want to replace it?</source>
+        <translation>Plik {name} już istnieje. Czy chcesz go zastąpić?</translation>
+    </message>
+    <message>
+        <source>Save picture</source>
+        <translation>Zapisz obraz</translation>
+    </message>
+    <message>
+        <source>PNG pictures (*.png)</source>
+        <translation>Obrazy PNG (*.png)</translation>
+    </message>
+    <message>
+        <source>Save animation</source>
+        <translation>Zapisz animację</translation>
+    </message>
+    <message>
+        <source>GIF animations (*.gif)</source>
+        <translation>Animacje GIF (*.gif)</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Anuluj</translation>
+    </message>
+    <message>
+        <source>{file}: {done} of {count} frames are made.</source>
+        <translation>{file}: gotowe klatki: {done} z {count}.</translation>
     </message>
 </context>
 <context>

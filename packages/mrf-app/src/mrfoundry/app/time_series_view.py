@@ -95,6 +95,7 @@ __all__ = [
     "DEFAULT_FRAMES_PER_SECOND",
     "FRAMES_PER_SECOND_CHOICES",
     "SERIES_ARRAY",
+    "SERIES_COLORMAP",
     "InMemoryTimeSeries",
     "Section",
     "StillPicture",
@@ -108,6 +109,8 @@ __all__ = [
 
 SERIES_ARRAY: Final = "time_series_value"
 """Name of the cell array that holds the values of the shown frame."""
+SERIES_COLORMAP: Final = "viridis"
+"""Name of the color scale of the values."""
 FRAMES_PER_SECOND_CHOICES: Final = (1, 2, 5, 10, 25)
 """Playback speeds offered in the speed box, in frames per second of wall-clock time."""
 DEFAULT_FRAMES_PER_SECOND: Final = 5
@@ -124,7 +127,6 @@ times would read the same with them gets more (:func:`distinguishing_digits`), s
 frames never show the same time."""
 _MAX_DIGITS: Final = 17
 """Most significant digits ever shown: enough to tell any two different doubles apart."""
-_COLORMAP: Final = "viridis"
 _GAP_SAMPLE_PX: Final = 12
 """Width and height of the sample of the color of voxels without a value."""
 _LABEL_MARGIN_PX: Final = 2
@@ -251,6 +253,32 @@ class InMemoryTimeSeries:
     def frame_values(self, index: int) -> NDArray[np.float64]:
         """Values of frame ``index`` (read-only)."""
         return self.frames[index]
+
+
+@dataclass(frozen=True)
+class _NamedSeries:
+    """``source`` with a fixed name of the quantity, which does not follow the language."""
+
+    source: TimeSeriesSource
+    quantity: str
+
+    @property
+    def unit(self) -> str:
+        return self.source.unit
+
+    @property
+    def grid(self) -> VoxelGrid:
+        return self.source.grid
+
+    @property
+    def frame_count(self) -> int:
+        return self.source.frame_count
+
+    def frame_time_s(self, index: int) -> float:
+        return self.source.frame_time_s(index)
+
+    def frame_values(self, index: int) -> NDArray[np.float64]:
+        return self.source.frame_values(index)
 
 
 @dataclass(frozen=True)
@@ -391,7 +419,8 @@ class TimeSeriesView(QWidget):
     """Controls that play a :class:`TimeSeriesSource` in a plotter.
 
     ``plotter`` is the window's 3D view; without one (no usable OpenGL) only the controls
-    work. ``still`` is for a series of one frame that is a picture of the whole run.
+    work. ``still`` is for a series of one frame that is a picture of the whole run. ``like`` is a
+    view of the same series, whose color range is taken over instead of searching all values again.
     Every user-visible string is set in :meth:`retranslate_ui`.
 
     For screen readers, the value of the slider is the frame number that the window shows, and
@@ -413,6 +442,7 @@ class TimeSeriesView(QWidget):
         plotter: QtInteractor | None = None,
         parent: QWidget | None = None,
         still: StillPicture | None = None,
+        like: TimeSeriesView | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("timeSeriesView")
@@ -450,7 +480,12 @@ class TimeSeriesView(QWidget):
         self._outline_directions = 0
         self._camera_observer: int | None = None
         # Found once, here, so that playing does not search the values of every frame.
-        self._frame_ranges, self._gap_count = _frame_ranges_and_gaps(source)
+        self._frame_ranges: tuple[tuple[float, float] | None, ...]
+        self._gap_count: int
+        if like is None:
+            self._frame_ranges, self._gap_count = _frame_ranges_and_gaps(source)
+        else:
+            self._frame_ranges, self._gap_count = like._frame_ranges, like._gap_count
         self._value_range = _whole_range(self._frame_ranges)
         self._time_digits = distinguishing_digits(
             [source.frame_time_s(index) for index in range(source.frame_count)], _TIME_DIGITS
@@ -622,6 +657,20 @@ class TimeSeriesView(QWidget):
         self._fit_section_texts()
         self._on_section_changed()
 
+    def copy_for(self, plotter: QtInteractor) -> TimeSeriesView:
+        """A view of its own in ``plotter`` with the frame, section and language of this one.
+
+        Its texts in the 3D view stay in that language.
+        """
+        decimal_point = self.decimal_point()
+        source = _NamedSeries(self._source, self._source.quantity)
+        copy = TimeSeriesView(source, plotter, still=self._still, like=self)
+        copy.decimal_point = lambda: decimal_point
+        copy.set_section(self.section)
+        copy.set_frame(self.frame_index)
+        copy.retranslate_ui()
+        return copy
+
     def play(self) -> None:
         """Start playing from the shown frame; from the first one when at the last frame."""
         if self._source.frame_count < 2 or self._cleared:
@@ -733,7 +782,7 @@ class TimeSeriesView(QWidget):
             actor = self._plotter.add_mesh(
                 mesh,
                 scalars=SERIES_ARRAY,
-                cmap=_COLORMAP,
+                cmap=SERIES_COLORMAP,
                 clim=self._value_range or (0.0, 1.0),
                 nan_color=None if self._still is None else self._still.gap_color,
                 lighting=shaded,
@@ -864,7 +913,7 @@ class TimeSeriesView(QWidget):
             self._actor = self._plotter.add_mesh(
                 self._cells,
                 scalars=SERIES_ARRAY,
-                cmap=_COLORMAP,
+                cmap=SERIES_COLORMAP,
                 # Fixed over all frames, so a color means the same value in every frame.
                 clim=(low, high),
                 show_scalar_bar=self._value_range is not None,
@@ -1186,8 +1235,26 @@ class TimeSeriesView(QWidget):
         return self.tr("Frame {index} of {count}, t = {time} s").format(
             index=self.frame_index + _FIRST_FRAME_NUMBER,
             count=count,
-            time=self.number(self._source.frame_time_s(self.frame_index), self._time_digits),
+            time=self.frame_time_text(self.frame_index),
         )
+
+    def frame_time_text(self, index: int) -> str:
+        """The time of frame ``index`` in seconds, with the digits that tell it from the others."""
+        return self.number(self._source.frame_time_s(index), self._time_digits)
+
+    def picture_title(self, index: int) -> str:
+        """What a picture of frame ``index`` shows: the quantity, its unit and the time."""
+        if self._still is not None:
+            return self.legend_title()
+        return self.tr("{quantity}, t = {time} s").format(
+            quantity=self.legend_title(), time=self.frame_time_text(index)
+        )
+
+    def gap_key(self) -> tuple[str, str] | None:
+        """The color of metal without a value and what it means; ``None`` when none is drawn."""
+        if self._still is None or not self._colors_gaps:
+            return None
+        return self._still.gap_color, self._still.gap_meaning()
 
     def frame_values_text(self) -> str:
         """Return the text that gives the lowest and highest value of the shown frame.
