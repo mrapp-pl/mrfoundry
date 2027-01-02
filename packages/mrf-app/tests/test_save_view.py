@@ -676,8 +676,12 @@ def test_the_end_checks_the_results_file_again_and_frees_the_copy(
     _choose(monkeypatch, other)
     _start(window)
     other.write_bytes(_RESULTS)
-    assert window.open_file(other)  # now it is the open results file
-    _wait(qapp, lambda: not window.saver.is_making and not window.is_busy)
+    window.saver._timer.stop()  # the file is read before the last frame, however slow that is
+    assert window.open_file(other)
+    _wait(qapp, lambda: not window.is_busy)
+    assert window.path == other  # now it is the open results file
+    window.saver._timer.start()
+    _wait(qapp, lambda: not window.saver.is_making)
     assert "would replace the open results file" in _box_text(window)
     assert other.read_bytes() == _RESULTS
     assert len(closed) == 1
