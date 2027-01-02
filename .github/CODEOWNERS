@@ -1,5 +1,10 @@
-# Numeric paths: both partners are requested as reviewers, and changes here
-# reach main only after a human partner approves them (PLAN.md, "GitHub flow").
+# Numeric paths: both partners are requested as reviewers.
+# Partner A (@Miskida) merges their own changes here after green CI and an
+# independent agent review, without the approval of partner B (@marzecmaciej).
+# Changes by partner B here reach main only after a human partner approves them.
+# Both partners agreed to this on 2026-12-22 and 2026-12-23 (ADR 0004).
+# Golden files (/tests/golden/) stay as in AGENTS.md, rule 9: a separate PR,
+# and only by a human.
 # Everything else needs green CI and an agent review in a fresh session;
 # humans look at it in the weekly review.
 /packages/mrf-rules/ @Miskida @marzecmaciej
