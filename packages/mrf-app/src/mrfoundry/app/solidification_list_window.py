@@ -25,7 +25,7 @@ single simulation. Everything else is translated.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from pathlib import Path
 from typing import Final
 
@@ -83,7 +83,7 @@ from mrfoundry.app.solidification_sheet_saving import may_open_changed, save_she
 from mrfoundry.app.solidification_texts import progress_text, time_text
 from mrfoundry.app.window_placement import fit_to_screen
 from mrfoundry.project import LoadedProject
-from mrfoundry.workflow import STAGE_RESULTS_FILE
+from mrfoundry.workflow import STAGE_RESULTS_FILE, BodyRole
 
 __all__ = ["SolidificationListWindow"]
 
@@ -127,6 +127,8 @@ class SolidificationListWindow(QWidget):
         self._is_filling = False
         self.has_unsaved_inputs: Callable[[Path], bool] = lambda _inputs: False
         """Whether the form has changes of an input file that are not in the file."""
+        self.outdated_bodies: Callable[[Path], Collection[BodyRole]] = lambda _inputs: ()
+        """The roles of the bodies of an input file that are not those of their panel now."""
         self._build()
         self.list.changed.connect(self._update)
         self.list.progressed.connect(self._update_progress)
@@ -270,8 +272,8 @@ class SolidificationListWindow(QWidget):
     ) -> None:
         """Take over the state of the main window, as the window for a single simulation does.
 
-        Ignored while the list works. Another project removes the rows, and another profile their
-        results: the owner asks with :meth:`may_drop_results` or :meth:`may_take_profile` before.
+        Ignored while the list works. Another project removes the rows: the owner asks with
+        :meth:`may_drop_results` before.
         """
         if self.is_busy:
             return
@@ -389,7 +391,7 @@ class SolidificationListWindow(QWidget):
             self.tr("Choose the foundry profile"),
             "" if profile is None else str(profile),
         )
-        if name and self._may_drop_sheets(self.list.rows) and not self.is_busy:
+        if name and not self.is_busy:
             self._profile_chosen = True
             self.list.set_profile(Path(name))
 
@@ -401,7 +403,7 @@ class SolidificationListWindow(QWidget):
             self.tr("Choose the folder of the public materials"),
             "" if folder is None else str(folder),
         )
-        if name and self._may_drop_sheets(self.list.rows) and not self.is_busy:
+        if name and not self.is_busy:
             self.list.set_public_materials(Path(name))
 
     # -- jobs --------------------------------------------------------------------------
@@ -435,7 +437,7 @@ class SolidificationListWindow(QWidget):
             return False
         return self.can_start and self.list.start(replaced)
 
-    def _may_replace(self, files: tuple[Path, ...]) -> bool:
+    def _may_replace(self, files: Iterable[Path]) -> bool:
         text = self.tr(
             "These results files exist already:\n{files}\n\nReplace each of them when its "
             "simulation has ended? With No, the list does not start."
@@ -551,10 +553,6 @@ class SolidificationListWindow(QWidget):
             self.showMinimized()
         return True
 
-    def may_take_profile(self, profile: Path | None) -> bool:
-        """Whether ``profile`` can become that of the program; asks as :meth:`may_drop_results`."""
-        return self._profile_chosen or profile == self.list.profile or self.may_drop_results()
-
     def closeEvent(self, event: QCloseEvent) -> None:
         """Hide the window, which keeps its rows; refuse while the list works."""
         if self.is_busy:
@@ -622,7 +620,9 @@ class SolidificationListWindow(QWidget):
     def row_texts(self, row: ListRow) -> tuple[str, ...]:
         """The cells of a row."""
         state = self.state_text(row)
-        if _has_result(row) and (row.has_old_project or row.has_old_inputs):
+        if _has_result(row) and (
+            row.has_old_project or row.has_old_inputs or self.list.has_old_profile(row)
+        ):
             state = self.tr("{state} (with older inputs)").format(state=state)
         duration = MISSING
         warnings = None if row.outcome is None else row.outcome.warnings
@@ -775,6 +775,15 @@ class SolidificationListWindow(QWidget):
                         "simulation. The result is for the inputs as they were before."
                     )
                 )
+            if self.list.has_old_profile(row):
+                notes.append(
+                    self.tr(
+                        "Another foundry profile, or another folder of the public materials, was "
+                        "chosen after this simulation. The result is for the one before."
+                    )
+                )
+        else:
+            notes += self._source_notes(row)
         if row.sheet_file is not None:
             notes.append(self.tr("The sheet {file} was written.").format(file=row.sheet_file.name))
         elif _has_sheet(row):
@@ -785,6 +794,33 @@ class SolidificationListWindow(QWidget):
                 )
             )
         return notes
+
+    def _source_notes(self, row: ListRow) -> list[str]:
+        """Which bodies of the input file are not those of the panels now.
+
+        That is no error here: the rows can be variants with other risers.
+        """
+        roles = self.outdated_bodies(row.inputs)
+        notes = []
+        if BodyRole.RISER in roles:
+            notes.append(
+                self.tr(
+                    "The riser bodies of the input file are not those of the present list of "
+                    "risers. The simulation uses those of the file."
+                )
+            )
+        if BodyRole.GATING in roles:
+            notes.append(
+                self.tr(
+                    "The gating bodies of the input file are not those of the present gating "
+                    "system. The simulation uses those of the file."
+                )
+            )
+        return notes
+
+    def sources_changed(self) -> None:
+        """Take note that a panel has changed from which bodies were taken."""
+        self._update_details()
 
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == QEvent.Type.LanguageChange:

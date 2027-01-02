@@ -346,6 +346,9 @@ def show_list(window: MainWindow) -> None:
             threads=lambda: threads_of_run(window),
         )
         listed.has_unsaved_inputs = lambda inputs: _has_unsaved_inputs(window, inputs)
+        listed.outdated_bodies = lambda inputs: _outdated_bodies(window, inputs)
+        window.riser_panel.risers_changed.connect(listed.sources_changed)
+        window.gating_parts_panel.parts_changed.connect(listed.sources_changed)
         listed.list.busy_changed.connect(lambda: _on_busy_changed(window))
         listed.list.project_read.connect(lambda on_disk: note_file_read(window, on_disk))
         listed.list.project_refused.connect(lambda error: note_file_error(window, error))
@@ -360,6 +363,15 @@ def show_list(window: MainWindow) -> None:
     window.parting_plane_panel.commit_pending_input()  # it can change the project
     update_state(window)
     bring_to_front(windows.list_window)
+
+
+def _outdated_bodies(window: MainWindow, inputs: Path) -> frozenset[BodyRole]:
+    """The roles of the bodies of ``inputs`` that are known not to be those of their panel now."""
+    return frozenset(
+        role
+        for role, source in sources_of_inputs(window, inputs).items()
+        if source != window._solidification.body_sources[role].present(window)
+    )
 
 
 def _has_unsaved_inputs(window: MainWindow, inputs: Path) -> bool:
@@ -528,10 +540,8 @@ def may_drop_result(window: MainWindow) -> bool:
 
 def may_take_profile(window: MainWindow, profile: Path | None) -> bool:
     """Whether ``profile`` can be stored; asks as :func:`may_drop_result` if that drops a result."""
-    dialog, listed = window._solidification.dialog, window._solidification.list_window
-    return (dialog is None or dialog.may_take_profile(profile)) and (
-        listed is None or listed.may_take_profile(profile)
-    )
+    dialog = window._solidification.dialog  # the list keeps its results
+    return dialog is None or dialog.may_take_profile(profile)
 
 
 def project_saved_as(window: MainWindow, project: Path, saved: LoadedProject) -> None:

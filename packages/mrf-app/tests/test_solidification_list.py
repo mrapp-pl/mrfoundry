@@ -6,6 +6,7 @@ Every value is FICTITIOUS (``fictitious_solidification.py``).
 from __future__ import annotations
 
 import importlib
+import os
 import re
 import shutil
 import sys
@@ -17,9 +18,10 @@ import pytest
 
 from mrfoundry.app import solidification_job
 from mrfoundry.app.compute_settings import ComputeSettings, save_compute_settings
+from mrfoundry.app.main_window_riser_bodies import TakenBodies
 from mrfoundry.app.solidification_list import ListRow, RowState
 from mrfoundry.solid import load_solidification_result
-from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN
+from mrfoundry.workflow import STAGE_MATERIAL_DOMAIN, BodyRole
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -741,7 +743,7 @@ def test_a_saved_change_of_the_project_needs_a_new_estimate_and_marks_the_result
     assert _cell(listed, 0, 4) == "Complete (with older inputs)"
 
 
-def test_save_as_keeps_the_rows_and_another_profile_resets_them(
+def test_save_as_and_another_profile_drop_only_the_estimates(
     qapp: QApplication, window: MainWindow, listed: SolidificationListWindow, bench: Any
 ) -> None:
     _add(listed, bench, "a")
@@ -756,7 +758,92 @@ def test_save_as_keeps_the_rows_and_another_profile_resets_them(
     assert _cell(listed, 0, 4) == "Complete"
 
     window.set_profile_dir(Path(shutil.copytree(bench.profile, bench.folder / "other")))
-    assert _states(listed) == [RowState.NEW] * 2
+    assert _states(listed) == [RowState.COMPLETE, RowState.NEW]
+    assert _cell(listed, 0, 4) == "Complete (with older inputs)"
+
+
+@pytest.mark.real_child_process
+def test_a_profile_that_changes_while_the_list_runs_costs_no_result(
+    qapp: QApplication,
+    window: MainWindow,
+    listed: SolidificationListWindow,
+    bench: Any,
+    answers: Answers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = Path(shutil.copytree(bench.profile, bench.folder / "other"))
+    _fail_run(monkeypatch, "b", job_helpers.fail_in_the_save, "disk")
+    _failed, good = _add(listed, bench, "b", "a")
+    _estimate(qapp, listed)
+    assert listed.start()
+    window.set_profile_dir(other)
+    _wait(qapp, listed)
+    assert listed.list.profile == other
+    assert _states(listed) == [RowState.FAILED, RowState.COMPLETE]
+    assert good.written == bench.folder / "a.h5"
+    _select(listed, 0)
+    assert listed.sheet_button.isEnabled()
+    # Another project would drop that sheet, so it is asked about.
+    assert not window.maybe_save_changes(lambda: None)
+    assert "sheets are not saved:\nb.toml" in answers.questions[-1]
+
+
+def test_inputs_or_a_results_file_changed_after_a_run_are_noticed(
+    qapp: QApplication,
+    window: MainWindow,
+    listed: SolidificationListWindow,
+    bench: Any,
+    answers: Answers,
+) -> None:
+    (row,) = _add(listed, bench, "a")
+    _estimate(qapp, listed)
+    assert listed.start()
+    _wait(qapp, listed)
+    with row.inputs.open("a") as file:
+        file.write("# changed\n")
+    listed.inputs_saved()
+    assert _cell(listed, 0, 4) == "Complete (with older inputs)"
+
+    _select(listed, 0)
+    row.results.write_bytes(OLD)
+    listed.view_button.click()
+    assert "was changed after this simulation" in answers.questions[-1]
+    assert window._solidification.results == []
+
+
+def test_a_file_changed_during_the_question_is_not_replaced(
+    qapp: QApplication,
+    listed: SolidificationListWindow,
+    bench: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (row,) = _add(listed, bench, "a")
+    _estimate(qapp, listed)
+    row.results.write_bytes(OLD)
+
+    def change_and_agree(_files: object) -> bool:
+        row.results.write_bytes(b"the work of another program")
+        return True
+
+    monkeypatch.setattr(listed, "_may_replace", change_and_agree)
+    assert listed.start()
+    _wait(qapp, listed)
+    assert row.state is RowState.FAILED
+    assert row.results.read_bytes() == b"the work of another program"
+
+
+def test_a_row_says_that_its_risers_are_not_those_of_the_list(
+    window: MainWindow, listed: SolidificationListWindow, bench: Any
+) -> None:
+    (row,) = _add(listed, bench, "a")
+    _select(listed, 0)
+    text = "The riser bodies of the input file are not those of the present list"
+    assert text not in listed.details_text.toPlainText()
+    taken = TakenBodies("risers of before", lambda: (), {})
+    saved = window._solidification.saved_bodies[BodyRole.RISER]
+    saved[os.path.realpath(row.inputs)] = taken
+    window.riser_panel.risers_changed.emit()
+    assert text in listed.details_text.toPlainText()
 
 
 def test_unsaved_inputs_in_the_form_stop_the_list_until_they_are_saved(

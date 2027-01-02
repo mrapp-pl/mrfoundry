@@ -8401,6 +8401,18 @@ Powód, po angielsku: {reason}</translation>
 <context>
     <name>SolidificationListWindow</name>
     <message>
+        <source>Another foundry profile, or another folder of the public materials, was chosen after this simulation. The result is for the one before.</source>
+        <translation>Po tej symulacji wybrano inny profil odlewni lub inny folder materiałów publicznych. Wynik dotyczy poprzedniego.</translation>
+    </message>
+    <message>
+        <source>The riser bodies of the input file are not those of the present list of risers. The simulation uses those of the file.</source>
+        <translation>Nadlewy w pliku danych nie są tymi z obecnej listy nadlewów. Symulacja używa nadlewów z pliku.</translation>
+    </message>
+    <message>
+        <source>The gating bodies of the input file are not those of the present gating system. The simulation uses those of the file.</source>
+        <translation>Elementy układu wlewowego w pliku danych nie są tymi z obecnego układu. Symulacja używa elementów z pliku.</translation>
+    </message>
+    <message>
         <source>Add input files</source>
         <translation>Dodaj pliki danych</translation>
     </message>

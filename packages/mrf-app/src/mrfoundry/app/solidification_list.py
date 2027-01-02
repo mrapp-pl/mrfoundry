@@ -23,8 +23,9 @@ result; the list goes on. :meth:`SolidificationList.cancel` ends the present one
 and starts no other one.
 
 **Finished rows** keep their result. An estimate and a start leave them alone, so that the rows
-after a stop can run later. Another profile or other public materials reset them, and another
-project removes all rows, because their results are not those of what the window shows.
+after a stop can run later. Another profile or other public materials drop the estimates and keep
+the results, which :meth:`SolidificationList.has_old_profile` then tells: the profile can change
+while nobody is there. Another project removes all rows.
 
 **The owner** calls :meth:`SolidificationList.set_state` as for the window of a single simulation,
 and must not delete the list while :attr:`SolidificationList.is_busy`.
@@ -34,7 +35,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from pathlib import Path
@@ -172,7 +173,8 @@ class ListRow:
     def _drop_estimate(self) -> None:
         if self.preview is not None and not self.is_finished:
             self.preview = None
-            self.state = RowState.NEW
+            if self.state in (RowState.READY, RowState.MISSING):  # what the last run came to stays
+                self.state = RowState.NEW
 
     def _reset(self) -> None:
         """Forget everything but the two files."""
@@ -304,6 +306,7 @@ class SolidificationList(QObject):
         """
         self._require_idle()
         self._require_free(results, None)
+        self.threads_changed = False
         row = ListRow(inputs.absolute(), results.absolute())
         self._rows.append(row)
         self.changed.emit()
@@ -322,6 +325,7 @@ class SolidificationList(QObject):
         row.results = results.absolute()
         row.preview = None
         row.error = None
+        row.written = row.unsure_file = None  # they were about the other file
         row.state = RowState.NEW
         self.changed.emit()
 
@@ -380,7 +384,7 @@ class SolidificationList(QObject):
             self._take_saved_project(saved)
         if profile != self.profile:
             self.profile = profile
-            self._reset_all()
+            self._drop_estimates()
         self._drop_estimates_of_other_threads()
         self.changed.emit()
 
@@ -388,14 +392,14 @@ class SolidificationList(QObject):
         """Take another foundry profile; every row needs a new estimate."""
         self._require_idle()
         self.profile = profile
-        self._reset_all()
+        self._drop_estimates()
         self.changed.emit()
 
     def set_public_materials(self, folder: Path) -> None:
         """Take another folder of the public materials; every row needs a new estimate."""
         self._require_idle()
         self.public_materials = folder
-        self._reset_all()
+        self._drop_estimates()
         self.changed.emit()
 
     def project_saved_as(self, project: Path, saved: LoadedProject) -> None:
@@ -407,8 +411,7 @@ class SolidificationList(QObject):
             return
         self._opened = (project, saved.project.created_at)
         self.project = project
-        for row in self._rows:
-            row._drop_estimate()
+        self._drop_estimates()
         self._take_saved_project(saved)
         self.changed.emit()
 
@@ -425,9 +428,19 @@ class SolidificationList(QObject):
                 # The whole file, as in the check of the run: a stored analysis changes it too.
                 _refuse_changed(row, row.preview.estimate.hashes[:1], hashes, also_gone=True)
 
-    def _reset_all(self) -> None:
+    def _drop_estimates(self) -> None:
         for row in self._rows:
-            row._reset()
+            row._drop_estimate()
+
+    def has_old_profile(self, row: ListRow) -> bool:
+        """Whether the last run of ``row`` used another profile or other public materials."""
+        if row.estimate is None:
+            return False
+        request = row.estimate.request
+        now = (self.profile, self.public_materials)
+        return (request.profile, request.public_materials) != tuple(
+            None if folder is None else folder.absolute() for folder in now
+        )
 
     def _drop_estimates_of_other_threads(self) -> None:
         threads = self._threads().threads
@@ -525,9 +538,14 @@ class SolidificationList(QObject):
             is_upper_bound=any(preview.estimate.stop_when_solid for preview in previews),
         )
 
-    def files_to_replace(self) -> tuple[Path, ...]:
-        """The results files of the rows without a result that are there already."""
-        return tuple(row.results for row in self.unfinished if _is_file(row.results))
+    def files_to_replace(self) -> dict[Path, FileMark | None]:
+        """The results files of the rows without a result that are there already.
+
+        Each has its mark of this moment: what the user agrees to replace is this file.
+        """
+        return {
+            row.results: file_mark(row.results) for row in self.unfinished if _is_file(row.results)
+        }
 
     # -- jobs --------------------------------------------------------------------------
 
@@ -550,13 +568,12 @@ class SolidificationList(QObject):
         self._begin_phase(_Phase.ESTIMATES, rows)
         return True
 
-    def start(self, replaced: Iterable[Path] = ()) -> bool:
+    def start(self, replaced: Mapping[Path, FileMark | None] | None = None) -> bool:
         """Start the runs of all rows without a result; return whether they have begun.
 
         ``replaced`` are the existing files that the user lets the runs replace, from
         :meth:`files_to_replace`. Looks again whether the estimates still hold.
         """
-        allowed = set(replaced)
         self.look_for_changes(for_run=True)
         self._drop_estimates_of_other_threads()
         if not self.can_start:
@@ -566,7 +583,7 @@ class SolidificationList(QObject):
         for row in rows:
             row._clear_result()
             row.state = RowState.WAITING
-            row._may_replace = file_mark(row.results) if row.results in allowed else None
+            row._may_replace = (replaced or {}).get(row.results)
         self._begin_phase(_Phase.RUNS, rows)
         return True
 
@@ -639,7 +656,7 @@ class SolidificationList(QObject):
         assert row.preview is not None  # can_start
         row.estimate = row.preview.estimate
         row._casting = row.preview.casting  # the run refuses a file with another one
-        # The user agreed to replace the file that was there at the start, and no later one.
+        # The user agreed to replace the file that was there then, and no later one.
         consent = row._may_replace
         return solidification_run_job(
             row.estimate,
