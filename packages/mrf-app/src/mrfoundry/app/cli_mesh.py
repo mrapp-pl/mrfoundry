@@ -5,7 +5,8 @@ Usage::
     mrf mesh <project.mrcast> [--spacing-mm X] [--thinnest-wall-mm T]
              [--surface-out <surface.stl|surface.vtk>] [--force]
 
-It shows the grid an analysis would use before one is run: the model is imported from the
+It shows the first grid an analysis would use before one is run (a second, finer one for unclear
+hot spots is not made): the model is imported from the
 project as ``mrf analyze`` does it, and the grid comes from
 :func:`mrfoundry.mesh.generate_voxel_grid` with the same grid options and thread count.
 Nothing is stored in the project. When stderr is a terminal, the command says there what it is
@@ -86,6 +87,7 @@ _STATES: Final[Mapping[str, str]] = {
     "given": "given",
     "estimated": "estimated",
     "from_thinnest_wall": "chosen from the thinnest wall",
+    "refined_to_cells": "finer than the thinnest wall needs, for the hot spots",
     "not_determined": "not determined",
     "solid_not_resolved": "not determined (part of the solid is not resolved)",
     "bodies_nearly_touch": "not determined (separate bodies nearly touch)",
@@ -105,9 +107,10 @@ def add_mesh_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser
         "mesh",
         help="generate the voxel grid of a project and print its figures (nothing is stored)",
         description=(
-            "Generate the voxel grid of the project's casting model, the one an analysis "
-            "with the same grid options would use, and print its figures. The project file "
-            "is not changed."
+            "Generate the voxel grid of the project's casting model, the first one an analysis "
+            "with the same grid options would use, and print its figures. Without --spacing-mm "
+            "the analysis can go on to a finer grid of up to about 50 million cells, where hot "
+            "spots stay unclear. The project file is not changed."
         ),
     )
     mesh.add_argument("project", help="the .mrcast project file (not changed)")
@@ -131,6 +134,7 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from mrfoundry.mesh import generate_voxel_grid, voxel_boundary_surface
     from mrfoundry.mesh.errors import CellLimitError
     from mrfoundry.workflow import import_casting_model_from_project
+    from mrfoundry.workflow.distance_analysis import ANALYSIS_GRID_CELLS
 
     # The check and its text are the ones of cli._require_project_file (``cli`` imports this
     # module, so it cannot be imported from there).
@@ -167,6 +171,7 @@ def _mesh(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
             thinnest_wall_m=None if wall_mm is None else mm_to_m(wall_mm),
             parallel=analysis_threads(),
             locate_quality=True,
+            refine_to_cells=ANALYSIS_GRID_CELLS,  # the first grid of mrf analyze
         )
     except CellLimitError as exc:
         raise ValueError(_cell_limit_text(exc, spacing_given=spacing_mm is not None)) from exc

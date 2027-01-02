@@ -10,6 +10,7 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
+import trimesh
 from scipy.spatial.transform import Rotation
 
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference, distance_field_m
@@ -34,6 +35,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     find_hot_spots,
 )
+from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_ERROR_QUANTITY
 from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry import t0
 from mrfoundry.geometry.surface_mesh import SurfaceMesh
@@ -890,7 +892,11 @@ def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubt
             plate, comparison=dataclasses.replace(plate.comparison, fine=fine)
         )
 
-    for quantity in (HOT_SPOT_UNDECIDED_VOLUME_QUANTITY, HOT_SPOT_UNDECIDED_ZONES_QUANTITY):
+    for quantity in (
+        HOT_SPOT_UNDECIDED_VOLUME_QUANTITY,
+        HOT_SPOT_UNDECIDED_ZONES_QUANTITY,
+        INSCRIBED_RADIUS_ERROR_QUANTITY,
+    ):
         assert with_fine_warning(quantity).grid_warnings[1]
         assert with_fine_warning(quantity).is_confirmed
     assert not with_fine_warning(VOXELS_ACROSS_WALL_QUANTITY).is_confirmed
@@ -898,23 +904,29 @@ def test_only_warnings_of_the_finer_grid_about_hot_spots_make_an_agreement_doubt
     assert not with_fine_warning(VOXELS_ACROSS_WALL_QUANTITY, 2.0).is_confirmed
 
 
+def test_the_check_does_not_search_for_the_largest_sphere() -> None:
+    # In a sleeve the search takes longer than the check, and can end early (issue #1068).
+    tube = trimesh.creation.annulus(r_min=0.04, r_max=0.05, height=0.12, sections=64)
+    sleeve = SurfaceMesh.from_arrays(tube.vertices, tube.faces)
+    result = hot_spot_convergence(sleeve, 0.0025)
+    for level in (result.study.coarse, result.study.fine):
+        assert level.inscribed is None
+        assert level.max_distance_m == level.sampled_max_distance_m
+    assert result.is_confirmed
+
+
 @pytest.mark.parametrize("quantity", [HIDDEN_SECTION_QUANTITY, NARROW_PLACE_QUANTITY])
 def test_a_thinner_section_that_the_finer_grid_resolves_makes_no_agreement_doubtful(
     quantity: str,
 ) -> None:
-    # A riser of 60 x 60 mm sunk 15 mm into a block of 40 mm: the thinnest wall is estimated as
-    # 60 mm, and the warning names the block, which has 10 voxels across at h/2.
-    block = _boxes(((0.0, 0.0, 0.0), (0.12, 0.08, 0.04)))
-    riser = _boxes(((0.03, 0.01, 0.025), (0.09, 0.07, 0.12)))
-    model = SurfaceMesh.from_arrays(
-        np.vstack((block.vertices_m, riser.vertices_m)),
-        np.vstack((block.faces, riser.faces + len(block.vertices_m))),
-    )
+    # A low boss of 30 x 30 mm on a block of 50 mm: the thinnest wall is estimated as the block,
+    # and the warning names the boss, which has 6 voxels across the largest edge at h/2.
+    model = _boxes(((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.062)))
     sunk = hot_spot_convergence(model, (0.008, 0.008, 0.01))  # unequal: the largest edge counts
     assert sunk.comparison.agrees
     (warning,) = sunk.grid_warnings[1]
     assert warning.quantity == HIDDEN_SECTION_QUANTITY
-    assert warning.value == pytest.approx(0.04, rel=1e-3)
+    assert warning.value == pytest.approx(0.03, rel=1e-3)
     assert sunk.doubtful_warnings == ()
     assert sunk.is_confirmed
 

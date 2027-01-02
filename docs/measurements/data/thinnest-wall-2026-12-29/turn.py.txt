@@ -1,0 +1,11 @@
+import sys,pickle,json,time,numpy as np
+from scipy.spatial.transform import Rotation
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.mesh import generate_voxel_grid
+for n in ('wheel','valve'):
+    z=np.load(n+'.npz')
+    for p in range(6):
+        q=z['v']@Rotation.random(random_state=100+p).as_matrix().T if p else z['v']
+        t=time.time(); g=generate_voxel_grid(SurfaceMesh.from_arrays(q,z['f'],merge_vertices=False)); u=g.thinnest_wall_uncertainty_m
+        print(json.dumps(dict(name=n,pose=p,h=g.grid.max_spacing_m*1e3,cells=round(g.grid.cell_count/1e6,1),wall=g.thinnest_wall_m and round(g.thinnest_wall_m*1e3,2),unc=u and round(u*1e3,2),warn=[w.quantity for w in g.warnings],passes=[(round(x.spacing_m*1e3,3),x.thinnest_wall_m and round(x.thinnest_wall_m*1e3,1)) for x in g.estimate_passes],s=round(time.time()-t,1))),flush=True)
+        del g

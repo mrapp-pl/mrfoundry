@@ -1,12 +1,13 @@
 """Convergence test h vs h/2 (M0 acceptance criterion) on the T0 solids.
 
-The sampled maximum of the exact distance field never exceeds the inscribed radius and lies at
-most half a voxel diagonal below it. With the symmetry planes through the center of the inscribed
-sphere on voxel centers (the controlled placement of ADR 0007) it is exact on every grid where all
-three planes exist. On other placements the error depends on where the voxel centers fall, so it is
-not monotone in h; ADR 0015 therefore states the criterion for the refined radius (issue #1068).
+The largest value at a voxel center never exceeds the radius of the largest sphere inside the
+surface mesh and lies up to half a voxel diagonal below it, depending on where the voxel centers
+fall. The radius of the analysis is searched between them and is exact on every grid, so ADR 0015
+states the criterion for it (issue #1068). The volume is summed from
+the part of every voxel that is metal and is exact as well.
 """
 
+import functools
 import json
 import math
 from fractions import Fraction
@@ -14,18 +15,25 @@ from typing import Any
 
 import numpy as np
 import pytest
+import trimesh
 
-from mrfoundry.analysis import convergence
+from mrfoundry.analysis import convergence, distance_analysis
 from mrfoundry.analysis.convergence import (
+    VOLUME_COUNTED_QUANTITY,
     ZERO_ERROR_RTOL,
     ConvergenceQuantity,
     convergence_study,
 )
-from mrfoundry.geometry import t0
+from mrfoundry.analysis.inscribed_radius import (
+    INSCRIBED_RADIUS_TOLERANCE_VOXELS as RADIUS_TOLERANCE_VOXELS,
+)
+from mrfoundry.analysis.inscribed_radius import inscribed_radius
+from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import Alignment, PlanePlacement, ReferencePlane
 from mrfoundry.mesh.alignment import Axis
 from mrfoundry.mesh.generate import GeneratedVoxelGrid, generate_voxel_grid
 from mrfoundry.mesh.resolution import VOXELS_ACROSS_WALL_QUANTITY
+from mrfoundry.mesh.volume_attribution import VolumeMethod
 
 SIZE_M = 0.1
 WALL_M = 0.02
@@ -50,58 +58,46 @@ CASES: list[tuple[t0.T0Solid, Alignment]] = [
     (t0.l_junction(WALL_M, SIZE_M, SIZE_M), _centered(z=SIZE_M / 2)),
     (t0.t_junction(WALL_M, SIZE_M, SIZE_M - WALL_M, SIZE_M), _centered(x=0.0, z=SIZE_M / 2)),
 ]
-# The centers of the L and T junction's inscribed spheres lie on no symmetry plane on some axis.
-FULLY_CENTERED = ("cube", "cylinder", "sphere", "plate", "x_junction")
-
-
-def _mesh_inscribed_radius_m(solid: t0.T0Solid) -> float:
-    """Radius of the largest sphere in the surface mesh, not in the ideal solid.
-
-    The sphere and the cylinder are convex and centered at the origin, so it is the distance
-    from the origin to the nearest facet plane. The other solids have exact meshes.
-    """
-    if solid.name not in ("cylinder", "sphere"):
-        assert solid.inscribed_radius_m is not None
-        return solid.inscribed_radius_m
-    corners = solid.mesh.vertices_m[solid.mesh.faces]
-    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
-    return float(np.abs(np.einsum("ij,ij->i", normals, corners[:, 0])).min())
 
 
 @pytest.mark.parametrize("spacing_m", [0.008, 0.005], ids=lambda h: f"h={h * 1e3:g}mm")
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c[0].name)
 def test_h_and_h_over_2_on_t0(case: tuple[t0.T0Solid, Alignment], spacing_m: float) -> None:
     solid, alignment = case
-    radius_m = _mesh_inscribed_radius_m(solid)
+    radius_m = solid.mesh_inscribed_radius_m
+    assert radius_m is not None
     study = convergence_study(
         solid.mesh,
         spacing_m,
         alignment=alignment,
         reference_max_distance_m=radius_m,
-        reference_volume_m3=solid.volume_m3,
+        reference_volume_m3=solid.mesh.volume_m3,
     )
     largest, volume = study.max_distance, study.volume
     assert largest.reference_kind == "given"
     assert largest.coarse_spacing_m > largest.fine_spacing_m
     fine_error = largest.fine_error
     assert fine_error is not None
-    # One-sided on every grid: never above the radius, at most half a voxel diagonal below it.
-    for analysis, zero_rtol in (
-        (study.coarse, largest.coarse_zero_rtol),
-        (study.fine, largest.fine_zero_rtol),
-    ):
+    for analysis in (study.coarse, study.fine):
+        h = analysis.grid.max_spacing_m
+        # Searched between the voxel centers, so the placement of the grid does not matter.
+        assert -RADIUS_TOLERANCE_VOXELS * h <= analysis.max_distance_m - radius_m <= 1e-12
+        # The largest value at a voxel center is at most half a voxel diagonal below it.
         half_diagonal_m = 0.5 * math.hypot(*analysis.grid.spacing_m)
-        assert -half_diagonal_m <= analysis.max_distance_m - radius_m <= zero_rtol * radius_m
-    if solid.name in FULLY_CENTERED:
-        # Exact up to rounding on both grids, which counts as converged (issue #26).
-        assert largest.coarse_error <= largest.coarse_zero_rtol
-        assert fine_error <= largest.fine_zero_rtol
-        assert largest.error_decreased is True
-        assert largest.observed_order is None
-    # The voxel volume: exact for boxes on voxel faces, otherwise strictly smaller.
+        below_m = radius_m - analysis.sampled_max_distance_m
+        assert -analysis.field.rounding_rtol(radius_m) * radius_m <= below_m <= half_diagonal_m
+    # Within the tolerance of the search on both grids, which counts as converged (issue #26).
+    assert largest.coarse_error_is_zero
+    assert largest.fine_error_is_zero
+    assert largest.error_decreased is True
+    assert largest.observed_order is None
+    # The volume is that of the surface mesh on both grids, up to rounding.
+    assert volume.coarse_error <= 1e-12
+    assert volume.fine_error is not None
+    assert volume.fine_error <= 1e-12
     assert volume.error_decreased is True
-    # The volume stays within one voxel layer over the surface at both spacings.
+    assert study.comparison_warnings == ()
+    # Counted in whole voxels it is within one voxel layer over the surface.
     for analysis in (study.coarse, study.fine):
         h = analysis.grid.max_spacing_m
         assert abs(analysis.grid.volume_m3 - solid.volume_m3) <= solid.area_m2 * h
@@ -118,7 +114,7 @@ def test_comparison_with_the_finer_grid() -> None:
         assert quantity.observed_order is None
         assert quantity.coarse_error == pytest.approx(quantity.relative_change)
     assert study.volume.relative_change == pytest.approx(
-        abs(study.coarse.grid.volume_m3 - study.fine.grid.volume_m3) / study.fine.grid.volume_m3
+        abs(study.volume.coarse - study.volume.fine) / study.volume.fine, abs=1e-15
     )
 
 
@@ -131,7 +127,11 @@ def test_coarse_grid_warnings_and_timings_are_reported() -> None:
     assert study.warnings == study.coarse.warnings
     for analysis in (study.coarse, study.fine):
         # The thinnest-wall estimate is part of the grid generation.
-        assert set(analysis.timings_s) == {"grid_generation", "distance_field"}
+        assert set(analysis.timings_s) == {
+            "grid_generation",
+            "distance_field",
+            "inscribed_radius",
+        }
     record = study.to_provenance()
     json.dumps(record)
     assert record["coarse"]["grid"]["generation"]["requested_spacing_m"] == [0.008] * 3
@@ -317,7 +317,7 @@ def test_a_spacing_of_another_real_type_acts_as_its_float(spacing_m: object) -> 
 
 # Even voxel counts across every wall: bounding-box alignment only, so the flat faces lie on
 # voxel faces and the inscribed sphere center on a voxel corner. The nearest voxel centers lie
-# half a voxel from the mid-planes, so the sampled maximum is half a voxel low on both grids.
+# half a voxel from the mid-planes, so the largest value at one is half a voxel low on both grids.
 EVEN_CASES: list[tuple[t0.T0Solid, float]] = [
     (t0.plate(WALL_M, SIZE_M, SIZE_M), 0.005),  # 4 -> 8 voxels across the wall
     (t0.plate(WALL_M, SIZE_M, SIZE_M), 0.0025),  # 8 -> 16
@@ -327,7 +327,7 @@ EVEN_CASES: list[tuple[t0.T0Solid, float]] = [
 
 
 @pytest.mark.parametrize("case", EVEN_CASES, ids=lambda c: f"{c[0].name}-h={c[1] * 1e3:g}mm")
-def test_even_voxel_counts_converge_with_first_order(case: tuple[t0.T0Solid, float]) -> None:
+def test_even_voxel_counts_do_not_make_the_radius_too_small(case: tuple[t0.T0Solid, float]) -> None:
     solid, spacing_m = case
     radius_m = solid.inscribed_radius_m
     assert radius_m is not None
@@ -341,12 +341,93 @@ def test_even_voxel_counts_converge_with_first_order(case: tuple[t0.T0Solid, flo
         # Even counts: the faces lie on voxel faces and the grid is not shifted.
         assert all(n % 2 == 0 for n in analysis.grid.shape)
         half_voxel_m = 0.5 * analysis.grid.max_spacing_m
-        assert analysis.max_distance_m == pytest.approx(radius_m - half_voxel_m, rel=1e-6)
+        assert analysis.sampled_max_distance_m == pytest.approx(radius_m - half_voxel_m, rel=1e-6)
+        assert (
+            abs(analysis.max_distance_m - radius_m) <= 2.0 * RADIUS_TOLERANCE_VOXELS * half_voxel_m
+        )
     largest = study.max_distance
-    # The bound of a zero error covers only the single-precision rounding, not half a voxel.
-    assert ZERO_ERROR_RTOL < largest.coarse_zero_rtol < largest.coarse_error
+    # An error of half a voxel would not count as zero.
+    half_voxel_error = 0.5 * largest.coarse_spacing_m / radius_m
+    assert ZERO_ERROR_RTOL < largest.coarse_zero_rtol < 0.01 * half_voxel_error
     assert largest.error_decreased is True
-    assert largest.observed_order == pytest.approx(1.0, abs=1e-5)
+
+
+@pytest.mark.parametrize(("programs", "warned"), [(0, True), (2000, False)])
+def test_a_radius_with_a_wide_bound_is_not_counted_as_exact(
+    monkeypatch: pytest.MonkeyPatch, programs: int, warned: bool
+) -> None:
+    """The bound of a search that ended early must not hide an error, also without a warning."""
+    monkeypatch.setattr(
+        distance_analysis,
+        "inscribed_radius",
+        functools.partial(inscribed_radius, max_program_cubes=programs),
+    )
+    tube = trimesh.creation.annulus(r_min=0.04, r_max=0.05, height=0.04, sections=64)
+    study = convergence_study(SurfaceMesh.from_arrays(tube.vertices, tube.faces), 0.004)
+    for analysis, rtol in (
+        (study.coarse, study.max_distance.coarse_zero_rtol),
+        (study.fine, study.max_distance.fine_zero_rtol),
+    ):
+        assert analysis.inscribed is not None
+        assert not analysis.inscribed.within_tolerance
+        assert rtol <= 1e-6
+    assert study.coarse.inscribed is not None
+    assert bool(study.coarse.inscribed.warnings) == warned
+
+
+@pytest.mark.parametrize("offset_m", [10.0, 30.0, 100.0])
+def test_rounding_far_from_the_origin_is_not_a_failed_convergence(offset_m: float) -> None:
+    turn, _ = np.linalg.qr(np.array([[1.0, 0.2, 0.1], [-0.3, 1.0, 0.2], [0.1, -0.2, 1.0]]))
+    turn *= np.sign(np.linalg.det(turn))
+    box = t0.plate(0.03, 0.05, 0.07).mesh
+    far = SurfaceMesh.from_arrays(box.vertices_m @ turn.T + offset_m, box.faces)
+    for spacing_m in (0.004, 0.005, 0.0067):
+        study = convergence_study(far, spacing_m, reference_volume_m3=box.volume_m3)
+        assert study.volume_method is VolumeMethod.CUT_CELL_FRACTIONS
+        assert study.volume.error_decreased is True
+
+
+@pytest.mark.parametrize("spacing_m", [0.003, 0.004, 0.005])
+def test_the_estimated_volume_of_overlapping_bodies_counts_as_exact(spacing_m: float) -> None:
+    first = trimesh.creation.cylinder(radius=0.02, height=0.12, sections=48)
+    both = np.vstack((first.vertices, first.vertices[:, [1, 2, 0]]))
+    crossed = SurfaceMesh.from_arrays(both, np.vstack((first.faces, first.faces + len(both) // 2)))
+    fine = convergence_study(crossed, 0.001, search_radius=False).volume.fine
+    study = convergence_study(crossed, spacing_m, reference_volume_m3=fine, search_radius=False)
+    assert study.volume_method is VolumeMethod.CUT_CELL_FRACTIONS
+    assert study.volume.error_decreased is True
+    # The estimated error of the sample lines counts as zero, too: one body alone has none.
+    alone = SurfaceMesh.from_arrays(first.vertices, first.faces)
+    single = convergence_study(alone, spacing_m, search_radius=False).volume
+    assert 2.0 * single.coarse_zero_rtol < study.volume.coarse_zero_rtol < 2e-3
+    assert study.volume.coarse_error < study.volume.coarse_zero_rtol
+
+
+def test_the_volume_is_counted_where_the_fractions_are_not_known() -> None:
+    # A void that leaves its body: no volume fraction says what the part outside is.
+    body = trimesh.creation.box((0.06, 0.05, 0.04))
+    void = trimesh.creation.box((0.02, 0.02, 0.0333))
+    void.invert()
+    void.apply_translation((0.001, 0.002, 0.0147))
+    leaving = SurfaceMesh.from_arrays(
+        np.vstack((body.vertices, void.vertices)),
+        np.vstack((body.faces, void.faces + len(body.vertices))),
+    )
+    study = convergence_study(leaving, 0.004)
+    assert study.volume.coarse == study.coarse.grid.volume_m3
+    assert study.volume.fine == study.fine.grid.volume_m3
+    assert VOLUME_COUNTED_QUANTITY in [w.quantity for w in study.comparison_warnings]
+    assert study.to_provenance()["warnings"]
+    assert study.to_provenance()["volume_method"] == "voxel_count"
+    # Not a warning for a caller that asked for the count.
+    asked = convergence_study(leaving, 0.004, volume_fractions=False)
+    assert VOLUME_COUNTED_QUANTITY not in [w.quantity for w in asked.warnings]
+    assert asked.volume == study.volume
+
+
+def test_the_volume_of_boxes_on_voxel_faces_is_exact() -> None:
+    solid = t0.plate(WALL_M, SIZE_M, SIZE_M)
+    study = convergence_study(solid.mesh, 0.005, reference_volume_m3=solid.volume_m3)
     assert study.volume.error_decreased is True
     assert study.volume.observed_order is None
 

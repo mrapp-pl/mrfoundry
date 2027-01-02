@@ -1,0 +1,11 @@
+import runpy,io,contextlib
+with contextlib.redirect_stdout(io.StringIO()): g=runpy.run_path('varb.py')
+V,ks,ref=g['V'],g['ks'],g['ref']; Q='hot_spot_unresolved_prominence'
+for f in('-1','-2','-4'):
+    base={k:min((V['n4'][k],V['n'+f][k]),key=lambda r:r['h']) for k in ks}; w=[k for k in ks if len(base[k]['spots'])!=ref(k)]
+    a=[k for k in ks if Q in base[k]['warnings']]
+    d={k:(V['n-8'][k] if k in set(a) else base[k]) for k in ks}
+    print('floor',f[1:],'M: wrong',len(w),'of these with the warning',sum(k in a for k in w),'| runs with the warning',len(a),'of',len(ks),'| to 8 M then: wrong',sum(len(d[k]['spots'])!=ref(k) for k in ks),'time %.0f + %.0f s'%(sum(base[k]['s'] for k in ks),sum(V['n-8'][k]['s'] for k in a)))
+m=V['main']; w=[k for k in ks if len(m[k]['spots'])!=ref(k)]; print('main wrong',len(w),'with the warning',sum(Q in m[k]['warnings'] for k in w),'runs with it',sum(Q in m[k]['warnings'] for k in ks))
+for r in map(__import__('json').loads,open('five.c')): 
+    if r['var'] in('n-4','n-16','n-50'): print(r['name'],r['var'],len(r['spots']),Q in r['warnings'])

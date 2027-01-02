@@ -1,0 +1,12 @@
+from shapes import *
+S.clear()
+L=lambda n,t,f: add(n,t,f,'solid')
+ng=lambda n,r,z=0:[[r*math.cos(2*math.pi*i/n),r*math.sin(2*math.pi*i/n),z] for i in range(n)]
+for hh in (55,70,100): L(f'pyr3_r20_h{hh}',0,lambda hh=hh:hull(ng(3,20)+[[0,0,hh]]))   # inscribed half-angle atan(10/h)
+for hh in (75,100): L(f'pyr4_r20_h{hh}',0,lambda hh=hh:hull(ng(4,20)+[[0,0,hh]]))
+L('pyr3_oblique',0,lambda:hull(ng(3,25)+[[30,10,80]]))
+L('cone_r15_h80',0,lambda:tess(cone((0,0,0),(0,0,1),15,0.0,80),.05))
+L('cone_on_block',0,lambda:tess(fuse(box((-30,-30,-25),(30,30,0)),cone((0,0,0),(0,0,1),12,0.0,65)),.05))
+L('cone_blunt2_on_block',4,lambda:tess(fuse(box((-30,-30,-25),(30,30,0)),cone((0,0,0),(0,0,1),12,2.0,55)),.05))
+L('tet_flat_corner',0,lambda:hull([[0,0,0],[70,0,0],[0,30,0],[0,0,30]]))
+L('tet_long80',0,lambda:hull([[0,0,0],[80,0,0],[0,40,0],[0,0,25]]))

@@ -1,0 +1,87 @@
+wedge 15 deg to a sharp edge | exp None
+   main  0.22..0.22 h 0.217..0.217 4.94M hid 0 | shift 0.22..0.22 h 0.218..0.218 4.99M hid 0
+   B     0.22..0.22 h 0.217..0.217 4.94M hid 0 | shift 0.22..0.22 h 0.218..0.218 4.99M hid 0
+wedge 45 deg to a sharp edge | exp None
+   main  38.86..38.86 h 6.667..6.667 0.00M hid 0 | shift 32.92..38.03 h 2.5..7.0 0.02M hid 0
+   B     38.86..38.86 h 6.667..6.667 0.00M hid 0 | shift 32.92..38.03 h 2.5..7.0 0.02M hid 0
+ellipsoid 40x80x140 | exp None
+   main  30.0..30.0 h 5.6..5.6 0.00M hid 0 | shift 26.11..32.96 h 4.48..6.048 0.01M hid 0
+   B     30.0..30.0 h 5.6..5.6 0.00M hid 0 | shift 26.11..32.96 h 4.48..6.048 0.01M hid 0
+rib 6 mm, 8 tall on block | exp 6
+   main  6.59..6.59 h 0.6..0.6 1.41M hid 0 | shift 5.4..6.3 h 0.9..1.26 0.45M hid 0
+   B     6.52..6.52 h 1.087..1.087 0.26M hid 0 | shift 5.4..6.3 h 0.9..1.26 0.45M hid 0
+hole r8, 7 mm to side | exp 7
+   main  6.91..39.84 h 0.407..0.727 4.98M hid 10 | shift 6.5..7.59 h 0.409..1.517 4.98M hid 0
+   B     7.32..7.58 h 1.22..1.515 0.20M hid 0 | shift 6.5..7.59 h 1.084..1.517 0.29M hid 0
+two holes r12, 6 mm | exp 6
+   main  6.24..31.72 h 0.432..0.696 4.97M hid 0 | shift 31.01..31.78 h 0.433..0.435 4.97M hid 0
+   B     5.71..6.39 h 0.71..1.237 1.16M hid 0 | shift 5.71..6.85 h 1.142..1.224 0.30M hid 0
+two holes r12, 10 mm | exp 10
+   main  27.54..32.64 h 0.682..2.105 1.30M hid 20 | shift 32.22..32.62 h 0.434..0.681 4.98M hid 8
+   B     9.23..27.54 h 1.101..2.105 0.32M hid 14 | shift 9.81..11.44 h 1.089..2.288 0.34M hid 0
+short web 12 mm, 8 tall | exp 12
+   main  30.3..30.3 h 0.741..0.741 1.14M hid 20 | shift 30.0..30.0 h 0.6..0.75 2.16M hid 8
+   B     14.12..14.12 h 2.353..2.353 0.04M hid 0 | shift 10.8..12.6 h 1.8..2.52 0.09M hid 0
+flange turned part | exp 10
+   main  9.73..9.73 h 1.643..1.643 0.22M hid 0 | shift 10.08..10.8 h 1.2..2.16 0.56M hid 0
+   B     9.73..9.73 h 1.643..1.643 0.22M hid 0 | shift 10.08..10.8 h 1.2..2.16 0.56M hid 0
+turned: hole r8, 7 mm to side | exp 7
+   main  39.49..39.5 h 0.585..0.588 4.97M hid 0 | shift 39.01..39.48 h 0.586..0.59 5.00M hid 0
+   B     6.55..6.93 h 1.257..1.333 0.52M hid 0 | shift 6.35..6.79 h 0.734..1.292 2.60M hid 0
+turned: wedge 45 deg to a sharp edge | exp None
+   main  32.18..32.18 h 6.011..6.011 0.00M hid 0 | shift 30.74..34.54 h 5.871..6.339 0.00M hid 0
+   B     32.18..32.18 h 6.011..6.011 0.00M hid 0 | shift 30.74..34.54 h 5.871..6.339 0.00M hid 0
+T0 cube 50 | exp 50
+   main  50.0..50.0 h 8.333..8.333 0.00M hid 0 | shift 43.75..52.5 h 8.75..8.75 0.00M hid 0
+   B     50.0..50.0 h 8.333..8.333 0.00M hid 0 | shift 43.75..52.5 h 8.75..8.75 0.00M hid 0
+T0 cylinder r25 | exp 50
+   main  45.96..45.96 h 7.692..7.692 0.00M hid 0 | shift 40.23..45.62 h 5.0..9.0 0.00M hid 0
+   B     45.96..45.96 h 7.692..7.692 0.00M hid 0 | shift 40.23..45.62 h 5.0..9.0 0.00M hid 0
+T0 L 20 | exp 20
+   main  20.0..20.0 h 4.0..4.0 0.02M hid 0 | shift 17.6..19.2 h 1.6..3.52 0.23M hid 0
+   B     20.0..20.0 h 4.0..4.0 0.02M hid 0 | shift 17.6..19.2 h 1.6..3.52 0.23M hid 0
+T0 X 20 | exp 20
+   main  20.69..20.69 h 4.138..4.138 0.02M hid 0 | shift 17.6..20.8 h 1.6..3.52 0.32M hid 0
+   B     20.69..20.69 h 4.138..4.138 0.02M hid 0 | shift 17.6..20.8 h 1.6..3.52 0.32M hid 0
+wedge 30 deg to a sharp edge | exp None
+   main  0.28..0.28 h 0.279..0.279 4.99M hid 0 | shift 0.28..0.56 h 0.28..0.281 5.00M hid 0
+   B     0.28..0.28 h 0.279..0.279 4.99M hid 0 | shift 0.28..0.56 h 0.28..0.281 5.00M hid 0
+taper 10 to 14 mm over 200 | exp 10
+   main  10.5..10.5 h 1.942..1.942 0.06M hid 0 | shift 9.8..10.26 h 1.4..2.016 0.14M hid 0
+   B     10.5..10.5 h 1.942..1.942 0.06M hid 0 | shift 9.8..10.26 h 1.4..2.016 0.14M hid 0
+L 12 mm, fillet r10 | exp 12
+   main  11.63..11.63 h 2.353..2.353 0.05M hid 0 | shift 10.8..12.96 h 2.16..2.16 0.06M hid 0
+   B     11.63..11.63 h 2.353..2.353 0.05M hid 0 | shift 10.8..12.96 h 2.16..2.16 0.06M hid 0
+rib 6 mm, 40 tall on 30 mm plate | exp 6
+   main  6.43..6.43 h 1.077..1.077 0.44M hid 0 | shift 5.4..6.48 h 0.9..1.26 0.78M hid 0
+   B     6.43..6.43 h 1.077..1.077 0.44M hid 0 | shift 5.4..6.48 h 0.9..1.26 0.78M hid 0
+hole r6, 9 mm to side | exp 9
+   main  38.45..40.0 h 0.407..0.581 4.98M hid 20 | shift 38.81..39.83 h 0.408..0.469 4.98M hid 8
+   B     8.73..10.06 h 1.587..1.923 0.10M hid 0 | shift 8.24..10.12 h 1.499..1.687 0.12M hid 0
+two holes r5, 4 mm | exp 4
+   main  38.79..39.46 h 0.432..0.656 4.97M hid 2 | shift 38.68..39.02 h 0.433..0.657 4.97M hid 1
+   B     3.43..4.35 h 0.432..0.755 4.97M hid 0 | shift 3.68..35.26 h 0.525..0.781 2.83M hid 1
+boss r8, 16 tall | exp 16
+   main  15.56..15.56 h 0.615..0.615 2.03M hid 0 | shift 14.43..15.55 h 0.474..1.581 4.43M hid 0
+   B     14.38..14.38 h 2.286..2.286 0.05M hid 0 | shift 13.74..15.03 h 1.581..2.847 0.14M hid 0
+plate 10 mm | exp 10
+   main  10.0..10.0 h 1.648..1.648 0.10M hid 0 | shift 8.75..10.5 h 1.75..1.75 0.09M hid 0
+   B     10.0..10.0 h 1.648..1.648 0.10M hid 0 | shift 8.75..10.5 h 1.75..1.75 0.09M hid 0
+cone frustum | exp None
+   main  46.28..46.28 h 8.886..8.886 0.00M hid 0 | shift 47.39..50.68 h 6.0..9.533 0.00M hid 0
+   B     46.28..46.28 h 8.886..8.886 0.00M hid 0 | shift 47.39..50.68 h 6.0..9.533 0.00M hid 0
+turned: L 12 mm, fillet r10 | exp 12
+   main  11.23..11.23 h 1.72..1.72 0.25M hid 0 | shift 10.62..11.07 h 1.642..1.892 0.29M hid 0
+   B     11.23..11.23 h 1.72..1.72 0.25M hid 0 | shift 10.62..11.07 h 1.642..1.892 0.29M hid 0
+turned: plate 10 mm | exp 10
+   main  9.29..9.29 h 1.373..1.373 1.37M hid 0 | shift 9.29..9.29 h 1.373..1.373 1.41M hid 0
+   B     9.29..9.29 h 1.373..1.373 1.37M hid 0 | shift 9.29..9.29 h 1.373..1.373 1.41M hid 0
+T0 plate 20 | exp 20
+   main  20.0..20.0 h 3.279..3.279 0.03M hid 0 | shift 17.5..21.0 h 3.5..3.5 0.02M hid 0
+   B     20.0..20.0 h 3.279..3.279 0.03M hid 0 | shift 17.5..21.0 h 3.5..3.5 0.02M hid 0
+T0 sphere r30 | exp 60
+   main  55.15..55.15 h 8.571..8.571 0.00M hid 0 | shift 49.44..54.33 h 6.0..10.057 0.00M hid 0
+   B     55.15..55.15 h 8.571..8.571 0.00M hid 0 | shift 49.44..54.33 h 6.0..10.057 0.00M hid 0
+T0 T 20 | exp 20
+   main  20.0..20.0 h 4.091..4.091 0.02M hid 0 | shift 17.6..20.8 h 1.6..4.16 0.24M hid 0
+   B     20.0..20.0 h 4.091..4.091 0.02M hid 0 | shift 17.6..20.8 h 1.6..4.16 0.24M hid 0

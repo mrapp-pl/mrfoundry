@@ -282,12 +282,13 @@ def _write_two_bodies_mm(path: Path, gap_mm: float) -> None:
 
 
 @pytest.mark.parametrize(
-    ("gap_mm", "spacing_mm"),
+    ("gap_mm", "given_mm", "spacing_mm"),
     [
-        # A grid of 5 mm fits the walls better, but joins the bodies.
-        pytest.param(2.0, None, id="could join them"),
+        # A grid of 5 mm fits the walls better, but joins the bodies. The given spacings are
+        # coarse enough for that.
+        pytest.param(2.0, 6.408, None, id="could join them"),
         # Bodies that nearly touch on the grid, and a proposal of less than half the gap.
-        pytest.param(6.0, "2.962", id="keeps them apart"),
+        pytest.param(6.0, 5.714, "2.962", id="keeps them apart"),
     ],
 )
 @pytest.mark.parametrize("with_project", [False, True], ids=["model", "project"])
@@ -295,6 +296,7 @@ def test_no_spacing_is_proposed_that_could_join_bodies(
     window: "MainWindow",
     tmp_path: Path,
     gap_mm: float,
+    given_mm: float,
     spacing_mm: str | None,
     with_project: bool,
 ) -> None:
@@ -304,7 +306,7 @@ def test_no_spacing_is_proposed_that_could_join_bodies(
     assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(project)]) == 0
     assert window.open_project(project) if with_project else window.load_model(stl, "mm")
     _finish_job(window)
-    assert window.start_analysis(AnalysisResolution())
+    assert window.start_analysis(AnalysisResolution(spacing_mm=given_mm))
     _finish_job(window)
 
     shown = window.shown_analysis

@@ -1,0 +1,19 @@
+"""The thinnest wall of main, of the settled grid and of the finer grid (4 M cells where the settled one has fewer) against the hand value."""
+import json,glob,collections,numpy as np
+V=collections.defaultdict(dict)
+for pat in('x?.m','z?.n','f?.c','k?.c','l?.c','g?.c'):
+    for f in glob.glob(pat):
+        for r in map(json.loads,open(f)):
+            if 'spots' in r: V['main' if pat=='x?.m' else r['var']][r['name'],r['pose']]=r
+V['finer']={k:min((V['n4'][k],V['n-4'][k]),key=lambda r:r['h']) for k in V['n4'] if k in V['n-4']}
+ks=[k for k in V['n4'] if all(k in V[v] for v in('main','finer')) and V['n4'][k]['hand'] is not None]
+print(len(ks),'runs with a hand value | right | silent wrong | hidden-section warnings | no wall | mean and median error')
+for v in('main','n4','finer'):
+    L=[V[v][k] for k in ks]; W=[r for r in L if r['wall'] is not None]; E=[abs(r['wall']-r['hand']) for r in W]
+    ok=[e<=(r['unc'] if r['unc'] is not None else 1e-3*r['h'])+1e-3 for e,r in zip(E,W)]
+    e=[a/r['hand'] for a,r in zip(E,W)]
+    print(v,'|',sum(ok),'|',sum(not o and not r['gwarn'] for o,r in zip(ok,W)),'|',sum('hidden_section_thickness_m' in r['gwarn'] for r in L),'|',len(L)-len(W),'| %.1f %% %.1f %%'%(100*np.mean(e),100*np.median(e)))
+for v in('main','n4','finer'):
+    print(v,'warnings of the grid',dict(collections.Counter(q for k in ks for q in V[v][k]['gwarn'])),'| with a warning',sum(bool(V[v][k]['gwarn']) for k in ks),'| right with a warning about a section',sum(abs(V[v][k]['wall']-V[v][k]['hand'])<=(V[v][k]['unc'] or 1e-3*V[v][k]['h'])+1e-3 and bool({'hidden_section_thickness_m','thin_section_surface_fraction'}&set(V[v][k]['gwarn'])) for k in ks))
+al=[k for k in V['n4'] if all(k in V[v] for v in('main','finer'))]
+print(len(al),'runs, hidden-section warnings:',{v:sum('hidden_section_thickness_m' in V[v][k]['gwarn'] for k in al) for v in('main','n4','finer')},'finer only:',collections.Counter(k[0] for k in al if 'hidden_section_thickness_m' in V['finer'][k]['gwarn'] and 'hidden_section_thickness_m' not in V['n4'][k]['gwarn']))

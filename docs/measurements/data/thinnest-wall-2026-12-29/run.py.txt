@@ -1,0 +1,26 @@
+"""run.py OUT.jsonl POSES MAX_CELLS PART/PARTS [NAME-REGEX]: automatic grid of every casting in several poses.
+
+Pose 0 is the file as it is, pose 1 the same with shuffled triangles, the others are turned at random and shuffled."""
+import json, pickle, re, sys, time
+import numpy as np
+from scipy.spatial.transform import Rotation
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.mesh import generate_voxel_grid
+out, poses, cells, part = sys.argv[1], int(sys.argv[2]), int(float(sys.argv[3])), [int(q) for q in sys.argv[4].split("/")]
+want = re.compile(sys.argv[5] if len(sys.argv) > 5 else ".")
+jobs = [(i, p, c) for i, c in enumerate(pickle.load(open("corpus.pkl", "rb"))) for p in range(poses) if want.search(c[1])]
+with open(out, "a") as file:
+    for k, (i, pose, (group, name, v, f, wall)) in enumerate(jobs):
+        if k % part[1] != part[0]: continue
+        rng = np.random.default_rng([2702, i, pose]); v, f = np.asarray(v), np.asarray(f)
+        if pose:
+            f = rng.permutation(f)
+            f = np.take_along_axis(f, (rng.integers(3, size=(len(f), 1)) + np.arange(3)) % 3, axis=1)
+        if pose > 1: v = v @ Rotation.random(random_state=rng).as_matrix().T
+        t = time.perf_counter(); row = dict(group=group, name=name, pose=pose, hand=wall)
+        try:
+            g = generate_voxel_grid(SurfaceMesh.from_arrays(v, f, merge_vertices=False), max_cells=cells); e = g.wall_estimate
+            mm = lambda x: None if x is None else round(x * 1e3, 4)
+            row |= dict(wall=mm(g.thinnest_wall_m), unc=mm(g.thinnest_wall_uncertainty_m), h=mm(g.grid.max_spacing_m), cells=int(np.prod(g.grid.shape)), hidden=mm(e.hidden_thickness_m) if e else None, est=mm(e.thickness_m) if e else None, passes=len(g.estimate_passes), warnings=[(w.quantity, w.value) for w in g.warnings])
+        except Exception as error: row["error"] = repr(error)[:200]
+        file.write(json.dumps(row | dict(s=round(time.perf_counter() - t, 2))) + "\n"); file.flush()

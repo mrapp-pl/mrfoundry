@@ -45,16 +45,17 @@ timestamp, so the same input gives the same bytes.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import math
 import os
 import time
 import zipfile
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -65,10 +66,15 @@ from mrfoundry.analysis.distance_analysis import (
     ANALYSIS_VERSION,
     STAGE_DISTANCE_FIELD,
     STAGE_GRID_GENERATION,
+    STAGE_INSCRIBED_RADIUS,
     DistanceAnalysis,
     analyze_distance_field,
 )
 from mrfoundry.analysis.edt_field import DistanceField, DistanceReference
+from mrfoundry.analysis.hot_spots import (
+    HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+    find_hot_spots,
+)
 from mrfoundry.analysis.modulus import (
     MODULUS_METHOD,
     MODULUS_METHOD_VERSION,
@@ -80,7 +86,7 @@ from mrfoundry.analysis.modulus import (
     region_reference_volume_m3,
     union_reference_volume_m3,
 )
-from mrfoundry.core.validity import RuleWarning
+from mrfoundry.core.validity import RuleWarning, WarningCode
 from mrfoundry.geometry.mirrored_model import ModelSide, mirrored_model
 from mrfoundry.geometry.model_readers import ReaderRegistry
 from mrfoundry.geometry.separate_bodies import separate_bodies
@@ -110,17 +116,24 @@ from mrfoundry.workflow.model_import import (
 )
 
 __all__ = [
+    "ANALYSIS_GRID_CELLS",
     "ANALYSIS_STEP_NAME",
     "DISTANCE_FIELD_ARRAYS",
     "DISTANCE_REFERENCE_ARRAY",
+    "FINER_GRID_MEMORY_QUANTITY",
+    "MIN_REFINEMENT",
+    "REFINED_GRID_CELLS",
     "STAGE_DISTANCE_FIELD",
+    "STAGE_FINER_GRID",
     "STAGE_GRID_GENERATION",
+    "STAGE_HOT_SPOT_CHECK",
     "STAGE_MODEL_IMPORT",
     "STAGE_MODULUS",
     "STAGE_RESULTS_FILE",
     "AnalysisTooLargeToStoreError",
     "CastingModelAnalysis",
     "DistanceAnalysisRun",
+    "FirstGrid",
     "StageReporter",
     "analyze_casting_model",
     "format_megabytes",
@@ -130,6 +143,38 @@ __all__ = [
     "run_distance_analysis",
 ]
 
+ANALYSIS_GRID_CELLS: Final = 1_000_000
+"""Cells that the automatic grid of the analysis uses even where the thinnest wall needs fewer.
+
+A software parameter, not a physical constant, like :data:`REFINED_GRID_CELLS`: both are a
+compromise between hot spots found and run time. In 480 runs of 80 invented castings the two grids
+together miss hot spots in 16, all with a prominence of at most 0.6 mm, and 10 of these have no
+warning; a first grid of 2 or 4 million cells changes that little
+(``docs/measurements/data/thinnest-wall-2026-12-29``).
+
+It counts the cells around the casting. A solidification run has a budget of its own, which is
+smaller and holds the mold too, because its cost grows much faster with the cells: it does not use
+this number.
+"""
+
+REFINED_GRID_CELLS: Final = 50_000_000
+"""Cells of the second automatic grid, which is made only where the first one leaves hot spots open.
+
+The first grid leaves them open when the hot spot search warns about maxima below the prominence
+threshold (:data:`~mrfoundry.analysis.hot_spots.HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY`). There is
+one refinement: when the second grid has the warning too, it stays.
+"""
+
+MIN_REFINEMENT: Final = 2
+"""How many times the cells of the first grid the second one must be allowed to have.
+
+With fewer, the voxel edge would shrink by less than a fifth, for the full time of a second pass.
+"""
+
+FINER_GRID_MEMORY_QUANTITY: Final = "finer_grid_memory"
+"""Quantity of the warning that the memory did not suffice for the second grid. Its value is the
+number of cells of the grid that was kept."""
+
 ANALYSIS_STEP_NAME = "analysis"
 """Name of the provenance step recorded by :func:`run_distance_analysis`."""
 
@@ -138,6 +183,13 @@ STAGE_MODEL_IMPORT = "model_import"
 
 STAGE_MODULUS = "modulus"
 """Timing key of the solidification modulus of the whole casting."""
+
+STAGE_FINER_GRID = "finer_grid"
+"""Stage key of the second, finer grid (:data:`REFINED_GRID_CELLS`), reported in place of
+:data:`STAGE_GRID_GENERATION`. Its time is part of the timings of the grid generation."""
+
+STAGE_HOT_SPOT_CHECK = "hot_spot_check"
+"""Timing key of the search for maxima that the first automatic grid leaves open."""
 
 STAGE_RESULTS_FILE = "results_file"
 """Timing key of writing the results file (the stage also saves the project)."""
@@ -163,6 +215,30 @@ _VOXEL_CENTER_VERSIONS = frozenset({"1", "2", "3", "4"})
 nearest outside voxel center; later ones store what it is measured to."""
 
 
+@dataclass(frozen=True)
+class FirstGrid:
+    """The first automatic grid, where a second, finer one took its place.
+
+    Attributes:
+        spacing_m: Voxel edge lengths of the first grid.
+        cell_count: Its number of cells.
+        open_zones: Number of its hot spots whose zones hold maxima that it leaves open.
+    """
+
+    spacing_m: tuple[float, float, float]
+    cell_count: int
+    open_zones: int
+
+    def to_provenance(self) -> dict[str, Any]:
+        """JSON-serializable record of the first grid and of why it was refined."""
+        return {
+            "spacing_m": list(self.spacing_m),
+            "cell_count": self.cell_count,
+            "open_zones": self.open_zones,
+            "refined_because_of": HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
+        }
+
+
 @dataclass(frozen=True, eq=False)
 class CastingModelAnalysis:
     """A distance-field analysis of a casting model's surface mesh, not stored anywhere.
@@ -174,12 +250,15 @@ class CastingModelAnalysis:
         warnings: Warnings of the grid generation, of the analysis and of the modulus, in
             the form a project stores them (rule 11).
         modulus: The solidification modulus of the whole casting (ADR 0005, option 1).
+        first_grid: The first automatic grid, when a finer one was made for the hot spots;
+            ``None`` when the analysis has only one grid.
     """
 
     analysis: DistanceAnalysis
     timings_s: Mapping[str, float]
     warnings: tuple[AnalysisWarning, ...]
     modulus: RegionModulus
+    first_grid: FirstGrid | None = None
 
     @property
     def surface_mesh(self) -> SurfaceMesh:
@@ -215,6 +294,14 @@ def analyze_casting_model(
     This is the analysis that :func:`run_distance_analysis` stores in a project; called on
     its own, nothing is stored.
 
+    Without ``spacing_m`` there can be two grids. The first has up to :data:`ANALYSIS_GRID_CELLS`
+    cells, or more where the thinnest wall needs them. When the hot spot search warns that it leaves
+    maxima open, the analysis is made on a second grid of up to :data:`REFINED_GRID_CELLS` cells,
+    and :attr:`CastingModelAnalysis.first_grid` says so. There is no second grid when the first one
+    has more than half as many cells already (:data:`MIN_REFINEMENT`). If Python runs out of memory
+    in the second pass, the result is that of the first grid, with a warning
+    (:data:`FINER_GRID_MEMORY_QUANTITY`).
+
     Args:
         mesh: Watertight surface mesh in meters.
         spacing_m: Voxel edge length, or ``None`` to choose it from the thinnest wall.
@@ -232,7 +319,8 @@ def analyze_casting_model(
             of the checks of narrow gaps and the search for thin places, at least 1. The distance
             transforms do not use it (:data:`~mrfoundry.mesh.resolution.EDT_THREADS`).
         report_stage: Called with :data:`STAGE_GRID_GENERATION`,
-            :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage.
+            :data:`STAGE_DISTANCE_FIELD` and :data:`STAGE_MODULUS` before each stage; before a
+            second grid with :data:`STAGE_FINER_GRID`, and then :data:`STAGE_DISTANCE_FIELD` again.
 
     Raises:
         ValueError: ``spacing_m`` or ``thinnest_wall_m`` is not positive and finite, or the
@@ -242,19 +330,87 @@ def analyze_casting_model(
     _check_positive("spacing_m", spacing_m)
     _check_positive("thinnest_wall_m", thinnest_wall_m)
     mesh = mirrored_model(mesh, cut_sides)
-    if report_stage is not None:
-        report_stage(STAGE_GRID_GENERATION)
-    start = time.perf_counter()
-    generated = generate_voxel_grid(
-        mesh, spacing_m, thinnest_wall_m=thinnest_wall_m, parallel=parallel
+
+    timings: dict[str, float] = {}
+
+    @contextlib.contextmanager
+    def timed(stage: str) -> Iterator[None]:
+        # Also the time of a second pass that is dropped is part of the total.
+        start = time.perf_counter()
+        try:
+            yield
+        finally:
+            timings[stage] = timings.get(stage, 0.0) + time.perf_counter() - start
+
+    def report(stage: str) -> None:
+        if report_stage is not None:
+            report_stage(stage)
+
+    def on_grid(stage: str, cells: int) -> DistanceAnalysis:
+        report(stage)
+        start = time.perf_counter()
+        with timed(STAGE_GRID_GENERATION):
+            generated = generate_voxel_grid(
+                mesh,
+                spacing_m,
+                thinnest_wall_m=thinnest_wall_m,
+                parallel=parallel,
+                refine_to_cells=cells,
+            )
+        grid_s = time.perf_counter() - start
+        report(STAGE_DISTANCE_FIELD)
+        with timed(STAGE_DISTANCE_FIELD):
+            found = analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
+        # A stage of its own, as in the analysis itself.
+        if (search_s := found.timings_s.get(STAGE_INSCRIBED_RADIUS)) is not None:
+            timings[STAGE_DISTANCE_FIELD] -= search_s
+            timings[STAGE_INSCRIBED_RADIUS] = timings.get(STAGE_INSCRIBED_RADIUS, 0.0) + search_s
+        return found
+
+    def modulus_of(analysis: DistanceAnalysis) -> RegionModulus:
+        report(STAGE_MODULUS)
+        with timed(STAGE_MODULUS):
+            return _casting_modulus(analysis, mesh, parallel=parallel)
+
+    analysis = on_grid(STAGE_GRID_GENERATION, ANALYSIS_GRID_CELLS)
+    modulus: RegionModulus | None = None
+    first_grid: FirstGrid | None = None
+    warnings: list[RuleWarning] = []
+    if spacing_m is None and analysis.grid.cell_count * MIN_REFINEMENT <= REFINED_GRID_CELLS:
+        # Too little memory anywhere in here: the first result stays, with a warning.
+        finer: DistanceAnalysis | None = None
+        try:
+            with timed(STAGE_HOT_SPOT_CHECK):
+                open_zones = _zones_with_open_maxima(analysis.field)
+            if open_zones:
+                finer = on_grid(STAGE_FINER_GRID, REFINED_GRID_CELLS)
+                if finer.grid.max_spacing_m < analysis.grid.max_spacing_m:
+                    modulus = modulus_of(finer)
+                    first = analysis.grid
+                    first_grid = FirstGrid(first.spacing_m, first.cell_count, open_zones)
+                    analysis = finer
+        except MemoryError:
+            finer = None  # free its field: the modulus of the first grid comes next
+            warnings.append(_no_memory_for_finer_grid(analysis.grid.cell_count))
+    if modulus is None:
+        modulus = modulus_of(analysis)
+    return CastingModelAnalysis(
+        analysis=analysis,
+        timings_s=timings,
+        warnings=tuple(
+            _rule_warning(w) for w in (*analysis.warnings, *warnings, *modulus.warnings)
+        ),
+        modulus=modulus,
+        first_grid=first_grid,
     )
-    grid_s = time.perf_counter() - start
-    if report_stage is not None:
-        report_stage(STAGE_DISTANCE_FIELD)
-    analysis = analyze_distance_field(generated, grid_generation_s=grid_s, parallel=parallel)
-    if report_stage is not None:
-        report_stage(STAGE_MODULUS)
-    start = time.perf_counter()
+
+
+def _casting_modulus(
+    analysis: DistanceAnalysis, mesh: SurfaceMesh, *, parallel: int
+) -> RegionModulus:
+    """The modulus of the whole casting, with the warnings about its volume and closed gaps."""
+    generated = analysis.generated
+    assert generated is not None  # analyze_distance_field carries the generated grid
     volumes = attribute_volume(generated.grid, generated.grid.mask, mesh)
     reference_volume_m3, reference_warnings = _reference_volume(generated, mesh, volumes)
     modulus = casting_modulus(
@@ -277,12 +433,30 @@ def analyze_casting_model(
             more_warnings.append(gap_warning)
     if more_warnings:
         modulus = replace(modulus, warnings=(*modulus.warnings, *more_warnings))
-    timings = {**analysis.timings_s, STAGE_MODULUS: time.perf_counter() - start}
-    return CastingModelAnalysis(
-        analysis=analysis,
-        timings_s=timings,
-        warnings=tuple(_rule_warning(w) for w in (*analysis.warnings, *modulus.warnings)),
-        modulus=modulus,
+    return modulus
+
+
+def _no_memory_for_finer_grid(cell_count: int) -> RuleWarning:
+    """The warning that the first grid was kept because the memory did not suffice."""
+    return RuleWarning(
+        code=WarningCode.LOW_CONFIDENCE,
+        quantity=FINER_GRID_MEMORY_QUANTITY,
+        value=float(cell_count),
+        message=(
+            "there was not enough memory for the finer grid that unclear hot spots may need, so "
+            "the hot spots of this analysis can be incomplete; close other programs and run the "
+            "analysis again"
+        ),
+    )
+
+
+def _zones_with_open_maxima(field: DistanceField) -> int:
+    """How many hot spots have the warning about maxima that the grid leaves open."""
+    if not field.grid.mask.any():
+        return 0
+    return sum(
+        warning.quantity == HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY
+        for warning in find_hot_spots(field).warnings
     )
 
 
@@ -515,6 +689,9 @@ def run_distance_analysis(
     if field_npz is not None:
         results_file = next_results_file(files)
         files[results_file] = field_npz
+    grid_record = generated.to_provenance()
+    if result.first_grid is not None:
+        grid_record["first_grid"] = result.first_grid.to_provenance()
     record = AnalysisRecord(
         name=ANALYSIS_NAME,
         version=ANALYSIS_VERSION,
@@ -525,9 +702,15 @@ def run_distance_analysis(
             source_unit=imported.source_unit,
             scale_to_m=imported.scale_to_m,
         ),
-        grid=generated.to_provenance(),
+        grid=grid_record,
         spacing_m=analysis.grid.spacing_m,
         max_distance_m=analysis.max_distance_m,
+        sampled_max_distance_m=(
+            None if analysis.inscribed is None else analysis.sampled_max_distance_m
+        ),
+        max_distance_error_m=(
+            None if analysis.inscribed is None else analysis.inscribed.max_error_m
+        ),
         thinnest_wall_m=analysis.thinnest_wall_m,
         thinnest_wall_source=_wall_source(analysis.thinnest_wall_source),
         thinnest_wall_uncertainty_m=analysis.thinnest_wall_uncertainty_m,

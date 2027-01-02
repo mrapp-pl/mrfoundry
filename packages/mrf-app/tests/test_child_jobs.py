@@ -76,6 +76,7 @@ from mrfoundry.workflow import (
     AnalysisTooLargeToStoreError,
     analyze_casting_model,
 )
+from mrfoundry.workflow.distance_analysis import STAGE_FINER_GRID
 
 # The child inherits ``sys.path`` and imports the helpers from this directory.
 _TESTS_DIRECTORY = str(Path(__file__).resolve().parent)
@@ -560,6 +561,19 @@ def test_the_child_writes_nothing_but_the_model_into_the_temporary_folder(
 
 def test_a_canceled_analysis_without_a_project_ends_its_process() -> None:
     _assert_ended(_cancel_at(model_analysis_job(DUMBBELL, COARSE), STAGE_GRID_GENERATION))
+
+
+def test_a_canceled_second_grid_ends_its_process() -> None:
+    # Two cubes and a bar 1 mm lower: the first automatic grid leaves their hot spots unclear.
+    union = t0.boxes_union_mesh(
+        [
+            ((0.0, 0.0, 0.0), (0.03, 0.03, 0.03)),
+            ((0.03, 0.0, 0.0), (0.05, 0.03, 0.029)),
+            ((0.05, 0.0, 0.0), (0.08, 0.03, 0.03)),
+        ]
+    )
+    bar = SurfaceMesh.from_arrays(union.vertices, union.faces, merge_vertices=False)
+    _assert_ended(_cancel_at(model_analysis_job(bar, AnalysisResolution()), STAGE_FINER_GRID))
 
 
 def test_a_canceled_hot_spot_step_ends_its_process(shown: ShownAnalysis) -> None:

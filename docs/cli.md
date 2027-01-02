@@ -201,7 +201,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --spacing-mm X        largest voxel edge length in mm, fitted to the model
-                        per axis (default: chosen from the thinnest wall)
+                        per axis (default: chosen from the thinnest wall, and
+                        finer for the hot spots)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)
@@ -235,30 +236,38 @@ spacing: 120 x 80 x 40 mm
 ...
 ```
 
-Without `--spacing-mm` the spacing is chosen from the thinnest wall:
+Without `--spacing-mm` the spacing is chosen from the thinnest wall. The hot spots often need a
+finer grid than the wall. So a grid with fewer than about 1 million cells is refined to that number.
+When hot spots stay unclear on it, the analysis is made once more on up to about 50 million cells
+(not when the first grid has more than half of that already), and the output has a line
+`finer grid:` with the voxels of the first one. A wall that needs more cells gets them. If `mrf` runs out
+of memory for the finer grid, the result is that of the first one, with a warning. (The operating
+system can also end the program; then there is no result.) After a finer grid,
+`mrf hot-spots --convergence` usually needs more cells than the limit: run a coarser analysis first, as its message
+says.
 
 ```text
 $ mrf analyze block.mrcast
 analyzed block.mrcast
-analysis: mrfoundry.analysis.distance_field v6
-created: 2026-12-23T22:36:19.097712+00:00
-grid: 20 x 14 x 8 voxels
-spacing: 6.667 mm
-thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
-max distance: 16.67 mm
+analysis: mrfoundry.analysis.distance_field v7
+created: 2026-12-29T21:59:38.856085+00:00
+grid: 162 x 109 x 56 voxels
+spacing: 0.75 x 0.7477 x 0.7407 mm
+thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes on voxels of 6.667 mm, 53.3 voxels across; at least 4 needed)
+max distance: 20 mm (at a voxel center: 19.63 mm)
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus volume: exact, from the part of every voxel that is metal
-shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 flat walls along the grid axes: no thickness error on the grid; these walls make up about 100 % of the surface
-timings: model_import 0.371 s, grid_generation 0.038 s, distance_field 0.001 s, modulus 0.005 s, results_file 0.000 s
-total time: 0.416 s
+timings: model_import 0.314 s, grid_generation 0.124 s, distance_field 0.115 s, inscribed_radius 0.020 s, hot_spot_check 0.324 s, modulus 0.183 s, results_file 0.019 s
+total time: 1.099 s
 ```
 
-Spacing, wall thickness and distances are printed in millimeters. The maximum distance is taken at
-the voxel centers, so it can be up to half a voxel diagonal below the radius of the largest
-inscribed sphere: 16.67 mm here, against 20 mm for a block 40 mm high. The solidification modulus
+Spacing, wall thickness and distances are printed in millimeters. The maximum distance is
+the radius of the largest inscribed sphere: 20 mm for this block, 40 mm high. The largest distance
+at a voxel center, up to half a voxel diagonal smaller, is printed beside it. The solidification modulus
 of the whole casting is printed in millimeters with its volume and cooling area; the
 shape-factor values `r/k` are only a comparison, not the modulus. The `modulus volume:` line says
 how the volume was taken
@@ -318,6 +327,9 @@ computing the distance field...
 computing the solidification modulus...
 saving the results in the project...
 ```
+
+When hot spots stay unclear on the first grid, `generating a finer voxel grid for the hot spots...` and
+`computing the distance field...` come again before the modulus.
 
 These lines appear only when stderr is a terminal. When stderr goes to a file or a pipe, they are
 left out, so logs and scripts that capture it do not change. Stdout is the same in both cases.
@@ -402,7 +414,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --spacing-mm X        largest voxel edge length in mm, fitted to the model
-                        per axis (default: chosen from the thinnest wall)
+                        per axis (default: chosen from the thinnest wall, and
+                        finer for the hot spots)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)
@@ -413,15 +426,15 @@ options:
 $ mrf run block.mrcast
 pipeline: analysis
 ran block.mrcast
-analysis: mrfoundry.analysis.distance_field v6
+analysis: mrfoundry.analysis.distance_field v7
 created: 2026-12-23T22:36:20.744587+00:00
-grid: 20 x 14 x 8 voxels
-spacing: 6.667 mm
-thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes, 6 voxels across; at least 4 needed)
-max distance: 16.67 mm
+grid: 162 x 109 x 56 voxels
+spacing: 0.75 x 0.7477 x 0.7407 mm
+thinnest wall: 40 mm ± 13 mm (estimated, settled after 2 grid passes on voxels of 6.667 mm, 53.3 voxels across; at least 4 needed)
+max distance: 20 mm (at a voxel center: 19.63 mm)
 modulus: 10.91 mm (V = 384 cm3, A = 352 cm2)
 modulus volume: exact, from the part of every voxel that is metal
-shape-factor comparison, r = max distance (not the modulus): r/1 = 16.67 mm (plate), r/2 = 8.333 mm (cylinder), r/3 = 5.556 mm (sphere)
+shape-factor comparison, r = max distance (not the modulus): r/1 = 20 mm (plate), r/2 = 10 mm (cylinder), r/3 = 6.667 mm (sphere)
 warnings: 0
 results file: results/distance_field_001.npz
 total time: 0.403 s
@@ -432,8 +445,9 @@ stages are named on stderr as with `mrf analyze`, only when stderr is a terminal
 
 ### `mrf mesh`
 
-Generates the voxel grid of the project's model and prints its figures, to see the grid an
-analysis would use before running one. It takes the grid options of `mrf analyze`, and it stores
+Generates the voxel grid of the project's model and prints its figures, to see the first grid an
+analysis would use before running one. (Without `--spacing-mm` the analysis can go on to a second, finer
+grid.) It takes the grid options of `mrf analyze`, and it stores
 nothing: the project file is not changed.
 
 ```text
@@ -442,9 +456,10 @@ usage: mrf mesh [-h] [--spacing-mm X] [--thinnest-wall-mm T]
                 [--surface-out PATH] [--force]
                 project
 
-Generate the voxel grid of the project's casting model, the one an analysis
-with the same grid options would use, and print its figures. The project file
-is not changed.
+Generate the voxel grid of the project's casting model, the first one an
+analysis with the same grid options would use, and print its figures. Without
+--spacing-mm the analysis can go on to a finer grid of up to about 50 million
+cells, where hot spots stay unclear. The project file is not changed.
 
 positional arguments:
   project               the .mrcast project file (not changed)
@@ -452,7 +467,8 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --spacing-mm X        largest voxel edge length in mm, fitted to the model
-                        per axis (default: chosen from the thinnest wall)
+                        per axis (default: chosen from the thinnest wall, and
+                        finer for the hot spots)
   --thinnest-wall-mm T  thickness of the thinnest relevant wall in mm, used as
                         given instead of the estimate (for the spacing, unless
                         --spacing-mm is given, and for the check)
@@ -468,26 +484,26 @@ On the T0 plate (20 mm wall, 100 x 100 mm) written by
 
 ```text
 $ mrf mesh plate.mrcast --surface-out plate_voxels.stl
-spacing (x, y, z): 3.226 x 3.226 x 2.857 mm
-requested spacing: 3.284 mm (chosen from the thinnest wall)
-grid: 33 x 33 x 9 voxels
-cells: 9801
-inside voxels: 6727
-working memory per pass that grows with the grid: at most 0.402 MB (PEAK_BYTES_PER_CELL = 41 bytes per cell)
+spacing (x, y, z): 0.6061 x 0.6061 x 0.6061 mm
+requested spacing: 0.6095 mm (finer than the thinnest wall needs, for the hot spots)
+grid: 167 x 167 x 35 voxels
+cells: 976115
+inside voxels: 898425
+working memory per pass that grows with the grid: at most 40 MB (PEAK_BYTES_PER_CELL = 41 bytes per cell)
 thinnest wall: 20 mm ± 6 mm (estimated)
-voxels across the thinnest wall: 6.2 (at least 4 needed)
+voxels across the thinnest wall: 33 (at least 4 needed)
 voxel volume: 200 cm3
 model volume: 200 cm3
 voxel volume deviation: +0.0 %
 surface with no inside voxel nearby: 0 %
 surface with no outside voxel nearby: 0 %
-surface on too thin sections (below 12.9 mm): 0 %
-located, no inside voxel nearby: 0 of 20000 samples, on 0 triangles
-located, no outside voxel nearby: 0 of 20000 samples, on 0 triangles
-located, too thin sections: 0 of 3334 samples, on 0 triangles
+surface on too thin sections (below 2.424 mm): 0 %
+located, no inside voxel nearby: 0 of 152461 samples, on 0 triangles
+located, no outside voxel nearby: 0 of 152461 samples, on 0 triangles
+located, too thin sections: 0 of 4919 samples, on 0 triangles
 automatic-spacing passes: 3, estimate settled
 warnings: 0
-surface: plate_voxels.stl (5580 triangles, vertices in mm)
+surface: plate_voxels.stl (152460 triangles, vertices in mm)
 ```
 
 When stderr is a terminal, `mrf mesh` says there that it is reading the casting model, generating
@@ -583,10 +599,13 @@ The example is the output right after `mrf import` (a 120 x 80 x 40 mm block as 
 
 A stored analysis that ran with an older version of the distance analysis gets one more line, right
 after its `analysis:` line, for example
-`analysis note: computed with an older distance analysis (v5, current v6); run the analysis again (mrf analyze)`.
+`analysis note: computed with an older distance analysis (v5, current v7); run the analysis again (mrf analyze)`.
 One that a later version of the program stored gets a line in the same place that advises to update:
-`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v7, this program v6); update mrFOUNDRY`.
+`analysis note: computed with a newer version of mrFOUNDRY (distance analysis v8, this program v7); update mrFOUNDRY`.
 Do not run the analysis again for it: that would use the older method.
+An analysis of version 6 gets no such line: its distance field is that of version 7. Its `max
+distance:` line shows the largest value at a voxel center alone, which can be up to half a voxel
+diagonal below the radius that version 7 finds between the voxel centers.
 An analysis from before mrFOUNDRY turned triangles that face the wrong way at import, of a model
 that has such triangles, gets this line in the same place:
 `analysis note: stored before the program turned triangles that face the wrong way at import; the modulus, the hot spots and the necks can be wrong; run the analysis again (mrf analyze)`.
@@ -596,7 +615,7 @@ STEP files 1000 times too small, gets this line before the others:
 The size of the voxel grid is that of the solid in it, up to one voxel larger at each end.
 When the project also holds a current analysis with a distance field, these lines and the `modulus
 note:` below name it instead of asking for a new one, for example
-`analysis note: computed with an older distance analysis (v5, current v6); analysis 1 is current`.
+`analysis note: computed with an older distance analysis (v5, current v7); analysis 1 is current`.
 Current means the same as for [`mrf hot-spots`](#mrf-hot-spots).
 An analysis from before a check of the voxel grid was added gets this line in the same place, but
 only when no other note asks for a new analysis or for an update of the program:

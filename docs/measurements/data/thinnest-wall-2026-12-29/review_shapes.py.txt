@@ -1,0 +1,136 @@
+"""my castings; (name, hand value mm or None (no thin section: value is lower bound), mesh V[mm],F)"""
+import numpy as np, math, trimesh
+from OCP.gp import *
+from OCP.BRepPrimAPI import *
+from OCP.BRepAlgoAPI import *
+from OCP.BRepBuilderAPI import *
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet, BRepFilletAPI_MakeChamfer
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopAbs import *
+from OCP.TopoDS import TopoDS
+from OCP.TopLoc import TopLoc_Location
+from OCP.BRep import BRep_Tool
+P=gp_Pnt
+def box(a,b): return BRepPrimAPI_MakeBox(P(*map(float,a)),P(*map(float,b))).Shape()
+def cyl(c,d,r,h): return BRepPrimAPI_MakeCylinder(gp_Ax2(P(*map(float,c)),gp_Dir(*map(float,d))),r,h).Shape()
+def cone(c,d,r1,r2,h): return BRepPrimAPI_MakeCone(gp_Ax2(P(*map(float,c)),gp_Dir(*map(float,d))),r1,r2,h).Shape()
+def sph(c,r): return BRepPrimAPI_MakeSphere(P(*map(float,c)),r).Shape()
+def torus(R,r): return BRepPrimAPI_MakeTorus(R,r).Shape()
+def fuse(a,*bs):
+    for b in bs: a=BRepAlgoAPI_Fuse(a,b).Shape()
+    return a
+def cut(a,*bs):
+    for b in bs: a=BRepAlgoAPI_Cut(a,b).Shape()
+    return a
+def common(a,b): return BRepAlgoAPI_Common(a,b).Shape()
+def prism(poly,length):  # polygon in xz, extruded along y
+    w=BRepBuilderAPI_MakePolygon()
+    for x,z in poly: w.Add(P(float(x),0.,float(z)))
+    w.Close()
+    return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(w.Wire()).Face(),gp_Vec(0,float(length),0)).Shape()
+def edges(s):
+    ex=TopExp_Explorer(s,TopAbs_EDGE); seen=[]
+    while ex.More():
+        e=TopoDS.Edge(ex.Current())
+        if not any(e.IsSame(q) for q in seen): seen.append(e)
+        ex.Next()
+    return seen
+def mid(e):
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    c=BRepAdaptor_Curve(e); p=c.Value((c.FirstParameter()+c.LastParameter())/2); return np.array([p.X(),p.Y(),p.Z()])
+def fillet(s,r,pick,ch=False):
+    m=(BRepFilletAPI_MakeChamfer if ch else BRepFilletAPI_MakeFillet)(s)
+    for e in edges(s):
+        if pick(mid(e)): m.Add(float(r),e)
+    return m.Shape()
+def tess(s,defl=0.05,ang=0.2):
+    BRepMesh_IncrementalMesh(s,defl,False,ang,False)
+    ex=TopExp_Explorer(s,TopAbs_FACE); V=[];F=[];n=0
+    while ex.More():
+        f=TopoDS.Face(ex.Current()); loc=TopLoc_Location(); t=BRep_Tool.Triangulation_s(f,loc); tr=loc.Transformation()
+        for i in range(1,t.NbNodes()+1):
+            p=t.Node(i).Transformed(tr); V.append((p.X(),p.Y(),p.Z()))
+        for i in range(1,t.NbTriangles()+1):
+            a,b,c=t.Triangle(i).Get()
+            if f.Orientation()==TopAbs_REVERSED: b,c=c,b
+            F.append((n+a-1,n+b-1,n+c-1))
+        n+=t.NbNodes(); ex.Next()
+    V=np.round(np.array(V),9); F=np.array(F)
+    m=trimesh.Trimesh(V,F,process=False); m.merge_vertices(digits_vertex=6)
+    m.update_faces(m.nondegenerate_faces(height=1e-9)); m.remove_unreferenced_vertices()
+    assert m.is_watertight, 'not watertight'
+    assert m.volume>0
+    return np.array(m.vertices),np.array(m.faces)
+def hull(pts):
+    m=trimesh.convex.convex_hull(np.array(pts,float)); return np.array(m.vertices),np.array(m.faces)
+def fin(m): return np.array(m.vertices),np.array(m.faces)
+def join(*ms):
+    V=[];F=[];n=0
+    for v,f in ms: V.append(v);F.append(f+n);n+=len(v)
+    return np.vstack(V),np.vstack(F)
+T=lambda d: math.tan(math.radians(d))
+S={}
+def add(name,truth,fn,kind='wall'): S[name]=(truth,fn,kind)
+# kind 'wall': truth is thinnest wall.  kind 'solid': truth = lowest legitimate value (no thin section)
+# --- solids w/o thin wall
+add('tet_reg60',None,lambda:hull(np.array([[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]])*21.2),'solid')
+add('tet_right50',None,lambda:hull([[0,0,0],[50,0,0],[0,50,0],[0,0,50]]),'solid')
+add('tet_skew',None,lambda:hull([[0,0,0],[60,0,0],[20,55,0],[25,15,48]]),'solid')
+add('pyr_sq60x40',None,lambda:hull([[0,0,0],[60,0,0],[0,60,0],[60,60,0],[30,30,40]]),'solid')
+add('pyr_hex',None,lambda:hull([[30*math.cos(a),30*math.sin(a),0] for a in np.arange(6)*math.pi/3]+[[0,0,50]]),'solid')
+add('octahedron',None,lambda:hull(np.vstack([np.eye(3),-np.eye(3)])*35),'solid')
+add('wedge50deg_obl',None,lambda:hull([[0,0,0],[50,0,0],[0,0,50*T(50)],[15,60,0],[50,60,0],[15,60,35*T(50)]]),'solid')
+add('box_obl_cut',None,lambda:tess(cut(box((0,0,0),(80,60,40)),prism([(50,45),(90,45),(90,-5),(80,-5)],60))),'solid')
+add('box_corner_cut',None,lambda:hull([[x,y,z] for x in(0,60) for y in(0,50) for z in(0,40) if (x,y,z)!=(60,50,40)]+[[35,50,40],[60,22,40],[60,50,12]]),'solid')
+add('box_chamf',None,lambda:tess(fillet(box((0,0,0),(80,60,40)),8,lambda m:True,True)),'solid')
+add('box_fillet15',None,lambda:tess(fillet(box((0,0,0),(80,60,40)),15,lambda m:True)),'solid')
+add('ellipsoid_321',None,lambda:(trimesh.creation.icosphere(4).vertices*[45,30,15],np.array(trimesh.creation.icosphere(4).faces)),'solid')
+add('ellipsoid_c',None,lambda:(trimesh.creation.icosphere(3).vertices*[40,20,20],np.array(trimesh.creation.icosphere(3).faces)),'solid')
+add('torus30_8',16,lambda:tess(torus(30,8),.1),'wall')
+add('cone_full',None,lambda:tess(cone((0,0,0),(0,0,1),30,0.0,60),.1),'solid')
+add('cone_trunc',None,lambda:tess(cone((0,0,0),(0,0,1),30,10,50),.1),'solid')
+add('cyl_coarse12',None,lambda:fin(trimesh.creation.cylinder(25,60,sections=12)),'solid')
+add('cyl_coarse7',None,lambda:fin(trimesh.creation.cylinder(25,60,sections=7)),'solid')
+add('capsule',None,lambda:tess(fuse(cyl((0,0,0),(0,0,1),20,50),sph((0,0,0),20),sph((0,0,50),20)),.1),'solid')
+# --- tapers: wall from tip width w to base over H, half-angle a, on a block
+def taper(w,H,a,block=True,L=60,B=30):
+    b=w/2+H*T(a)
+    poly=[(-b,0),(-w/2,H),(w/2,H),(b,0)]
+    if block: poly=[(-40,-B),(-40,0)]+[(-b,0),(-w/2,H),(w/2,H),(b,0)]+[(40,0),(40,-B)]
+    return tess(prism(poly,L))
+for a in (2.5,5,8,10,11,12,12.5):   # half angle; sin 11.54=0.2
+    add(f'freetaper_w6_a{a}',6,lambda a=a:taper(6,40,a,False),'taper')
+    add(f'blocktaper_w6_a{a}',6,lambda a=a:taper(6,30,a),'taper')
+for a in (5,10,11,12.5): add(f'sharpwedge_a{a}',0,lambda a=a:taper(0.02,60,a,False),'taper')
+for a in (5,10): add(f'widetip_w16_a{a}',16,lambda a=a:taper(16,20,a),'taper')
+# --- real sections
+def hole(w,r,H=40,**k): return lambda: tess(cut(box((0,0,0),(100,80,H)),cyl((w+r,40,-1),(0,0,1),r,H+2)),.05)
+add('hole_w9_r12',9,hole(9,12)); add('hole_w5_r15',5,hole(5,15)); add('hole_w12_r5',12,hole(12,5)); add('hole_w7_r20',7,hole(7,20))
+add('hole_blind_floor8',8,lambda:tess(cut(box((0,0,0),(90,70,45)),cyl((45,35,8),(0,0,1),14,50))))
+add('hole_hemi_floor6',6,lambda:tess(cut(box((0,0,0),(90,70,45)),cyl((45,35,22),(0,0,1),16,50),sph((45,35,22),16))))
+add('hole_cone_floor7',7,lambda:tess(cut(box((0,0,0),(90,70,45)),cyl((45,35,22),(0,0,1),15,50),cone((45,35,22),(0,0,-1),15,0.0,15))))
+add('voids_9',9,lambda:join(fin(trimesh.creation.box((100,70,60))),*[ (lambda m:(np.array(m.vertices)+[s*(4.5+12),0,0],np.array(m.faces)[:,::-1]))(trimesh.creation.icosphere(4,12)) for s in(-1,1)]))
+add('void_box_wall8',8,lambda:join(fin(trimesh.creation.box((80,60,50))),(np.array(trimesh.creation.box((30,30,20)).vertices)+[17,0,0],np.array(trimesh.creation.box((30,30,20)).faces)[:,::-1])))
+def web(t,g,F=30): return lambda: tess(fuse(box((0,0,0),(70,50,F)),box((35-t/2,0,F),(35+t/2,50,F+g)),box((0,0,F+g),(70,50,2*F+g))))
+add('web_t8_g4',8,web(8,4)); add('web_t10_g6',10,web(10,6)); add('web_t15_g8',15,web(15,8)); add('web_t6_g12',6,web(6,12))
+def ribf(t,H,r): 
+    def f():
+        s=fuse(box((0,0,0),(80,60,30)),box((40-t/2,0,30),(40+t/2,60,30+H)))
+        return tess(fillet(s,r,lambda m:abs(m[2]-30)<1e-6 and abs(abs(m[0]-40)-t/2)<1e-6 and abs(m[1]-30)<1),.05)
+    return f
+add('rib_t6_H15_f5',6,ribf(6,15,5)); add('rib_t8_H10_f4',8,ribf(8,10,4)); add('rib_t5_H7_f5',5,ribf(5,7,5)); add('rib_t10_H20_f12',10,ribf(10,20,12))
+add('shell_curved5',5,lambda:tess(cut(cyl((0,0,0),(0,0,1),40,60),cyl((0,0,-1),(0,0,1),35,70)),.05))
+add('shell_ecc_4_8',4,lambda:tess(cut(cyl((0,0,0),(0,0,1),40,60),cyl((2,0,-1),(0,0,1),34,70)),.05))
+add('dome6',6,lambda:tess(cut(common(sph((0,0,0),45),box((-50,-50,0),(50,50,50))),sph((0,0,0),39)),.1))
+add('crossholes_6',6,lambda:tess(cut(box((0,0,0),(80,80,70)),cyl((-1,40,20),(1,0,0),9,90),cyl((40,-1,46),(0,1,0),11,90))))
+add('neck_dumbbell10',10,lambda:tess(fuse(box((0,0,0),(40,40,40)),cyl((40,20,20),(1,0,0),5,6),box((46,0,0),(86,40,40)))))
+add('notch_v_9',9,lambda:tess(prism([(0,0),(80,0),(80,40),(50,40),(40,9),(30,40),(0,40)],50)))
+add('ugroove_8',8,lambda:tess(cut(box((0,0,0),(90,50,30)),cyl((45,-1,18),(0,1,0),10,60),box((35,-1,18),(55,60,40)))))
+add('step_plate_7_25',7,lambda:tess(fuse(box((0,0,0),(80,50,7)),box((40,0,0),(80,50,25)))))
+add('boss_20x15',20,lambda:tess(fuse(box((0,0,0),(80,80,50)),box((30,30,50),(50,50,65)))))
+add('boss_cyl24x14',24,lambda:tess(fuse(box((0,0,0),(80,80,50)),cyl((40,40,50),(0,0,1),12,14)),.1))
+add('angle_slot_8',8,lambda:tess(cut(box((0,0,0),(90,60,40)),prism([(8,8),(8,50),(40,50),(28,8)],100))))
+# overlap/touch
+add('overlap_boxes',None,lambda:join(fin(trimesh.creation.box((70,50,30))),(np.array(trimesh.creation.box((25,25,50)).vertices)+[5,3,25],np.array(trimesh.creation.box((25,25,50)).faces))),'solid')
+add('two_bodies_4_30',4,lambda:join(fin(trimesh.creation.box((70,50,30))),(np.array(trimesh.creation.box((40,40,4)).vertices)+[0,0,40],np.array(trimesh.creation.box((4,40,40)).faces) if 0 else np.array(trimesh.creation.box((40,40,4)).faces))))

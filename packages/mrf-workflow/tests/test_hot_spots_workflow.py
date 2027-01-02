@@ -839,11 +839,18 @@ def test_an_exact_grid_of_overlapping_bodies_has_no_volume_deviation() -> None:
     assert _volume_quantities(result) == []
 
 
-def test_overlapping_bodies_on_the_default_grid_give_no_false_warning(
+def test_overlapping_bodies_on_the_default_grid_are_exact() -> None:
+    result = _checked_the_same(OVERLAP, None)
+    assert result.volumes.fallback is None
+    assert result.volume_deviation == pytest.approx(0.0, abs=1e-9)
+    assert _volume_quantities(result) == []
+
+
+def test_overlapping_bodies_on_a_given_grid_give_no_false_warning(
     request: pytest.FixtureRequest,
 ) -> None:
     # The surfaces of the bodies cross inside voxels, which are sampled (issue #1070).
-    sampled = _checked_the_same(OVERLAP, None)
+    sampled = _checked_the_same(OVERLAP, 0.00375)
     assert sampled.volumes.fallback is None
     assert sampled.voxel_volume_m3 == pytest.approx(OVERLAP_UNION_M3, rel=1e-3)
     assert sampled.volume_deviation == pytest.approx(0.0, abs=1e-3)
@@ -851,7 +858,7 @@ def test_overlapping_bodies_on_the_default_grid_give_no_false_warning(
 
     # Counted, the voxel volume is 3.4 % below the union (was reported as -13.1 %, with a warning).
     request.getfixturevalue("counted_volume")
-    result = _checked_the_same(OVERLAP, None)
+    result = _checked_the_same(OVERLAP, 0.00375)
     assert result.volumes.fallback is VolumeFallback.UNDETERMINED_CELLS
     record = json.loads(json.dumps(result.to_provenance(), allow_nan=False))
     assert record["volume_method"] == "voxel_count"

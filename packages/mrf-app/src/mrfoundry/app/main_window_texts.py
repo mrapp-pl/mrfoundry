@@ -50,6 +50,7 @@ from mrfoundry.workflow import (
     STAGE_RESULTS_FILE,
     STAGE_ZONE_MODULI,
 )
+from mrfoundry.workflow.distance_analysis import STAGE_FINER_GRID
 
 if TYPE_CHECKING:
     from mrfoundry.app.main_window import MainWindow
@@ -76,6 +77,9 @@ def stage_text(window: "MainWindow", stage: str) -> str:
         ),
         STAGE_GRID_GENERATION: QCoreApplication.translate(
             "MainWindow", "Analyzing: generating the voxel grid..."
+        ),
+        STAGE_FINER_GRID: QCoreApplication.translate(
+            "MainWindow", "Analyzing: generating a finer voxel grid for the hot spots..."
         ),
         STAGE_DISTANCE_FIELD: QCoreApplication.translate(
             "MainWindow", "Analyzing: computing the distance field..."

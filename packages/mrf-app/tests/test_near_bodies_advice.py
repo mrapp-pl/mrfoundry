@@ -168,13 +168,13 @@ def test_the_hint_advises_only_a_spacing_within_the_cell_limit(
 def test_the_hint_rules_the_thinnest_wall_out_only_next_to_a_given_spacing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Issue #3236: without ``--spacing-mm`` the thinnest wall sets the spacing of the grid."""
+    """Issue #3236: without ``--spacing-mm`` a thin enough wall makes the grid finer."""
     stl, project = tmp_path / "plate.stl", tmp_path / "plate.mrcast"
-    _plate_with_risers_mm(2.0).export(stl, file_type="stl")
+    _plate_with_risers_mm(0.8).export(stl, file_type="stl")
     assert cli.main(["import", str(stl), "--unit", "mm", "-o", str(project)]) == cli.EXIT_OK
 
     # A thinner wall keeps the bodies apart that a thicker one joins.
-    for wall_mm, counts in (("30", "2 joined by the grid, 0"), ("6", "0 joined by the grid, 2")):
+    for wall_mm, counts in (("30", "2 joined by the grid, 0"), ("3", "0 joined by the grid, 2")):
         capsys.readouterr()
         given = ["--thinnest-wall-mm", wall_mm, "--no-field"]
         assert cli.main(["analyze", str(project), *given]) == cli.EXIT_OK

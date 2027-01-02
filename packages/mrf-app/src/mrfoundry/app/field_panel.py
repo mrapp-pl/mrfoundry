@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from mrfoundry.analysis.calibration import LOSS_COEFFICIENT_QUANTITY
 from mrfoundry.analysis.closed_gaps import MODULUS_CLOSED_GAPS_QUANTITY
-from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY
+from mrfoundry.analysis.convergence import DISTANCE_REFERENCE_QUANTITY, VOLUME_COUNTED_QUANTITY
 from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, BODY_GAP_QUANTITY
 from mrfoundry.analysis.feeding import (
     FEEDING_ACROSS_GAP_QUANTITY,
@@ -68,6 +68,7 @@ from mrfoundry.analysis.hot_spots import (
     HOT_SPOT_UNRESOLVED_PROMINENCE_QUANTITY,
     HOT_SPOT_VOXELS_ACROSS_QUANTITY,
 )
+from mrfoundry.analysis.inscribed_radius import INSCRIBED_RADIUS_ERROR_QUANTITY
 from mrfoundry.analysis.modulus import (
     MODULUS_CONTACT_GAPS_QUANTITY,
     MODULUS_CONTACT_GAPS_ZONES_QUANTITY,
@@ -207,6 +208,7 @@ from mrfoundry.mesh.surface_attribution import (
     SURFACE_BORDER_WIDTH_QUANTITY,
 )
 from mrfoundry.project import AnalysisRecord, AnalysisWarning
+from mrfoundry.workflow.distance_analysis import FINER_GRID_MEMORY_QUANTITY
 from mrfoundry.workflow.gating import (
     ENTERED_INGATE_AREA_ABOVE_SURFACE_QUANTITY,
     ENTERED_INGATE_AREA_QUANTITY,
@@ -668,6 +670,13 @@ class FieldPanel(QDockWidget):
             ),
             self.tr("Voxels inside the solid: {count}").format(count=analysis.inside_count),
         ]
+        if analysis.first_spacing_m is not None:
+            lines.append(
+                self.tr(
+                    "Second, finer grid: hot spots were unclear on the first one, with voxels of "
+                    "{spacing} mm"
+                ).format(spacing=self.mm(analysis.first_spacing_m))
+            )
         undetermined = wall_not_determined(
             analysis.thinnest_wall_m, analysis.thinnest_wall_source, analysis.warnings
         )
@@ -697,6 +706,13 @@ class FieldPanel(QDockWidget):
         lines.append(
             self.tr("Maximum distance: {distance} mm").format(
                 distance=self.mm(analysis.max_distance_m)
+            )
+            if analysis.sampled_max_distance_m is None
+            else self.tr(
+                "Maximum distance: {distance} mm (at a voxel center: {sampled} mm)"
+            ).format(
+                distance=self.mm(analysis.max_distance_m),
+                sampled=self.mm(analysis.sampled_max_distance_m),
             )
         )
         lines += self.flat_wall_texts(analysis)
@@ -1475,6 +1491,18 @@ class FieldPanel(QDockWidget):
                 "at its smallest dimension), so it cannot be its thinnest wall. Give the "
                 "thinnest wall of the model itself."
             ).format(wall=wall_text, extent=extent_text)
+        if warning.quantity == INSCRIBED_RADIUS_ERROR_QUANTITY and warning.value is not None:
+            share = self.number(format_significant(warning.value, 2))
+            if self._result is None:
+                return self.tr(
+                    "The maximum distance can be too small by up to {share} of a voxel edge."
+                ).format(share=share)
+            # The share is one of the longest voxel edge.
+            error_mm = warning.value * max(self._result.spacing_m) * 1e3
+            return self.tr(
+                "The maximum distance can be too small by up to {error} mm ({share} of a voxel "
+                "edge)."
+            ).format(error=self.number(format_significant(error_mm, 2)), share=share)
         if warning.quantity == CELL_LIMIT_QUANTITY and warning.value is not None:
             return self.tr("The cell limit forces a coarser voxel spacing of {spacing} mm.").format(
                 spacing=self.mm(warning.value)
@@ -1561,6 +1589,12 @@ class FieldPanel(QDockWidget):
             and warning.value is not None
         ):
             return self._near_bodies_text(warning.message, round(warning.value))
+        if warning.quantity == FINER_GRID_MEMORY_QUANTITY:
+            return self.tr(
+                "There was not enough memory for the finer grid that unclear hot spots may need, "
+                "so the hot spots of this analysis can be incomplete. Close other programs and run "
+                "the analysis again."
+            )
         if warning.quantity == DISTANCE_REFERENCE_QUANTITY:
             return self.tr(
                 "The distance fields at h and h/2 are not measured the same way: separate bodies "
@@ -1568,6 +1602,11 @@ class FieldPanel(QDockWidget):
                 "the difference between the grids comes from that and not from the voxel size. "
                 "Use a voxel spacing at which neither grid warns that the distances can be too "
                 "large."
+            )
+        if warning.quantity == VOLUME_COUNTED_QUANTITY:
+            return self.tr(
+                "The volume at h and h/2 is counted in whole voxels, so its error depends on where "
+                "the faces lie between the voxels and need not decrease."
             )
         if warning.quantity == THIN_SECTION_QUANTITY and warning.value is not None:
             text = self.tr(

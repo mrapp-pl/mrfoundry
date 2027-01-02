@@ -50,7 +50,8 @@ def test_default_path_estimates_the_cylinder_within_tolerance(step_mesh: Surface
     analysis = analyze_casting_model(step_mesh).analysis
     assert analysis.thinnest_wall_source == "estimated"
     assert analysis.thinnest_wall_m is not None
-    h = analysis.grid.max_spacing_m
+    assert analysis.wall_estimate is not None
+    h = analysis.wall_estimate.spacing_m
     assert abs(analysis.thinnest_wall_m - CYLINDER_D_M) <= CURVED_WALL_TOLERANCE_VOXELS * h
     assert analysis.generated is not None
     assert analysis.generated.estimate_stable is True
@@ -72,7 +73,10 @@ def test_default_path_estimates_the_cylinder_within_one_voxel_and_its_uncertaint
     assert analysis.thinnest_wall_m is not None
     assert analysis.thinnest_wall_uncertainty_m is not None
     assert not analysis.warnings
-    h = analysis.grid.max_spacing_m
+    # The voxels that the wall was estimated on; the analyzed grid is finer.
+    assert analysis.wall_estimate is not None
+    h = analysis.wall_estimate.spacing_m
+    assert h > analysis.grid.max_spacing_m
     error_m = abs(analysis.thinnest_wall_m - CYLINDER_D_M)
     assert error_m <= h
     assert error_m <= analysis.thinnest_wall_uncertainty_m

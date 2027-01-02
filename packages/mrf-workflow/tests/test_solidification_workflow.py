@@ -140,7 +140,11 @@ from mrfoundry.workflow import (
     solidification,
 )
 from mrfoundry.workflow import solidification as module
-from mrfoundry.workflow.distance_analysis import _rule_warning
+from mrfoundry.workflow.distance_analysis import (
+    ANALYSIS_GRID_CELLS,
+    _rule_warning,
+    analyze_casting_model,
+)
 from mrfoundry.workflow.solidification import (
     MOLD_HEIGHT_QUANTITY,
     MOLD_TEMPERATURE_PARAMETER,
@@ -2786,20 +2790,21 @@ def test_a_small_difference_in_thickness_is_no_warning_on_the_grid_of_the_budget
 
 
 def test_a_narrow_place_is_named_only_when_the_grid_of_the_budget_is_too_coarse_for_it() -> None:
-    ledge = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.07, 0.04, 0.02)))
-    # 80 x 80 x 40 mm with a V groove that leaves 3 mm of metal under its root. The faces of the two
-    # ends are a fan around the root.
-    profile = [(0.04, 0.003), (0.03, 0.04), (0.0, 0.04), (0.0, 0.0)]
-    profile += [(0.08, 0.0), (0.08, 0.04), (0.05, 0.04)]
-    count = len(profile)
-    vertices = [(x, y, z) for y in (0.0, 0.08) for x, z in profile]
-    fan = [(0, a, a + 1) for a in range(1, count - 1)]
-    faces = [*fan, *((count, count + c, count + b) for _, b, c in fan)]
-    for a in range(count):
-        b = (a + 1) % count
-        faces += [(a, b + count, b), (a, a + count, b + count)]
-    groove = SurfaceMesh.from_arrays(np.array(vertices), np.array(faces), merge_vertices=False)
-    for mesh, resolved in ((ledge, True), (groove, False)):
+    # A block of 120 x 100 x 100 mm with two round voids, 12 or 5 mm apart.
+    for gap_m, resolved in ((0.012, True), (0.005, False)):
+        parts = [trimesh.creation.box((0.12, 0.1, 0.1))]
+        for side in (-1.0, 1.0):
+            void = trimesh.creation.icosphere(subdivisions=3, radius=0.008)
+            void.apply_translation((side * (0.5 * gap_m + 0.008), 0.0, 0.0))
+            void.invert()
+            parts.append(void)
+        joined = trimesh.Trimesh(
+            *trimesh.util.append_faces(
+                [part.vertices for part in parts], [part.faces for part in parts]
+            ),
+            process=False,
+        )
+        mesh = SurfaceMesh.from_arrays(joined.vertices, joined.faces, merge_vertices=False)
         prepared = prepare_solidification(mesh, inputs(spacing_m=None))
         assert prepared.spacing_source == "cell_budget"
         spacing_m = prepared.domain.domain.spacing_m
@@ -2814,7 +2819,7 @@ def test_a_narrow_place_is_named_only_when_the_grid_of_the_budget_is_too_coarse_
 def test_a_wall_that_only_the_grid_of_the_budget_shows_is_named() -> None:
     """A ledge of 3 mm on a cube of 80 mm, which the grid of the thinnest wall misses."""
     ledge = t0.boxes_union_mesh(
-        [((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.0, 0.0), (0.097, 0.006, 0.003))]
+        [((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.03, 0.03), (0.095, 0.036, 0.033))]
     )
     mesh = SurfaceMesh.from_arrays(ledge.vertices, ledge.faces, merge_vertices=False)
     prepared = prepare_solidification(mesh, inputs(spacing_m=None))
@@ -2858,7 +2863,7 @@ def test_the_warnings_about_a_given_spacing_do_not_ask_for_the_thinnest_wall() -
 
 
 def test_the_warnings_about_an_automatic_spacing_still_ask_for_the_thinnest_wall() -> None:
-    ledge = _boxes(((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.0, 0.0), (0.097, 0.006, 0.003)))
+    ledge = _boxes(((0.0, 0.0, 0.0), (0.08, 0.08, 0.08)), ((0.08, 0.0, 0.0), (0.097, 0.002, 0.002)))
     prepared = prepare_solidification(ledge, inputs(spacing_m=None))
     assert any(EXPLICIT_INPUT_ADVICE in w.message for w in prepared.warnings)
 
@@ -2951,6 +2956,14 @@ def test_a_fin_lost_at_the_cell_limit_brings_no_advice_for_a_finer_grid() -> Non
     assert not any("give a finer voxel spacing" in message for message in messages)
 
 
+def test_the_automatic_grid_is_not_refined_to_the_cells_of_the_analysis() -> None:
+    # The analysis refines a small grid for its hot spots; a simulation has its own budget.
+    analysis = analyze_casting_model(PLATE.mesh).analysis.grid
+    grid = _automatic(PLATE.mesh, 100_000_000).domain.domain
+    assert 0.9 * ANALYSIS_GRID_CELLS < analysis.cell_count <= ANALYSIS_GRID_CELLS
+    assert max(grid.spacing_m) > 4.0 * analysis.max_spacing_m
+
+
 def test_a_fin_lost_on_the_finest_grid_of_the_limit_brings_no_advice_for_a_finer_one() -> None:
     """The limit is below the cell budget, so it sets the spacing though the wall needs less."""
     union = t0.boxes_union_mesh(
@@ -2995,9 +3008,9 @@ def test_the_warning_about_a_hidden_section_stays_on_the_coarser_grid() -> None:
 
 
 def test_the_warning_about_a_narrow_place_stays_on_the_coarser_grid() -> None:
-    step = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.075, 0.04, 0.02)))
+    step = _boxes(((0.0, 0.0, 0.0), (0.06, 0.04, 0.04)), ((0.06, 0.0, 0.0), (0.07, 0.04, 0.02)))
     free = _automatic(step, 100_000_000)
-    # The 20 mm of the step have 16 voxels, then 4.5, then 3.
+    # The 20 mm of the step have 12 voxels, then 4.5, then 3.1.
     resolved = _automatic(step, 200_000, sand_thickness_m=0.1)
     coarse = _automatic(step, 80_000, sand_thickness_m=0.1)
     findings = set()

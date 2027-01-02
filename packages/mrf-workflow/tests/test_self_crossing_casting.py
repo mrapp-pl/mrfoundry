@@ -5,6 +5,7 @@ not cool. The reference is the same shape as one solid, a union of boxes.
 """
 
 import itertools
+import math
 import re
 import sys
 from collections.abc import Callable
@@ -36,6 +37,7 @@ from mrfoundry.mesh.material_domain import (
 from mrfoundry.mesh.surface_attribution import coarse_samples_warning
 from mrfoundry.project import ProvenanceStep
 from mrfoundry.workflow import CastingModelAnalysis, analyze_casting_model
+from mrfoundry.workflow.distance_analysis import ANALYSIS_GRID_CELLS
 from mrfoundry.workflow.hot_spots import analyze_hot_spots
 
 BAR_M = 0.02
@@ -354,7 +356,9 @@ def test_surface_without_metal_on_either_side_asks_for_no_finer_spacing(
     # The automatic spacing went to the limit of 100 million cells (issue #2751).
     mesh = make()
     automatic = analyze_casting_model(mesh)
-    assert automatic.analysis.grid.mask.size < 1_000_000
+    assert automatic.analysis.grid.mask.size <= ANALYSIS_GRID_CELLS
+    assert automatic.analysis.generated is not None
+    assert all(math.prod(p.shape) < 1_000_000 for p in automatic.analysis.generated.estimate_passes)
     assert automatic.analysis.thinnest_wall_m is not None
     for result in (automatic, analyze_casting_model(mesh, SPACING_M)):
         quantities = _quantities(result)

@@ -119,7 +119,7 @@ def add_grid_options(parser: argparse.ArgumentParser) -> None:
         metavar="X",
         help=(
             "largest voxel edge length in mm, fitted to the model per axis "
-            "(default: chosen from the thinnest wall)"
+            "(default: chosen from the thinnest wall, and finer for the hot spots)"
         ),
     )
     parser.add_argument(
@@ -181,6 +181,7 @@ def _stage_text(stage: str) -> str:
     texts = {
         stages.STAGE_MODEL_IMPORT: "reading the casting model of the project...",
         stages.STAGE_GRID_GENERATION: "generating the voxel grid...",
+        stages.STAGE_FINER_GRID: "generating a finer voxel grid for the hot spots...",
         stages.STAGE_DISTANCE_FIELD: "computing the distance field...",
         stages.STAGE_MODULUS: "computing the solidification modulus...",
         stages.STAGE_RESULTS_FILE: "saving the results in the project...",
@@ -336,7 +337,7 @@ def _spacing_given(args: argparse.Namespace | None) -> bool:
 def _wall_no_help(args: argparse.Namespace | None) -> str:
     """The remark of a hint about a gap that a thinnest wall does not help, or an empty text.
 
-    Without ``--spacing-mm`` the thinnest wall sets the spacing, so it can open or close a gap.
+    Without ``--spacing-mm`` a thin enough wall makes the grid finer, so it can open or close a gap.
     """
     return " (the thinnest wall does not change this)" if _spacing_given(args) else ""
 
@@ -561,6 +562,12 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
     edges = [format_length_mm(h) for h in record.spacing_m]
     spacing = edges[0] if len(set(edges)) == 1 else " x ".join(edges)
     print(f"{indent}spacing: {spacing} mm", file=out)
+    if record.first_grid_spacing_m is not None:
+        print(
+            f"{indent}finer grid: the hot spots were unclear on the first grid, with voxels of "
+            f"{format_length_mm(record.first_grid_spacing_m)} mm",
+            file=out,
+        )
     if wall_not_determined(record.thinnest_wall_m, record.thinnest_wall_source, record.warnings):
         reason = (
             "separate bodies nearly touch"
@@ -584,7 +591,12 @@ def _print_analysis(record: AnalysisRecord, out: TextIO, indent: str) -> None:
             f"at least {format_significant(record.min_voxels_across_wall)} needed)",
             file=out,
         )
-    print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm", file=out)
+    sampled = (
+        ""
+        if record.sampled_max_distance_m is None
+        else f" (at a voxel center: {format_length_mm(record.sampled_max_distance_m)} mm)"
+    )
+    print(f"{indent}max distance: {format_length_mm(record.max_distance_m)} mm{sampled}", file=out)
     print(f"{indent}modulus: {_modulus_text(record)}", file=out)
     stored_version = outdated_modulus_version(record.modulus)
     if stored_version is not None:
@@ -720,16 +732,28 @@ def _wall_text(record: AnalysisRecord) -> str:
 
 
 def _settled_text(record: AnalysisRecord) -> str:
-    """``", settled after N passes"`` or ``", not settled ..."`` for an automatic estimate."""
+    """``", settled after N passes"`` or ``", not settled ..."`` for an automatic estimate.
+
+    With the voxels of the pass that gave the wall, when the analyzed grid is finer.
+    """
+    from mrfoundry.app.wall_text import format_length_mm
+
     generation = record.grid.get("generation")
     if not isinstance(generation, dict):
         return ""
     stable, passes = generation.get("estimate_stable"), generation.get("estimate_passes")
-    count = len(passes) if isinstance(passes, list) else 0
+    passes = passes if isinstance(passes, list) else []
+    count = len(passes)
+    at = ""
+    for one in passes:
+        if isinstance(one, dict) and one.get("selected") is True:
+            spacing_m = one.get("spacing_m")
+            if isinstance(spacing_m, float) and spacing_m > max(record.spacing_m) * (1.0 + 1e-6):
+                at = f" on voxels of {format_length_mm(spacing_m)} mm"
     if stable is True:
-        return f", settled after {count} grid passes"
+        return f", settled after {count} grid passes{at}"
     if stable is False:
-        return f", NOT settled after {count} grid passes"
+        return f", NOT settled after {count} grid passes{at}"
     return ""
 
 

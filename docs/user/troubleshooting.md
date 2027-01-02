@@ -789,14 +789,14 @@ The note "Computed with an older modulus method (v3, current v4); run the analys
 analysis was computed with an earlier version of the modulus method. Run **Analysis > Analyze** again (or `mrf analyze`) to compute it with the current
 method. The stored result is not changed until you do.
 
-The note "Computed with an older distance analysis (v5, current v6); run the analysis again", or a
+The note "Computed with an older distance analysis (v5, current v7); run the analysis again", or a
 warning about it with the hot spots: the stored distance field was made by an earlier version of the
 program, and what is found in it (the hot spot radii, the shape factors, the feeding zones and their
 moduli, the necks, the feeding routes and the padding advice) can be wrong. Where a body runs
 through itself, the modulus of a zone can be far off, not only by a few percent. Run **Analysis >
 Analyze** again (or `mrf analyze`) and find the hot spots in the new analysis.
 
-The note "Computed with an older distance analysis (v5, current v6), before the program turned
+The note "Computed with an older distance analysis (v5, current v7), before the program turned
 triangles that face the wrong way at import; ...", or a warning about both with the hot spots (`mrf
 info` and the report show two notes instead; the tooltip of a modulus with a warning sign (⚠) too):
 some triangles of the model face the other way than their neighbors, and an earlier version of the program left the overlap of two bodies of such a
@@ -864,7 +864,7 @@ Cancel (`mrf-app/src/mrfoundry/app/analysis_resolution.py`).
 
 These do not stop the analysis. The Distance field panel lists them and the status bar counts
 them: "Distance field ready. Voxel spacing ... mm, warnings: N." The numbers they concern are not
-reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source column):
+reliable. Each text names the remedy, except the one about the maximum distance (texts: `i18n/mrfoundry_app_pl.ts`, source column):
 
 - "Only N voxels across the thinnest wall (at least M are needed); the distance field may be
   inaccurate. Give a finer voxel spacing." This helps with an estimated wall and with one that you
@@ -880,14 +880,22 @@ reliable. Each text names the remedy (texts: `i18n/mrfoundry_app_pl.ts`, source 
   "Analysis resolution". When the cell limit set the grid, the text is "The thinnest-wall estimate is
   unreliable: the cell limit stopped the refinement of the voxel grid. Give the thinnest wall
   thickness explicitly.", because a finer spacing is not possible there.
+- "There was not enough memory for the finer grid that unclear hot spots may need, ..." The analysis was
+  finished on its first grid. Close other programs and run it again, or check the hot spots with a finer
+  voxel spacing of your own that fits the memory.
+- "The maximum distance can be too small by up to X mm (Y of a voxel edge)." The search for the
+  largest sphere inside the casting ended early. This can happen in curved walls of constant thickness,
+  such as pipes, and in flat walls split into very small triangles. A possible error of up to 0.05 of
+  a voxel edge gives no warning. The error concerns only the maximum distance. There is nothing to
+  correct.
 - "Part of the solid is not resolved by the voxel grid: ..." Walls thinner than a voxel may be
   missing. Give a finer spacing or the thinnest wall.
 - "Part of the solid is not resolved by the voxel grid: N % of its surface has no voxel outside the
   solid nearby ..." (gap check) A gap narrower than a voxel is closed on the grid, which joins the
   metal on both sides, and an estimated thinnest wall reads "not determined". A finer voxel spacing
-  helps. If you give a voxel spacing, the thinnest wall does not change the grid. If you do not, the
-  thinnest wall sets the spacing, so another value can close or open the gap; still, enter only the
-  real thickness, and give a voxel spacing if the grid has to be finer. Next to a slot in
+  helps. If you give a voxel spacing, the thinnest wall does not change the grid. If you do not, a
+  thinnest wall too thin for a grid of about 1 million cells makes the grid finer, so another value
+  can close or open the gap; still, enter only the real thickness, and give a voxel spacing if the grid has to be finer. Next to a slot in
   one body the distances are measured to the faces of the slot and are right. Bodies that touch on a
   curved face can give this warning too, because their surface meshes leave narrow slits between
   them: merge them in CAD. A gap between two separate bodies is not counted in N. It gives the

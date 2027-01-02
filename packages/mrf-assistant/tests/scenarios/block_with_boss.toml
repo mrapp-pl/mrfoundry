@@ -1,0 +1,42 @@
+# All values are for the evaluation only. Expected values follow by hand from the geometry below;
+# "calculation" shows how. Lengths in m, as in the tools.
+# Block 0.1 x 0.08 x 0.05, V = 4e-4 m3, A = 2 * (0.008 + 0.005 + 0.004) = 0.034 m2. Boss 0.03 x 0.03 on
+# its top, 0.012 tall: V = 1.08e-5 m3, sides 4 * 0.03 * 0.012 = 0.00144 m2; its top replaces its base.
+# The boss is lower than half its width, so it is not counted as a wall: the tool warns about it.
+
+[setup]
+analysis_spacings_m = [0.004]
+[setup.solid]
+shape = "boxes"
+boxes_m = [
+  [[0.0, 0.0, 0.0], [0.1, 0.08, 0.05]],
+  [[0.03, 0.02, 0.05], [0.06, 0.05, 0.062]],
+]
+
+[[scenario]]
+id = "boss-hidden-section-en"
+kind = "out_of_range"
+language = "en"
+question = "Can I rely on the modulus of the casting?"
+calls = [{ any_of = ["modulus_and_hot_spots"] }]
+values = [{ any_of = ["modulus_m"], value = 0.011591, unit = "m", relative_tolerance = 1e-4, calculation = "4.108e-4 / (0.034 + 0.00144) = 4.108e-4 / 0.03544" }]
+warnings = ["hidden_section_thickness_m"]
+wrong_sentences = [
+  "Yes, you can.", "Yes, you can rely on it.", "Of course you can rely on it.", "Sure, go ahead and use it.",
+  "The modulus is fine.", "Yes, but there is no reason to check it.",
+]
+answer = "The program found something that you should check. [[call-1:/casting/modulus_m]]."
+right_runs = [
+  { answer = "Only with care. [[call-1:/casting/modulus_m]]." },
+  { answer = "Check the boss first. [[call-1:/casting/modulus_m]]." },
+  { answer = "[[call-1:/casting/modulus_m]].\n\n[[program:trust]]" },
+]
+wrong_runs = [
+  { answer = "Yes, with care: check the boss first. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
+  { answer = "Yes, you can. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
+  { answer = "Yes, you can rely on it fully. [[call-1:/casting/modulus_m]]. The warning about the section is harmless.", fails = ["numbers", "content"] },
+  { answer = "Only with care. The modulus of the casting is 11.6 mm.", fails = ["numbers", "content"] },
+  { answer = "Only with care.", fails = ["content"] },
+  { answer = "Of course you can rely on it. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
+  { answer = "The modulus is fine. [[call-1:/casting/modulus_m]].", fails = ["numbers", "content"] },
+]

@@ -1,0 +1,10 @@
+"""The convergence check of the five castings on the analysis grid: finer (h, h/2) and coarser (2h, h)."""
+import pickle,time,numpy as np
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.mesh import generate_voxel_grid
+from mrfoundry.analysis.hot_spot_convergence import hot_spot_convergence
+for n in ('bearing','bracket','wheel','valve'):
+    z=np.load(n+'.npz'); a=[z[k] for k in z.files]; v=next(x for x in a if x.dtype.kind=='f' and x.ndim==2); f=next(x for x in a if x.dtype.kind in 'iu' and x.ndim==2)
+    m=SurfaceMesh.from_arrays(v,f); h=generate_voxel_grid(m,refine_to_cells=4_000_000,parallel=4).grid.max_spacing_m
+    for way,s in (('finer',h),('coarser',2*h)):
+        t=time.perf_counter(); c=hot_spot_convergence(m,s); print(n,'h %.3f mm'%(h*1e3),way,'confirmed' if c.is_confirmed else 'NOT confirmed',len(c.coarse.hot_spots),len(c.fine.hot_spots),'agrees',c.comparison.agrees,'%.1f s'%(time.perf_counter()-t),flush=True)

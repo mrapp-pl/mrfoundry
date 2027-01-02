@@ -426,7 +426,9 @@ def test_the_warning_about_a_low_pin_does_not_change_the_grid(
 ) -> None:
     mesh = on_a_block(0.01, LOW_PIN_HEIGHT_M)
     generated = generate_voxel_grid(mesh)
-    assert warning_of(generated) is not None
+    warning = warning_of(generated)
+    assert warning is not None
+    assert warning.value == pytest.approx(0.01, rel=0.02)
     monkeypatch.setattr("mrfoundry.mesh.generate.narrowest_low_place", lambda *_, **__: None)
     without = generate_voxel_grid(mesh)
     assert warning_of(without) is None
@@ -434,6 +436,21 @@ def test_the_warning_about_a_low_pin_does_not_change_the_grid(
     assert without.grid.shape == generated.grid.shape
     assert without.wall_estimate == generated.wall_estimate
     assert without.estimate_stable == generated.estimate_stable
+
+
+def test_a_low_pin_is_named_when_only_the_refined_grid_contains_it() -> None:
+    # The grid that shows the wall of 50 mm has voxels of 8.6 mm: the pin is lower than half of one.
+    mesh = on_a_block(0.005, 0.003)
+    plain = generate_voxel_grid(mesh)
+    assert 0.5 * plain.grid.max_spacing_m > 0.003
+    assert warning_of(plain) is None
+    refined = generate_voxel_grid(mesh, refine_to_cells=1_000_000)
+    assert refined.grid.max_spacing_m < 0.0015
+    warning = warning_of(refined)
+    assert warning is not None
+    assert warning.value == pytest.approx(0.005, rel=0.02)
+    assert refined.thinnest_wall_uncertainty_m is None
+    assert refined.wall_estimate == plain.wall_estimate
 
 
 def test_a_round_raised_mark_is_no_narrow_place() -> None:
@@ -671,7 +688,8 @@ def test_a_limit_of_nothing_finds_nothing() -> None:
 
 
 def test_the_warning_names_thickness_and_place_and_the_estimate_loses_its_uncertainty() -> None:
-    generated = generate_voxel_grid(surface(drilled_cylinder()))
+    # On this given grid the tip shows no ridge.
+    generated = generate_voxel_grid(surface(drilled_cylinder()), 0.003)
     warning = warning_of(generated)
     assert warning is not None
     assert warning.value == pytest.approx(DRILL_TIP_M, rel=1e-3)
@@ -711,7 +729,8 @@ def test_the_narrow_place_replaces_a_hidden_section_that_is_not_thinner() -> Non
             ((0.0, 0.0, 0.036), (0.1, 0.1, 0.066)),
         ]
     )
-    generated = generate_voxel_grid(surface(mesh))
+    # On this given grid the web has too few voxels for a ridge of its own.
+    generated = generate_voxel_grid(surface(mesh), 0.003)
     warning = warning_of(generated)
     assert warning is not None
     assert warning.value == pytest.approx(0.012, rel=1e-6)
@@ -729,12 +748,12 @@ def test_a_hidden_section_of_another_thickness_keeps_its_warning() -> None:
     )
     pore = ball(0.0015, 0.0)
     pore.apply_translation((0.03, 0.03, 0.0635))
-    generated = generate_voxel_grid(with_voids(mesh, pore), 0.0025)
+    generated = generate_voxel_grid(with_voids(mesh, pore), 0.003)
     narrow = warning_of(generated)
     assert narrow is not None
     assert narrow.value == pytest.approx(0.001, rel=0.02)
     (hidden,) = (w for w in generated.warnings if w.quantity == HIDDEN_SECTION_QUANTITY)
-    assert hidden.value == pytest.approx(0.012, abs=0.0025)  # a voxel
+    assert hidden.value == pytest.approx(0.012, abs=0.003)  # a voxel
 
 
 @pytest.mark.parametrize("depth_m", [0.001, 0.005])

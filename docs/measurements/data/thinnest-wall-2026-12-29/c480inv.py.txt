@@ -1,0 +1,35 @@
+exec(open("c480cmp.py.txt").read().split("D={")[0])
+import collections
+F={}
+for f in glob.glob('*.c')+glob.glob('z?.n')+glob.glob('x?.m'):
+    for r in map(json.loads,open(f)):
+        if 'spots' in r and isinstance(r['spots'],list): F.setdefault((r['name'],r['pose']),[]).append((r['h'],len(r['spots']),U in r['warnings']))
+best={}; varies=[]
+for n in sorted({k[0] for k in ks}):
+    g=sorted((r['h'],r['spots'],U in r['warnings']) for p in range(6) for r in (T[n,p],W[n,p],C[n,p]))
+    clean=[x for x in g if not x[2]]
+    fine=[x for x in g if x[0]<=1.15*min(y['h'] for y in (T[n,p] for p in range(6)))]
+    best[n]=clean[0] if clean else None
+    per={T[n,p]['spots'] for p in range(6)}
+    if len(per)>1 or any(x[1]!=best[n][1] for x in fine): varies.append((n,per,best[n],[(round(x[0],3),x[1],x[2]) for x in g[:8]]))
+for v in varies: print(*v)
+for name,d in(('C',C),('main',W)):
+    b=[k for k in ks if d[k]['spots']!=best[k[0]][1]]; s=[k for k in b if U not in d[k]['warnings']]
+    print(name,'wrong',len(b),'castings',len({k[0] for k in b}),'silent',len(s),collections.Counter(k[0] for k in b),'silent:',[(k,d[k]['spots'],best[k[0]][1],round(d[k]['h'],2)) for k in s])
+    co=[k for k in b if C[k]['h']>1.001*W[k]['h']]; print('   coarser than main among them',len(co))
+print('C coarser than main',sum(C[k]['h']>1.001*W[k]['h'] for k in ks),'finer',sum(C[k]['h']<.999*W[k]['h'] for k in ks))
+for k in ks:
+    if C[k]['spots']!=best[k[0]][1] and U not in C[k]['warnings']: print('ladder',k,sorted((round(h,3),s,w) for h,s,w in F[k]),'25M+',round(T[k]['h'],3),T[k]['spots'],U in T[k]['warnings'])
+print('--- first grid of N cells, then the second')
+V=collections.defaultdict(dict)
+for f in glob.glob('*.c')+glob.glob('z?.n'):
+    for r in map(json.loads,open(f)):
+        if 'spots' in r and isinstance(r['spots'],list) and r.get('var') in('n4','n-1','n-2','n-4'): V[r['var']][r['name'],r['pose']]=r
+for v in('n-1','n-2','n-4'):
+    q=[k for k in ks if k in V[v] and k in V['n4']]; bad=sil=ref=0; t=0; S_=collections.Counter()
+    for k in q:
+        a=min(V['n4'][k],V[v][k],key=lambda r:r['h']); s,w=len(a['spots']),U in a['warnings']; t+=a['s']
+        if w and a['cells']<25e6:
+            ref+=1; r=C[k] if C[k]['first'] else T[k]; s,w=r['spots'],U in r['warnings']; t+=r['s']
+        if s!=best[k[0]][1]: bad+=1; sil+=not w; S_[k[0],w]+=1
+    print(v,len(q),'refined',ref,'wrong',bad,'silent',sil,'time',round(t),dict(S_))

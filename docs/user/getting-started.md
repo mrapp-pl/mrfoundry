@@ -112,7 +112,7 @@ the surface of the casting; these distances together are the *distance field*.
 
 1. **Analysis > Analyze** (or the **Analyze** button on the tool bar) opens the dialog "Analysis
    resolution". With both options unticked, the voxel spacing is chosen automatically from the
-   estimated thinnest wall, which is what `mrf analyze` does without options. Tick "Given
+   estimated thinnest wall, and finer where the hot spots need it, which is what `mrf analyze` does without options. Tick "Given
    thinnest wall thickness (mm):" or "Explicit voxel spacing (mm):" (or both) to override. The
    dialog starts with the choice of the project's last analysis, and `.` and `,` both work as
    the decimal separator. The same choices exist as `--thinnest-wall-mm` and `--spacing-mm` in
@@ -141,11 +141,17 @@ The numbers a first session needs:
   warning names a narrow place that is thinner) or "(given)" when you entered it. "not found" or
   "not determined" means that the voxel grid gives no reliable figure. The reason stands in
   brackets: "part of the solid is not resolved" or "separate bodies nearly touch".
+  The estimate is the diameter of the largest ball that fits into the thinnest section, so a rib with
+  draft reads thicker than its tip.
 - "Voxels across the thinnest wall": how many voxels fit across that wall, with the required
-  minimum in brackets. Fewer voxels than the minimum give a warning.
-- "Maximum distance": the largest distance from a voxel center inside the casting to its surface. It
-  can be up to half a voxel diagonal below the radius of the largest inscribed sphere. The
-  colors of the slice run from 0 at the surface to this value.
+  minimum in brackets. Fewer voxels than the minimum give a warning. Often there are many more: the
+  hot spots need a finer grid than the wall, so the program refines a small grid to about 1 million
+  cells, and once more, to about 50 million, when hot spots stay
+  unclear (not when the grid has more than half of that already). The ± of the thinnest wall
+  belongs to the coarser grid that the wall was estimated on.
+- "Maximum distance": the radius of the largest sphere inside the casting. In brackets stands the
+  largest distance from a voxel center to the surface, which can be up to half a voxel diagonal
+  smaller. The colors of the slice run from 0 at the surface to the value in brackets.
 - "Solidification modulus": the main result, M = V/A of the whole casting. V is the volume of the
   casting, and A is its cooling area: the surface of the model without the faces where its separate
   bodies touch or overlap.

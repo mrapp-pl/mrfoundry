@@ -304,18 +304,25 @@ def test_the_warnings_about_the_estimate_name_the_spacing_only_when_it_can_be_fi
         assert (EXPLICIT_WALL_ADVICE in warning.message) == (not possible)
 
 
-# A low boss on a block has a ridge that is not counted, a short web between two flanges has none.
-# The faces of the tapered boss lean too much for a narrow place on the surface.
+# Low bosses on a block and a short web between two flanges. A boss counts as the wall where the
+# grid shows its ridge well enough, so the first two are no taller than half their width.
 LOW_BOSS = _mesh(
-    (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.07, 0.06, 0.08))),
+    (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.062))),
+)
+# Taller than half its width and lower than its width: narrow only near its foot.
+SQUAT_BOSS = _mesh(
+    (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.06, 0.05, 0.068))),
+)
+_BLUNT_BOSS = _mesh(
+    (((0.0, 0.0, 0.0), (0.1, 0.08, 0.05)), ((0.03, 0.02, 0.05), (0.07, 0.06, 0.07))),
 )
 TAPERED_BOSS = SurfaceMesh.from_arrays(
     np.where(
-        LOW_BOSS.vertices_m[:, 2:] > 0.079,
-        (0.05, 0.04, 0.0) + LOW_BOSS.vertices_m * (0.6, 0.6, 1.0) - (0.03, 0.024, 0.0),
-        LOW_BOSS.vertices_m,
+        _BLUNT_BOSS.vertices_m[:, 2:] > 0.069,
+        (0.05, 0.04, 0.0) + _BLUNT_BOSS.vertices_m * (0.6, 0.6, 1.0) - (0.03, 0.024, 0.0),
+        _BLUNT_BOSS.vertices_m,
     ),
-    LOW_BOSS.faces,
+    _BLUNT_BOSS.faces,
 )
 SHORT_WEB = _mesh(
     (
@@ -329,8 +336,9 @@ SHORT_WEB = _mesh(
 @pytest.mark.parametrize(
     ("mesh", "max_cells", "quantity"),
     [
-        (TAPERED_BOSS, 50_000, HIDDEN_SECTION_QUANTITY),
-        (LOW_BOSS, 50_000, NARROW_PLACE_QUANTITY),
+        (TAPERED_BOSS, 5_000, HIDDEN_SECTION_QUANTITY),
+        (LOW_BOSS, 5_000, HIDDEN_SECTION_QUANTITY),
+        (SQUAT_BOSS, 5_000, NARROW_PLACE_QUANTITY),
         (SHORT_WEB, 10_000, NARROW_PLACE_QUANTITY),
     ],
 )

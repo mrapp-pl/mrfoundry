@@ -12,6 +12,7 @@ import pytest
 import trimesh
 from scipy.spatial.transform import Rotation
 
+import mrfoundry.mesh.generate as generate
 from mrfoundry.geometry import SurfaceMesh, t0
 from mrfoundry.mesh import (
     GeneratedVoxelGrid,
@@ -19,9 +20,10 @@ from mrfoundry.mesh import (
     generate_voxel_grid,
     medial_growth,
 )
+from mrfoundry.mesh.fill_check import SECTION_GROWTH_RATE
 from mrfoundry.mesh.generate import _FillSource
 from mrfoundry.mesh.medial_growth import SurfaceContacts, _closest_points, growth_rate
-from mrfoundry.mesh.resolution import EDGE_GROWTH_RATE
+from mrfoundry.mesh.resolution import EDGE_GROWTH_RATE, HIDDEN_SECTION_QUANTITY
 
 MAX_CELLS = 1_000_000
 """Cell limit of the runs: a grid that runs away ends just below it."""
@@ -107,6 +109,14 @@ def _rib_on_block(
     )
 
 
+def _blade(opening_deg: float) -> SurfaceMesh:
+    """A 10 mm thick plate with one edge that narrows to 2.5 mm, its flanks open by the angle."""
+    half, nose = 0.005, 0.00125
+    taper = (half - nose) / math.tan(math.radians(opening_deg / 2.0))
+    points = [(-0.03, -half), (0.0, -half), (taper, -nose), (taper, nose), (0.0, half)]
+    return _extruded([*points, (-0.03, half)], [[0, 1, 4, 5], [1, 2, 3, 4]], 0.06)
+
+
 def _bar_on_block() -> SurfaceMesh:
     """An equilateral bar, 10 mm wide and 30 mm tall, standing on a 30 mm wide block."""
     b, r = 0.015, 0.01 / math.sqrt(3.0)
@@ -143,11 +153,13 @@ def _plate_through_block() -> SurfaceMesh:
     )
 
 
-def _without_edge_test(monkeypatch: pytest.MonkeyPatch, mesh: SurfaceMesh) -> GeneratedVoxelGrid:
-    """The grid when the ridge test on the grid alone decides."""
+def _without_edge_test(
+    monkeypatch: pytest.MonkeyPatch, mesh: SurfaceMesh, max_cells: int = MAX_CELLS
+) -> GeneratedVoxelGrid:
+    """The grid when no point is left out as the flank of an edge."""
     with monkeypatch.context() as patch:
-        patch.setattr(_FillSource, "contacts", None)
-        return generate_voxel_grid(mesh, max_cells=MAX_CELLS)
+        patch.setattr(generate, "EDGE_GROWTH_RATE", math.inf)
+        return generate_voxel_grid(mesh, max_cells=max_cells)
 
 
 # Every orientation below ran to the cell limit, with warnings, before the fix.
@@ -216,24 +228,19 @@ def test_a_drafted_rib_is_found_as_without_the_edge_test(
     # The faces of such a rib open by 16 to 20 degrees. The orientations are ones in which a
     # limit on the total rise s (D + 3 h), instead of on s, would lose the rib.
     mesh = _turned(_rib_on_block(0.004, 0.02, draft_deg, half_block_m=0.03, length_m=0.04), index)
-    generated = generate_voxel_grid(mesh, max_cells=MAX_CELLS)
+    # The search passes a grid of a little over 1 million cells before it settles on a coarser one.
+    generated = generate_voxel_grid(mesh, max_cells=4 * MAX_CELLS)
     estimate = generated.wall_estimate
     assert estimate is not None
-    if draft_deg < 10.0:
-        assert generated.warnings == ()
-        rib_m = estimate.thickness_m
-    else:  # the rib ends in the block within the window: a hidden ridge, with a warning
-        assert estimate.hidden_thickness_m is not None
-        rib_m = estimate.hidden_thickness_m
-    assert 0.004 <= rib_m <= 0.006
-    assert generated == _without_edge_test(monkeypatch, mesh)
+    assert generated.warnings == ()
+    assert 0.004 <= estimate.thickness_m <= 0.006
+    assert generated == _without_edge_test(monkeypatch, mesh, 4 * MAX_CELLS)
 
 
-def test_a_short_rib_stays_a_hidden_ridge(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_short_rib_is_the_thinnest_wall(monkeypatch: pytest.MonkeyPatch) -> None:
     mesh = _turned(_rib_on_block(0.003, 0.003, 0.0, half_block_m=0.02, length_m=0.04), 0)
     generated = generate_voxel_grid(mesh, max_cells=MAX_CELLS)
-    assert generated.wall_estimate is not None
-    assert generated.wall_estimate.hidden_thickness_m == pytest.approx(0.003, abs=0.001)
+    assert generated.thinnest_wall_m == pytest.approx(0.003, abs=0.001)
     assert generated == _without_edge_test(monkeypatch, mesh)
 
 
@@ -458,3 +465,131 @@ def test_few_contacts_are_tested_where_none_is_buried(monkeypatch: pytest.Monkey
     center = np.array([0.0003, 0.0002, 0.0001])
     assert not contacts.grows_faster(center, 0.004, EDGE_GROWTH_RATE)
     assert 0 < asked < len(source.triangles_m) / 10
+
+
+def _end_ball_m(opening_deg: float) -> float:
+    """Diameter of the ball that touches the flanks and the end face of :func:`_blade`."""
+    half = math.radians(opening_deg / 2.0)
+    return 2.0 * 0.00125 * math.cos(half) / (1.0 - math.sin(half))
+
+
+@pytest.mark.parametrize("opening_deg", [6.0, 14.0, 21.0])
+@pytest.mark.parametrize("share", [0.0, 0.3, 0.9])
+def test_the_depth_falls_along_a_taper_to_its_narrow_end(opening_deg: float, share: float) -> None:
+    source = _FillSource.of(_blade(opening_deg))
+    assert source.inward_normals is not None
+    surface = SurfaceContacts(source.surface_mesh.triangles_m, source.inward_normals)
+    half = math.radians(opening_deg / 2.0)
+    end = 0.5 * _end_ball_m(opening_deg)
+    # On the middle plane, a share of the way from the center of that ball to the plate.
+    taper = (0.005 - 0.00125) / math.tan(half)
+    x = (1.0 - share) * (taper - end)
+    depth = (0.00125 + (taper - x) * math.tan(half)) * math.cos(half)
+    voxel_m = 0.0002
+    fall = surface.taper_fall_m(np.array([x, 0.0, 0.03]), voxel_m, SECTION_GROWTH_RATE)
+    # The walk ends within half a voxel edge, on which the depth falls by s times as much.
+    assert fall == pytest.approx(depth - end, abs=0.5 * voxel_m)
+
+
+@pytest.mark.parametrize("voxel_m", [0.0002, 0.0008])
+def test_a_taper_that_runs_out_to_a_sharp_edge_is_not_followed(voxel_m: float) -> None:
+    source = _FillSource.of(_wedge(20.0))
+    assert source.inward_normals is not None
+    surface = SurfaceContacts(source.surface_mesh.triangles_m, source.inward_normals)
+    for y in (0.02, 0.05):
+        point = np.array([0.0, y, 0.05])
+        assert surface.taper_fall_m(point, voxel_m, SECTION_GROWTH_RATE) == 0.0
+
+
+def test_the_depth_does_not_fall_along_a_plate_and_an_edge_is_no_taper() -> None:
+    source = _FillSource.of(t0.plate(0.01, 0.05, 0.05).mesh)
+    assert source.inward_normals is not None
+    surface = SurfaceContacts(source.surface_mesh.triangles_m, source.inward_normals)
+    middle = np.asarray(source.surface_mesh.vertices_m).mean(axis=0)
+    assert surface.taper_fall_m(middle, 0.001, SECTION_GROWTH_RATE) == 0.0
+    wedge = _FillSource.of(_wedge(30.0))
+    assert wedge.inward_normals is not None
+    surface = SurfaceContacts(wedge.surface_mesh.triangles_m, wedge.inward_normals)
+    assert surface.taper_fall_m(np.array([0.0, 0.04, 0.05]), 0.001, SECTION_GROWTH_RATE) is None
+
+
+@pytest.mark.parametrize("index", [1, 2])
+def test_the_wall_of_a_taper_is_its_narrow_end(index: int) -> None:
+    # The rate is the same all along the flanks, so the grid can meet the taper at any place. With
+    # the thickness there these two orientations gave 3.42 mm at the cell limit and 3.69 mm.
+    generated = generate_voxel_grid(_turned(_blade(22.0), index), max_cells=4 * MAX_CELLS)
+    assert generated.warnings == ()
+    estimate = generated.wall_estimate
+    assert estimate is not None
+    assert estimate.thickness_m == pytest.approx(_end_ball_m(22.0), abs=estimate.spacing_m)
+
+
+@pytest.mark.parametrize(("opening_deg", "end_is_wall"), [(21.0, True), (24.0, False)])
+def test_the_blunt_end_of_a_wedge_is_a_wall_or_a_named_section(
+    opening_deg: float, end_is_wall: bool
+) -> None:
+    """A bar of 2 mm that narrows to an end of 0.3 mm, on both sides of the opening of 23 degrees.
+
+    Which side is right for a foundry is open (issue #2321). Neither may be silent about the end.
+    """
+    end_x = 0.010 + 0.00085 / math.tan(math.radians(opening_deg / 2.0))
+    bar = _extruded(
+        [
+            (0.0, -0.001),
+            (0.010, -0.001),
+            (end_x, -0.00015),
+            (end_x, 0.00015),
+            (0.010, 0.001),
+            (0.0, 0.001),
+        ],
+        [[0, 1, 4, 5], [1, 2, 3, 4]],
+        0.010,
+    )
+    generated = generate_voxel_grid(bar)
+    named = [w.value for w in generated.warnings if w.quantity == HIDDEN_SECTION_QUANTITY]
+    assert generated.thinnest_wall_m is not None
+    if end_is_wall:
+        assert generated.thinnest_wall_uncertainty_m is not None
+        off_m = abs(generated.thinnest_wall_m - 0.0003)
+        assert off_m <= generated.thinnest_wall_uncertainty_m
+    else:
+        assert generated.thinnest_wall_m == pytest.approx(0.002, rel=0.05)
+        assert named == [pytest.approx(0.0003, abs=0.00025)]
+
+
+def test_a_ridge_point_partway_along_a_drafted_rib_gives_its_tip() -> None:
+    # The ridge test accepts a point of this rib by itself. Its thickness there is 6.1 mm.
+    generated = generate_voxel_grid(
+        _rib_on_block(0.004, 0.02, 9.0, half_block_m=0.03, length_m=0.04)
+    )
+    half = math.radians(9.0)
+    tip_ball_m = 0.004 * math.cos(half) / (1.0 - math.sin(half))
+    assert generated.thinnest_wall_m == pytest.approx(tip_ball_m, abs=generated.grid.max_spacing_m)
+
+
+def test_a_ridge_point_partway_along_a_long_taper_gives_its_end() -> None:
+    """A bar of 2 mm that narrows to 0.93 mm at 12 degrees; the estimate was 1.32 mm."""
+    taper = (0.001 - 0.000465) / math.tan(math.radians(6.0))
+    bar = _extruded(
+        [
+            (0.0, -0.001),
+            (0.060, -0.001),
+            (0.060 + taper, -0.000465),
+            (0.060 + taper, 0.000465),
+            (0.060, 0.001),
+            (0.0, 0.001),
+        ],
+        [[0, 1, 4, 5], [1, 2, 3, 4]],
+        0.003,
+    )
+    vertices = Rotation.from_euler("z", 45.0, degrees=True).apply(np.asarray(bar.vertices_m))
+    vertices += np.array([0.000336, 0.000442, -0.00221])
+    generated = generate_voxel_grid(
+        SurfaceMesh.from_arrays(vertices, np.asarray(bar.faces), merge_vertices=False)
+    )
+    assert generated.thinnest_wall_m is not None
+    assert generated.thinnest_wall_uncertainty_m is not None
+    half = math.radians(6.0)
+    end_ball_m = 0.00093 * math.cos(half) / (1.0 - math.sin(half))
+    assert generated.thinnest_wall_m - generated.thinnest_wall_uncertainty_m < end_ball_m
+    assert generated.thinnest_wall_m == pytest.approx(end_ball_m, rel=0.1)

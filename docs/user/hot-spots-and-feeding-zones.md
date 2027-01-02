@@ -53,6 +53,9 @@ Look for such junctions yourself, or check them with a
 [solidification simulation](solidification.md). A junction of walls is thicker than the walls, but a coarse
 grid can miss it; a finer voxel spacing finds it more reliably.
 
+A hot spot whose section is only slightly thicker than the bar around it (less than about one voxel edge in
+radius) can be missed without a warning; a finer spacing finds it.
+
 **The modulus of a zone includes its thinner parts.** Thin walls and bars pull it down, so a riser
 sized from it can freeze before the thick part. The program warns about many such zones, not about
 all: see [Warnings](#warnings).
@@ -90,7 +93,7 @@ For each zone the step gives:
 | --- | --- |
 | Zone | Label 1, 2, ... in the order of decreasing inscribed radius `r`. Ordering by `r` is not ordering by modulus. |
 | Position | The reported place of the hot spot, taken at the peak: among the voxels with the highest value, those with the most of the thick section around them (the largest sum of the field over their neighbors), and of those the one nearest to their middle. Where the highest value covers a flat area that the grid samples evenly (the mid-plane of a plate or the axis of a bar parallel to the grid axes), that is the middle of the area. On a plate, a bar or a junction of plates tilted against the grid (a tilt of 1 or 2 degrees is enough) the position lies on the mid-plane, the axis or the junction line, but not necessarily in its middle: on the test solids up to about 120 mm from it, on a plate of 200 mm x 200 mm x 20 mm. On a plate or a bar the core centroid (the middle of the voxels that cannot be told from the peak on this grid) is the better summary there. The core centroid is not used for the position because at a junction of plates the core follows the mid-planes of the plates and its centroid can lie far from the junction. |
-| `r` (inscribed radius) | The distance field at the hot spot: the radius of the largest sphere inscribed there. |
+| `r` (inscribed radius) | The distance field at the hot spot: the radius of the largest sphere around that voxel center. For the thickest place it is the value in brackets behind the maximum distance of the analysis, which is searched between the voxel centers and can be up to half a voxel diagonal larger. |
 | Prominence | How far the field has to descend from this hot spot before a higher one can be reached. Empty for the highest hot spot of each connected body. |
 | Volume | Volume of the metal in the zone, `V` in the modulus. A voxel that the surface cuts counts only with the part of it that is metal (see [How the volume is taken](#how-the-volume-is-taken)). |
 | Cooling area | Casting surface attributed to the zone. |

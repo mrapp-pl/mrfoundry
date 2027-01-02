@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION
+from mrfoundry.analysis.distance_analysis import ANALYSIS_VERSION, OLDEST_CURRENT_FIELD_VERSION
 from mrfoundry.app.analysis_version_text import (
     predates_grid_checks,
     predates_triangle_repair,
@@ -241,6 +241,7 @@ def render_loaded_report_html(
         for_print=fmt == "pdf",
         current_modulus_version=current_modulus_version(),
         current_analysis_version=ANALYSIS_VERSION,
+        oldest_current_analysis_version=OLDEST_CURRENT_FIELD_VERSION,
         predates_triangle_repair=predates_triangle_repair,
         predates_grid_checks=predates_grid_checks,
         current_analysis_number=None if current is None else current + 1,

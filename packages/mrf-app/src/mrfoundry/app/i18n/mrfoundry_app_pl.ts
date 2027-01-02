@@ -1407,6 +1407,10 @@ Jedno odtworzenie trwa {duration} s, potem animacja zaczyna się od nowa.</trans
         <translation>Najcieńsza ścianka (szacunek): {thickness} mm</translation>
     </message>
     <message>
+        <source>Second, finer grid: hot spots were unclear on the first one, with voxels of {spacing} mm</source>
+        <translation>Druga, drobniejsza siatka: na pierwszej, o wokselach {spacing} mm, gorące węzły były niejednoznaczne</translation>
+    </message>
+    <message>
         <source>Voxels across the thinnest wall: {count} (at least {minimum})</source>
         <translation>Liczba wokseli na grubości najcieńszej ścianki: {count} (co najmniej {minimum})</translation>
     </message>
@@ -1429,6 +1433,10 @@ Jedno odtworzenie trwa {duration} s, potem animacja zaczyna się od nowa.</trans
     <message>
         <source>Maximum distance: {distance} mm</source>
         <translation>Największa odległość: {distance} mm</translation>
+    </message>
+    <message>
+        <source>Maximum distance: {distance} mm (at a voxel center: {sampled} mm)</source>
+        <translation>Największa odległość: {distance} mm (w środku woksela: {sampled} mm)</translation>
     </message>
     <message>
         <source>Flat walls along the grid axes: thickness error not known (calculated only during an analysis, not stored)</source>
@@ -1647,6 +1655,14 @@ Jedno odtworzenie trwa {duration} s, potem animacja zaczyna się od nowa.</trans
         <translation>Podana najcieńsza ścianka o grubości {wall} mm jest grubsza niż model ({extent} mm w najmniejszym wymiarze), więc nie może być jego najcieńszą ścianką. Podaj najcieńszą ściankę samego modelu.</translation>
     </message>
     <message>
+        <source>The maximum distance can be too small by up to {share} of a voxel edge.</source>
+        <translation>Największa odległość może być za mała o najwyżej {share} krawędzi woksela.</translation>
+    </message>
+    <message>
+        <source>The maximum distance can be too small by up to {error} mm ({share} of a voxel edge).</source>
+        <translation>Największa odległość może być za mała o najwyżej {error} mm ({share} krawędzi woksela).</translation>
+    </message>
+    <message>
         <source>The cell limit forces a coarser voxel spacing of {spacing} mm.</source>
         <translation>Limit liczby komórek wymusza większy rozmiar woksela: {spacing} mm.</translation>
     </message>
@@ -1689,6 +1705,10 @@ Jedno odtworzenie trwa {duration} s, potem animacja zaczyna się od nowa.</trans
     <message>
         <source>Part of the solid is not resolved by the voxel grid: {share} % of its surface has no voxel outside the solid nearby, so gaps narrower than a voxel are closed and the metal on both sides counts as one. Bodies that touch on a curved face can leave such gaps between them: merge them in CAD. If the gaps are real, give a finer voxel spacing.</source>
         <translation>Część bryły nie jest odwzorowana na siatce wokselowej: {share} % jej powierzchni nie ma w pobliżu woksela na zewnątrz bryły, więc szczeliny węższe niż woksel są zamknięte, a metal po obu stronach liczy się jako jedna całość. Bryły, które stykają się na zakrzywionej powierzchni, mogą zostawiać między sobą takie szczeliny: połącz je w programie CAD. Jeśli szczeliny są prawdziwe, podaj mniejszy rozmiar woksela.</translation>
+    </message>
+    <message>
+        <source>There was not enough memory for the finer grid that unclear hot spots may need, so the hot spots of this analysis can be incomplete. Close other programs and run the analysis again.</source>
+        <translation>Zabrakło pamięci na drobniejszą siatkę, której mogą wymagać niejednoznaczne gorące węzły, więc gorące węzły w tej analizie mogą być niepełne. Zamknij inne programy i uruchom analizę ponownie.</translation>
     </message>
     <message>
         <source>{share} % of the cooling area lies in gaps narrower than a voxel between bodies that the voxel grid joins. If the gaps are real, the solidification modulus of {modulus} mm holds. If the bodies touch there, it is too small: without that area it is {joined} mm, where wider parts of the gaps still count. Join the bodies into one in the CAD program, or draw one of them so that it reaches into the other, without a hole for it. A finer voxel spacing does not correct this.</source>
@@ -1785,6 +1805,10 @@ Jedno odtworzenie trwa {duration} s, potem animacja zaczyna się od nowa.</trans
     <message>
         <source>The distance fields at h and h/2 are not measured the same way: separate bodies lie less than one voxel diagonal apart on one of the two grids only, so part of the difference between the grids comes from that and not from the voxel size. Use a voxel spacing at which neither grid warns that the distances can be too large.</source>
         <translation>Pola odległości przy h i h/2 nie są mierzone w ten sam sposób: oddzielne bryły leżą bliżej siebie niż jedna przekątna woksela tylko na jednej z dwóch siatek, więc część różnicy między siatkami wynika z tego, a nie z rozmiaru woksela. Użyj rozmiaru woksela, przy którym żadna z siatek nie ostrzega, że odległości mogą być za duże.</translation>
+    </message>
+    <message>
+        <source>The volume at h and h/2 is counted in whole voxels, so its error depends on where the faces lie between the voxels and need not decrease.</source>
+        <translation>Objętość przy h i h/2 jest liczona w całych wokselach, więc jej błąd zależy od położenia ścian między wokselami i nie musi maleć.</translation>
     </message>
     <message>
         <source>{share} % of the surface lies on sections with fewer voxels across them than required, so the distance field there and the thinnest-wall estimate are unreliable.</source>
@@ -4084,6 +4108,10 @@ prędkości</translation>
     <message>
         <source>Show the version of the application and its log file</source>
         <translation>Pokaż wersję programu i jego plik dziennika</translation>
+    </message>
+    <message>
+        <source>Analyzing: generating a finer voxel grid for the hot spots...</source>
+        <translation>Analiza: generowanie drobniejszej siatki wokselowej dla gorących węzłów...</translation>
     </message>
     <message>
         <source>Analyzing: generating the voxel grid...</source>

@@ -1,0 +1,16 @@
+import math,re,runpy,io,contextlib,collections
+with contextlib.redirect_stdout(io.StringIO()): g=runpy.run_path('varb.py')
+V=g['V']; ks=[k for k in V['n4'] if V['n4'][k]['hand'] is not None and k in V['main']]
+def ball(tip,deg):
+    a=math.radians(deg); return tip*math.cos(a)/(1-math.sin(a))   # touches the top and both flanks
+for kind in('hand','ball'):
+    for v in('main','n4','n-4'):
+        c=collections.Counter(); L=[]
+        for k in ks:
+            r=V[v][k]; m=re.search(r'rib (\d+) mm.*draft (\d+)',k[0]); t=ball(float(m[1]),float(m[2])) if m and kind=='ball' else r['hand']
+            if r['wall'] is None: c['none']+=1; continue
+            ok=abs(r['wall']-t)<=(r['unc'] if r['unc'] is not None else 1e-3*r['h'])+1e-3
+            c['right' if ok else 'silent wrong' if not r['gwarn'] else 'wrong, warned']+=1
+            if m and (not ok or kind=='ball' and v=='n4'): L.append((k[0],k[1],round(t,2),round(r['wall'],2),r['unc'] and round(r['unc'],2),ok,bool(r['gwarn'])))
+        print(kind,v,dict(c)); 
+        if kind=='ball' and v!='n-4': [print('   ',x) for x in L]

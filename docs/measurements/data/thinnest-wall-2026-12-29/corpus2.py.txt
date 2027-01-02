@@ -1,0 +1,68 @@
+"""Second set: prisms from a profile, and thin parts far from the thick one. Hand values by geometry."""
+import math,pickle,sys
+import numpy as np
+sys.path.insert(0,'PATH_TO_REPO/packages/mrf-mesh/tests')
+import trimesh
+from scipy.spatial import Delaunay
+out=[]
+def prism(poly,length):
+    """Closed prism over a simple polygon (counterclockwise), ear clipping."""
+    P=np.asarray(poly,float); n=len(P); idx=list(range(n)); tri=[]
+    cr=lambda a,b,c:(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
+    while len(idx)>3:
+        best=None
+        for k in range(len(idx)):
+            i,j,l=idx[k-1],idx[k],idx[(k+1)%len(idx)]
+            if cr(P[i],P[j],P[l])<=1e-9: continue
+            if any(m not in(i,j,l) and cr(P[i],P[j],P[m])>=-1e-12 and cr(P[j],P[l],P[m])>=-1e-12 and cr(P[l],P[i],P[m])>=-1e-12 for m in idx): continue
+            q=np.linalg.norm(P[i]-P[l])
+            if best is None or q<best[0]: best=(q,k,(i,j,l))
+        tri.append(best[2]); idx.pop(best[1])
+    tri.append(tuple(idx))
+    v=np.vstack([np.c_[P,np.zeros(n)],np.c_[P,np.full(n,length)]]); f=[]
+    for a,b,c in tri: f+=[(c,b,a),(a+n,b+n,c+n)]
+    for i in range(n): j=(i+1)%n; f+=[(i,j,j+n),(i,j+n,i+n)]
+    m=trimesh.Trimesh(v,f,process=False); assert m.is_watertight and m.volume>0,(poly,m.volume); return v,np.array(f)
+def add(kind,name,poly,length,wall): v,f=prism(poly,length); out.append((kind,name,v*1e-3,f,wall))
+def rib(t,h,a,B=60,H=50,fil=0,n=8):
+    """Block B x H with a rib of tip width t, height h, draft a degrees on each side, fillets fil at the foot."""
+    k=math.tan(math.radians(a)); foot=t/2+h*k; right=[(t/2,H+h)]
+    if fil:
+        # arc tangent to the block top and to the flank, seen from the tip down
+        al=math.radians(a); cy=H+fil; cx=t/2+k*(H+h-cy)+fil/math.cos(al)
+        for q in np.linspace(math.pi+al*1.0,1.5*math.pi,n): right.append((cx+fil*math.cos(q),cy+fil*math.sin(q)))
+    else: right.append((foot,H))
+    p=[(-B/2,0),(B/2,0),(B/2,H)]+right[::-1]+[(-x,y) for x,y in right]+[(-B/2,H)]
+    return p
+ball=lambda t,a:t*math.cos(math.radians(a))/(1-math.sin(math.radians(a)))
+for t,h in((4,20),(6,25),(5,8)):
+    for a in(0,.5,1,2,3,5,7,10): 
+        w=ball(t,a)
+        if h>=w: add("drafted rib",f"rib {t} x {h}, draft {a}",rib(t,h,a),60,w)
+for t,h,r in((6,25,3),(6,25,8),(8,20,6),(5,20,10)):
+    add("rib with fillet",f"rib {t} x {h}, fillet {r}",rib(t,h,1,fil=r),60,ball(t,1))
+for t,h in((3,40),(2.5,15),(4,6)): add("thin fin",f"fin {t} x {h} on 80 mm",rib(t,h,0,B=80,H=80),90,t)
+# L sections with a fillet inside, equal walls: the ridge of the walls is the thickness
+for t,r in((10,5),(12,12),(8,20)):
+    q=np.linspace(math.pi,1.5*math.pi,10); arc=[(t+r+r*math.cos(x),t+r+r*math.sin(x)) for x in q]
+    add("fillet in a corner",f"L {t}, fillet {r}",[(0,0),(90,0),(90,t)]+arc[::-1]+[(t,90),(0,90)],60,t)
+# a block with rounded or beveled edges: the wall is the block
+for r in(5,15):
+    q=np.linspace(0,math.pi/2,8); B,H=80,40
+    c=[(B-r,r,-math.pi/2),(B-r,H-r,0),(r,H-r,math.pi/2),(r,r,math.pi)]
+    add("rounded block",f"block 40, edges {r}",[(x+r*math.cos(s+z),y+r*math.sin(s+z)) for x,y,s in c for z in q],100,40)
+add("beveled block","block 40, bevel 8",[(8,0),(72,0),(80,8),(80,32),(72,40),(8,40),(0,32),(0,8)],100,40)
+# tapered plates, thin end first: the ball at the thin end
+for a,b,L in((5,25,100),(10,40,120),(20,30,80)):
+    al=math.degrees(math.atan((b-a)/2/L)); add("tapered plate",f"taper {a} to {b} over {L}",[(0,-a/2),(L,-b/2),(L,b/2),(0,a/2)],70,ball(a,al))
+# wedges to an edge: no wall by hand, only reported
+for a in(50,60,75,90): add("wedge",f"wedge {a}",[(0,0),(50,0),(50*math.cos(math.radians(a)),50*math.sin(math.radians(a)))],60,None)
+# 3 mm wall far from the thick part
+add("thin wall far away","3 mm flange 100 mm from a 60 mm block",[(0,0),(60,0),(60,25),(160,25),(160,28),(60,28),(60,60),(0,60)],80,3)
+add("thin wall far away","3 mm end of a 10 mm arm",[(0,0),(60,0),(60,20),(130,20),(130,23.5),(150,23.5),(150,26.5),(130,26.5),(130,30),(60,30),(60,60),(0,60)],80,3)
+add("thin wall far away","3 mm between two 50 mm blocks",[(0,0),(50,0),(50,20),(90,20),(90,0),(140,0),(140,50),(90,50),(90,23),(50,23),(50,50),(0,50)],60,3)
+def box(a,b): m=trimesh.creation.box(np.subtract(b,a)); m.apply_translation(np.add(a,b)/2); return m
+def void(outer,inner,name,w):
+    a,b=box(*outer),box(*inner); out.append(("hollow",name,np.vstack([a.vertices,b.vertices])*1e-3,np.vstack([a.faces,b.faces[:,::-1]+len(a.vertices)]),w))
+void(((0,0,0),(120,80,70)),((60,20,3),(100,60,50)),"3 mm floor under a hollow",3); void(((0,0,0),(100,100,100)),((20,20,20),(94,80,80)),"6 mm side of a hollow",6)
+pickle.dump(out,open("corpus2.pkl","wb")); print(len(out)); print(__import__("collections").Counter(o[0] for o in out))

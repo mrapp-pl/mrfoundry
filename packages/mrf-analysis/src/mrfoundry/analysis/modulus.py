@@ -38,8 +38,8 @@ ADR 0005 proposes two ways to get a modulus from the voxel analysis:
 
 2. **Shape factor** (a comparison only, never the reported modulus):
    :func:`shape_factor_modulus_m` gives ``r / k`` with ``k`` = 1 for a plate, 2 for a
-   cylinder and 3 for a sphere, ``r`` being the radius of the largest inscribed sphere (the
-   maximum of the distance field approximates it). These factors are not literature
+   cylinder and 3 for a sphere, ``r`` being the radius of the largest inscribed sphere
+   (:mod:`.inscribed_radius`). These factors are not literature
    constants: they follow from ``V/A`` of the ideal solids. An infinite plate of thickness
    ``2 r`` has ``V/A = (2 r S) / (2 S) = r``; an infinite cylinder of radius ``r`` has
    ``V/A = (pi r^2 L) / (2 pi r L) = r / 2``; a sphere of radius ``r`` has
@@ -331,7 +331,7 @@ __all__ = [
 MODULUS_METHOD: Final = "mrfoundry.analysis.modulus.region_volume_over_cooling_area"
 """Name of the modulus method (ADR 0005, option 1) recorded in the provenance."""
 
-MODULUS_METHOD_VERSION: Final = "21"
+MODULUS_METHOD_VERSION: Final = "22"
 """Version of the modulus method. Bump it whenever the same grid and surface mesh would
 give a different modulus. Version 2 leaves out the internal surface of touching or
 overlapping bodies (module docstring, "Internal surface"); version 3 counts the coinciding
@@ -356,7 +356,9 @@ bodies that touch, also where the rounding of an STL file lets them cross, inste
 voxels; version 19 counts gaps between bodies that are no wider than the recorded error of the
 facets of a STEP import as contact; version 20 takes the volume of overlapping bodies from the
 volume fractions and sample lines (module docstring, "Volume"); version 21 gives the
-surface far from every voxel to the region that has its metal, instead of leaving it out."""
+surface far from every voxel to the region that has its metal, instead of leaving it out;
+version 22 takes up to 40 million samples of the surface instead of 4 million, so the borders of
+the regions on the surface are finer on large grids."""
 
 CASTING_REGION: Final = 1
 """Label of the whole casting in :func:`casting_modulus` (one region, M0)."""

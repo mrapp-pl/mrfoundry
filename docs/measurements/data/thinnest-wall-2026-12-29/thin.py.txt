@@ -1,0 +1,51 @@
+"""thin.py: 11 invented castings of 300 to 800 mm with walls of 3 to 6 mm, built with OpenCASCADE. Hand value: the thinnest wall."""
+import pickle,numpy as np
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox as Box, BRepPrimAPI_MakeCylinder as Cyl
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse as Fuse, BRepAlgoAPI_Cut as Cut
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.TopExp import TopExp_Explorer
+from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
+from OCP.TopoDS import TopoDS
+from OCP.TopLoc import TopLoc_Location
+from OCP.BRep import BRep_Tool
+from OCP.gp import gp_Pnt,gp_Ax2,gp_Dir
+import trimesh
+def box(x,y,z,a,b,c): return Box(gp_Pnt(x,y,z),a,b,c).Shape()
+def cyl(x,y,z,r,h,d=(0,0,1)): return Cyl(gp_Ax2(gp_Pnt(x,y,z),gp_Dir(*d)),r,h).Shape()
+def fuse(s,*o):
+    for q in o: s=Fuse(s,q).Shape()
+    return s
+def cut(s,*o):
+    for q in o: s=Cut(s,q).Shape()
+    return s
+def mesh(s):
+    BRepMesh_IncrementalMesh(s,.05,False,.2,False); V=[];F=[];n=0; e=TopExp_Explorer(s,TopAbs_FACE)
+    while e.More():
+        f=TopoDS.Face_s(e.Current()) if hasattr(TopoDS,'Face_s') else TopoDS.Face(e.Current()); L=TopLoc_Location(); t=BRep_Tool.Triangulation_s(f,L); T=L.Transformation()
+        for i in range(1,t.NbNodes()+1): p=t.Node(i).Transformed(T); V.append((p.X(),p.Y(),p.Z()))
+        for i in range(1,t.NbTriangles()+1):
+            a,b,c=t.Triangle(i).Get(); F.append((a,c,b) if f.Orientation()==TopAbs_REVERSED else (a,b,c)); F[-1]=tuple(q-1+n for q in F[-1])
+        n=len(V); e.Next()
+    m=trimesh.Trimesh(np.round(V,6),F,process=False); m.merge_vertices(digits_vertex=5); m.update_faces(m.nondegenerate_faces()); assert m.is_watertight and m.volume>0; return m
+def tray(a,b,c,w): return cut(box(0,0,0,a,b,c),box(w,w,w,a-2*w,b-2*w,c))
+out=[]
+def add(n,s,w): m=mesh(s); out.append(('thin',n,np.asarray(m.vertices)*1e-3,np.asarray(m.faces),w)); print(n,len(m.faces),m.extents.round(),'fill %.3f'%(m.volume/np.prod(m.extents)),flush=True)
+add('tray 300x200x120 w4',tray(300,200,120,4),4)
+add('tray 500x300x150 w5',tray(500,300,150,5),5)
+add('tray 800x400x200 w6',tray(800,400,200,6),6)
+s=tray(400,250,100,4)
+for x in(100,200,300): s=fuse(s,box(x,3,3,3,244,40))
+for x in(30,370):
+    for y in(30,220): s=cut(fuse(s,cyl(x,y,2,12.5,90)),cyl(x,y,30,4,80))
+add('housing 400x250x100 w4, ribs 3, bosses 25',s,3)
+s=fuse(tray(300,200,80,3),cut(box(-20,-20,68,340,240,12),box(3,3,60,294,194,30))); add('housing 300x200x80 w3, flange 12',s,3)
+s=cut(fuse(cyl(0,0,0,150,200),cyl(0,0,185,175,15)),cyl(0,0,5,145,200)); add('pot d300 h200 w5, flange 15',s,5)
+s=cut(fuse(cyl(0,0,0,100,500),cyl(0,0,0,130,20),cyl(0,0,480,130,20)),cyl(0,0,-1,97,502)); add('pipe d200 w3 L500, flanges 20',s,3)
+s=box(0,0,0,600,400,5)
+for x in range(75,600,150): s=fuse(s,box(x,0,4,4,400,26))
+for y in(100,300): s=fuse(s,box(0,y,4,600,4,26))
+add('cover 600x400x5, ribs 4x25',s,4)
+add('channel 800x200x100 w6',cut(box(0,0,0,800,200,100),box(-1,6,6,802,188,100)),6)
+s=fuse(tray(500,300,200,4),box(240,3,3,4,294,180),cyl(120,150,2,30,120)); add('gearbox 500x300x200 w4, inner wall, boss 60',s,4)
+s=fuse(box(0,0,0,400,300,6),box(0,0,0,6,300,200),cyl(300,150,0,25,40)); add('bracket 400x300x200 w6, boss 50',cut(s,cyl(300,150,-1,12,50)),6)
+pickle.dump(out,open('thin.pkl','wb'))

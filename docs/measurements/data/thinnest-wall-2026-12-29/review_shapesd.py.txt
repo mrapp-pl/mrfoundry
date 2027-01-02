@@ -1,0 +1,17 @@
+from shapes import *
+S.clear()
+rng=np.random.default_rng(77)
+for i in range(60):
+    w,r,t,h,f,H=rng.uniform(4,14),rng.uniform(4,16),rng.uniform(4,14),rng.uniform(4,25),rng.uniform(4,14),rng.uniform(30,45)
+    fl=rng.uniform(1,4) if i%2 else 0
+    def fn(w=w,r=r,t=t,h=h,f=f,H=H,fl=fl):
+        b=box((0,0,0),(110,80,H))
+        s=fuse(b,box((80-t/2,0,H),(80+t/2,80,H+h)))                  # rib t x h on top
+        s=cut(s,cyl((w+r,40,-1),(0,0,1),r,H+60),                      # through hole: wall w to the side face
+              box((66,25,f),(94,55,H-f)) if False else cyl((80,-1,f+7),(0,1,0),7,90))   # cross bore: floor f
+        if fl: s=fillet(s,fl,lambda m:abs(m[2]-H)<1e-6 and abs(abs(m[0]-80)-t/2)<1e-6)
+        return tess(s,.05)
+    others=[H-f-14, 80-7-(w+2*r)]
+    tr=min([w,t,f]+others)
+    if min(others)<3: continue
+    add(f'rand{i}_w{w:.1f}_rib{t:.1f}x{h:.0f}_f{f:.1f}',tr,fn)

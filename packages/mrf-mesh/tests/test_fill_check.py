@@ -392,7 +392,9 @@ def test_every_thin_section_measure_leaves_surface_without_metal_out() -> None:
     estimate = WallEstimate(max_distance_m=0.15, spacing_m=0.004, thickness_m=0.3)
     assert estimate.uncertainty_m is not None
     assert all_metal.thinner_section(generated.grid, estimate, 4.0) is None
-    assert bare_cube.thinner_section(generated.grid, estimate, 4.0) is not None
+    bare = bare_cube.thinner_section(generated.grid, estimate, 4.0)
+    assert bare is not None
+    assert not bare.within_tolerance
     # The denser spacing to propose: 4 voxels across the 2 mm of the plate, also where the section
     # was measured too thick at first.
     fill = replace(bare_cube.check(filled, 0.004), thin_section_target_m=0.003)

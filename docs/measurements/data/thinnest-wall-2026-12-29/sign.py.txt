@@ -1,0 +1,8 @@
+import runpy,io,contextlib
+with contextlib.redirect_stdout(io.StringIO()): V=runpy.run_path('varb.py')['V']
+ks=[k for k in V['n4'] if V['n4'][k]['hand'] is not None and V['n4'][k]['wall'] is not None and V['n-4'][k]['wall'] is not None]
+bad=[k for k in ks if abs(V['n4'][k]['wall']-V['n4'][k]['hand'])>(V['n4'][k]['unc'] or 0)+1e-3 and not V['n4'][k]['gwarn']]
+ok=[k for k in ks if abs(V['n4'][k]['wall']-V['n4'][k]['hand'])<=(V['n4'][k]['unc'] if V['n4'][k]['unc'] is not None else 1e-3*V['n4'][k]['h'])+1e-3]
+d=lambda k:(V['n4'][k]['wall']-V['n-4'][k]['wall'])/(V['n4'][k]['unc'] or V['n4'][k]['h'])
+print(len(bad),len(ok),[(k,round(d(k),2),V['n4'][k]['wall'],round(V['n-4'][k]['wall'],2)) for k in bad])
+for t in(.2,.3,.4,.5,.7,1): print('wall falls by more than',t,'of its range: of the 4',sum(d(k)>t for k in bad),'| of the right ones',sum(d(k)>t for k in ok))

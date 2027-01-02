@@ -146,6 +146,9 @@ _CURRENT_MODULUS_VERSION: ContextVar[str | None] = ContextVar(
 _CURRENT_ANALYSIS_VERSION: ContextVar[str | None] = ContextVar(
     "mrf_report_current_analysis_version", default=None
 )
+_OLDEST_CURRENT_ANALYSIS_VERSION: ContextVar[str | None] = ContextVar(
+    "mrf_report_oldest_current_analysis_version", default=None
+)
 
 # Tells whether an analysis was stored before the import turned wrongly facing triangles, or
 # ``None`` (then no note). The versions of the voxel grid are known to the caller, not here.
@@ -206,6 +209,7 @@ def render_project_file(
     for_print: bool = False,
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
+    oldest_current_analysis_version: str | None = None,
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
     predates_grid_checks: Callable[[AnalysisRecord], bool] | None = None,
     current_analysis_number: int | None = None,
@@ -213,9 +217,8 @@ def render_project_file(
 ) -> str:
     """Load the ``.mrcast`` file at ``path`` and return its HTML report.
 
-    ``for_print``, the two current versions, ``predates_triangle_repair``,
-    ``predates_grid_checks``, ``current_analysis_number`` and ``gating`` are passed to
-    :func:`render_html`.
+    ``for_print``, the versions, ``predates_triangle_repair``, ``predates_grid_checks``,
+    ``current_analysis_number`` and ``gating`` are passed to :func:`render_html`.
 
     The file is read once: the SHA-256 in the report and the rendered project come from
     the same bytes, so a file replaced during the call cannot make them disagree.
@@ -240,6 +243,7 @@ def render_project_file(
         for_print=for_print,
         current_modulus_version=current_modulus_version,
         current_analysis_version=current_analysis_version,
+        oldest_current_analysis_version=oldest_current_analysis_version,
         predates_triangle_repair=predates_triangle_repair,
         predates_grid_checks=predates_grid_checks,
         current_analysis_number=current_analysis_number,
@@ -254,6 +258,7 @@ def render_html(
     for_print: bool = False,
     current_modulus_version: str | None = None,
     current_analysis_version: str | None = None,
+    oldest_current_analysis_version: str | None = None,
     predates_triangle_repair: Callable[[AnalysisRecord], bool] | None = None,
     predates_grid_checks: Callable[[AnalysisRecord], bool] | None = None,
     current_analysis_number: int | None = None,
@@ -273,7 +278,9 @@ def render_html(
     modulus with an older version gets a note to run the analysis again, one with a newer version a
     note to update the program; the report package does not depend on the analysis package, so the
     caller passes the version. ``None`` (the default) adds no note. ``current_analysis_version`` is
-    the same for the version of the distance analysis.
+    the same for the version of the distance analysis. ``oldest_current_analysis_version`` is the
+    oldest version of it that gives the same distance field; an analysis of that version or a later
+    one gets no note to run it again. ``None`` (the default) means the current version.
 
     ``predates_triangle_repair`` tells whether an analysis was stored before the import turned
     triangles that face the wrong way, on a model that has some; such an analysis gets a note to
@@ -287,7 +294,7 @@ def render_html(
     notes about an older one then name it instead of asking to run the analysis again. ``None`` (the
     default) names none.
 
-    The two versions and ``predates_triangle_repair`` also tell which analyses an older program
+    The versions and ``predates_triangle_repair`` also tell which analyses an older program
     ran; those do not replace the import warnings of the import step. What is ``None`` is not
     checked.
 
@@ -303,6 +310,7 @@ def render_html(
     token = _FOR_PRINT.set(for_print)
     version_token = _CURRENT_MODULUS_VERSION.set(current_modulus_version)
     analysis_token = _CURRENT_ANALYSIS_VERSION.set(current_analysis_version)
+    oldest_token = _OLDEST_CURRENT_ANALYSIS_VERSION.set(oldest_current_analysis_version)
     repair_token = _PREDATES_TRIANGLE_REPAIR.set(predates_triangle_repair)
     checks_token = _PREDATES_GRID_CHECKS.set(predates_grid_checks)
     number_token = _CURRENT_ANALYSIS_NUMBER.set(current_analysis_number)
@@ -314,6 +322,7 @@ def render_html(
         _CURRENT_ANALYSIS_NUMBER.reset(number_token)
         _PREDATES_GRID_CHECKS.reset(checks_token)
         _PREDATES_TRIANGLE_REPAIR.reset(repair_token)
+        _OLDEST_CURRENT_ANALYSIS_VERSION.reset(oldest_token)
         _CURRENT_ANALYSIS_VERSION.reset(analysis_token)
         _CURRENT_MODULUS_VERSION.reset(version_token)
         _FOR_PRINT.reset(token)
@@ -495,13 +504,21 @@ def _triangle_repair_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     ]
 
 
+def _largest_distance(record: AnalysisRecord) -> str:
+    """The largest distance, with the one at a voxel center when it was searched between them."""
+    text = _mm(record.max_distance_m)
+    if record.sampled_max_distance_m is None:
+        return text
+    return f"{text} (at a voxel center: {_mm(record.sampled_max_distance_m)})"
+
+
 def _analysis_note(record: AnalysisRecord) -> list[tuple[str, str]]:
     current = _CURRENT_ANALYSIS_VERSION.get()
     if current is None:
         return []
     if record.is_newer_than(current):
         return [("Analysis note", _newer_note("distance analysis", record.version, current))]
-    if not record.is_older_than(current):
+    if not record.is_older_than(_OLDEST_CURRENT_ANALYSIS_VERSION.get() or current):
         return []
     return [
         (
@@ -594,7 +611,7 @@ def _analysis_section(number: int, record: AnalysisRecord, loaded: LoadedProject
         ("Grid", f"{_grid_shape(record)} voxels"),
         ("Voxel spacing (x, y, z)", " x ".join(_mm(h) for h in record.spacing_m)),
         ("Thinnest wall", _wall(record)),
-        ("Largest distance", _mm(record.max_distance_m)),
+        ("Largest distance", _largest_distance(record)),
         *_modulus_rows(record.modulus, record.warnings),
         (
             "Voxels required across the wall",
@@ -766,7 +783,9 @@ def _by_an_older_program(record: AnalysisRecord) -> bool:
     analysis without a modulus was stored before the modulus was computed.
     """
     analysis, modulus = _CURRENT_ANALYSIS_VERSION.get(), _CURRENT_MODULUS_VERSION.get()
-    if analysis is not None and record.is_older_than(analysis):
+    if analysis is not None and record.is_older_than(
+        _OLDEST_CURRENT_ANALYSIS_VERSION.get() or analysis
+    ):
         return True
     if modulus is not None and (record.modulus is None or record.modulus.is_older_than(modulus)):
         return True
@@ -1097,6 +1116,11 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
     generation = record.grid.get("generation")
     mode = generation.get("spacing_mode") if isinstance(generation, dict) else None
     spacing = {"explicit": "explicit (given)", "auto": "automatic"}.get(str(mode), _NOT_RECORDED)
+    first_m = record.first_grid_spacing_m
+    spacing_field = "grid.generation.spacing_mode"
+    if first_m is not None:
+        spacing_field += ", grid.first_grid"
+        spacing += f", refined once for the hot spots from a first grid of {_mm(first_m)}"
     return [
         (
             who,
@@ -1104,7 +1128,7 @@ def _analysis_assumption_rows(number: int, record: AnalysisRecord) -> list[_Row]
             wall,
             "thinnest_wall_source, thinnest_wall_uncertainty_m",
         ),
-        (who, "Voxel spacing source", spacing, "grid.generation.spacing_mode"),
+        (who, "Voxel spacing source", spacing, spacing_field),
         (
             who,
             "Voxels required across the wall",

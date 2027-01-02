@@ -1,0 +1,46 @@
+"""second set: proportions that fit 2e6 cells; replaces shapes.S"""
+from shapes import *
+import shapes
+shapes.S.clear()
+R=lambda r,ang:r/math.tan(math.radians(ang/2))
+for a,b,c,d,f,ang in [(80,80,30,10,8,118),(100,100,40,12,12,118),(100,80,30,6,10,118),(60,60,25,8,6,118),(100,100,50,20,15,118),(120,120,40,10,20,118),(80,60,30,12,10,140),(100,100,30,16,8,90),(120,100,30,10,18,118),(60,40,40,10,10,118)]:
+    x,y=.37*a,.44*b
+    add('B drill point',f'{a}x{b}x{c} d{d} {ang}deg tip{f}',lambda a=a,b=b,c=c,d=d,f=f,x=x,y=y,ang=ang:cut(blk(a,b,c),drill(x,y,f,d,ang,c)),f,None,(x,y,f/2))
+for a,b,c,d,f in [(100,100,30,4,6),(100,100,30,3,8),(120,120,40,3,10),(100,100,40,2,8),(80,80,30,3,12),(150,150,50,4,12),(100,100,30,6,15),(60,60,25,3,6)]:
+    x,y=.37*a,.44*b
+    add('A flat hole',f'{a}x{b}x{c} d{d} floor{f}',lambda a=a,b=b,c=c,d=d,f=f,x=x,y=y:cut(blk(a,b,c),cyl((x,y,f),Z,d/2,c)),f,None,(x,y,f/2))
+for a,b,c,g,ang in [(80,60,30,10,90),(100,60,40,12,120),(120,80,30,15,60),(60,60,25,8,45),(100,100,30,6,75)]:
+    h=c-g; q=h*math.tan(math.radians(ang/2)); q=min(q,1e9)
+    add('D V notch over face',f'{a}x{b}x{c} {ang}deg gap{g}',lambda a=a,b=b,c=c,g=g,q=q:cut(blk(a,b,c),prism([(a*.4,-1,g),(a*.4-q*1.1,-1,g+1.1*(c-g)),(a*.4+q*1.1,-1,g+1.1*(c-g))],(0,b+2,0))),g,None,(a*.4,b/2,g/2))
+for a,b,c,g,q in [(80,60,40,10,8),(100,80,40,16,6)]:
+    # notches from both sides, apex to apex
+    add('D two notches',f'{a}x{b}x{c} depth both, gap{g} halfwidth{q}',lambda a=a,b=b,c=c,g=g,q=q:cut(blk(a,b,c),prism([(a/2,-1,c/2+g/2),(a/2-q*1.1,-1,c/2+g/2+1.1*(c-g)/2),(a/2+q*1.1,-1,c/2+g/2+1.1*(c-g)/2)],(0,b+2,0)),prism([(a/2,-1,c/2-g/2),(a/2-q*1.1,-1,c/2-g/2-1.1*(c-g)/2),(a/2+q*1.1,-1,c/2-g/2-1.1*(c-g)/2)],(0,b+2,0))),g,None,(a/2,b/2,c/2))
+for a,b,c,d1,d2,g in [(100,100,60,12,12,8),(100,100,80,20,20,12),(80,80,60,10,10,6),(120,100,60,8,20,10),(100,100,100,30,30,10)]:
+    zm=c*.5
+    add('E crossing bores with gap',f'{a}x{b}x{c} d{d1},{d2} gap{g}',lambda a=a,b=b,c=c,d1=d1,d2=d2,g=g,zm=zm:cut(blk(a,b,c),cyl((-1,b*.45,zm+g/2+d1/2),(1,0,0),d1/2,a+2),cyl((a*.55,-1,zm-g/2-d2/2),(0,1,0),d2/2,b+2)),g,None,(a*.55,b*.45,zm))
+for a,b,c,d,g in [(100,60,40,16,8),(80,60,40,10,6),(120,60,50,8,8),(60,60,60,20,10)]:
+    add('E bore near face',f'{a}x{b}x{c} d{d} gap{g}',lambda a=a,b=b,c=c,d=d,g=g:cut(blk(a,b,c),cyl((g+d/2,b*.45,-1),Z,d/2,c+2)),g,None,(g/2,b*.45,c/2))
+for a,b,c,d1,d2,g in [(100,60,40,16,16,8),(120,60,40,10,20,6)]:
+    xm=a*.45
+    add('E parallel bores',f'{a}x{b}x{c} d{d1},{d2} gap{g}',lambda a=a,b=b,c=c,d1=d1,d2=d2,g=g,xm=xm:cut(blk(a,b,c),cyl((xm-g/2-d1/2,b/2,-1),Z,d1/2,c+2),cyl((xm+g/2+d2/2,b/2,-1),Z,d2/2,c+2)),g,None,(xm,b/2,c/2))
+for a,b,c,r,g in [(80,80,60,6,8),(100,100,50,5,10),(80,80,40,3,6),(100,100,60,10,10),(60,60,40,2,8)]:
+    add('G pore near face',f'{a}x{b}x{c} pore r{r} gap{g}',lambda a=a,b=b,c=c,r=r,g=g:cut(blk(a,b,c),sph((a*.45,b*.4,g+r),r)),g,None,(a*.45,b*.4,g/2))
+for r,g in [(8,8),(5,10),(12,6),(4,8)]:
+    add('G two pores',f'100x80x60 r{r} gap{g}',lambda r=r,g=g:cut(blk(100,80,60),sph((50-g/2-r,40,30),r),sph((50+g/2+r,40,30),r)),g,None,(50,40,30))
+for w,l,H,a,c in [(8,8,12,100,40),(6,6,9,80,30),(5,5,5,60,30),(10,10,15,150,50),(6,20,8,100,40)]:
+    add('C pad',f'{a}x{a}x{c} pad{w}x{l} H{H}',lambda a=a,c=c,w=w,l=l,H=H:fuse(blk(a,a,c),box(.3*a,.4*a,c-1,.3*a+w,.4*a+l,c+H)),w,None,(.3*a+w/2,.4*a+l/2,c+H-w/2 if H<w*1.5 else c+H*.6))
+for d,H,a,c in [(8,12,100,40),(6,8,80,40),(5,6,80,30),(10,8,120,50)]:
+    add('I small pin',f'{a}x{a}x{c} pin d{d} H{H}',lambda a=a,c=c,d=d,H=H:fuse(blk(a,a,c),cyl((.3*a,.4*a,c-1),Z,d/2,H+1)),d,None,(.3*a,.4*a,c+H-d/2-(.1*H if H>.7*d else 0)))
+for d,L,D in [(20,6,40),(16,3,40),(12,2,30),(24,4,36),(10,1,30)]:
+    add('K neck',f'shaft d{D} groove to d{d} width{L}',lambda d=d,L=L,D=D:fuse(cyl((0,0,0),Z,D/2,40),cyl((0,0,39),Z,d/2,L+2),cyl((0,0,40+L),Z,D/2,40)),d,None,(0,0,40+L/2))
+for D,d,q in [(40,20,60),(40,30,90),(30,16,60)]:
+    h=(D-d)/2*math.tan(math.radians(q/2))
+    add('K V-groove shaft',f'shaft d{D} V {q}deg to d{d}',lambda d=d,h=h,D=D:fuse(cyl((0,0,0),Z,D/2,40),cone((0,0,40),Z,D/2,d/2,h),cone((0,0,40+h),Z,d/2,D/2,h),cyl((0,0,40+2*h),Z,D/2,40)),d,None,(0,0,40+h))
+for t,l,W,a,c in [(8,4,20,100,30),(10,6,10,80,30),(6,3,6,80,24),(12,5,60,60,30)]:
+    # H section: two blocks joined by a web t thick, l long, W wide
+    add('I short web',f'two {a/2-l/2:g}x60x{c} joined by web t{t} long{l} wide{W}',lambda t=t,l=l,W=W,a=a,c=c:fuse(blk(a/2-l/2,60,c),box(a/2-l/2-1,30-W/2,c/2-t/2,a/2+l/2+1,30+W/2,c/2+t/2),box(a/2+l/2,0,0,a,60,c)),min(t,W),None,(a/2,30,c/2))
+add('G ellipsoidal shell','R30 cyl L50, blind bore r22 floor 6 end cone',lambda:cut(cyl((0,0,0),Z,30,50),drill(0,0,6,44,118,60)),6,None,(0,0,3))
+add('F touching','two blocks, d10 118 drill in one, tip gap 8',lambda:[cut(blk(60,60,30),drill(25,25,8,10,118,30)),box(60,10,0,100,50,20)],8,None,(25,25,4))
+add('F overlapping','two blocks overlapping 10, drill tip gap 8',lambda:[cut(blk(60,60,30),drill(25,25,8,10,118,30)),box(50,10,5,100,50,25)],8,None,(25,25,4))
+add('F two bodies gap','60 cube + pin d6 L10',lambda:[blk(60,60,60),cyl((70,20,10),Z,3,10)],6,None,(70,20,15))
+add('F two bodies gap','80x80x40 + 5 cube',lambda:[blk(80,80,40),box(90,20,10,95,25,15)],5,None,(92.5,22.5,12.5))

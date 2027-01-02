@@ -1,0 +1,6 @@
+import json,glob,collections
+R=[json.loads(l) for f in glob.glob('nar?.j') for l in open(f)]; K=[r for r in R if r['hand'] is not None and 'wall' in r['with']]
+def ok(r):
+    x=r['with']; return x['wall'] is not None and abs(x['wall']-r['hand'])<=(x['unc'] if x['unc'] is not None else 1e-3*x['h'])+1e-3
+print('hand',len(K),'right',sum(map(ok,K)),'silent',[(r['name'],r['pose']) for r in K if not ok(r) and not r['with']['w']],'hidden',sum(any(q[0]=='h' for q,_ in r['with']['w']) for r in R if 'wall' in r['with']),'narrow',sum(any(q[0]=='n' for q,_ in r['with']['w']) for r in R if 'wall' in r['with']),'err',sum('error' in r['with'] for r in R))
+print(sorted(r['with']['s'] for r in R if 's' in r['with'])[-3:],sum(r['with'].get('s',0) for r in R))

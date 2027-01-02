@@ -532,7 +532,26 @@ class AnalysisRecord(_FiniteFrozenModel):
     spacing_m: tuple[_PositiveLength, _PositiveLength, _PositiveLength] = Field(
         description="Voxel edge lengths along x, y and z."
     )
-    max_distance_m: _NonNegativeNumber = Field(description="Largest value of the distance field.")
+    max_distance_m: _NonNegativeNumber = Field(
+        description=(
+            "Radius of the largest sphere inside the casting, searched between the voxel centers; "
+            "without sampled_max_distance_m the largest value of the distance field."
+        )
+    )
+    sampled_max_distance_m: _NonNegativeNumber | None = Field(
+        default=None,
+        description=(
+            "Largest value of the distance field, which has one value per voxel center, when "
+            "max_distance_m was searched between them; None otherwise, as in older analyses."
+        ),
+    )
+    max_distance_error_m: _NonNegativeNumber | None = Field(
+        default=None,
+        description=(
+            "How much larger than max_distance_m the radius of the largest sphere can be at most; "
+            "None when it was not searched between the voxel centers, as in older analyses."
+        ),
+    )
     thinnest_wall_m: _PositiveNumber | None = Field(
         default=None,
         description="Thinnest-wall thickness used for the resolution check.",
@@ -570,6 +589,23 @@ class AnalysisRecord(_FiniteFrozenModel):
             "was computed."
         ),
     )
+
+    @property
+    def first_grid_spacing_m(self) -> float | None:
+        """Largest voxel edge of the first automatic grid, where a second, finer one took its
+        place because the first one left hot spots unclear.
+
+        ``None`` for an analysis with one grid, and for anything but a positive length that is
+        finite in millimeters too (the grid record is plain JSON).
+        """
+        first = self.grid.get("first_grid")
+        edges = first.get("spacing_m") if isinstance(first, dict) else None
+        if not isinstance(edges, list) or not edges:
+            return None
+        lengths_m = [
+            e for e in edges if isinstance(e, float) and e > 0.0 and math.isfinite(1000.0 * e)
+        ]
+        return max(lengths_m) if len(lengths_m) == len(edges) else None
 
     @field_validator("created_at")
     @classmethod

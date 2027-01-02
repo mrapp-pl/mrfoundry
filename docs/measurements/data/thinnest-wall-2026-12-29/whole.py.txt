@@ -1,0 +1,34 @@
+"""whole.py OUT PART/PARTS CELLS SOURCE: the whole analysis, each run in a process of its own.
+CELLS 0 = as built, else the first grid gets that many cells and there is no second. SOURCE: five, or ref (runs of C?.r that need a reference)."""
+import sys,json,pickle,time,os,resource,glob,numpy as np
+from scipy.spatial.transform import Rotation
+from mrfoundry.geometry import SurfaceMesh
+import mrfoundry.workflow.distance_analysis as d
+from mrfoundry.workflow.hot_spots import analyze_hot_spots
+p,n=map(int,sys.argv[2].split('/')); cells=int(float(sys.argv[3])*1e6); jobs=[]
+if sys.argv[4]=='five':
+    for name in('bearing','bracket','housing','wheel','valve'):
+        z=np.load('../five/'+name+'.npz')
+        jobs+=[(name,q,z['v']@Rotation.random(random_state=100+q).as_matrix().T if q else z['v'],z['f'],cells) for q in range(4)]
+else:
+    corpus={x[1]:(i,x) for i,x in enumerate(pickle.load(open('corpus.pkl','rb')))}
+    rows=lambda pat:{(r['name'],r['pose']):r for f in glob.glob(pat) for r in map(json.loads,open(f)) if 'h' in r}
+    C,G=rows('C?.r'),rows('G?.r')
+    for k,r in sorted(C.items()):
+        c=50_000_000 if r['first'] else 25_000_000 if r['h']>1.001*G[k]['h'] else 0
+        if not c: continue
+        i,(_,name,v,f,_)=corpus[k[0]]; rng=np.random.default_rng([77,i,k[1]])
+        jobs.append((name,k[1],v@Rotation.random(random_state=rng).as_matrix().T if k[1] else v,f,c))
+out=open(sys.argv[1],'w')
+for j,(name,pose,v,f,c) in enumerate(jobs):
+    if j%n!=p: continue
+    out.flush(); pid=os.fork()
+    if not pid:
+        row=dict(name=name,pose=pose,budget=c); t=time.perf_counter()
+        try:
+            if c: d.ANALYSIS_GRID_CELLS=c; d.REFINED_GRID_CELLS=1
+            m=SurfaceMesh.from_arrays(v,f,merge_vertices=False); a=d.analyze_casting_model(m); row['s_analysis']=round(time.perf_counter()-t,2); r=analyze_hot_spots(a,m); g=a.analysis.generated
+            row|=dict(spots=len(r.hot_spots.hot_spots),first=bool(getattr(a,'first_grid',None)),h=round(g.grid.max_spacing_m*1e3,4),cells=g.grid.cell_count,wall=g.thinnest_wall_m and round(g.thinnest_wall_m*1e3,2),warnings=sorted({x.quantity for x in (*a.warnings,*r.warnings)}))
+        except BaseException as e: row['error']=repr(e)[:200]
+        row|=dict(s=round(time.perf_counter()-t,2),gb=round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1048576,2)); out.write(json.dumps(row)+'\n'); out.flush(); os._exit(0)
+    os.waitpid(pid,0)

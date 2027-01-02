@@ -1,0 +1,18 @@
+import json,glob,numpy as np
+def rows(pat,ok=lambda r:True): return {(r['name'],r['pose']):r for f in glob.glob(pat) for r in map(json.loads,open(f)) if ok(r)}
+U='hot_spot_unresolved_prominence'
+C,W=rows('C?.r'),rows('W?.r'); T=rows('[RQ]?.r')
+ks=sorted(C); print(len(ks),len(T),'missing',[k for k in ks if k not in T][:5],'err',[r for r in T.values() if 'error' in r][:3])
+D={'C':{k:(C[k]['spots'],C[k]['warnings'],C[k]['h'],C[k]['s']) for k in ks},'main 100M':{k:(W[k]['spots'],W[k]['warnings'],W[k]['h'],W[k]['s']) for k in ks}}
+for pat,var in(('f?.c','n-1'),('f?.c','n-2'),('*.c','n-4'),('*.c','n-8')):
+    for v in (var,):
+        d={}
+        for r in (json.loads(l) for f in glob.glob('*.c')+glob.glob('z?.n') for l in open(f)):
+            if r.get('var')==v and 'spots' in r: d[r['name'],r['pose']]=(len(r['spots']),r['warnings'],r['h'],r['s'])
+        D['given '+v]=d
+for n,d in D.items():
+    q=[k for k in ks if k in d]; b=[k for k in q if d[k][0]!=T[k]['spots']]
+    s=[k for k in b if U not in d[k][1]]
+    print(n,len(q),'wrong',len(b),'too many',sum(d[k][0]>T[k]['spots'] for k in b),'silent',len(s),'time',round(sum(d[k][3] for k in q)),'| warned',sum(U in d[k][1] for k in q))
+    if n in('C','main 100M','given n-2'):
+        for k in b: print('    ',k,d[k][0],'ref',T[k]['spots'],'ref warned',U in T[k]['warnings'],'h %.3f'%d[k][2],'silent' if k in s else 'warned', '2nd' if n=='C' and C[k]['first'] else '')

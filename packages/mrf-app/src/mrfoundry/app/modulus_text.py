@@ -22,7 +22,7 @@ that says where an error of the modulus can come from (:mod:`mrfoundry.analysis.
   the surface mesh.
 
 The shape-factor values ``r / k`` (ADR 0005, option 2: ``k`` = 1 plate, 2 cylinder,
-3 sphere, ``r`` the maximum of the distance field) are a comparison column only, never the
+3 sphere, ``r`` the radius of the largest inscribed sphere) are a comparison column only, never the
 reported modulus.
 """
 

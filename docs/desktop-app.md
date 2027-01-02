@@ -279,7 +279,8 @@ check box:
   [the command line](cli.md#mrf-analyze)).
 
 With neither field switched on, the spacing is chosen automatically from the estimated thinnest
-wall (as `mrf analyze` does without options). With both, the spacing is the explicit one and the
+wall, and finer where the hot spots need it (as [`mrf analyze`](cli.md#mrf-analyze) does without
+options). With both, the spacing is the explicit one and the
 given thinnest wall is used for the check (as `--spacing-mm` with `--thinnest-wall-mm`). A value
 must be a positive number of millimeters (a decimal comma is accepted); otherwise the dialog
 says "Invalid length: enter a positive number, for example 2.5." and stays open. With a
@@ -290,6 +291,8 @@ starts after the save. The status bar follows the stages:
 - "Analyzing: reading the casting model of the project..." (with a project only),
 - "Analyzing: generating the voxel grid...",
 - "Analyzing: computing the distance field...",
+- "Analyzing: generating a finer voxel grid for the hot spots..." and the distance field again (only
+  when hot spots stay unclear on the first grid),
 - "Analyzing: computing the solidification modulus...",
 - "Analyzing: saving the results in the project..." (with a project only).
 
@@ -970,13 +973,16 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   between two bodies, and "not found" when no voxel center lies inside the solid, because the
   voxels are too large. The uncertainty is rounded to one or two significant digits and the value to the same
   decimal place.
+  The estimate can come from a coarser grid than the one shown: the program settles the wall first
+  and then refines the grid for the hot spots.
 - **Voxels across the thinnest wall**: how many voxels fit across the thinnest wall, with the
   required minimum in brackets ("at least 4" in the screenshot below). Fewer voxels than the
   minimum trigger a warning.
-- **Maximum distance**: the largest distance from a voxel center inside the casting to its
-  surface. It can be up to half a voxel diagonal below the radius of the largest inscribed sphere.
-  The slice is colored by this distance, from 0 at the surface up to this value, as the legend
-  shows.
+- **Maximum distance**: the radius of the largest sphere inside the casting, found between the voxel
+  centers. In brackets stands the largest distance from a voxel center to the surface, which can be
+  up to half a voxel diagonal smaller. The slice is colored by the distance at the voxel centers,
+  from 0 at the surface up to the value in brackets, as the legend shows. An analysis stored by an
+  older version shows only the largest distance at a voxel center.
 - **Flat walls along the grid axes**: how thick the grid makes the walls between two flat faces along
   its axes. The line names the wall with the largest relative thickness error, with its true
   thickness, the thickness on the grid and its area, and says how much of the surface these walls
@@ -1001,9 +1007,9 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   in the **Modulus [mm]** column; its tooltip and the Distance field panel say "Computed with an
   older modulus method (v3, current v4); run the analysis again." When the whole analysis was stored
   by an older version, the panel also says "Computed with an older distance analysis (v5, current
-  v6); run the analysis again." An analysis from before mrFOUNDRY turned triangles that face the
+  v7); run the analysis again." An analysis from before mrFOUNDRY turned triangles that face the
   wrong way at import, of a model that has such triangles, gets one line for both instead: "Computed
-  with an older distance analysis (v5, current v6), before the program turned triangles that face
+  with an older distance analysis (v5, current v7), before the program turned triangles that face
   the wrong way at import; the modulus, the hot spots and the necks can be wrong. Run the analysis
   again." The line about the modulus method then does not ask for it once more, nor does it in the
   tooltip, where the line about the triangles asks. When the project
@@ -1016,7 +1022,7 @@ The numbers below are all lengths in millimeters unless stated otherwise:
   analysis again." The modulus of an analysis in another size
   has the same warning sign (⚠) in the column, and the tooltip says that the modulus can be
   wrong. When a newer version of the program stored the analysis, the panel says "Computed with a
-  newer version of mrFOUNDRY (distance analysis v7, this program v6). Update mrFOUNDRY.", and the
+  newer version of mrFOUNDRY (distance analysis v8, this program v7). Update mrFOUNDRY.", and the
   same for the modulus method. These lines do not ask for a new analysis, which would only add a
   result of an older method. A modulus of a newer modulus method also has the warning sign (⚠) in the
   column, with the same line in its tooltip. Use the model of the whole casting: [the modulus of a half
@@ -1283,11 +1289,14 @@ status bar and in the project list.
   limit forces a coarser voxel spacing; only a few voxels across the smallest dimension of the model
   (the field is unreliable; give a finer voxel spacing or a thinnest wall no thicker than the
   model); the given thinnest wall is thicker than the model itself; no voxel center lies inside the
-  solid; the thinnest-wall estimate is unreliable; part of the solid is not resolved by the voxel
+  solid; the thinnest-wall estimate is unreliable; the memory did not suffice for the finer grid that
+  unclear hot spots may need; the search for the largest sphere ended early, so the maximum distance
+  can be slightly too small; part of the solid is not resolved by the voxel
   grid (the volume or surface check); the voxel volume was not checked against the model, because the
   triangles of the surface mesh are not consistently oriented, and without a given
   thinnest wall the thin sections were not checked either (repair the orientation in CAD); a gap
-  narrower than a voxel within one body is closed (the gap check; use a finer voxel spacing); separate bodies nearly touch, with each pair given as joined
+  narrower than a voxel within one body is closed (the gap check; use a finer voxel spacing); separate
+  bodies nearly touch, with each pair given as joined
   by the grid or kept apart; bodies that touch or overlap meet in a sharp notch, so the distance
   field is not measured to the surface; too much of the surface lies on sections with too few voxels across
   them (the thin-section check); a section next to a thicker one is not counted as a wall

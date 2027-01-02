@@ -28,8 +28,7 @@ from mrfoundry.app.wall_text import format_with_uncertainty_mm
 from mrfoundry.cad import make_box_with_cylinder, write_step
 from mrfoundry.core.units import format_significant, m2_to_cm2, m3_to_cm3, m_to_mm
 
-SPACING_MM = 7.5
-"""At this spacing the estimate has an uncertainty and one warning (a hidden section)."""
+SPACING_MM = 10.0
 # format_significant keeps 6 significant digits, so a shown value is this close to the exact one.
 DISPLAY_REL_TOL = 1e-5
 MODEL_NAME = "odlew żeliwny.step"
@@ -260,8 +259,13 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     )
 
     _mm(rows["Largest distance"], record["max_distance_m"])
-    # The cylinder radius less half a voxel: the voxel centers lie half a voxel off its middle.
-    assert record["max_distance_m"] == pytest.approx(0.03 - 0.5 * SPACING_MM * 1e-3, rel=1e-6)
+    _mm(rows["Largest distance"], record["sampled_max_distance_m"], 1)
+    # The largest sphere touches the bottom and the edge where the cylinder of radius R meets the
+    # box of height H: r^2 = R^2 + (H - r)^2. The triangles of the cylinder cut into it a little.
+    radius_m = (0.02**2 + 0.05**2) / (2 * 0.05)
+    assert radius_m * 0.998 < record["max_distance_m"] < radius_m
+    assert record["max_distance_m"] - SPACING_MM * 1e-3 < record["sampled_max_distance_m"]
+    assert record["sampled_max_distance_m"] < record["max_distance_m"]
 
     # --- Modulus: V, A and the reference volume
     _mm(rows["Solidification modulus"], modulus["modulus_m"])
@@ -310,11 +314,12 @@ def test_report_numbers_equal_project_json(built: dict[str, Any]) -> None:
     # --- Warnings of the analysis: count, code, quantity, value and valid range
     (warning,) = record["warnings"]
     assert "Warnings (1)" in page.h3
-    unit = f" {warning['unit']}"
+    assert warning["unit"] == "1"  # a share, printed without a unit
+    lower, upper = (format_significant(warning[f"valid_{end}"]) for end in ("min", "max"))
     assert (
         f"{warning['code']}: {warning['message']} quantity {warning['quantity']}; "
-        f"value {format_significant(warning['value'])}{unit}; "
-        f"valid range [{format_significant(warning['valid_min'])}, +inf]{unit}"
+        f"value {format_significant(warning['value'])}; "
+        f"valid range [{lower}, {upper}]"
     ) in page.items
 
     # --- Hashes: the project file and every stored file

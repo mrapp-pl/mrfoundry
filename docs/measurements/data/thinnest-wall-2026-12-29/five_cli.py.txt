@@ -1,0 +1,21 @@
+"""Time and peak memory of `mrf analyze` + `mrf hot-spots` for the five castings: main, rule 4, floors in M cells."""
+import json,os,re,shutil,subprocess,sys,time
+B='/home/user/wt/'; h={}
+for l in open('../wall/five.c'):
+    r=json.loads(l); h[r['name'],r['var']]=r['h']
+class P: pass
+def run(env,*c):
+    """Wall seconds, peak memory of the process in GB (its children not included), and the exit code."""
+    t=time.perf_counter()
+    with open('err.txt','w') as err: q=subprocess.Popen(c,env=env,stdout=subprocess.DEVNULL,stderr=err)
+    _,st,ru=os.wait4(q.pid,0); p=P(); p.returncode=q.returncode=os.waitstatus_to_exitcode(st); p.stderr=open('err.txt').read()
+    return time.perf_counter()-t,ru.ru_maxrss/1048576,p
+for name in sys.argv[1:] or ('bracket','bearing','wheel','valve','housing'):
+    for var in ('main','n4','n-0.5','n-1','n-2','n-4','n-8'):
+        shutil.copy(name+'.mrcast','tmp.mrcast'); e=dict(os.environ)
+        mrf=B+('m2' if var=='main' else 't9')+'/.venv/bin/mrf'
+        if var!='main': e['PYTHONPATH']=B+'t13/packages/mrf-mesh/src'
+        a=['--spacing-mm','%.5f'%h[name,var]] if '-' in var else []
+        t1,m1,p1=run(e,mrf,'analyze',*a,'tmp.mrcast'); t2,m2,p2=run(e,mrf,'hot-spots','tmp.mrcast')
+        print(name,var,'analyze %.1f s %.2f GB'%(t1,m1),'hot-spots %.1f s %.2f GB'%(t2,m2),'total %.1f s'%(t1+t2),'file %.0f MB'%(os.path.getsize('tmp.mrcast')/1e6),'exit',p1.returncode,p2.returncode,flush=True)
+        if p1.returncode or p2.returncode: print((p1.stderr+p2.stderr)[-300:])

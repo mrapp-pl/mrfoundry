@@ -1,0 +1,39 @@
+import numpy as np, trimesh
+from scipy.spatial.transform import Rotation as R
+from scipy.spatial import ConvexHull
+from mrfoundry.geometry import SurfaceMesh
+from mrfoundry.mesh import generate_voxel_grid
+def run(label,mk,n,true,mc=1_000_000,sp=None,seed=5):
+    rng=np.random.default_rng(seed); warn=out=sil=lim=nop=0; cells=[]; worst=''; w0=0
+    for k in range(n):
+        m=mk(); v=np.asarray(m.vertices)@R.random(random_state=rng).as_matrix().T
+        kw={'spacing_m':sp} if sp else {'max_cells':mc}
+        g=generate_voxel_grid(SurfaceMesh.from_arrays(v,m.faces),**kw); q={w.quantity for w in g.warnings}
+        h='hidden_section_thickness_m' in q; warn+=h; lim+='spacing_m' in q; cells.append(g.grid.cell_count)
+        t,u=g.thinnest_wall_m,g.thinnest_wall_uncertainty_m
+        o=t is None or (u is not None and true and abs(t-true)>u) ; nop+=u is None
+        if o and true: 
+            out+=1
+            if not q: sil+=1; d=abs(t-true); 
+            if not q and d>w0: w0=d; worst=f'{t*1e3:.2f} ± {u*1e3:.2f}'
+    print(f'{label:34} runs {n} | thinner-section warning {warn} | outside ± {out}, silent {sil} {worst} | no ± {nop} | at cell limit {lim} | mean cells {np.mean(cells):,.0f}',flush=True)
+def cubes(gap,up):
+    a=trimesh.creation.box((.1,.1,.1)); b=a.copy(); b.apply_translation((.1+gap,0,up)); return trimesh.util.concatenate([a,b])
+def ell(a,b,c):
+    s=trimesh.creation.icosphere(4,1.); s.vertices*=np.array([a,b,c])/2; return s
+def hull(p):
+    m=trimesh.convex.convex_hull(np.array(p,float)); return m
+cube=lambda:trimesh.creation.box((.02,.02,.02))
+import sys
+m=cubes(.003,.09); g=generate_voxel_grid(SurfaceMesh.from_arrays(m.vertices,m.faces),max_cells=5_000_000); print('2247 axis-aligned wall',g.thinnest_wall_m*1e3,g.thinnest_wall_uncertainty_m,g.grid.cell_count,[w.message[:150] for w in g.warnings])
+run('#2247 two cubes 3 mm apart',lambda:cubes(.003,.09),12,.1,5_000_000)
+run('#2255 cube edge ratio 0.12',cube,200,.02,sp=(.0025,.0025,.0003))
+run('#2255 cube edge ratio 0.2',cube,200,.02,sp=(.0025,.0025,.0005))
+run('#2256 ellipsoid 40x40x160',lambda:ell(.04,.04,.16),30,.04)
+run('#2256 ellipsoid 40x80x140',lambda:ell(.04,.08,.14),60,.04)
+run('#2321 corner tetrahedron 50',lambda:hull([(0,0,0),(.05,0,0),(0,.05,0),(0,0,.05)]),24,None)
+run('#2321 regular tetrahedron 50',lambda:hull(np.array([(1,1,1),(1,-1,-1),(-1,1,-1),(-1,-1,1)])*.05/8**.5),24,None)
+def wedge(deg): 
+    t=np.tan(np.radians(deg)); return hull([(0,0,0),(.05,0,0),(.05,0,.05*t),(0,.08,0),(.05,.05,0),(.05,.05,.05*t)])
+run('#2321 45 deg wedge, oblique end',lambda:wedge(45),24,None)
+run('#2321 60 deg wedge, oblique end',lambda:wedge(60),24,None)

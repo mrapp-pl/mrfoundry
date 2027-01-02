@@ -602,16 +602,15 @@ def test_convergence_of_the_dumbbell_shows_its_result_in_the_panel(
 
 
 def test_a_warning_about_the_estimate_alone_is_listed_for_one_grid(window: MainWindow) -> None:
-    # Issue #3248: a block with a slot, so that 10 mm of metal are left below it. The command lists
+    # Issue #3248: a block and a pin of 10 x 10 mm, too low to count as its wall. The command lists
     # the same (test_cli_hot_spots.py).
-    slotted = (
-        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.01)),
-        ((0.0, 0.0, 0.01), (0.047, 0.06, 0.04)),
-        ((0.053, 0.0, 0.01), (0.1, 0.06, 0.04)),
+    pinned = (
+        ((0.0, 0.0, 0.0), (0.1, 0.06, 0.04)),
+        ((0.03, 0.02, 0.04), (0.04, 0.03, 0.0454)),
     )
 
     def lines(spacing_mm: float) -> tuple[list[str], list[str]]:
-        panel = _zones_of(window, slotted, spacing_mm)
+        panel = _zones_of(window, pinned, spacing_mm)
         _wait_for_job(window, window.check_hot_spot_convergence())
         text = panel.convergence_text().splitlines()
         return (
@@ -629,7 +628,7 @@ def test_a_warning_about_the_estimate_alone_is_listed_for_one_grid(window: MainW
     assert "If that place matters, give its thickness" in coarse
     assert "Grid at h/2:" in fine
     assert "nothing has to be done for the grid" in fine
-    assert counted == ["The grid at h has warnings: 2."]
+    assert counted == ["The grid at h has warnings: 1."]
 
 
 _GAP_BOXES = (((0.0, 0.0, 0.0), (0.04, 0.04, 0.04)), ((0.0403, 0.0, 0.0), (0.0803, 0.04, 0.04)))
@@ -1223,11 +1222,12 @@ def test_route_warnings_name_their_zone_and_worst_neck(window: MainWindow) -> No
     assert len(english) == len(set(english)) == len(result.routes) == 3
     assert len(polish) == len(set(polish)) == 3
     assert english[0].startswith(
-        "Zone 1, worst neck between zones 1 and 2, position 135; -1.25; -1.25 mm: "
+        "Zone 1, worst neck between zones 1 and 2, position 134.3; -0.5645; -0.5645 mm: "
         "A feeding zone without its own riser is an isolated hot spot"
     )
     assert polish[0].startswith(
-        "Strefa 1, najgorsze przewężenie między strefami 1 i 2, położenie 135; -1,25; -1,25 mm: "
+        "Strefa 1, najgorsze przewężenie między strefami 1 i 2, "
+        "położenie 134,3; -0,5645; -0,5645 mm: "
     )
     for route, en, pl in zip(result.routes, english, polish, strict=True):
         assert en.startswith(f"Zone {route.zone}, worst neck between zones ")

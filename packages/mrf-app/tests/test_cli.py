@@ -3,6 +3,7 @@
 STL and STEP files are generated in ``tmp_path``; no CAD files are committed.
 """
 
+import functools
 import json
 import math
 import os
@@ -16,13 +17,14 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib import metadata
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 import trimesh
 
 from mrfoundry.analysis.distance_analysis import ANALYSIS_NAME, ANALYSIS_VERSION
-from mrfoundry.app.wall_text import format_with_uncertainty_mm
+from mrfoundry.app.wall_text import format_length_mm, format_with_uncertainty_mm
 from mrfoundry.cad import make_box_with_cylinder, write_step
 from mrfoundry.project import AnalysisWarning, load_project
 
@@ -286,7 +288,7 @@ def test_import_analyze_info_on_stl(project_of: ProjectOf) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v6"
+    assert _line(summary, "analysis: ") == "analysis: mrfoundry.analysis.distance_field v7"
     assert _line(summary, "grid: ").endswith(" voxels")
     assert _line(summary, "spacing: ").endswith(" mm")
     assert _line(summary, "thinnest wall: ").startswith("thinnest wall: ")
@@ -294,9 +296,12 @@ def test_import_analyze_info_on_stl(project_of: ProjectOf) -> None:
     assert _line(summary, "results file: ") == "results file: results/distance_field_001.npz"
     assert "distance_field" in _line(summary, "timings: ")
     max_distance_mm = float(_line(summary, "max distance: ").split()[2])
-    # Largest inscribed sphere of the 40 mm thick block: radius 20 mm, within one voxel.
+    # Largest inscribed sphere of the 40 mm thick block, on any grid.
+    assert max_distance_mm == 20.0
+    # Beside it the largest value at a voxel center, within one voxel.
     spacing_mm = max(float(v) for v in _line(summary, "spacing: ")[9:-3].split(" x "))
-    assert abs(max_distance_mm - 20.0) <= spacing_mm
+    sampled_mm = float(_line(summary, "max distance: ").rpartition(": ")[2].split()[0])
+    assert 20.0 - spacing_mm <= sampled_mm <= 20.0
     assert "analyses: 1" in info
     assert "  results file: results/distance_field_001.npz" in info
     # The block's faces lie on voxel faces, so V is exact: 120 x 80 x 40 mm gives
@@ -380,7 +385,7 @@ def test_import_analyze_info_on_step(project_of: ProjectOf) -> None:
 
     summary, info = _analyze_then_info(project)
 
-    assert "analysis: mrfoundry.analysis.distance_field v6" in summary
+    assert "analysis: mrfoundry.analysis.distance_field v7" in summary
     assert "analyses: 1" in info
     loaded = load_project(project)
     record = loaded.project.analyses[0]
@@ -390,16 +395,19 @@ def test_import_analyze_info_on_step(project_of: ProjectOf) -> None:
     # The thinnest wall is the cylinder (40 mm), estimated after the grid refinement settled.
     wall = _line(summary, "thinnest wall: ")
     assert ", settled after " in wall
-    # An estimate is printed with its stated uncertainty, two voxels of the grid.
+    # An estimate is printed with its stated uncertainty, two voxels of the grid it was taken on.
     wall_mm = float(wall.split()[2])
     assert record.thinnest_wall_m is not None
     uncertainty_m = record.thinnest_wall_uncertainty_m
     assert uncertainty_m is not None
-    assert uncertainty_m == pytest.approx(2.0 * max(record.spacing_m))
+    grid: dict[str, Any] = dict(record.grid)
+    (settled,) = [p for p in grid["generation"]["estimate_passes"] if p["selected"]]
+    assert settled["spacing_m"] > max(record.spacing_m)
+    assert uncertainty_m == pytest.approx(2.0 * settled["spacing_m"])
+    assert f" on voxels of {format_length_mm(settled['spacing_m'])} mm, " in wall
     value, plus_minus = format_with_uncertainty_mm(record.thinnest_wall_m, uncertainty_m)
     assert wall.startswith(f"thinnest wall: {value} mm \u00b1 {plus_minus} mm (estimated, ")
-    spacing_mm = max(float(v) for v in _line(summary, "spacing: ")[9:-3].split(" x "))
-    assert abs(wall_mm - 40.0) <= 2.0 * spacing_mm
+    assert abs(wall_mm - 40.0) <= 2.0 * settled["spacing_m"] * 1000.0
     assert _line(summary, "warnings: ") == "warnings: 0"
 
 
@@ -450,6 +458,18 @@ def _write_dumbbell_mm(path: Path) -> None:
     )
 
 
+def _write_cube_with_fin_mm(path: Path) -> None:
+    """A 400 mm cube with a fin of 0.5 mm, between the voxel centers of a grid of 4 M cells."""
+    from mrfoundry.geometry import t0
+
+    fin = t0.boxes_union_mesh(
+        [((0.0, 0.0, 0.0), (0.4, 0.4, 0.4)), ((0.4, 0.21, 0.0), (0.5, 0.2105, 0.4))]
+    )
+    trimesh.Trimesh(np.asarray(fin.vertices) * 1000.0, fin.faces, process=False).export(
+        path, file_type="stl"
+    )
+
+
 @pytest.mark.parametrize("command", ["analyze", "run"])
 def test_the_hint_does_not_advise_an_option_that_cannot_help(
     project_of: ProjectOf, command: str
@@ -468,7 +488,9 @@ def test_the_hint_does_not_advise_an_option_that_cannot_help(
         MISSING_PART + "give a finer voxel spacing with --spacing-mm"
     )
     assert hint("--spacing-mm", "500") == MISSING_PART + FINER_SPACING_OR_WALL_INSTEAD
-    # The thinnest wall was given, and it is too large.
+    # The thinnest wall was given, it is too large, and the grid that is refined for the hot spots
+    # still misses the fin.
+    project = project_of("fin.stl", _write_cube_with_fin_mm, "--unit", "mm")
     assert hint("--thinnest-wall-mm", "900") == (
         MISSING_PART + "give a finer voxel spacing with --spacing-mm or a smaller thinnest wall "
         "with --thinnest-wall-mm"
@@ -501,6 +523,18 @@ def _write_grooved_block_mm(path: Path) -> None:
         m = (k + 1) % n
         faces += [(k, m, n + m), (k, n + m, n + k)]
     trimesh.Trimesh(points, faces, process=False).export(path, file_type="stl")
+
+
+def _write_block_with_pore_mm(path: Path) -> None:
+    """80 x 80 x 40 mm with a round pore of 3 mm, 2.2 mm below the top."""
+    block = trimesh.creation.box((80.0, 80.0, 40.0))
+    pore = trimesh.creation.icosphere(subdivisions=2, radius=1.5)
+    pore.apply_translation((0.0, 0.0, 20.0 - 2.2 - 1.5))
+    pore.invert()
+    trimesh.Trimesh(
+        *trimesh.util.append_faces([block.vertices, pore.vertices], [block.faces, pore.faces]),
+        process=False,
+    ).export(path, file_type="stl")
 
 
 def _write_cube_with_a_30_mm_step(path: Path) -> None:
@@ -559,16 +593,16 @@ def test_too_few_voxels_across_the_section_keep_the_hint_at_a_finer_spacing(
 
 
 def test_a_narrow_place_alone_is_answered_by_its_thickness(project_of: ProjectOf) -> None:
-    """The V groove leaves 7 mm of metal over a line that no voxel spacing shows."""
-    project = project_of("groove.stl", _write_grooved_block_mm, "--unit", "mm")
+    """The pore leaves 2.2 mm of metal at one point, and the grid has 3.4 voxels across it."""
+    project = project_of("pore.stl", _write_block_with_pore_mm, "--unit", "mm")
     done = _mrf("analyze", project, "--no-field")
     assert done.returncode == 0, done.stderr
     assert done.stderr.count("warning:") == 1
-    assert "the metal is only about 7 mm thick at (" in done.stderr
+    assert "the metal is only about 2.2 mm thick at (0, 0, 18.9) mm" in done.stderr
     assert _hint(done.stderr) == (
         "hint: if that place matters, give its thickness with --thinnest-wall-mm"
     )
-    done = _mrf("analyze", project, "--thinnest-wall-mm", "7", "--no-field")
+    done = _mrf("analyze", project, "--thinnest-wall-mm", "2.2", "--no-field")
     assert done.returncode == 0, done.stderr
     assert "warning:" not in done.stderr
 
@@ -598,7 +632,7 @@ def test_a_resolved_section_does_not_hide_the_hint_about_a_narrow_place(
     from mrfoundry.mesh.narrow_places import PLACE_RESOLVED
     from mrfoundry.mesh.resolution import HIDDEN_SECTION_QUANTITY, SECTION_RESOLVED
 
-    project = project_of("groove.stl", _write_grooved_block_mm, "--unit", "mm")
+    project = project_of("pore.stl", _write_block_with_pore_mm, "--unit", "mm")
     done = _mrf("analyze", project, "--no-field")
     assert done.returncode == 0, done.stderr
     record = load_project(project).project.analyses[0]
@@ -658,16 +692,17 @@ def test_analyze_states_the_largest_error_of_a_flat_wall(project_of: ProjectOf) 
 
 
 @pytest.mark.parametrize(
-    ("gap_mm", "proposal"),
+    ("gap_mm", "given_mm", "proposal"),
     [
-        # Issue #3197: a grid of 5 mm fits the walls better, but joins the bodies.
-        (2.0, None),
+        # Issue #3197: a grid of 5 mm fits the walls better, but joins the bodies. The
+        # given spacings are coarse enough for that.
+        (2.0, "6.408", None),
         # Bodies that nearly touch on the grid, and a proposal of less than half the gap.
-        (6.0, "; --spacing-mm 2.962 would leave at most "),
+        (6.0, "5.714", "; --spacing-mm 2.962 would leave at most "),
     ],
 )
 def test_analyze_proposes_no_spacing_that_could_join_bodies(
-    project_of: ProjectOf, gap_mm: float, proposal: str | None
+    project_of: ProjectOf, gap_mm: float, given_mm: str, proposal: str | None
 ) -> None:
     def write_two_bodies(path: Path) -> None:
         casting = trimesh.creation.box(bounds=[(0, 0, 0), (60, 60, 33)])
@@ -677,7 +712,7 @@ def test_analyze_proposes_no_spacing_that_could_join_bodies(
         joined.export(path)
 
     project = project_of(f"two_bodies_{gap_mm:g}.stl", write_two_bodies, "--unit", "mm")
-    done = _mrf("analyze", project, "--no-field")
+    done = _mrf("analyze", project, "--spacing-mm", given_mm, "--no-field")
     assert done.returncode == 0, done.stderr
     assert "warning: separate bodies of the casting model nearly touch, 1 pair (0 " in done.stderr
     line = _line(done.stdout, "flat walls along the grid axes: ")
@@ -848,11 +883,11 @@ def test_analyze_hints_at_a_finer_spacing_when_a_thin_wall_is_lost(tmp_path: Pat
     assert "unresolved_surface_fraction" in {w.quantity for w in record.warnings}
 
 
-def _write_c_section_mm(path: Path) -> None:
-    """Two 80 x 80 x 30 mm arms 4 mm apart, joined by a 20 mm back wall."""
+def _write_c_section_mm(path: Path, slot: float = 0.004) -> None:
+    """Two 80 x 80 x 30 mm arms 4 mm apart, joined by a 20 mm back wall (``slot`` in meters)."""
     from mrfoundry.geometry import t0
 
-    arm, size, slot, back = 0.03, 0.08, 0.004, 0.02
+    arm, size, back = 0.03, 0.08, 0.02
     top = arm + slot
     section = t0.boxes_union_mesh(
         [
@@ -889,8 +924,8 @@ def test_a_closed_gap_is_not_determined_and_hints_only_at_the_spacing(
 def test_the_hint_about_a_closed_gap_rules_the_thinnest_wall_out_only_next_to_a_spacing(
     project_of: ProjectOf,
 ) -> None:
-    """Issue #3236: without ``--spacing-mm`` the thinnest wall sets the spacing of the grid."""
-    project = project_of("c_section.stl", _write_c_section_mm)
+    """Issue #3236: without ``--spacing-mm`` a thin enough wall makes the grid finer."""
+    project = project_of("narrow_slot.stl", functools.partial(_write_c_section_mm, slot=0.0007))
 
     def analyzed(*options: str) -> str:
         done = _mrf("analyze", project, *options, "--no-field")
@@ -902,9 +937,10 @@ def test_the_hint_about_a_closed_gap_rules_the_thinnest_wall_out_only_next_to_a_
         "finer voxel spacing with --spacing-mm"
     )
     bodies = "; if separate bodies touch there, join them in the CAD program"
-    # 32 mm give voxels of 8 mm, which close the slot. 30 mm give smaller ones, which show it.
-    assert _hint(analyzed("--thinnest-wall-mm", "32")) == finer + bodies
-    assert "hint:" not in analyzed("--thinnest-wall-mm", "30")
+    # 30 mm leave the grid of about 1 million cells, whose voxels of 0.75 mm close the slot. 1.6 mm
+    # give voxels of 0.4 mm, which show it.
+    assert _hint(analyzed("--thinnest-wall-mm", "30")) == finer + bodies
+    assert "hint:" not in analyzed("--thinnest-wall-mm", "1.6")
     # Next to a given spacing the thinnest wall leaves the grid as it is.
     no_help = " (the thinnest wall does not change this)"
     assert _hint(analyzed("--spacing-mm", "8")) == finer + no_help + bodies

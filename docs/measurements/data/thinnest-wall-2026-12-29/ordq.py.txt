@@ -1,0 +1,16 @@
+import sys,math; sys.path[:0]=["packages/mrf-mesh/tests"]
+import numpy as np, test_gaps_and_thin_sections as s
+from mrfoundry.mesh.fill_check import sections_thinner_than as st, UNRESOLVED_SURFACE_TOLERANCE as T
+rng=np.random.default_rng(1); a=[]; b=[]; N=int(sys.argv[1])
+for ang in np.linspace(15,44.9,60):
+    r=math.radians(ang)
+    for D,L in((.08,.1),(.05,.0125)):
+        p=s._prism(r,D,L); n0=s._inward_normals(p)
+        for _ in range(N):
+            o=rng.permutation(len(n0)) if N>1 else np.arange(len(n0)); t=p.triangles_m[o]
+            if N>1: t=np.take_along_axis(t,((rng.integers(3,size=(len(o),1))+np.arange(3))%3)[:,:,None],1)
+            n=n0[o]
+            for th in(.003,.006): a.append(st(t,n,th,(th/4,)*3).fraction/s._wedge_share(r,D,L,th))
+            e=T/s._wedge_share(r,D,L,1.0)
+            for c in(2.,5.,20.): b.append((st(t,n,c*e,(c*e/4,)*3).section_m or np.nan)/e)
+a,b=np.array(a),np.array(b); print("share off >5 %%: %.1f %%, >10 %%: %.2f %%, %.3f..%.3f | section <0.85: %.1f %%, >2.5: %.1f %%, %.2f..%.2f"%(100*(abs(a-1)>.05).mean(),100*(abs(a-1)>.1).mean(),a.min(),a.max(),100*(b<.85).mean(),100*(b>2.5).mean(),np.nanmin(b),np.nanmax(b)))
