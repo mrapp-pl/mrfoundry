@@ -6,7 +6,8 @@ first argument, ``MainWindow`` imported only for type checking, and translated t
 ``MainWindow`` context as literal ``QCoreApplication.translate("MainWindow", "...")`` calls.
 
 The estimate and the run happen in the window of :mod:`mrfoundry.app.solidification_dialog`, with a
-worker of its own, and a results file is played in that of
+worker of its own, several of them one after the other in that of
+:mod:`mrfoundry.app.solidification_list_window`, and a results file is played in that of
 :mod:`mrfoundry.app.solidification_results_window`. Two results files are compared in that of
 :mod:`mrfoundry.app.solidification_comparison_window`. This module makes them and keeps the rules
 that need both sides:
@@ -60,6 +61,7 @@ from PySide6.QtWidgets import QFileDialog
 from mrfoundry.app.cli_analysis import analysis_threads
 from mrfoundry.app.cli_profile import public_layer
 from mrfoundry.app.compute_settings import ThreadChoice, load_compute_settings, threads_to_use
+from mrfoundry.app.input_file_replacement import is_same_file
 from mrfoundry.app.main_window_gating_bodies import GATING_SOURCE
 from mrfoundry.app.main_window_riser_bodies import (
     RISER_SOURCE,
@@ -83,6 +85,7 @@ if TYPE_CHECKING:
     from mrfoundry.app.solidification_dialog import SolidificationDialog
     from mrfoundry.app.solidification_input_form import ThermocoupleRow
     from mrfoundry.app.solidification_input_panel import SolidificationInputPanel
+    from mrfoundry.app.solidification_list_window import SolidificationListWindow
     from mrfoundry.app.solidification_results_window import SolidificationResultsWindow
     from mrfoundry.app.thermocouple_picking import ThermocouplePicker
     from mrfoundry.app.thermocouple_place import SurfacePlace
@@ -107,6 +110,7 @@ __all__ = [
     "retranslate_actions",
     "show_comparison",
     "show_dialog",
+    "show_list",
     "shown_model",
     "threads_of_run",
     "update_state",
@@ -123,6 +127,7 @@ class SolidificationWindows:
     """The windows of the simulation that the main window has made."""
 
     dialog: SolidificationDialog | None = None
+    list_window: SolidificationListWindow | None = None
     comparison: SolidificationComparisonWindow | None = None
     results: list[SolidificationResultsWindow] = field(default_factory=list)
     form: SolidificationInputPanel | None = None
@@ -147,6 +152,7 @@ class SolidificationWindows:
 def add_actions(window: MainWindow) -> None:
     """Create the menu entries; :mod:`mrfoundry.app.main_window_menus` puts them into its menu."""
     window.solidification_action = QAction(window)
+    window.solidification_list_action = QAction(window)
     window.open_solidification_results_action = QAction(window)
     window.compare_solidification_results_action = QAction(window)
 
@@ -161,6 +167,16 @@ def retranslate_actions(window: MainWindow) -> None:
             "MainWindow",
             "Simulate how the casting of the open project freezes, with the inputs of a file; "
             "nothing is stored in the project",
+        )
+    )
+    window.solidification_list_action.setText(
+        QCoreApplication.translate("MainWindow", "List of solidification sim&ulations...")
+    )
+    window.solidification_list_action.setStatusTip(
+        QCoreApplication.translate(
+            "MainWindow",
+            "Run several simulations of the open project one after the other, each with an input "
+            "file of its own, and compare two of them",
         )
     )
     window.open_solidification_results_action.setText(
@@ -189,9 +205,11 @@ def retranslate_actions(window: MainWindow) -> None:
 
 
 def is_calculating(window: MainWindow) -> bool:
-    """Whether a simulation is estimated or run."""
-    dialog = window._solidification.dialog
-    return dialog is not None and dialog.is_busy
+    """Whether a simulation is estimated or run, also one of the list."""
+    windows = window._solidification
+    return any(
+        shown is not None and shown.is_busy for shown in (windows.dialog, windows.list_window)
+    )
 
 
 def is_reading(window: MainWindow) -> bool:
@@ -229,10 +247,10 @@ def _wait_text() -> str:
 def update_state(window: MainWindow) -> None:
     """Enable what can be started, and tell the dialog which project is open and what else runs."""
     dialog = window._solidification.dialog
-    # Not disabled while the dialog calculates: the entry brings it back to the front.
-    window.solidification_action.setEnabled(
-        window._project_path is not None or is_calculating(window)
-    )
+    listed = window._solidification.list_window
+    # Not disabled while the window calculates: the entry brings it back to the front.
+    for action in (window.solidification_action, window.solidification_list_action):
+        action.setEnabled(window._project_path is not None or is_calculating(window))
     window.open_solidification_results_action.setEnabled(not window.is_busy)
     _update_open_buttons(window)
     if dialog is not None:
@@ -240,11 +258,27 @@ def update_state(window: MainWindow) -> None:
             window._project_path,
             saved=window._saved_project,
             modified=window.is_modified,
-            blocked=window._worker is not None or is_reading(window),
+            blocked=(
+                window._worker is not None
+                or is_reading(window)
+                or (listed is not None and listed.is_busy)
+            ),
             profile=load_profile_dir(window._settings),
         )
         if window.is_busy:  # when that ends, set_state enables the button again
             dialog.show_results_button.setEnabled(False)
+    if listed is not None:
+        listed.set_state(
+            window._project_path,
+            saved=window._saved_project,
+            modified=window.is_modified,
+            blocked=(
+                window._worker is not None
+                or is_reading(window)
+                or (dialog is not None and dialog.is_busy)
+            ),
+            profile=load_profile_dir(window._settings),
+        )
     _update_placing(window)
     update_taken_bodies(window)
 
@@ -296,6 +330,49 @@ def show_dialog(window: MainWindow) -> None:
     bring_to_front(windows.dialog)
 
 
+def show_list(window: MainWindow) -> None:
+    """Show the window for several simulations, with the rows that it had before."""
+    from mrfoundry.app.main_window import bring_to_front  # it imports this module
+
+    windows = window._solidification
+    if windows.list_window is None:
+        from mrfoundry.app.main_window_profile import check_profile_used  # it imports this module
+        from mrfoundry.app.solidification_list_window import SolidificationListWindow
+
+        listed = SolidificationListWindow(
+            window,
+            decimal_point=window.decimal_point,
+            has_public_materials=_has_public_materials(),
+            threads=lambda: threads_of_run(window),
+        )
+        listed.has_unsaved_inputs = lambda inputs: _has_unsaved_inputs(window, inputs)
+        listed.list.busy_changed.connect(lambda: _on_busy_changed(window))
+        listed.list.project_read.connect(lambda on_disk: note_file_read(window, on_disk))
+        listed.list.project_refused.connect(lambda error: note_file_error(window, error))
+        listed.list.profile_used.connect(
+            lambda folder, content: check_profile_used(window, folder, content)
+        )
+        listed.results_requested.connect(lambda path: open_results(window, path))
+        listed.comparison_requested.connect(
+            lambda first, second: show_comparison(window).open_files(first, second)
+        )
+        windows.list_window = listed
+    window.parting_plane_panel.commit_pending_input()  # it can change the project
+    update_state(window)
+    bring_to_front(windows.list_window)
+
+
+def _has_unsaved_inputs(window: MainWindow, inputs: Path) -> bool:
+    """Whether the form has changes of the file ``inputs`` that a job would miss."""
+    form = window._solidification.form
+    return (
+        form is not None
+        and form.is_modified
+        and form.path is not None
+        and is_same_file(form.path, inputs)
+    )
+
+
 def threads_of_run(window: MainWindow) -> ThreadChoice:
     """The threads of a simulation that starts now: the stored choice, at most those available."""
     return threads_to_use(
@@ -319,6 +396,8 @@ def _on_sources_changed(window: MainWindow) -> None:
 def _on_inputs_saved(window: MainWindow, form: SolidificationInputPanel, path: Path) -> None:
     inputs_saved(window, form, path)
     _on_sources_changed(window)
+    if window._solidification.list_window is not None:
+        window._solidification.list_window.inputs_saved()
 
 
 def _on_busy_changed(window: MainWindow) -> None:
@@ -409,6 +488,19 @@ def close_refused_text(window: MainWindow) -> str:
             "MainWindow",
             "A solidification simulation is running. Stop or cancel it in its window, then close.",
         )
+    listed = window._solidification.list_window
+    if listed is not None and listed.is_busy:
+        if not listed.is_running:
+            return QCoreApplication.translate(
+                "MainWindow",
+                "The simulations of the list are being estimated. Cancel that in the window of the "
+                "list, then close.",
+            )
+        return QCoreApplication.translate(
+            "MainWindow",
+            "The list of solidification simulations is running. Stop or cancel it in its window, "
+            "then close.",
+        )
     if is_reading(window):
         return window.close_refused_text()
     return ""
@@ -418,22 +510,28 @@ def close_input_form(window: MainWindow) -> bool:
     """Close the form of the input file before the main window closes; whether that can go on.
 
     The dialog asks about a sheet that is all that is left of a run, then about unsaved inputs of
-    the form.
+    the form. The list asks about its sheets before that.
     """
-    dialog = window._solidification.dialog
-    return dialog is None or dialog.close_input_form()
+    dialog, listed = window._solidification.dialog, window._solidification.list_window
+    return (listed is None or listed.may_drop_results()) and (
+        dialog is None or dialog.close_input_form()
+    )
 
 
 def may_drop_result(window: MainWindow) -> bool:
     """Whether another project can open; asks when a sheet is all that is left of a run."""
-    dialog = window._solidification.dialog
-    return dialog is None or dialog.may_drop_result()
+    dialog, listed = window._solidification.dialog, window._solidification.list_window
+    return (dialog is None or dialog.may_drop_result()) and (
+        listed is None or listed.may_drop_results()
+    )
 
 
 def may_take_profile(window: MainWindow, profile: Path | None) -> bool:
     """Whether ``profile`` can be stored; asks as :func:`may_drop_result` if that drops a result."""
-    dialog = window._solidification.dialog
-    return dialog is None or dialog.may_take_profile(profile)
+    dialog, listed = window._solidification.dialog, window._solidification.list_window
+    return (dialog is None or dialog.may_take_profile(profile)) and (
+        listed is None or listed.may_take_profile(profile)
+    )
 
 
 def project_saved_as(window: MainWindow, project: Path, saved: LoadedProject) -> None:
@@ -444,6 +542,8 @@ def project_saved_as(window: MainWindow, project: Path, saved: LoadedProject) ->
     dialog = window._solidification.dialog
     if dialog is not None:
         dialog.project_saved_as(project, saved)
+    if window._solidification.list_window is not None:
+        window._solidification.list_window.project_saved_as(project, saved)
 
 
 def close_windows(window: MainWindow) -> None:
@@ -454,8 +554,9 @@ def close_windows(window: MainWindow) -> None:
         player.close()
     if windows.comparison is not None:
         windows.comparison.close()
-    if windows.dialog is not None:
-        windows.dialog.close()
+    for shown in (windows.dialog, windows.list_window):
+        if shown is not None:
+            shown.close()
 
 
 # -- thermocouples in the 3D view --------------------------------------------------------

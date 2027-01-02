@@ -647,6 +647,23 @@ cannot be read, so the form does not show it. Correct the file in a text editor,
   [Placing a thermocouple in the 3D view](user/solidification.md#placing-a-thermocouple-in-the-3d-view)
   explains it.
 
+**Analysis > List of solidification simulations** runs several simulations of the open project one after the other, in
+a window of its own. [Several simulations one after the other](user/solidification.md#several-simulations-one-after-the-other)
+explains its use.
+
+- **Rows.** Each row has an input file and a results file. The profile is that of **File > Foundry profile**, until you choose another one
+  in this window. Two rows with the same results file are refused, also when two paths lead to one file. A results
+  file that a simulation of the list reads, such as a model, is refused after the estimate.
+- **Estimates first.** "Estimate all" estimates every row without a result. The list starts only when all of them have a valid
+  estimate. A change of the project, of an input file, of a model or of the number of threads drops the estimate. The estimate also finds a results file
+  that cannot be written where it should go.
+- **Runs.** One simulation runs at a time, as in the window for a single one. An error stays with its row, and the
+  next one starts. A file is replaced only if you agreed before the start and nothing has changed it since.
+- **What drops the results.** Another project removes the rows. Another profile keeps the rows without their
+  estimates and results. **File > Save as** keeps the rows and the results, but drops the estimates. The results files always stay. If a sheet is all that is left of a run, the app
+  asks first, also before it closes. If the project or the inputs were changed after a run, its row says "(with older inputs)".
+- The list is not stored, and the app does not keep the computer awake. The window says both.
+
 **Analysis > Open solidification results** plays a results file that is already there, for example one
 that `mrf solidify` wrote. It asks for the file and shows it in a window of its own, like "View results";
 several of these windows can be open to compare runs. Each shows beside the name of its file when that file
@@ -1577,6 +1594,8 @@ every job, a save included: close the window again after it has finished. During
 simulation it says "A solidification simulation is running. Stop or cancel it in its window, then close."
 During an estimate, which can only be canceled, it says "An estimate of the solidification simulation is
 running. Cancel it in its window, then close."
+For the list of simulations it says "The list of solidification simulations is running. Stop or cancel it in its window,
+then close.", or "The simulations of the list are being estimated. Cancel that in the window of the list, then close."
 The window of the simulation does not close during its job either.
 
 Without a job, closing the window (or Quit) with unsaved changes in the project asks "Unsaved

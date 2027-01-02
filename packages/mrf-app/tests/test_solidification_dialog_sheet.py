@@ -727,8 +727,6 @@ def test_the_results_file_is_looked_at_only_when_the_sheet_would_go(
     bench: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mrfoundry.app import solidification_dialog
-
     looks: list[Path] = []
 
     def is_lost(results: Path, _mark: object) -> bool:
@@ -736,7 +734,7 @@ def test_the_results_file_is_looked_at_only_when_the_sheet_would_go(
         return False
 
     _run(qapp, dialog, bench)
-    monkeypatch.setattr(solidification_dialog, "_is_lost", is_lost)
+    monkeypatch.setattr(solidification_job, "_is_lost", is_lost)
 
     _set_state(dialog, bench)  # comes again and again from the main window
     dialog.retranslate_ui()
@@ -749,7 +747,7 @@ def test_the_results_file_is_looked_at_only_when_the_sheet_would_go(
 
 @pytest.mark.parametrize("place", ["file", "folder", "link"])
 def test_a_results_file_that_is_not_there_is_lost(tmp_path: Path, place: str) -> None:
-    from mrfoundry.app.solidification_dialog import _is_lost
+    from mrfoundry.app.solidification_job import _is_lost
 
     results = tmp_path / "runs" / "out.h5"
     results.parent.mkdir()
@@ -779,7 +777,7 @@ def test_a_results_file_that_is_not_there_is_lost(tmp_path: Path, place: str) ->
 def test_a_results_file_that_cannot_be_reached_is_not_lost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: OSError
 ) -> None:
-    from mrfoundry.app.solidification_dialog import _is_lost
+    from mrfoundry.app.solidification_job import _is_lost
 
     results = tmp_path / "out.h5"
     results.write_bytes(OLD)
@@ -797,7 +795,7 @@ def test_a_share_that_windows_does_not_find_is_not_a_deleted_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Windows gives ``ENOENT`` for the file and for the root of a share that does not answer."""
-    from mrfoundry.app.solidification_dialog import _is_lost
+    from mrfoundry.app.solidification_job import _is_lost
 
     def stat(path: Path, **_options: object) -> os.stat_result:
         raise FileNotFoundError(errno.ENOENT, "not found", str(path))

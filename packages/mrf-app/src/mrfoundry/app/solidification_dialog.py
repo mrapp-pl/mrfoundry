@@ -80,7 +80,6 @@ them. Everything else is translated.
 
 from __future__ import annotations
 
-import errno
 import logging
 import os
 import time
@@ -109,21 +108,20 @@ from PySide6.QtWidgets import (
 from mrfoundry.app.background_jobs import JobWorker
 from mrfoundry.app.child_jobs import ChildJob
 from mrfoundry.app.compute_settings import ThreadChoice
-from mrfoundry.app.error_texts import log_error, plain_box_text, show_error_dialog
-from mrfoundry.app.file_suffix import file_stem, file_suffix
+from mrfoundry.app.error_texts import log_error, plain_box_text
+from mrfoundry.app.file_suffix import file_suffix
 from mrfoundry.app.input_file_replacement import is_same_file
 from mrfoundry.app.number_text import C_DECIMAL_POINT
-from mrfoundry.app.path_checks import path_exists, path_is_dir, path_is_file
-from mrfoundry.app.report_export import ProjectReplacedError
+from mrfoundry.app.path_checks import path_is_file
 from mrfoundry.app.side_panel import SelectableLabel
 from mrfoundry.app.solidification_dialog_texts import (
     error_detail,
     error_message,
     is_about_old_place,
+    obstacle_text,
     outcome_lines,
     preview_lines,
     run_stage_text,
-    sheet_error_reason,
     sheet_failure_lines,
 )
 from mrfoundry.app.solidification_input_file import (
@@ -132,16 +130,16 @@ from mrfoundry.app.solidification_input_file import (
 )
 from mrfoundry.app.solidification_input_panel import SolidificationInputPanel
 from mrfoundry.app.solidification_job import (
-    FileMark,
     InputsChangedError,
-    ProjectMissingError,
     ResultsNotSavedError,
     SolidificationEstimate,
     SolidificationOutcome,
     SolidificationRequest,
     SolidificationRunJob,
     _file_hash,
-    file_mark,
+    _was_changed,
+    is_about_project,
+    sheet_is_all_that_is_left,
     solidification_run_job,
 )
 from mrfoundry.app.solidification_preview import (
@@ -151,11 +149,12 @@ from mrfoundry.app.solidification_preview import (
     solidification_preview_job,
 )
 from mrfoundry.app.solidification_rows import progress_row
-from mrfoundry.app.solidification_sheet import SheetFailure, write_solidification_sheet
+from mrfoundry.app.solidification_sheet import SheetFailure
+from mrfoundry.app.solidification_sheet_saving import may_open_changed, may_replace, save_sheet
 from mrfoundry.app.solidification_texts import progress_text
 from mrfoundry.app.window_placement import fit_to_screen
 from mrfoundry.core.materials import material_files
-from mrfoundry.project import LoadedProject, ProjectFileError
+from mrfoundry.project import LoadedProject
 from mrfoundry.workflow import STAGE_RESULTS_FILE, BodyRole, RunProgress
 
 __all__ = ["SolidificationDialog"]
@@ -167,11 +166,6 @@ type _Sources = Mapping[BodyRole, object]
 _DEFAULT_SIZE_PX: Final = (760, 640)
 _FORM_SIZE_PX: Final = (680, 720)
 RESULTS_SUFFIX: Final = ".h5"
-_SHEET_NAME_END: Final = "-sheet"
-"""Added to the name of the results file, so that the sheet does not get the name of the report."""
-_HTML_SUFFIX: Final = ".html"
-_PDF_SUFFIX: Final = ".pdf"
-_SHEET_SUFFIXES: Final = (_HTML_SUFFIX, ".htm", _PDF_SUFFIX)
 _READING_TIME_S: Final = 5.0
 """How long the progress leaves the message line as it is while the line has the focus."""
 
@@ -939,18 +933,7 @@ class SolidificationDialog(QWidget):
         return (self._project, self._inputs, *(body.path for body in bodies))
 
     def _may_replace(self, results: Path) -> bool:
-        answer = QMessageBox.question(
-            self,
-            self.tr("Replace file"),
-            plain_box_text(
-                self.tr(
-                    "{name} already exists in the folder {folder}. Do you want to replace it?"
-                ).format(name=results.name, folder=results.parent)
-            ),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        return answer == QMessageBox.StandardButton.Yes
+        return may_replace(self, results)
 
     def _begin(self, job: ChildJob[SolidificationPreview] | SolidificationRunJob) -> None:
         self._update_open_form()
@@ -1093,10 +1076,7 @@ class SolidificationDialog(QWidget):
 
     def _is_about_project(self, error: object) -> bool:
         """Whether ``error`` tells that the project file is not the open project any more."""
-        return isinstance(error, (ProjectMissingError, ProjectReplacedError, ProjectFileError)) or (
-            # The error of a folder in place of the file; an input file can be a folder, too.
-            isinstance(error, IsADirectoryError) and error.filename == str(self._project)
-        )
+        return is_about_project(error, self._project)
 
     def _request_results(self) -> None:
         """Ask to show the results file; first say so when it is not as the run wrote it."""
@@ -1111,19 +1091,7 @@ class SolidificationDialog(QWidget):
         self.results_requested.emit(written)
 
     def _may_open_changed(self, results: Path) -> bool:
-        answer = QMessageBox.question(
-            self,
-            self.tr("Results file changed"),
-            plain_box_text(
-                self.tr(
-                    "The results file {name} was changed after this simulation. It may hold "
-                    "another simulation than the one that this window shows. Open it anyway?"
-                ).format(name=results.name)
-            ),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.Yes,  # it only opens a file
-        )
-        return answer == QMessageBox.StandardButton.Yes
+        return may_open_changed(self, results)
 
     # -- the sheet ---------------------------------------------------------------------
 
@@ -1136,57 +1104,13 @@ class SolidificationDialog(QWidget):
         outcome, estimate = self._outcome, self._run_estimate
         if outcome is None or estimate is None or self._no_sheet_text():
             return False
-        output = self._ask_sheet_path(outcome)
+        output = save_sheet(self, outcome, estimate)
         if output is None:
-            return False
-        try:
-            try:
-                write_solidification_sheet(outcome, estimate, output)
-            except FileExistsError:
-                if path_is_dir(output):
-                    reason = os.strerror(errno.EISDIR)
-                    raise IsADirectoryError(errno.EISDIR, reason, str(output)) from None
-                if not self._may_replace(output):
-                    return False
-                write_solidification_sheet(outcome, estimate, output, overwrite=True)
-        except Exception as error:
-            self._show_sheet_error(output, error)
             return False
         if outcome is self._outcome:  # else another project was opened during a question
             self._sheet_file = output
             self._update()
         return True
-
-    def _ask_sheet_path(self, outcome: SolidificationOutcome) -> Path | None:
-        """The file to write, with a suffix that tells its format; ``None`` when canceled.
-
-        The system dialog does not ask about a file that exists, as in :meth:`choose_results`.
-        """
-        results = outcome.results or outcome.requested_results
-        suggested = results.with_name(file_stem(results) + _SHEET_NAME_END + _HTML_SUFFIX)
-        filters = (self.tr("HTML files (*.html)"), self.tr("PDF files (*.pdf)"))
-        name, selected = QFileDialog.getSaveFileName(
-            self,
-            self.tr("Save the sheet of the simulation"),
-            str(suggested),
-            ";;".join(filters),
-            options=QFileDialog.Option.DontConfirmOverwrite,
-        )
-        if not name:
-            return None
-        path, is_pdf = Path(name), selected == filters[1]
-        if file_suffix(path).lower() not in _SHEET_SUFFIXES:
-            return path.with_name(path.name + (_PDF_SUFFIX if is_pdf else _HTML_SUFFIX))
-        if is_pdf and path.name == suggested.name:  # only the type was changed
-            return path.with_name(file_stem(path) + _PDF_SUFFIX)
-        return path
-
-    def _show_sheet_error(self, output: Path, error: Exception) -> None:
-        log_error(_log, f"sheet of the solidification simulation {output.name}", error)
-        text = self.tr("The sheet {name} could not be written:\n{reason}").format(
-            name=output.name, reason=sheet_error_reason(error)
-        )
-        show_error_dialog(self, self.tr("Cannot save the sheet"), text, error)
 
     def _no_sheet_text(self) -> str:
         """Why no sheet can be saved now; empty if one can."""
@@ -1204,12 +1128,7 @@ class SolidificationDialog(QWidget):
         Looks at the results file, so it is only for a moment when the sheet would go.
         """
         outcome = self._outcome
-        return (
-            outcome is not None
-            and self._has_sheet()
-            and self._sheet_file is None
-            and (outcome.results is None or _is_lost(outcome.results, outcome.mark))
-        )
+        return outcome is not None and sheet_is_all_that_is_left(outcome, self._sheet_file)
 
     def _may_drop_sheet(self, *, in_front: bool = False) -> bool:
         """Whether the result can go; asks only when the run would then leave nothing behind.
@@ -1286,27 +1205,15 @@ class SolidificationDialog(QWidget):
 
     def _obstacle_text(self) -> str:
         """Why nothing can start in this window now, apart from its own job; empty if it can."""
-        if not self._has_public_materials and self._public_materials is None:
-            return self.tr(
-                "This installation has no public materials, on which a foundry profile builds. "
-                "Choose their folder first. An empty folder is enough when the profile has every "
-                "material of the run."
-            )
-        if self._project is None:
-            return self.tr("Open or create a project first.")
-        if self._is_blocked:  # first: it can be the save of the changes
-            return self.tr("Please wait until the current operation has finished.")
-        if self._is_modified:
-            return self.tr(
-                "The project has unsaved changes. The simulation reads the file, so save the "
-                "project first."
-            )
-        if self._form_has_newer_inputs():
-            return self.tr(
-                "The inputs in the form have unsaved changes. The simulation reads the file, so "
-                "save or discard them first."
-            )
-        return ""
+        return obstacle_text(
+            self._project,
+            needs_public_materials=(
+                not self._has_public_materials and self._public_materials is None
+            ),
+            blocked=self._is_blocked,
+            modified=self._is_modified,
+            inputs_modified=self._form_has_newer_inputs(),
+        )
 
     def _form_has_newer_inputs(self) -> bool:
         """Whether the form has unsaved changes of the input file, which a job would miss."""
@@ -1682,28 +1589,6 @@ def _has_other_models(estimate: SolidificationEstimate) -> bool:
         content is not None and content != before
         for content, (_, before) in zip(now, models, strict=True)
     )
-
-
-def _was_changed(path: Path, mark: FileMark | None) -> bool:
-    """Whether ``path`` has another mark than ``mark``; ``False`` when one cannot be read."""
-    now = file_mark(path)
-    return mark is not None and now is not None and now != mark
-
-
-def _is_lost(results: Path, mark: FileMark | None) -> bool:
-    """Whether the file that a run wrote is gone or has another mark than ``mark``.
-
-    ``False`` when that is not known, as without access to the file. Windows also says "not found"
-    for a network share that does not answer; then the root of the path is not found either. A
-    volume that was mounted in a folder and is no longer there cannot be told from a deleted file.
-    """
-    try:
-        if path_exists(results):
-            return _was_changed(results, mark)
-        root = Path(os.path.realpath(results)).anchor  # of the target, when ``results`` is a link
-        return path_exists(Path(root))
-    except OSError:
-        return False
 
 
 def _bring_to_front(window: QWidget) -> None:
