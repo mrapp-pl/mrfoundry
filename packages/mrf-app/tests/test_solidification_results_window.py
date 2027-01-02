@@ -1601,13 +1601,14 @@ def test_no_shortcut_letter_is_used_twice(
         letters = [window.open_button.text(), window.quantity_label.text()]
         letters += [player.speed_label.text(), player.play_button.text()]
         letters += [player.section_label.text(), player.outline_check.text()]
+        letters.append(window.saver.button.text())
         player.play()
         letters.append(player.play_button.text())
         player.pause()
         # Play and Pause are one button, which has one of its two texts at a time.
         used = [text[text.index("&") + 1].lower() for text in letters]
-        assert len(set(used[:6])) == 6, used
-        assert used[6] not in used[:3] + used[4:6], used
+        assert len(set(used[:7])) == 7, used
+        assert used[7] not in used[:3] + used[4:7], used
 
 
 # -- the keyboard --------------------------------------------------------------------------
@@ -1672,9 +1673,10 @@ def test_tab_goes_down_the_window(
         controls.append(player.range_label)
         if player.is_still:  # both files have metal that was not solid at the end
             controls.append(player.gap_label)
-        top: list[QWidget] = [window.file_label, window.quantity_combo]
+        quantity: list[QWidget] = [window.quantity_combo, window.saver.button]
+        top: list[QWidget] = [window.file_label, *quantity]
         if window.path == long_name:  # its row is below that of the quantity
-            top.reverse()
+            top = [*quantity, window.file_label]
         return [window.open_button, *top, *view, *controls, window.warnings_text]
 
     assert _open(qapp, window, stopped)

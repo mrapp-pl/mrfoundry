@@ -12,6 +12,8 @@ dependencies = [
     # vtkmodules (VTK classes used directly); the floor that the locked pyvista requires.
     "vtk>=9.3.1",
     "numpy>=2.2",
+    # The color table and the compression of an animated GIF.
+    "pillow>=11.0",
     "trimesh>=4.5",
     # pydantic.ValidationError, raised for an invalid RiserSpec.
     "pydantic>=2.10",
