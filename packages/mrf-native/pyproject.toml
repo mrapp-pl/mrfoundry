@@ -16,7 +16,7 @@ dependencies = [
 # has to provide (see README.md). On Windows it builds with the Visual Studio generator.
 [build-system]
 requires = [
-    "scikit-build-core==1.2.0",
+    "scikit-build-core==1.2.1",
     "nanobind==3.1.0",
 ]
 build-backend = "scikit_build_core.build"
